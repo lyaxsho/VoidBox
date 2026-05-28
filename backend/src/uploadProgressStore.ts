@@ -36,6 +36,12 @@ export function markUploadDone(uploadId: string): void {
   if (entry) entry.done = true;
 }
 
+export function setUploadProgressBytes(uploadId: string, processedBytes: number): void {
+  const entry = store.get(uploadId);
+  if (!entry) return;
+  entry.processedBytes = processedBytes;
+}
+
 export function getUploadProgress(uploadId: string): UploadProgressEntry | null {
   return store.get(uploadId) ?? null;
 }
