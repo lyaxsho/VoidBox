@@ -1,10 +1,11 @@
 /**
  * In-process upload queue for standard (shared) storage under load.
+ * Concurrency is mutable so a runtime memory monitor can scale it up/down.
  */
 type Job<T> = () => Promise<T>;
 
 class UploadQueue {
-  private readonly concurrency: number;
+  private concurrency: number;
   private running = 0;
   private readonly waiting: Array<{
     job: Job<unknown>;
@@ -14,6 +15,17 @@ class UploadQueue {
 
   constructor(concurrency = 2) {
     this.concurrency = Math.max(1, concurrency);
+  }
+
+  /** Dynamically adjust the number of concurrent workers. */
+  setConcurrency(n: number) {
+    this.concurrency = Math.max(1, Math.round(n));
+    // Immediately start waiting jobs if we just raised the limit.
+    this.pump();
+  }
+
+  getConcurrency(): number {
+    return this.concurrency;
   }
 
   enqueue<T>(job: Job<T>): Promise<T> {
@@ -51,6 +63,6 @@ class UploadQueue {
   }
 }
 
-const concurrency = parseInt(process.env.STANDARD_UPLOAD_CONCURRENCY || '2', 10);
+const concurrency = parseInt(process.env.STANDARD_UPLOAD_CONCURRENCY || '4', 10);
 
 export const standardUploadQueue = new UploadQueue(concurrency);
