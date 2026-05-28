@@ -18,80 +18,132 @@ function assertBotConfigured() {
   }
 }
 
+/** Extract retry_after seconds from a Telegram 429 error, or return 0. */
+function parseTelegramRetryAfter(error: unknown): number {
+  // Axios response error: error.response.data.parameters.retry_after
+  const axiosErr = error as any;
+  const retryAfter =
+    axiosErr?.response?.data?.parameters?.retry_after ||
+    axiosErr?.response?.data?.retry_after ||
+    0;
+  if (retryAfter && typeof retryAfter === 'number') return retryAfter;
+  // Also try parsing the description string: "Too Many Requests: retry after 5"
+  const desc: string =
+    axiosErr?.response?.data?.description ||
+    axiosErr?.message ||
+    '';
+  const m = desc.match(/retry after (\d+)/i);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+const delay = (ms: number) => new Promise<void>(res => setTimeout(res, ms));
+
 export async function sendFileToSharedChannel(
   fileBuffer: Buffer,
   filename: string,
   mimetype: string,
+  maxRetries = 3,
 ): Promise<TelegramFileInfo> {
   assertBotConfigured();
-
-  const formData = new FormData();
-  formData.append('chat_id', CHANNEL_ID!);
 
   const normalized = (mimetype || '').toLowerCase().trim();
   let endpoint = 'sendDocument';
   let fileField = 'document';
 
   if (normalized.startsWith('video/')) {
-    endpoint = 'sendVideo';
-    fileField = 'video';
+    endpoint = 'sendVideo'; fileField = 'video';
   } else if (normalized.startsWith('audio/')) {
-    endpoint = 'sendAudio';
-    fileField = 'audio';
+    endpoint = 'sendAudio'; fileField = 'audio';
   } else if (normalized.startsWith('image/')) {
-    endpoint = 'sendPhoto';
-    fileField = 'photo';
+    endpoint = 'sendPhoto'; fileField = 'photo';
     if (normalized === 'image/heic' || normalized === 'image/heif') {
-      endpoint = 'sendDocument';
-      fileField = 'document';
+      endpoint = 'sendDocument'; fileField = 'document';
     }
   }
 
-  formData.append(fileField, fileBuffer, { filename, contentType: mimetype });
+  let lastError: unknown;
 
-  let res;
-  try {
-    res = await axios.post(`${API_URL}/${endpoint}`, formData, {
-      headers: formData.getHeaders(),
-      maxContentLength: Infinity,
-      maxBodyLength: Infinity,
-    });
-    if (!res.data.ok) {
-      throw new Error(res.data.description || 'Telegram API error');
-    }
-  } catch (error: unknown) {
-    if (endpoint === 'sendPhoto' && normalized.startsWith('image/')) {
-      const fallback = new FormData();
-      fallback.append('chat_id', CHANNEL_ID!);
-      fallback.append('document', fileBuffer, { filename, contentType: mimetype });
-      res = await axios.post(`${API_URL}/sendDocument`, fallback, {
-        headers: fallback.getHeaders(),
-        maxContentLength: Infinity,
-        maxBodyLength: Infinity,
-      });
-      if (!res.data.ok) {
-        throw new Error(res.data.description || 'Telegram API error');
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const result = await postToTelegram(fileBuffer, filename, mimetype, endpoint, fileField);
+      return result; // ← success, return immediately
+    } catch (error: unknown) {
+      lastError = error;
+      const statusCode = (error as any)?.response?.status;
+
+      // ── Telegram 429: honour retry_after ──────────────────────────────────
+      if (statusCode === 429 && attempt < maxRetries) {
+        const retryAfter = parseTelegramRetryAfter(error);
+        const wait = Math.min(Math.max(retryAfter, 1), 60) * 1000;
+        console.warn(
+          `[telegram] 429 on ${endpoint} — retry after ${retryAfter}s` +
+          ` (attempt ${attempt + 1}/${maxRetries})`
+        );
+        await delay(wait);
+        continue;
       }
-    } else {
+
+      // ── sendPhoto → sendDocument fallback (only once, not retriable) ──────
+      if (endpoint === 'sendPhoto' && normalized.startsWith('image/')) {
+        endpoint = 'sendDocument';
+        fileField = 'document';
+        console.warn('[telegram] sendPhoto failed, falling back to sendDocument');
+        try {
+          const result = await postToTelegram(fileBuffer, filename, mimetype, endpoint, fileField);
+          return result;
+        } catch (fallbackErr: unknown) {
+          const fbStatus = (fallbackErr as any)?.response?.status;
+          if (fbStatus === 429 && attempt < maxRetries) {
+            const retryAfter = parseTelegramRetryAfter(fallbackErr);
+            const wait = Math.min(Math.max(retryAfter, 1), 60) * 1000;
+            console.warn(`[telegram] 429 on sendDocument fallback, retry after ${retryAfter}s`);
+            await delay(wait);
+            lastError = fallbackErr;
+            continue;
+          }
+          throw fallbackErr;
+        }
+      }
+
+      // Non-retriable error
       throw error;
     }
   }
 
+  throw lastError ?? new Error('Telegram upload failed after retries');
+}
+
+/** Low-level: POST one file to Telegram and extract TelegramFileInfo. */
+async function postToTelegram(
+  fileBuffer: Buffer,
+  filename: string,
+  mimetype: string,
+  endpoint: string,
+  fileField: string,
+): Promise<TelegramFileInfo> {
+  const formData = new FormData();
+  formData.append('chat_id', CHANNEL_ID!);
+  formData.append(fileField, fileBuffer, { filename, contentType: mimetype });
+  const res = await axios.post(`${API_URL}/${endpoint}`, formData, {
+    headers: formData.getHeaders(),
+    maxContentLength: Infinity,
+    maxBodyLength: Infinity,
+  });
+  if (!res.data.ok) throw new Error(res.data.description || 'Telegram API error');
   const msg = res.data.result;
   let fileObj = msg.document || msg.video || msg.audio;
   if (!fileObj && msg.photo) {
     fileObj = Array.isArray(msg.photo) ? msg.photo[msg.photo.length - 1] : msg.photo;
   }
-  if (!fileObj) {
-    throw new Error('Telegram API: No file object in response');
-  }
-
+  if (!fileObj) throw new Error('Telegram API: No file object in response');
   return {
     file_id: fileObj.file_id,
     message_id: String(msg.message_id),
     file_unique_id: fileObj.file_unique_id,
   };
 }
+
+
 
 export async function getBotFilePath(fileId: string): Promise<string> {
   assertBotConfigured();
