@@ -1,0 +1,71 @@
+/**
+ * secureUpload.ts
+ *
+ * Spawns the GramJS upload in a dedicated Worker Thread so the heavy
+ * AES-IGE cryptography runs on a separate OS thread, completely off the
+ * main event loop. The main thread stays idle to serve health checks
+ * and CORS upload-progress polls without starvation or CPU steal.
+ */
+import { Worker } from 'worker_threads';
+import { fileURLToPath } from 'url';
+import path from 'path';
+import { TelegramFileInfo } from './types.js';
+import { setUploadProgressBytes } from './uploadProgressStore.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export interface SecureUploadOptions {
+  sessionStr: string;
+  channelId: number;
+  /** Absolute path to the temp file on disk (from express-fileupload useTempFiles). */
+  filePath: string;
+  filename: string;
+  mimetype: string;
+  fileSize: number;
+  uploadId?: string;
+  concurrency?: number;
+}
+
+export function secureUploadInWorker(opts: SecureUploadOptions): Promise<TelegramFileInfo> {
+  // Default to 2 staggered connections — enough to saturate a Telegram DC link
+  // over ~180ms RTT without triggering simultaneous CPU bursts on shared vCPUs.
+  const concurrency = opts.concurrency
+    ?? parseInt(process.env.SECURE_UPLOAD_CONCURRENCY || '2', 10);
+
+  return new Promise<TelegramFileInfo>((resolve, reject) => {
+    const workerPath = path.join(__dirname, 'uploadWorker.js');
+
+    const worker = new Worker(workerPath, {
+      // Pass all process env vars so the worker can read TG_API_ID, TG_API_HASH etc.
+      env: process.env as Record<string, string>,
+      workerData: {
+        sessionStr: opts.sessionStr,
+        channelId: opts.channelId,
+        fileOrPath: opts.filePath,
+        filename: opts.filename,
+        mimetype: opts.mimetype,
+        fileSize: opts.fileSize,
+        concurrency,
+      },
+    });
+
+    worker.on('message', (msg: any) => {
+      if (msg.type === 'progress') {
+        if (opts.uploadId) {
+          setUploadProgressBytes(opts.uploadId, msg.bytes);
+        }
+      } else if (msg.type === 'done') {
+        resolve(msg.result as TelegramFileInfo);
+      } else if (msg.type === 'error') {
+        reject(new Error(msg.message));
+      }
+    });
+
+    worker.on('error', reject);
+    worker.on('exit', (code) => {
+      if (code !== 0) {
+        reject(new Error(`Upload worker exited with code ${code}`));
+      }
+    });
+  });
+}
