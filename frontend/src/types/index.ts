@@ -13,6 +13,9 @@ export interface FileItem {
   mimetype?: string;
   thumbnail?: string;
   expiry_at?: string | null;
+  /** Background upload status — undefined means 'done' (legacy records) */
+  tg_upload_status?: 'pending' | 'uploading' | 'done' | 'failed';
+  bg_upload_id?: string;
 }
 
 export interface AppState {
