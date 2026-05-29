@@ -39,12 +39,12 @@ export default function SecureUploadGuide({ secureEnabled }: SecureUploadGuidePr
             </li>
             <li className="flex items-start gap-2">
               <AlertTriangle size={14} className="mt-1 shrink-0" />
-              Upload and download speeds may be slower than Secure Upload.
+              Upload and download speeds may be slower than Secure Upload for small files (Standard upload is capped at 2GB)
             </li>
           </ul>
           <p className="text-gray-500 dark:text-gray-500 pt-1">
             Turn on <strong>Secure Upload</strong> and link Telegram for private storage in your own
-            channel, with higher size limits.
+            channel, with higher size limits (up to 5GB).
           </p>
         </div>
       </div>
