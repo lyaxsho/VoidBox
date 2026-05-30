@@ -262,6 +262,8 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
                 <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700" size={15} />
                 <input
                   type="email"
+                  name="email"
+                  autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Enter your email"
@@ -299,11 +301,14 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
                   <ArrowLeft size={11} /> change
                 </button>
               </div>
+              <input type="hidden" name="email" value={email} autoComplete="username" />
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700" size={15} />
                 <input
                   ref={passwordRef}
                   type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Password"
@@ -374,12 +379,15 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
                   <ArrowLeft size={11} /> change
                 </button>
               </div>
+              <input type="hidden" name="email" value={email} autoComplete="username" />
               <div className="grid grid-cols-2 gap-2">
                 <div className="relative">
                   <UserIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700" size={15} />
                   <input
                     ref={firstNameRef}
                     type="text"
+                    name="given-name"
+                    autoComplete="given-name"
                     value={firstName}
                     onChange={(e) => setFirstName(e.target.value)}
                     placeholder="First name"
@@ -389,6 +397,8 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
                 </div>
                 <input
                   type="text"
+                  name="family-name"
+                  autoComplete="family-name"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
                   placeholder="Last name"
@@ -399,6 +409,8 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700" size={15} />
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Create a password (min 8 chars)"
