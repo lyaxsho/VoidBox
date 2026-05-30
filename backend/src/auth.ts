@@ -4,6 +4,7 @@ import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { Api, TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
+import { ConnectionTCPObfuscated } from 'telegram/network/connection/index.js';
 import { computeCheck } from 'telegram/Password.js';
 import { User, type IUser } from './models.js';
 import {
@@ -14,8 +15,8 @@ import {
   extractAuth,
   userResponse,
 } from './jwtAuth.js';
-import { createDriveChannel } from './telegram.js';
-import { sendVerificationEmail, sendMagicLinkEmail } from './email.js';
+import { createDriveChannel, findDriveChannel } from './telegram.js';
+import { sendVerificationEmail, sendMagicLinkEmail, sendPasswordResetEmail } from './email.js';
 
 const router = Router();
 
@@ -30,14 +31,51 @@ if (!TG_API_ID || !TG_API_HASH) {
 
 function createTelegramClient(sessionStr: string = ''): TelegramClient {
   const session = new StringSession(sessionStr);
-  return new TelegramClient(session, TG_API_ID, TG_API_HASH, {
+  const client = new TelegramClient(session, TG_API_ID, TG_API_HASH, {
     connectionRetries: 3,
+    connection: ConnectionTCPObfuscated,
   });
+  client.setLogLevel('none' as any);
+  return client;
 }
 
 async function issueTokenForUser(user: IUser, session?: string) {
-  const fresh = await User.findById(user._id);
+  let fresh = await User.findById(user._id);
   if (!fresh) throw new Error('User not found');
+
+  let freshChanged = false;
+  if (fresh.telegram_id && fresh.telegram_session && !fresh.channel_id) {
+    try {
+      const client = createTelegramClient(fresh.telegram_session);
+      await client.connect();
+      let cid = await findDriveChannel(client);
+      if (!cid) {
+        cid = await createDriveChannel(client);
+      }
+      await client.disconnect();
+      if (cid) {
+        fresh.channel_id = cid;
+        freshChanged = true;
+      }
+    } catch (healErr) {
+      console.error('[token-heal] Failed to heal channel_id:', healErr);
+    }
+  }
+
+  if (fresh.channel_id && (!fresh.channel_ids || !fresh.channel_ids.includes(fresh.channel_id))) {
+    fresh.channel_ids = fresh.channel_ids || [];
+    fresh.channel_ids.push(fresh.channel_id);
+    freshChanged = true;
+  }
+
+  if (freshChanged) {
+    await User.updateOne(
+      { _id: fresh._id },
+      { $set: { channel_id: fresh.channel_id, channel_ids: fresh.channel_ids } }
+    );
+    fresh = (await User.findById(fresh._id))!;
+  }
+
   const payload = buildJwtPayload(fresh, session);
   return {
     token: signToken(payload),
@@ -427,9 +465,15 @@ router.post('/link-telegram/verify', async (req, res) => {
 
     if (!channelId) {
       try {
-        channelId = await createDriveChannel(client);
+        channelId = await findDriveChannel(client);
+        if (channelId) {
+          console.log(`[link-telegram] Reused existing VoidBox Drive channel: ${channelId}`);
+        } else {
+          channelId = await createDriveChannel(client);
+          console.log(`[link-telegram] Created new VoidBox Drive channel: ${channelId}`);
+        }
       } catch (channelErr) {
-        console.error('Failed to create VoidBox Drive channel:', channelErr);
+        console.error('Failed to resolve or create VoidBox Drive channel:', channelErr);
       }
     }
 
@@ -456,7 +500,17 @@ router.post('/link-telegram/verify', async (req, res) => {
     if (userAuth.username) userUpdateFields.username = userAuth.username;
     if (photoDataUrl) userUpdateFields.photo_url = photoDataUrl;
 
-    await User.updateOne({ _id: auth.id }, userUpdateFields);
+    const updateQuery: Record<string, any> = {
+      $set: userUpdateFields,
+    };
+    if (channelId) {
+      updateQuery.$addToSet = { channel_ids: channelId };
+    }
+
+    await User.updateOne(
+      { _id: auth.id },
+      updateQuery
+    );
 
     const user = await User.findById(auth.id);
     const { token, user: u } = await issueTokenForUser(user!, sessionStr);
@@ -484,6 +538,39 @@ router.get('/me', async (req, res) => {
     let user = await User.findById(auth.id);
     if (!user) {
       return res.status(401).json({ error: 'User not found' });
+    }
+
+    let userChanged = false;
+    if (user.telegram_id && user.telegram_session && !user.channel_id) {
+      try {
+        const client = createTelegramClient(user.telegram_session);
+        await client.connect();
+        let cid = await findDriveChannel(client);
+        if (!cid) {
+          cid = await createDriveChannel(client);
+        }
+        await client.disconnect();
+        if (cid) {
+          user.channel_id = cid;
+          userChanged = true;
+        }
+      } catch (healErr) {
+        console.error('[me-heal] Failed to heal channel_id:', healErr);
+      }
+    }
+
+    if (user.channel_id && (!user.channel_ids || !user.channel_ids.includes(user.channel_id))) {
+      user.channel_ids = user.channel_ids || [];
+      user.channel_ids.push(user.channel_id);
+      userChanged = true;
+    }
+
+    if (userChanged) {
+      await User.updateOne(
+        { _id: user._id },
+        { $set: { channel_id: user.channel_id, channel_ids: user.channel_ids } }
+      );
+      user = (await User.findById(user._id))!;
     }
 
     // Case B: JWT has no session but DB has one (user logged out and back in before migration).
@@ -548,6 +635,116 @@ router.delete('/link-telegram', async (req, res) => {
   } catch (err) {
     console.error('unlink-telegram error:', err);
     res.status(500).json({ error: 'Failed to unlink Telegram' });
+  }
+});
+
+// PATCH /auth/change-name — change user name
+router.patch('/change-name', async (req, res) => {
+  try {
+    const auth = extractAuth(req);
+    if (!auth) return res.status(401).json({ error: 'Authentication required' });
+
+    const { firstName, lastName } = req.body;
+    if (!firstName || !firstName.trim()) {
+      return res.status(400).json({ error: 'First name is required' });
+    }
+
+    const user = await User.findById(auth.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const updateFields: any = {
+      first_name: firstName.trim()
+    };
+    if (lastName !== undefined) {
+      updateFields.last_name = String(lastName).trim();
+    }
+
+    await User.updateOne(
+      { _id: auth.id },
+      { $set: updateFields }
+    );
+
+    const updated = await User.findById(auth.id);
+    const { token, user: u } = await issueTokenForUser(updated!, auth.session);
+    res.json({ success: true, token, user: u });
+  } catch (err) {
+    console.error('change-name error:', err);
+    res.status(500).json({ error: 'Failed to update name' });
+  }
+});
+
+// POST /auth/request-password-change — send link to verify password change
+router.post('/request-password-change', async (req, res) => {
+  try {
+    const auth = extractAuth(req);
+    if (!auth) return res.status(401).json({ error: 'Authentication required' });
+
+    const user = await User.findById(auth.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!user.email) return res.status(400).json({ error: 'User has no email associated' });
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 min TTL
+
+    await User.updateOne(
+      { _id: user._id },
+      { $set: { password_reset_token: token, password_reset_expires_at: expiresAt } }
+    );
+
+    try {
+      await sendPasswordResetEmail(user.email, token);
+      res.json({ success: true, message: 'Verification link sent to your email.' });
+    } catch (emailErr) {
+      console.error('Failed to send password reset email for user ID:', user._id, 'expiresAt:', expiresAt, emailErr);
+      try {
+        await User.updateOne(
+          { _id: user._id },
+          { $unset: { password_reset_token: "", password_reset_expires_at: "" } }
+        );
+      } catch (rollbackErr) {
+        console.error('Failed to rollback password reset token:', rollbackErr);
+      }
+      res.status(500).json({ error: 'Failed to send password verification email' });
+    }
+  } catch (err) {
+    console.error('request-password-change error:', err);
+    res.status(500).json({ error: 'Failed to send password verification email' });
+  }
+});
+
+// POST /auth/reset-password — public reset password route (used by verification link)
+router.post('/reset-password', async (req, res) => {
+  try {
+    const { token, password } = req.body;
+    if (!token || !password) {
+      return res.status(400).json({ error: 'Token and password are required' });
+    }
+    if (String(password).length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters long' });
+    }
+
+    const user = await User.findOne({ password_reset_token: token });
+    if (!user) {
+      return res.status(400).json({ error: 'Invalid or expired password reset link.' });
+    }
+
+    if (!user.password_reset_expires_at || user.password_reset_expires_at.getTime() < Date.now()) {
+      return res.status(400).json({ error: 'This link has expired. Request a new password change.' });
+    }
+
+    const password_hash = await bcrypt.hash(String(password), 12);
+    await User.updateOne(
+      { _id: user._id },
+      {
+        $set: { password_hash },
+        $unset: { password_reset_token: 1, password_reset_expires_at: 1 }
+      }
+    );
+
+    res.json({ success: true, message: 'Password updated successfully. You can now log in.' });
+  } catch (err) {
+    console.error('reset-password error:', err);
+    res.status(500).json({ error: 'Failed to update password' });
   }
 });
 

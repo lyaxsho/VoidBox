@@ -152,3 +152,34 @@ function verifyEmailHtml(link: string, email: string): string {
 </body>
 </html>`;
 }
+
+export async function sendPasswordResetEmail(to: string, token: string): Promise<void> {
+  const link = `${APP_URL}/change-password?token=${token}`;
+
+  if (!resend) {
+    console.log(`[email] RESEND_API_KEY not set — password reset link for ${to}: ${link}`);
+    return;
+  }
+
+  await resend.emails.send({
+    from: FROM,
+    to,
+    subject: 'Reset your VoidBox password',
+    html: passwordResetEmailHtml(link, to),
+  });
+}
+
+function passwordResetEmailHtml(link: string, email: string): string {
+  const emailRegex = email.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+  return verifyEmailHtml(link, email)
+    .replace('Confirm your email', 'Reset your password')
+    .replace('Verify your email — VoidBox', 'Reset your password — VoidBox')
+    .replace(/Verify email &rarr;|Verify email/g, 'Reset password &rarr;')
+    .replace(
+      new RegExp(`Click the button below to verify\\s*<strong class="em-email" style="color:#222222;">${emailRegex}</strong>\\s*and activate your VoidBox account\\.`, 'i'),
+      () => `Click the button below to reset the password for <strong class="em-email" style="color:#222222;">${email}</strong>.`
+    )
+    .replace('This link expires in&nbsp;24&nbsp;hours.', 'This link expires in&nbsp;15&nbsp;minutes.')
+    .replace(/Verify email/g, 'Reset password')
+    .replace("If you didn't create a VoidBox account, you can safely ignore this email.", "If you didn't request a password reset, you can safely ignore this email.");
+}
