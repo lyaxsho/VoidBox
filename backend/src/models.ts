@@ -2,6 +2,8 @@ import mongoose, { Schema, Document } from 'mongoose';
 
 export type StorageMode = 'secure' | 'standard';
 
+export type TgUploadStatus = 'pending' | 'uploading' | 'done' | 'failed';
+
 export interface IFile extends Document {
     name: string;
     size: number;
@@ -17,6 +19,13 @@ export interface IFile extends Document {
     expiry_at?: Date;
     link_accessed_at?: Date;
     created_at: Date;
+    /** Background upload status — 'done' for all legacy records */
+    tg_upload_status: TgUploadStatus;
+    /** Absolute path on ephemeral disk while bg upload is in-flight */
+    temp_file_path?: string;
+    /** uploadId used to track progress in uploadProgressStore */
+    bg_upload_id?: string;
+    channel_id?: number;
 }
 
 const fileSchema = new Schema<IFile>({
@@ -34,6 +43,10 @@ const fileSchema = new Schema<IFile>({
     expiry_at: { type: Date },
     link_accessed_at: { type: Date },
     created_at: { type: Date, default: Date.now },
+    tg_upload_status: { type: String, enum: ['pending', 'uploading', 'done', 'failed'], default: 'done' },
+    temp_file_path: { type: String },
+    bg_upload_id: { type: String },
+    channel_id: { type: Number },
 });
 
 export const File = mongoose.model<IFile>('File', fileSchema);
@@ -50,11 +63,14 @@ export interface IUser {
     is_admin?: boolean;
     telegram_id?: number;
     telegram_session?: string;  // MTProto session string — persisted so re-login preserves secure upload
+    password_reset_token?: string;
+    password_reset_expires_at?: Date;
     first_name: string;
     last_name?: string;
     username?: string;
     photo_url?: string;
     channel_id?: number;
+    channel_ids?: number[];
     created_at: Date;
 }
 
@@ -70,11 +86,14 @@ const userSchema = new Schema<IUser>({
     is_admin: { type: Boolean, default: false },
     telegram_id: { type: Number, unique: true, sparse: true },
     telegram_session: { type: String },
+    password_reset_token: { type: String, index: true, sparse: true },
+    password_reset_expires_at: { type: Date },
     first_name: { type: String, required: true },
     last_name: { type: String },
     username: { type: String },
     photo_url: { type: String },
     channel_id: { type: Number },
+    channel_ids: { type: [Number], default: [] },
     created_at: { type: Date, default: Date.now },
 }, { _id: false });
 
@@ -107,6 +126,7 @@ export interface IUserFile extends Document {
     notes?: string;
     type: string;
     thumbnail?: string;
+    expiry_at?: Date;
 }
 
 const userFileSchema = new Schema<IUserFile>({
@@ -120,6 +140,7 @@ const userFileSchema = new Schema<IUserFile>({
     notes: { type: String },
     type: { type: String, default: 'file' },
     thumbnail: { type: String },
+    expiry_at: { type: Date },
 });
 
 userFileSchema.index({ user_id: 1, created_at: -1 });
@@ -143,3 +164,20 @@ const fileChunkSchema = new Schema<IFileChunk>({
 fileChunkSchema.index({ file_slug: 1, chunk_index: 1 }, { unique: true });
 
 export const FileChunk = mongoose.model<IFileChunk>('FileChunk', fileChunkSchema);
+
+export interface INotification extends Document {
+    title: string;
+    content: string;
+    created_at: Date;
+    active: boolean;
+}
+
+const notificationSchema = new Schema<INotification>({
+    title: { type: String, required: true },
+    content: { type: String, required: true },
+    created_at: { type: Date, default: Date.now },
+    active: { type: Boolean, default: true, index: true },
+});
+
+export const Notification = mongoose.model<INotification>('Notification', notificationSchema);
+
