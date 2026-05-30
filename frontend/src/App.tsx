@@ -17,10 +17,15 @@ import { PageType, FileItem } from './types';
 import ProfileMenu from './components/ProfileMenu';
 import VerifyEmailPage from './components/VerifyEmailPage';
 import MagicLinkPage from './components/MagicLinkPage';
+import ChangePasswordPage from './components/ChangePasswordPage';
 import AdminPage from './components/AdminPage';
 import GlobalDropOverlay from './components/GlobalDropOverlay';
 import MobileBottomNav from './components/MobileBottomNav';
 import { Routes, Route, useNavigate, useParams, useLocation } from 'react-router-dom';
+import { useToast } from './components/Toast';
+import NotificationPanel from './components/NotificationPanel';
+import { Bell } from 'lucide-react';
+import { BASE_URL } from './lib/api';
 
 function PublicFilePreview({ theme, user }: { theme: 'dark' | 'light'; user: any }) {
   const { slug } = useParams();
@@ -30,6 +35,7 @@ function PublicFilePreview({ theme, user }: { theme: 'dark' | 'light'; user: any
       file={{ id: slug!, name: '', type: 'file', uploadedAt: new Date(), slug }}
       onPageChange={() => navigate(user ? '/library' : '/')}
       theme={theme}
+      user={user}
     />
   );
 }
@@ -74,6 +80,8 @@ function App() {
     sendLinkCode,
     verifyLinkCode,
     verifyLink2FA,
+    changeName,
+    requestPasswordChange,
     signOut,
   } = useAuth();
   const [showLinkTelegram, setShowLinkTelegram] = useState(false);
@@ -84,6 +92,102 @@ function App() {
   const welcomeShownRef = useRef(false);
   const [justLoggedIn, setJustLoggedIn] = useState(false);
   const [pendingDropFile, setPendingDropFile] = useState<File | null>(null);
+
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [readIds, setReadIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('voidbox_read_notifications');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+
+  const fetchNotifications = useCallback(async () => {
+    setNotificationsLoading(true);
+    try {
+      const res = await fetch(`${BASE_URL}/notifications/active`);
+      if (res.ok) {
+        const data = await res.json();
+        setNotifications(data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch notifications:', err);
+    } finally {
+      setNotificationsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchNotifications();
+
+    let eventSource: EventSource | null = null;
+    let reconnectTimeout: NodeJS.Timeout | number | null = null;
+    let retryAttempt = 0;
+    const baseDelayMs = 1000;
+    const maxDelayMs = 30000;
+
+    const connectSse = () => {
+      if (reconnectTimeout) {
+        clearTimeout(reconnectTimeout);
+        reconnectTimeout = null;
+      }
+      const streamUrl = `${BASE_URL}/notifications/stream`;
+      console.log('[SSE] Connecting to notification stream:', streamUrl);
+      eventSource = new EventSource(streamUrl);
+
+      eventSource.onopen = () => {
+        console.log('[SSE] Connection opened successfully');
+        retryAttempt = 0;
+      };
+
+      eventSource.addEventListener('refresh', () => {
+        console.log('[SSE] Refresh event received, re-fetching notifications...');
+        retryAttempt = 0;
+        fetchNotifications();
+      });
+
+      eventSource.onerror = () => {
+        const delay = Math.min(baseDelayMs * Math.pow(2, retryAttempt), maxDelayMs);
+        console.warn(`[SSE] Connection closed or errored. Retrying in ${delay}ms...`);
+        if (eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
+        retryAttempt++;
+        reconnectTimeout = setTimeout(connectSse, delay);
+      };
+    };
+
+    connectSse();
+
+    return () => {
+      if (eventSource) {
+        eventSource.close();
+      }
+      if (reconnectTimeout) {
+        clearTimeout(reconnectTimeout);
+      }
+    };
+  }, [fetchNotifications]);
+
+  const handleMarkAllRead = useCallback(() => {
+    const ids = notifications.map((n) => n._id);
+    localStorage.setItem('voidbox_read_notifications', JSON.stringify(ids));
+    setReadIds(ids);
+  }, [notifications]);
+
+  const handleMarkRead = useCallback((id: string) => {
+    setReadIds((prev) => {
+      const next = prev.includes(id) ? prev : [...prev, id];
+      localStorage.setItem('voidbox_read_notifications', JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const unreadNotificationsCount = notifications.filter((n) => !readIds.includes(n._id)).length;
 
   const handleGlobalDrop = useCallback((files: File[]) => {
     if (files.length === 0) return;
@@ -167,6 +271,48 @@ function App() {
     }
   }, [user]);
 
+  // Global file expiration watcher with toast notifications
+  const toast = useToast();
+  const fetchRef = useRef(fetchUserFiles);
+  const userIdRef = useRef(user?.id);
+  useEffect(() => {
+    fetchRef.current = fetchUserFiles;
+  });
+  useEffect(() => {
+    userIdRef.current = user?.id;
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!user?.id || files.length === 0) return;
+    const now = Date.now();
+    const futureExpiringFiles = files.filter(
+      (f) => f.expiry_at && new Date(f.expiry_at).getTime() > now
+    );
+    if (futureExpiringFiles.length === 0) return;
+
+    const nextExpiryTime = Math.min(
+      ...futureExpiringFiles.map((f) => new Date(f.expiry_at!).getTime())
+    );
+    const timeUntilExpiry = nextExpiryTime - now;
+
+    const expiringFiles = futureExpiringFiles.filter(
+      (f) => new Date(f.expiry_at!).getTime() === nextExpiryTime
+    );
+
+    const id = setTimeout(() => {
+      expiringFiles.forEach((f) => {
+        toast.error(`"${f.name}" has expired and has been deleted.`);
+      });
+      if (userIdRef.current) {
+        fetchRef.current(userIdRef.current).catch(() => {});
+      }
+    }, Math.max(0, timeUntilExpiry));
+
+    return () => clearTimeout(id);
+  // fetchRef and toast are stable references.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [files, user?.id]);
+
   // Global keyboard shortcuts: Esc to close modals, g+<key> to navigate
   useEffect(() => {
     let lastG = 0;
@@ -220,19 +366,7 @@ function App() {
       case 'home':
         return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
       case 'upload':
-        return (
-          <UploadPage
-            onPageChange={handlePageChange}
-            onFileAdd={handleFileAdd}
-            theme={theme}
-            user={user}
-            triggerLoginModal={triggerLoginModal}
-            onSetSecureUpload={setSecureUpload}
-            onRequestLinkTelegram={() => setShowLinkTelegram(true)}
-            pendingDropFile={pendingDropFile}
-            onConsumePendingDrop={() => setPendingDropFile(null)}
-          />
-        );
+        return null;
       case 'text':
         return (
           <TextDropPage onPageChange={handlePageChange} onFileAdd={handleFileAdd} theme={theme} user={user} triggerLoginModal={triggerLoginModal} />
@@ -259,7 +393,7 @@ function App() {
         if (!user) {
           return <div className="p-8 text-center text-red-500">You must be logged in to preview files.</div>;
         }
-        return <FilePreviewPage file={selectedFile} onPageChange={handlePageChange} theme={theme} />;
+        return <FilePreviewPage file={selectedFile} onPageChange={handlePageChange} theme={theme} user={user} />;
       case 'policies':
         return <PoliciesPage />;
       default:
@@ -273,6 +407,7 @@ function App() {
       <Routes>
         <Route path="/verify-email" element={<VerifyEmailPage />} />
         <Route path="/magic-link" element={<MagicLinkPage />} />
+        <Route path="/change-password" element={<ChangePasswordPage />} />
         <Route path="/admin" element={<AdminPage currentUser={user} />} />
         <Route path="*" element={
           <>
@@ -354,6 +489,18 @@ function App() {
                 </div>
                 <div className="flex items-center space-x-2">
                   <ThemeToggle theme={theme} onToggle={toggleTheme} />
+                  <button
+                    onClick={() => setShowNotifications(true)}
+                    className="w-9 h-9 rounded-xl flex items-center justify-center bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-500 dark:text-gray-400 hover:text-gray-950 dark:hover:text-white transition-colors relative focus:outline-none"
+                    title="Notifications"
+                  >
+                    <Bell size={18} />
+                    {unreadNotificationsCount > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[14px] h-3.5 bg-red-500 text-white text-[8px] font-bold rounded-full flex items-center justify-center px-0.5">
+                        {unreadNotificationsCount}
+                      </span>
+                    )}
+                  </button>
                   {user ? (
                     <button
                       onClick={() => setProfileOpen(true)}
@@ -394,6 +541,8 @@ function App() {
                 profileOpen={profileOpen}
                 onUnlinkTelegram={user ? async () => { await unlinkTelegram(); } : undefined}
                 onLinkTelegram={user ? () => setShowLinkTelegram(true) : undefined}
+                unreadNotificationsCount={unreadNotificationsCount}
+                onNotificationClick={() => setShowNotifications(true)}
               />
             </div>
 
@@ -408,17 +557,34 @@ function App() {
               <Routes>
                 <Route path="/file/:slug" element={<PublicFilePreview theme={theme} user={user} />} />
                 <Route path="*" element={
-                  <AnimatePresence mode="wait">
-                    <motion.div
-                      key={currentPage}
-                      initial={{ opacity: 0, y: 20 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -20 }}
-                      transition={{ duration: 0.3 }}
-                    >
-                      {renderPage()}
-                    </motion.div>
-                  </AnimatePresence>
+                  <>
+                    <div style={{ display: currentPage === 'upload' ? 'block' : 'none' }}>
+                      <UploadPage
+                        onPageChange={handlePageChange}
+                        onFileAdd={handleFileAdd}
+                        theme={theme}
+                        user={user}
+                        triggerLoginModal={triggerLoginModal}
+                        onSetSecureUpload={setSecureUpload}
+                        onRequestLinkTelegram={() => setShowLinkTelegram(true)}
+                        pendingDropFile={pendingDropFile}
+                        onConsumePendingDrop={() => setPendingDropFile(null)}
+                      />
+                    </div>
+                    {currentPage !== 'upload' && (
+                      <AnimatePresence mode="wait">
+                        <motion.div
+                          key={currentPage}
+                          initial={{ opacity: 0, y: 20 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -20 }}
+                          transition={{ duration: 0.3 }}
+                        >
+                          {renderPage()}
+                        </motion.div>
+                      </AnimatePresence>
+                    )}
+                  </>
                 } />
               </Routes>
             </div>
@@ -440,12 +606,24 @@ function App() {
                   onSignOut={user ? handleSignOut : () => { }}
                   onUnlinkTelegram={user ? async () => { await unlinkTelegram(); } : undefined}
                   onLinkTelegram={user ? () => setShowLinkTelegram(true) : undefined}
+                  onChangeName={user ? changeName : undefined}
+                  onRequestPasswordChange={user ? requestPasswordChange : undefined}
                 />
               </div>
             )}
           </>
         } />
       </Routes>
+      <NotificationPanel
+        open={showNotifications}
+        onClose={() => setShowNotifications(false)}
+        notifications={notifications}
+        readIds={readIds}
+        onMarkAllRead={handleMarkAllRead}
+        onMarkRead={handleMarkRead}
+        onRefresh={fetchNotifications}
+        refreshing={notificationsLoading}
+      />
     </div>
   );
 }
