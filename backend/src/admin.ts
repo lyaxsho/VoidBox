@@ -1,11 +1,12 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { User, UserFile } from './models.js';
+import { User, UserFile, Notification } from './models.js';
 import { extractAuth } from './jwtAuth.js';
+import { broadcastSseMessage } from './sse.js';
 
 const router = Router();
 const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
 
-function requireAdmin(req: Request, res: Response, next: NextFunction) {
+export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   const incomingSecret = req.headers['x-admin-secret'] as string;
   if (ADMIN_SECRET && incomingSecret === ADMIN_SECRET) return next();
   const auth = extractAuth(req);
@@ -42,8 +43,9 @@ router.get('/stats', requireAdmin, async (_req, res) => {
       files: { total: totalFiles, secure: secureFiles, standard: totalFiles - secureFiles },
       storage: storageResult[0]?.total ?? 0,
     });
-  } catch {
-    res.status(500).json({ error: 'Failed to fetch stats' });
+  } catch (err: any) {
+    console.error('[Admin] Error fetching stats:', err);
+    res.status(500).json({ error: 'Failed to fetch stats', details: process.env.NODE_ENV !== 'production' ? err?.message : undefined });
   }
 });
 
@@ -83,8 +85,9 @@ router.get('/users', requireAdmin, async (req, res) => {
       page,
       pages: Math.ceil(total / limit),
     });
-  } catch {
-    res.status(500).json({ error: 'Failed to fetch users' });
+  } catch (err: any) {
+    console.error('[Admin] Error fetching users:', err);
+    res.status(500).json({ error: 'Failed to fetch users', details: err?.message });
   }
 });
 
@@ -109,8 +112,9 @@ router.patch('/users/:id', requireAdmin, async (req, res) => {
     }
 
     res.json({ success: true });
-  } catch {
-    res.status(500).json({ error: 'Failed to update user' });
+  } catch (err: any) {
+    console.error('[Admin] Error updating user:', err);
+    res.status(500).json({ error: 'Failed to update user', details: err?.message });
   }
 });
 
@@ -122,8 +126,9 @@ router.delete('/users/:id', requireAdmin, async (req, res) => {
       UserFile.deleteMany({ user_id: req.params.id }),
     ]);
     res.json({ success: true });
-  } catch {
-    res.status(500).json({ error: 'Failed to delete user' });
+  } catch (err: any) {
+    console.error('[Admin] Error deleting user:', err);
+    res.status(500).json({ error: 'Failed to delete user', details: err?.message });
   }
 });
 
@@ -152,8 +157,9 @@ router.get('/files', requireAdmin, async (req, res) => {
       page,
       pages: Math.ceil(total / limit),
     });
-  } catch {
-    res.status(500).json({ error: 'Failed to fetch files' });
+  } catch (err: any) {
+    console.error('[Admin] Error fetching files:', err);
+    res.status(500).json({ error: 'Failed to fetch files', details: err?.message });
   }
 });
 
@@ -162,8 +168,109 @@ router.delete('/files/:id', requireAdmin, async (req, res) => {
   try {
     await UserFile.deleteOne({ _id: req.params.id });
     res.json({ success: true });
-  } catch {
-    res.status(500).json({ error: 'Failed to delete file' });
+  } catch (err: any) {
+    console.error('[Admin] Error deleting file:', err);
+    res.status(500).json({ error: 'Failed to delete file', details: err?.message });
+  }
+});
+
+// GET /api/admin/notifications
+router.get('/notifications', requireAdmin, async (req, res) => {
+  try {
+    const page  = Math.max(1, parseInt(req.query.page  as string) || 1);
+    const limit = Math.min(100, parseInt(req.query.limit as string) || 20);
+
+    const [notifications, total] = await Promise.all([
+      Notification.find().sort({ created_at: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      Notification.countDocuments(),
+    ]);
+
+    res.json({
+      notifications,
+      total,
+      page,
+      pages: Math.ceil(total / limit),
+    });
+  } catch (err: any) {
+    console.error('[Admin] Error fetching notifications:', err);
+    res.status(500).json({ error: 'Failed to fetch notifications', details: err?.message });
+  }
+});
+
+// POST /api/admin/notifications
+router.post('/notifications', requireAdmin, async (req, res) => {
+  try {
+    const { title, content } = req.body;
+    if (!title || !content) {
+      return res.status(400).json({ error: 'Title and content are required' });
+    }
+    const notification = await Notification.create({ title, content, active: true });
+    broadcastSseMessage('refresh', { action: 'push', id: notification._id });
+    res.json(notification);
+  } catch (err: any) {
+    console.error('[Admin] Error creating notification:', err);
+    res.status(500).json({ error: 'Failed to create notification', details: err?.message });
+  }
+});
+
+// PATCH /api/admin/notifications/:id
+router.patch('/notifications/:id', requireAdmin, async (req, res) => {
+  try {
+    const { active, title, content } = req.body;
+    const updateFields: Record<string, any> = {};
+    if (active !== undefined) {
+      if (typeof active !== 'boolean') {
+        return res.status(400).json({ error: 'Active must be a boolean' });
+      }
+      updateFields.active = active;
+    }
+    if (title !== undefined) {
+      if (typeof title !== 'string') {
+        return res.status(400).json({ error: 'Title must be a string' });
+      }
+      if (title.trim() === '') {
+        return res.status(400).json({ error: 'Title cannot be empty' });
+      }
+      updateFields.title = title;
+    }
+    if (content !== undefined) {
+      if (typeof content !== 'string') {
+        return res.status(400).json({ error: 'Content must be a string' });
+      }
+      if (content.trim() === '') {
+        return res.status(400).json({ error: 'Content cannot be empty' });
+      }
+      updateFields.content = content;
+    }
+
+    if (Object.keys(updateFields).length === 0) {
+      return res.status(400).json({ error: 'No updatable fields provided' });
+    }
+
+    const notification = await Notification.findByIdAndUpdate(
+      req.params.id,
+      { $set: updateFields },
+      { new: true }
+    );
+    if (!notification) return res.status(404).json({ error: 'Notification not found' });
+    broadcastSseMessage('refresh', { action: 'update', id: notification._id, updatedFields: updateFields });
+    res.json(notification);
+  } catch (err: any) {
+    console.error('[Admin] Error updating notification:', err);
+    res.status(500).json({ error: 'Failed to update notification', details: err?.message });
+  }
+});
+
+// DELETE /api/admin/notifications/:id
+router.delete('/notifications/:id', requireAdmin, async (req, res) => {
+  try {
+    const result = await Notification.deleteOne({ _id: req.params.id });
+    if (result.deletedCount === 0) return res.status(404).json({ error: 'Notification not found' });
+    broadcastSseMessage('refresh', { action: 'unsend', id: req.params.id });
+    res.json({ success: true });
+  } catch (err: any) {
+    console.error('[Admin] Error deleting notification:', err);
+    res.status(500).json({ error: 'Failed to delete notification', details: err?.message });
   }
 });
 
