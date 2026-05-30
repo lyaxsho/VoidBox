@@ -101,6 +101,12 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [isTouch, setIsTouch] = useState(false);
 
+  // Keep a stable ref to fetchUserFiles so effects don't need it in their
+  // dependency arrays. Adding an unstable function to deps causes infinite loops:
+  // fetchUserFiles → state update → parent re-render → new fn ref → effect re-fires.
+  const fetchRef = useRef(fetchUserFiles);
+  useEffect(() => { fetchRef.current = fetchUserFiles; });
+
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
     const mq = window.matchMedia('(pointer: coarse)');
@@ -246,6 +252,18 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     return () => clearInterval(id);
   }, [files]);
 
+  // On-mount: fetch once when the user signs in. fetchRef is used so a new
+  // function reference on re-render doesn't retrigger this effect.
+  useEffect(() => {
+    if (user?.id) {
+      fetchRef.current(user.id).catch((err) => {
+        console.error('Failed to load library drops:', err);
+        toast.error('Failed to load library drops. Please refresh.');
+      });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
   useEffect(() => {
     if (!sortOpen) return;
     const handler = (e: MouseEvent) => {
@@ -272,6 +290,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       if (filter === 'files' && file.type !== 'file') return false;
       if (filter === 'notes' && file.type !== 'note') return false;
       if (search && !(file.name || '').toLowerCase().includes(search)) return false;
+      if (file.expiry_at && new Date(file.expiry_at).getTime() <= Date.now()) return false;
       return true;
     })
     .sort((a, b) => {
