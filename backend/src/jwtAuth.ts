@@ -73,6 +73,7 @@ export function userResponse(user: IUser, extra?: { channel_id?: number }) {
     telegram_linked: Boolean(user.telegram_id && user.channel_id),
     telegram_id: user.telegram_id,
     channel_id: extra?.channel_id ?? user.channel_id,
+    channel_ids: user.channel_ids || [],
     created_at: user.created_at,
   };
 }

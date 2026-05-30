@@ -17,6 +17,7 @@ export interface User {
   telegram_linked: boolean;
   telegram_id?: number;
   channel_id?: number;
+  channel_ids?: number[];
   created_at: string;
 }
 
@@ -274,6 +275,43 @@ export function useAuth() {
     }
   }, [persistSession]);
 
+  const changeName = useCallback(
+    async (firstName: string, lastName?: string) => {
+      try {
+        const res = await fetch(`${BASE_URL}/api/auth/change-name`, {
+          method: 'PATCH',
+          headers: authHeaders(),
+          body: JSON.stringify({ firstName, lastName }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          return { error: { message: data.error || 'Failed to update name' } };
+        }
+        persistSession(data.token, data.user);
+        return { error: null, user: data.user as User };
+      } catch {
+        return { error: { message: 'Network error' } };
+      }
+    },
+    [persistSession]
+  );
+
+  const requestPasswordChange = useCallback(async () => {
+    try {
+      const res = await fetch(`${BASE_URL}/api/auth/request-password-change`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { error: { message: data.error || 'Failed to send password reset link' } };
+      }
+      return { error: null, message: data.message };
+    } catch {
+      return { error: { message: 'Network error' } };
+    }
+  }, []);
+
   const signOut = useCallback(async () => {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
@@ -294,6 +332,8 @@ export function useAuth() {
     sendLinkCode,
     verifyLinkCode,
     verifyLink2FA,
+    changeName,
+    requestPasswordChange,
     signOut,
   };
 }
