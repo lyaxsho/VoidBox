@@ -174,8 +174,9 @@ function isTransientUploadError(err: any): boolean {
   if (err?.isAbort) return false;
   if (err?.isNetworkError) return true;
   const status = err?.status;
+  if (status === 502 || status === 504 || status === 408) return false;
   if (typeof status === 'number' && status >= 500 && status < 600) return true;
-  if (status === 408 || status === 429) return true;
+  if (status === 429) return true;
   return false;
 }
 
@@ -231,6 +232,29 @@ export function triggerNativeDownload(slug: string): void {
   }, 10000);
 }
 
+interface ActiveDownload {
+  progress: number;
+  callbacks: Set<(percent: number) => void>;
+  promise: Promise<void>;
+}
+
+const activeDownloads = new Map<string, ActiveDownload>();
+
+export function getActiveDownload(slug: string): { progress: number } | null {
+  const active = activeDownloads.get(slug);
+  return active ? { progress: active.progress } : null;
+}
+
+export function unsubscribeDownloadProgress(
+  slug: string,
+  onProgress: (percent: number) => void
+): void {
+  const active = activeDownloads.get(slug);
+  if (active) {
+    active.callbacks.delete(onProgress);
+  }
+}
+
 /**
  * Track download progress for UI only (discards body; runs parallel to native iframe download).
  * Resolves when the server has finished streaming the file.
@@ -239,26 +263,79 @@ export async function trackDownloadProgress(
   slug: string,
   onProgress?: (percent: number) => void
 ): Promise<void> {
-  const url = getDownloadUrl(slug);
-  const res = await fetch(url, { headers: downloadAuthHeaders() });
-  if (!res.ok) throw new Error(`Download failed (${res.status})`);
-  if (!res.body) throw new Error('No response body');
+  let active = activeDownloads.get(slug);
 
-  const total = Number(res.headers.get('Content-Length')) || 0;
-  const reader = res.body.getReader();
-  let loaded = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    loaded += value.length;
+  if (active) {
     if (onProgress) {
-      onProgress(
-        total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0
-      );
+      active.callbacks.add(onProgress);
+      onProgress(active.progress);
     }
+    return active.promise;
   }
-  if (onProgress) onProgress(100);
+
+  const callbacks = new Set<(percent: number) => void>();
+  if (onProgress) {
+    callbacks.add(onProgress);
+  }
+
+  let progressResolver!: () => void;
+  let progressRejecter!: (err: any) => void;
+  const promise = new Promise<void>((resolve, reject) => {
+    progressResolver = resolve;
+    progressRejecter = reject;
+  });
+
+  active = {
+    progress: 0,
+    callbacks,
+    promise,
+  };
+  activeDownloads.set(slug, active);
+
+  // Run the actual fetch progress tracker asynchronously
+  (async () => {
+    try {
+      const url = getDownloadUrl(slug);
+      const res = await fetch(url, { headers: downloadAuthHeaders() });
+      if (!res.ok) throw new Error(`Download failed (${res.status})`);
+      if (!res.body) throw new Error('No response body');
+
+      const total = Number(res.headers.get('Content-Length')) || -1;
+      const reader = res.body.getReader();
+      let loaded = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        loaded += value.length;
+        const currentProgress = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : -1;
+        
+        const currentActive = activeDownloads.get(slug);
+        if (currentActive) {
+          currentActive.progress = currentProgress;
+          for (const cb of currentActive.callbacks) {
+            try { cb(currentProgress); } catch {}
+          }
+        }
+      }
+
+      const finalActive = activeDownloads.get(slug);
+      if (finalActive) {
+        const finalProgress = total > 0 ? 100 : -1;
+        finalActive.progress = finalProgress;
+        for (const cb of finalActive.callbacks) {
+          try { cb(finalProgress); } catch {}
+        }
+      }
+      progressResolver();
+    } catch (err) {
+      progressRejecter(err);
+    } finally {
+      activeDownloads.delete(slug);
+    }
+  })();
+
+  return promise;
 }
 
 export async function flagFile({ slug, file_id, reason }: { slug?: string; file_id?: string; reason: string }) {
