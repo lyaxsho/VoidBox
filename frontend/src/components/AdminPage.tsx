@@ -38,6 +38,14 @@ interface AdminFile {
   user_email?: string; created_at: string;
 }
 
+interface Notification {
+  _id: string;
+  title: string;
+  content: string;
+  created_at: string;
+  active: boolean;
+}
+
 interface AdminPageProps {
   currentUser?: { is_admin?: boolean } | null;
 }
@@ -48,10 +56,18 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
   const [authError, setAuthError]   = useState('');
   const [adminSecret, setAdminSecret] = useState('');
 
-  const [tab, setTab]       = useState<'stats' | 'users' | 'files'>('stats');
+  const [tab, setTab]       = useState<'stats' | 'users' | 'files' | 'notifications'>('stats');
   const [stats, setStats]   = useState<Stats | null>(null);
   const [users, setUsers]   = useState<AdminUser[]>([]);
   const [files, setFiles]   = useState<AdminFile[]>([]);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notifTitle, setNotifTitle] = useState('');
+  const [notifContent, setNotifContent] = useState('');
+  const [notifPublishing, setNotifPublishing] = useState(false);
+  const [notificationsError, setNotificationsError] = useState('');
+  const [notifPage, setNotifPage] = useState(1);
+  const [notifPages, setNotifPages] = useState(1);
+  const [notifTotal, setNotifTotal] = useState(0);
   const [userTotal, setUserTotal] = useState(0);
   const [fileTotal, setFileTotal] = useState(0);
   const [userPage, setUserPage]   = useState(1);
@@ -62,6 +78,8 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
   const [fileQ, setFileQ]   = useState('');
   const [loading, setLoading] = useState(false);
   const [actionMsg, setActionMsg] = useState('');
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState('');
 
   const adminFetch = useCallback((path: string, opts?: RequestInit) => {
     const token = localStorage.getItem('voidbox_token');
@@ -89,8 +107,21 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
   };
 
   const fetchStats = useCallback(async () => {
-    const res = await adminFetch('/stats');
-    if (res.ok) setStats(await res.json());
+    setStatsLoading(true);
+    setStatsError('');
+    try {
+      const res = await adminFetch('/stats');
+      if (res.ok) {
+        setStats(await res.json());
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setStatsError(errData.error || errData.details || `Error ${res.status}: Failed to fetch stats`);
+      }
+    } catch (err: any) {
+      setStatsError(err?.message || 'Network error fetching stats');
+    } finally {
+      setStatsLoading(false);
+    }
   }, [adminFetch]);
 
   const fetchUsers = useCallback(async (page = 1, q = '') => {
@@ -117,6 +148,84 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
     setLoading(false);
   }, [adminFetch]);
 
+  const fetchNotifications = useCallback(async (page = 1) => {
+    setLoading(true);
+    setNotificationsError('');
+    try {
+      const res = await adminFetch(`/notifications?page=${page}&limit=20`);
+      if (res.ok) {
+        const data = await res.json();
+        setNotifications(data.notifications);
+        setNotifTotal(data.total);
+        setNotifPages(data.pages);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setNotificationsError(errData.error || errData.details || `Error ${res.status}: Failed to fetch notifications`);
+      }
+    } catch (err: any) {
+      setNotificationsError(err?.message || 'Network error fetching notifications');
+      console.error('Error fetching admin notifications:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [adminFetch]);
+
+  const pushNotification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!notifTitle.trim() || !notifContent.trim()) return;
+    setNotifPublishing(true);
+    try {
+      const res = await adminFetch('/notifications', {
+        method: 'POST',
+        body: JSON.stringify({ title: notifTitle, content: notifContent }),
+      });
+      if (res.ok) {
+        setNotifTitle('');
+        setNotifContent('');
+        setActionMsg('Notification pushed!');
+        fetchNotifications(notifPage);
+        setTimeout(() => setActionMsg(''), 2500);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || 'Failed to push notification');
+      }
+    } catch (err: any) {
+      alert(err.message || 'Error pushing notification');
+    } finally {
+      setNotifPublishing(false);
+    }
+  };
+
+  const toggleNotification = async (id: string, active: boolean) => {
+    try {
+      const res = await adminFetch(`/notifications/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ active: !active }),
+      });
+      if (res.ok) {
+        setActionMsg(`Notification ${!active ? 'activated' : 'deactivated'}`);
+        fetchNotifications(notifPage);
+        setTimeout(() => setActionMsg(''), 2500);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const deleteNotification = async (id: string) => {
+    if (!confirm('Are you sure you want to unsend/delete this notification? It will disappear for all users instantly.')) return;
+    try {
+      const res = await adminFetch(`/notifications/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setActionMsg('Notification unsent');
+        fetchNotifications(notifPage);
+        setTimeout(() => setActionMsg(''), 2500);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   useEffect(() => {
     if (!authed) return;
     fetchStats();
@@ -132,7 +241,23 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
     fetchFiles(filePage, fileQ);
   }, [authed, tab, filePage, fileQ, fetchFiles]);
 
+  useEffect(() => {
+    if (!authed || tab !== 'notifications') return;
+    fetchNotifications(notifPage);
+  }, [authed, tab, notifPage, fetchNotifications]);
+
   const userAction = async (id: string, action: string) => {
+    let confirmMsg = '';
+    if (action === 'unlink_telegram') {
+      confirmMsg = 'Are you sure you want to unlink Telegram for this user? This will disable secure upload.';
+    } else if (action === 'toggle_admin') {
+      confirmMsg = 'Are you sure you want to toggle admin privileges for this user?';
+    } else if (action === 'verify_email') {
+      confirmMsg = "Are you sure you want to manually verify this user's email?";
+    }
+
+    if (confirmMsg && !confirm(confirmMsg)) return;
+
     const res = await adminFetch(`/users/${id}`, { method: 'PATCH', body: JSON.stringify({ action }) });
     if (res.ok) {
       setActionMsg(`Done: ${action.replace('_', ' ')}`);
@@ -208,7 +333,7 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
               {actionMsg}
             </motion.span>
           )}
-          <button onClick={() => { fetchStats(); tab === 'users' && fetchUsers(userPage, userQ); tab === 'files' && fetchFiles(filePage, fileQ); }}
+          <button onClick={() => { fetchStats(); tab === 'users' && fetchUsers(userPage, userQ); tab === 'files' && fetchFiles(filePage, fileQ); tab === 'notifications' && fetchNotifications(notifPage); }}
             className="p-2 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-900 transition-colors">
             <RefreshCw size={15} />
           </button>
@@ -217,7 +342,20 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
 
       <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
 
-        {stats && (
+        {statsLoading && (
+          <div className="flex items-center justify-center p-8 bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl">
+            <RefreshCw className="animate-spin text-gray-400 mr-2" size={16} />
+            <span className="text-sm text-gray-500">Loading admin statistics...</span>
+          </div>
+        )}
+
+        {statsError && (
+          <div className="p-4 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/50 rounded-xl text-sm text-red-600 dark:text-red-400">
+            <strong>Error:</strong> {statsError}
+          </div>
+        )}
+
+        {stats && !statsLoading && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {[
               { icon: <Users size={18}/>, label: 'Total Users',     value: stats.users.total,    sub: `${stats.users.verified} verified` },
@@ -235,7 +373,7 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
         )}
 
         <div className="flex gap-1 bg-gray-100 dark:bg-gray-900 rounded-xl p-1 w-fit">
-          {(['stats', 'users', 'files'] as const).map(t => (
+          {(['stats', 'users', 'files', 'notifications'] as const).map(t => (
             <button key={t} onClick={() => setTab(t)}
               className={`px-4 py-2 rounded-lg text-sm font-medium capitalize transition-colors ${
                 tab === t
@@ -424,6 +562,143 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
                     </div>
                   </div>
                 )}
+              </div>
+            </motion.div>
+          )}
+
+          {tab === 'notifications' && (
+            <motion.div key="notifications" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                
+                {/* Push announcement form */}
+                <div className="lg:col-span-1 bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-6">
+                  <h3 className="text-base font-semibold text-gray-900 dark:text-white mb-4">Push New Notification</h3>
+                  <form onSubmit={pushNotification} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-medium text-gray-400 uppercase tracking-wider mb-1.5">Title</label>
+                      <input
+                        type="text"
+                        value={notifTitle}
+                        onChange={e => setNotifTitle(e.target.value)}
+                        placeholder="e.g. Scheduled Maintenance"
+                        required
+                        className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white text-sm focus:outline-none focus:border-gray-400 dark:focus:border-gray-600 transition-colors"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-400 uppercase tracking-wider mb-1.5">Message Content</label>
+                      <textarea
+                        value={notifContent}
+                        onChange={e => setNotifContent(e.target.value)}
+                        placeholder="Type notification message here..."
+                        required
+                        rows={5}
+                        className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white text-sm focus:outline-none focus:border-gray-400 dark:focus:border-gray-600 transition-colors resize-none"
+                      />
+                    </div>
+                    <motion.button
+                      type="submit"
+                      disabled={notifPublishing}
+                      className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-black text-sm font-semibold transition-transform disabled:opacity-50"
+                      whileTap={{ scale: 0.98 }}
+                    >
+                      {notifPublishing ? 'Pushing…' : 'Push Notification'}
+                    </motion.button>
+                  </form>
+                </div>
+
+                {/* Notifications list */}
+                <div className="lg:col-span-2 bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden flex flex-col justify-between">
+                  <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-900 flex items-center justify-between">
+                    <h3 className="text-base font-semibold text-gray-900 dark:text-white">Pushed Notifications</h3>
+                    <span className="text-xs text-gray-400">{notifTotal} announcement{notifTotal !== 1 ? 's' : ''}</span>
+                  </div>
+
+                  {notificationsError && (
+                    <div className="p-4 m-5 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/50 rounded-xl text-sm text-red-600 dark:text-red-400">
+                      <strong>Error:</strong> {notificationsError}
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto flex-1">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-gray-100 dark:border-gray-900">
+                          {['Notification Details', 'Status', 'Sent Date', 'Actions'].map(h => (
+                            <th key={h} className="px-5 py-3 text-left text-xs font-medium text-gray-400 uppercase tracking-wide">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-50 dark:divide-gray-900">
+                        {loading && notifications.length === 0 ? (
+                          <tr><td colSpan={4} className="px-5 py-8 text-center text-gray-400 text-sm">Loading…</td></tr>
+                        ) : notifications.length === 0 ? (
+                          <tr><td colSpan={4} className="px-5 py-8 text-center text-gray-400 text-sm">No notifications sent yet.</td></tr>
+                        ) : notifications.map(n => (
+                          <tr key={n._id} className="hover:bg-gray-50 dark:hover:bg-gray-950 transition-colors">
+                            <td className="px-5 py-3.5 max-w-[300px]">
+                              <div className="font-semibold text-gray-900 dark:text-white text-sm">{n.title}</div>
+                              <div className="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2">{n.content}</div>
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <button
+                                onClick={() => toggleNotification(n._id, n.active)}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium transition-colors ${
+                                  n.active
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'
+                                    : 'bg-red-50 dark:bg-red-950/20 text-red-500 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30'
+                                }`}
+                              >
+                                {n.active ? (
+                                  <>
+                                    <CheckCircle size={10} />
+                                    Active
+                                  </>
+                                ) : (
+                                  <>
+                                    <XCircle size={10} />
+                                    Inactive
+                                  </>
+                                )}
+                              </button>
+                            </td>
+                            <td className="px-5 py-3.5 text-gray-500 dark:text-gray-500 text-xs">
+                              {formatDate(n.created_at)}
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  onClick={() => deleteNotification(n._id)}
+                                  title="Unsend / Delete notification"
+                                  className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950 transition-colors"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {notifPages > 1 && (
+                    <div className="px-5 py-3 border-t border-gray-100 dark:border-gray-900 flex items-center justify-between">
+                      <span className="text-xs text-gray-400">Page {notifPage} of {notifPages}</span>
+                      <div className="flex gap-1">
+                        <button disabled={notifPage === 1} onClick={() => setNotifPage(p => p - 1)}
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 transition-colors">
+                          <ChevronLeft size={15}/>
+                        </button>
+                        <button disabled={notifPage === notifPages} onClick={() => setNotifPage(p => p + 1)}
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 transition-colors">
+                          <ChevronRight size={15}/>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
               </div>
             </motion.div>
           )}
