@@ -1,4 +1,6 @@
 import { Router, Request, Response } from 'express';
+import fs from 'fs/promises';
+import fsSync from 'fs';
 import {
   sendFileToChannel,
   downloadFile,
@@ -7,6 +9,7 @@ import {
   isSessionAuthError,
 } from './telegram.js';
 import { acquireClient, releaseClient, invalidateClient } from './telegramPool.js';
+import { secureUploadInWorker } from './secureUpload.js';
 import {
   streamBotFileToResponse,
   downloadBotFileBuffer,
@@ -21,16 +24,73 @@ import {
   STANDARD_CHUNK_SIZE,
 } from './standardStorage.js';
 import { extractAuth, usesSecureStorage } from './jwtAuth.js';
-import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode } from './models.js';
+import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification } from './models.js';
 import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
+import { registerBgUpload, completeBgUpload, failBgUpload, getBgUpload } from './bgUploadStore.js';
 import crypto from 'crypto';
+import { registerSseClient, unregisterSseClient } from './sse.js';
 import path from 'path';
 import AdmZip from 'adm-zip';
 import rateLimit from 'express-rate-limit';
 
 const router = Router();
+
+function buildCandidateChannels(
+  fileChannelId: number | undefined | null,
+  auth: { channel_id?: number } | null | undefined,
+  dbUser: { channel_id?: number; channel_ids?: number[] } | null | undefined
+): number[] {
+  const candidateChannels: number[] = [];
+  if (fileChannelId) {
+    candidateChannels.push(fileChannelId);
+  } else {
+    if (auth?.channel_id && !candidateChannels.includes(auth.channel_id)) {
+      candidateChannels.push(auth.channel_id);
+    }
+    if (dbUser?.channel_id && !candidateChannels.includes(dbUser.channel_id)) {
+      candidateChannels.push(dbUser.channel_id);
+    }
+    if (dbUser?.channel_ids && Array.isArray(dbUser.channel_ids)) {
+      dbUser.channel_ids.forEach((cid: number) => {
+        if (!candidateChannels.includes(cid)) {
+          candidateChannels.push(cid);
+        }
+      });
+    }
+  }
+  return candidateChannels;
+}
 const isDev = process.env.NODE_ENV !== 'production';
-const limiter = rateLimit({ windowMs: 60 * 1000, max: isDev ? 5_000 : 60 });
+// Global: 200 req/min — generous enough for library pages, tight enough to block abuse
+const limiter = rateLimit({ windowMs: 60 * 1000, max: isDev ? 5_000 : 200 });
+
+// Progress polling: dedicated 500 req/min limiter (registered BEFORE global limiter)
+const progressLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: isDev ? 50_000 : 500,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// GET /upload-progress/:uploadId — polled by frontend during upload/processing phase
+// Must be registered BEFORE router.use(limiter) to bypass the global rate limit.
+router.get('/upload-progress/:uploadId', progressLimiter, (req, res) => {
+  const { uploadId } = req.params;
+  const progress = getUploadProgress(uploadId);
+  if (!progress) {
+    return res.json({ totalBytes: 0, processedBytes: 0, totalChunks: 0, processedChunks: 0, done: false });
+  }
+  res.json(progress);
+});
+
+// mydrops: dedicated 600 req/min so the library page never 429s
+const mydropsLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: isDev ? 50_000 : 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 router.use(limiter);
 
 function isValidDate(d: any) {
@@ -71,7 +131,9 @@ router.post('/upload', async (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Authentication required' });
   }
 
-  const { auth, user, secure, effectiveSession, effectiveChannelId } = resolved;
+  const { auth, user, effectiveSession, effectiveChannelId } = resolved;
+  const isNote = req.body.is_note === 'true';
+  const secure = isNote ? false : resolved.secure;
 
   const u = user as any;
   console.log(
@@ -85,7 +147,7 @@ router.post('/upload', async (req: Request, res: Response) => {
   );
 
   // If user wants secure but credentials are missing, fail loudly instead of silent fallback
-  if (u.secure_upload_enabled && !secure) {
+  if (u.secure_upload_enabled && !secure && !isNote) {
     return res.status(400).json({
       error: 'Telegram session missing. Please re-link Telegram to use Secure Upload.',
       code: 'telegram_link_required',
@@ -97,13 +159,15 @@ router.post('/upload', async (req: Request, res: Response) => {
   }
 
   const file = Array.isArray(req.files.file) ? req.files.file[0] : req.files.file;
-  const { name, size, mimetype, data } = file;
+  const { name, size, mimetype, data, tempFilePath } = file;
+  const tempPath = tempFilePath;
 
-  const maxSize = secure ? 2 * 1024 * 1024 * 1024 : STANDARD_MAX_BYTES;
+  const maxSize = secure ? 5 * 1024 * 1024 * 1024 : STANDARD_MAX_BYTES;
   if (size > maxSize) {
+    if (tempPath) fs.unlink(tempPath).catch(() => {});
     return res.status(413).json({
       error: secure
-        ? 'File too large (max 2GB for Secure Upload).'
+        ? 'File too large (max 5GB for Secure Upload).'
         : `File too large (max ${STANDARD_MAX_BYTES / 1024 / 1024}MB on standard storage).`,
     });
   }
@@ -117,137 +181,283 @@ router.post('/upload', async (req: Request, res: Response) => {
   let expiry_at: Date | undefined;
   if (req.body.expiry_at && isValidDate(req.body.expiry_at)) {
     const d = new Date(req.body.expiry_at);
-    if (d <= new Date()) return res.status(400).json({ error: 'Expiry date must be in the future.' });
+    if (d <= new Date()) {
+      if (tempPath) fs.unlink(tempPath).catch(() => {});
+      return res.status(400).json({ error: 'Expiry date must be in the future.' });
+    }
     expiry_at = d;
   } else if (req.body.expiry_days && !isNaN(Number(req.body.expiry_days))) {
     const days = Number(req.body.expiry_days);
-    if (days <= 0) return res.status(400).json({ error: 'Expiry days must be greater than 0.' });
+    if (days <= 0) {
+      if (tempPath) fs.unlink(tempPath).catch(() => {});
+      return res.status(400).json({ error: 'Expiry days must be greater than 0.' });
+    }
     expiry_at = new Date(Date.now() + days * 86400000);
   }
-  const isNote = req.body.is_note === 'true';
+  const uploadId = typeof req.body.upload_id === 'string' ? req.body.upload_id : crypto.randomUUID();
 
+  const uploadSource = tempPath || data;
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // SECURE PATH: background GramJS upload
+  // ════════════════════════════════════════════════════════════════════════════
   if (secure) {
-    // ── Secure path: GramJS → user's personal channel ──
-    const client = await acquireClient(effectiveSession!);
-    let tgInfo;
-    try {
-      tgInfo = await sendFileToChannel(client, effectiveChannelId!, data, uniqueName, mimetype);
-    } catch (err: any) {
-      const msg = err?.message || '';
-      if (isSessionAuthError(msg)) {
-        await invalidateClient(effectiveSession!);
-        return res.status(401).json({ error: 'Telegram session expired. Please re-link Telegram.' });
-      }
-      if (msg.includes('TIMEOUT') || msg.includes('timeout')) {
-        return res.status(504).json({ error: 'Telegram connection timed out. Please try again.' });
-      }
-      return res.status(500).json({ error: `Upload failed: ${msg || 'Unknown error'}` });
-    } finally {
-      releaseClient(effectiveSession!);
+    if (!tempPath) {
+      return res.status(400).json({ error: 'Temp file path missing — cannot use worker upload.' });
     }
 
     try {
-      const fileMeta = await File.create({
-        name, size, mimetype, slug, uploader_ip,
-        telegram_file_id: tgInfo.file_id,
-        telegram_message_id: tgInfo.message_id,
-        storage_mode,
-        download_count: 0,
-        ...(expiry_at && { expiry_at }),
-      });
-      await UserFile.create({ user_id: auth.id, name, slug, mimetype, size, storage_mode, notes: req.body.notes || null, type: isNote ? 'note' : 'file', thumbnail: req.body.thumbnail || undefined });
-      return res.status(201).json({
-        slug, storage_mode,
-        file: { name: fileMeta.name, size: fileMeta.size, mimetype: fileMeta.mimetype, created_at: fileMeta.created_at, download_count: fileMeta.download_count, expiry_at: fileMeta.expiry_at },
-      });
-    } catch (err) {
-      console.error('Upload DB error:', err);
-      return res.status(500).json({ error: 'Upload failed while saving metadata.' });
-    }
-  }
-
-  const uploadId = typeof req.body.upload_id === 'string' ? req.body.upload_id : undefined;
-
-  // ── Standard path: Bot API → shared channel ──
-  if (size > STANDARD_CHUNK_SIZE) {
-    // Large file: split into chunks and upload each one
-    const totalChunks = Math.ceil(size / STANDARD_CHUNK_SIZE);
-    console.log(`[upload] "${name}" ${(size / 1024 / 1024).toFixed(2)}MB > ${STANDARD_CHUNK_SIZE / 1024 / 1024}MB limit → chunked upload | slug=${slug} | total_chunks=${totalChunks}`);
-    if (uploadId) initUploadProgress(uploadId, size, totalChunks);
-    try {
-      const fileMeta = await File.create({
+      // 1. Create DB records immediately with status='pending'
+      await File.create({
         name, size, mimetype, slug, uploader_ip,
         telegram_file_id: '',
         telegram_message_id: '',
         storage_mode,
-        is_chunked: true,
-        total_chunks: totalChunks,
+        tg_upload_status: 'pending',
+        temp_file_path: tempPath,
+        bg_upload_id: uploadId,
         download_count: 0,
+        channel_id: effectiveChannelId,
         ...(expiry_at && { expiry_at }),
       });
+      await UserFile.create({
+        user_id: auth.id,
+        name,
+        slug,
+        mimetype,
+        size,
+        storage_mode,
+        notes: req.body.notes || null,
+        type: isNote ? 'note' : 'file',
+        thumbnail: req.body.thumbnail || undefined,
+        ...(expiry_at && { expiry_at }),
+      });
+    } catch (err) {
+      console.error('[upload] DB create error:', err);
+      fs.unlink(tempPath).catch(() => {});
+      return res.status(500).json({ error: 'Failed to save upload metadata.' });
+    }
 
-      await uploadChunkedViaQueue(data, uniqueName, async (chunkIndex, _total, tgInfo) => {
-        const chunkBytes = Math.min(STANDARD_CHUNK_SIZE, size - chunkIndex * STANDARD_CHUNK_SIZE);
-        if (uploadId) updateUploadProgress(uploadId, chunkBytes);
-        console.log(`[upload] chunk ${chunkIndex + 1}/${totalChunks} → tg_file_id=${tgInfo.file_id} | msg_id=${tgInfo.message_id}`);
-        await FileChunk.create({
-          file_slug: slug,
-          chunk_index: chunkIndex,
+    // 2. Register in bg store (protects temp file from janitor)
+    registerBgUpload(slug, tempPath, uploadId);
+    initUploadProgress(uploadId, size, 1);
+
+    // 3. Respond immediately — user is done!
+    res.status(201).json({
+      slug,
+      storage_mode,
+      bg_upload: true,
+      file: { name, size, mimetype, created_at: new Date().toISOString(), download_count: 0, expiry_at: expiry_at ?? null },
+    });
+
+    // 4. Fire-and-forget background Telegram upload
+    console.log(`[bg-upload] starting secure upload | slug=${slug} | size=${(size/1024/1024).toFixed(1)}MB`);
+    setImmediate(async () => {
+      try {
+        await File.updateOne({ slug }, { tg_upload_status: 'uploading' });
+        const tgInfo = await secureUploadInWorker({
+          sessionStr: effectiveSession!,
+          channelId: effectiveChannelId!,
+          filePath: tempPath,
+          filename: uniqueName,
+          mimetype,
+          fileSize: size,
+          uploadId,
+        });
+        await File.updateOne({ slug }, {
           telegram_file_id: tgInfo.file_id,
           telegram_message_id: tgInfo.message_id,
-          size: chunkBytes,
+          tg_upload_status: 'done',
+          $unset: { temp_file_path: '', bg_upload_id: '' },
         });
-      });
-      console.log(`[upload] all ${totalChunks} chunks saved | slug=${slug}`);
-      if (uploadId) markUploadDone(uploadId);
+        markUploadDone(uploadId);
+        completeBgUpload(slug);
+        console.log(`[bg-upload] secure upload done | slug=${slug} | msg_id=${tgInfo.message_id}`);
+        // Clean up temp file now that it's safely on Telegram
+        fs.unlink(tempPath).catch(err => console.error(`[bg-upload] temp cleanup error: ${err?.message}`));
+      } catch (err: any) {
+        const msg = err?.message || String(err);
+        console.error(`[bg-upload] secure upload FAILED | slug=${slug} | error=${msg}`);
+        await File.updateOne({ slug }, { tg_upload_status: 'failed', $unset: { bg_upload_id: '' } }).catch(() => {});
+        failBgUpload(slug);
+        // Keep temp file on disk — it's the only copy we have
+      }
+    });
 
-      await UserFile.create({ user_id: auth.id, name, slug, mimetype, size, storage_mode, notes: req.body.notes || null, type: isNote ? 'note' : 'file', thumbnail: req.body.thumbnail || undefined });
+    return;
+  }
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // STANDARD PATH: background Bot API upload
+  // ════════════════════════════════════════════════════════════════════════════
+
+  // For notes, skip background — they're tiny and synchronous is fine
+  if (isNote) {
+    try {
+      let tgInfo;
+      if (size > STANDARD_CHUNK_SIZE) {
+        const totalChunks = Math.ceil(size / STANDARD_CHUNK_SIZE);
+        if (uploadId) initUploadProgress(uploadId, size, totalChunks);
+        const fileMeta = await File.create({
+          name, size, mimetype, slug, uploader_ip,
+          telegram_file_id: '',
+          telegram_message_id: '',
+          storage_mode,
+          is_chunked: true,
+          total_chunks: totalChunks,
+          download_count: 0,
+          ...(expiry_at && { expiry_at }),
+        });
+        await uploadChunkedViaQueue(uploadSource, uniqueName, size, async (chunkIndex, _total, info) => {
+          const chunkBytes = Math.min(STANDARD_CHUNK_SIZE, size - chunkIndex * STANDARD_CHUNK_SIZE);
+          if (uploadId) updateUploadProgress(uploadId, chunkBytes);
+          await FileChunk.create({
+            file_slug: slug,
+            chunk_index: chunkIndex,
+            telegram_file_id: info.file_id,
+            telegram_message_id: info.message_id,
+            size: chunkBytes,
+          });
+        });
+        if (uploadId) markUploadDone(uploadId);
+        await UserFile.create({
+          user_id: auth.id, name, slug, mimetype, size, storage_mode,
+          notes: req.body.notes || null, type: 'note',
+          thumbnail: req.body.thumbnail || undefined,
+          ...(expiry_at && { expiry_at }),
+        });
+        if (tempPath) fs.unlink(tempPath).catch(() => {});
+        return res.status(201).json({
+          slug, storage_mode,
+          file: { name: fileMeta.name, size: fileMeta.size, mimetype: fileMeta.mimetype, created_at: fileMeta.created_at, download_count: 0, expiry_at: fileMeta.expiry_at },
+        });
+      }
+      if (uploadId) initUploadProgress(uploadId, size, 1);
+      tgInfo = await uploadViaStandardQueue(uploadSource, uniqueName, mimetype);
+      if (!tgInfo?.file_id) return res.status(500).json({ error: 'Upload did not return a file_id.' });
+      if (uploadId) { updateUploadProgress(uploadId, size); markUploadDone(uploadId); }
+      const fileMeta = await File.create({
+        name, size, mimetype, slug, uploader_ip,
+        telegram_file_id: tgInfo.file_id,
+        telegram_message_id: tgInfo.message_id,
+        storage_mode, download_count: 0,
+        ...(expiry_at && { expiry_at }),
+      });
+      await UserFile.create({
+        user_id: auth.id, name, slug, mimetype, size, storage_mode,
+        notes: req.body.notes || null, type: 'note',
+        thumbnail: req.body.thumbnail || undefined,
+        ...(expiry_at && { expiry_at }),
+      });
+      if (tempPath) fs.unlink(tempPath).catch(() => {});
       return res.status(201).json({
         slug, storage_mode,
-        file: { name: fileMeta.name, size: fileMeta.size, mimetype: fileMeta.mimetype, created_at: fileMeta.created_at, download_count: fileMeta.download_count, expiry_at: fileMeta.expiry_at },
+        file: { name: fileMeta.name, size: fileMeta.size, mimetype: fileMeta.mimetype, created_at: fileMeta.created_at, download_count: 0, expiry_at: fileMeta.expiry_at },
       });
     } catch (err: any) {
-      console.error('Chunked standard upload failed:', err);
-      await File.deleteOne({ slug }).catch(() => {});
-      await FileChunk.deleteMany({ file_slug: slug }).catch(() => {});
-      return res.status(500).json({ error: `Upload failed: ${err.message || 'Unknown error'}` });
+      if (tempPath) fs.unlink(tempPath).catch(() => {});
+      return res.status(500).json({ error: `Note upload failed: ${err?.message || 'Unknown error'}` });
     }
   }
 
-  // Small file: direct single upload (≤ STANDARD_CHUNK_SIZE)
-  console.log(`[upload] "${name}" ${(size / 1024 / 1024).toFixed(2)}MB ≤ ${STANDARD_CHUNK_SIZE / 1024 / 1024}MB → direct standard upload | slug=${slug}`);
-  if (uploadId) initUploadProgress(uploadId, size, 1);
-  let tgInfo;
-  try {
-    tgInfo = await uploadViaStandardQueue(data, uniqueName, mimetype);
-  } catch (err: any) {
-    console.error('[upload] standard upload failed:', err);
-    return res.status(500).json({ error: `Upload failed: ${err.message || 'Unknown error'}` });
+  // Standard file upload — background push
+  if (!tempPath) {
+    return res.status(400).json({ error: 'Temp file path missing.' });
   }
 
-  if (!tgInfo?.file_id) {
-    return res.status(500).json({ error: 'Upload did not return a file_id.' });
-  }
-  if (uploadId) { updateUploadProgress(uploadId, size); markUploadDone(uploadId); }
+  const totalChunks = size > STANDARD_CHUNK_SIZE ? Math.ceil(size / STANDARD_CHUNK_SIZE) : 1;
+  const isChunked = size > STANDARD_CHUNK_SIZE;
 
   try {
-    const fileMeta = await File.create({
+    // Create DB records immediately
+    await File.create({
       name, size, mimetype, slug, uploader_ip,
-      telegram_file_id: tgInfo.file_id,
-      telegram_message_id: tgInfo.message_id,
+      telegram_file_id: '',
+      telegram_message_id: '',
       storage_mode,
+      is_chunked: isChunked,
+      ...(isChunked && { total_chunks: totalChunks }),
+      tg_upload_status: 'pending',
+      temp_file_path: tempPath,
+      bg_upload_id: uploadId,
       download_count: 0,
       ...(expiry_at && { expiry_at }),
     });
-    await UserFile.create({ user_id: auth.id, name, slug, mimetype, size, storage_mode, notes: req.body.notes || null, type: isNote ? 'note' : 'file', thumbnail: req.body.thumbnail || undefined });
-    return res.status(201).json({
-      slug, storage_mode,
-      file: { name: fileMeta.name, size: fileMeta.size, mimetype: fileMeta.mimetype, created_at: fileMeta.created_at, download_count: fileMeta.download_count, expiry_at: fileMeta.expiry_at },
+    await UserFile.create({
+      user_id: auth.id,
+      name,
+      slug,
+      mimetype,
+      size,
+      storage_mode,
+      notes: req.body.notes || null,
+      type: 'file',
+      thumbnail: req.body.thumbnail || undefined,
+      ...(expiry_at && { expiry_at }),
     });
   } catch (err) {
-    console.error('Upload DB error:', err);
-    return res.status(500).json({ error: 'Upload failed while saving metadata.' });
+    console.error('[upload] DB create error:', err);
+    fs.unlink(tempPath).catch(() => {});
+    return res.status(500).json({ error: 'Failed to save upload metadata.' });
   }
+
+  registerBgUpload(slug, tempPath, uploadId);
+  initUploadProgress(uploadId, size, totalChunks);
+
+  // Respond immediately
+  res.status(201).json({
+    slug,
+    storage_mode,
+    bg_upload: true,
+    file: { name, size, mimetype, created_at: new Date().toISOString(), download_count: 0, expiry_at: expiry_at ?? null },
+  });
+
+  // Fire-and-forget background Bot API upload
+  console.log(`[bg-upload] starting standard upload | slug=${slug} | size=${(size/1024/1024).toFixed(1)}MB | chunked=${isChunked}`);
+  setImmediate(async () => {
+    try {
+      await File.updateOne({ slug }, { tg_upload_status: 'uploading' });
+
+      if (isChunked) {
+        await uploadChunkedViaQueue(uploadSource, uniqueName, size, async (chunkIndex, _total, tgInfo) => {
+          const chunkBytes = Math.min(STANDARD_CHUNK_SIZE, size - chunkIndex * STANDARD_CHUNK_SIZE);
+          updateUploadProgress(uploadId, chunkBytes);
+          console.log(`[bg-upload] chunk ${chunkIndex + 1}/${totalChunks} | slug=${slug}`);
+          await FileChunk.create({
+            file_slug: slug,
+            chunk_index: chunkIndex,
+            telegram_file_id: tgInfo.file_id,
+            telegram_message_id: tgInfo.message_id,
+            size: chunkBytes,
+          });
+        });
+        await File.updateOne({ slug }, {
+          tg_upload_status: 'done',
+          $unset: { temp_file_path: '', bg_upload_id: '' },
+        });
+      } else {
+        const tgInfo = await uploadViaStandardQueue(uploadSource, uniqueName, mimetype);
+        if (!tgInfo?.file_id) throw new Error('Upload did not return a file_id.');
+        updateUploadProgress(uploadId, size);
+        await File.updateOne({ slug }, {
+          telegram_file_id: tgInfo.file_id,
+          telegram_message_id: tgInfo.message_id,
+          tg_upload_status: 'done',
+          $unset: { temp_file_path: '', bg_upload_id: '' },
+        });
+      }
+
+      markUploadDone(uploadId);
+      completeBgUpload(slug);
+      console.log(`[bg-upload] standard upload done | slug=${slug}`);
+      fs.unlink(tempPath).catch(err => console.error(`[bg-upload] temp cleanup error: ${err?.message}`));
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      console.error(`[bg-upload] standard upload FAILED | slug=${slug} | error=${msg}`);
+      await File.updateOne({ slug }, { tg_upload_status: 'failed', $unset: { bg_upload_id: '' } }).catch(() => {});
+      failBgUpload(slug);
+    }
+  });
 });
 
 router.get('/file/:slug', async (req, res) => {
@@ -257,18 +467,9 @@ router.get('/file/:slug', async (req, res) => {
     if (!file) {
       return res.status(404).json({ error: 'File not found.' });
     }
-
-    // Start 24hr link-access timer on first visit by a non-owner
-    const viewer = extractAuth(req);
-    const isOwner = viewer && await UserFile.exists({ slug, user_id: viewer.id });
-    let link_accessed_at = (file as any).link_accessed_at as Date | undefined;
-    if (!link_accessed_at && !isOwner) {
-      link_accessed_at = new Date();
-      await File.updateOne({ _id: file._id }, { link_accessed_at });
+    if (file.expiry_at && new Date(file.expiry_at) < new Date()) {
+      return res.status(410).json({ error: 'File expired.' });
     }
-    const link_expires_at = link_accessed_at
-      ? new Date(link_accessed_at.getTime() + 24 * 60 * 60 * 1000)
-      : undefined;
 
     res.json({
       name: file.name,
@@ -278,9 +479,10 @@ router.get('/file/:slug', async (req, res) => {
       created_at: file.created_at,
       download_count: file.download_count,
       expiry_at: file.expiry_at,
-      link_accessed_at,
-      link_expires_at,
       download_url: `/api/download/${slug}`,
+      tg_upload_status: file.tg_upload_status ?? 'done',
+      bg_upload_id: file.bg_upload_id,
+      channel_id: file.channel_id,
     });
   } catch (err) {
     console.error('File info error:', err);
@@ -309,15 +511,55 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
     if (file.expiry_at && new Date(file.expiry_at) < new Date()) {
       return res.status(410).json({ error: 'File expired.' });
     }
-    const fileAccessedAt = (file as any).link_accessed_at as Date | undefined;
-    if (fileAccessedAt && fileAccessedAt.getTime() + 24 * 60 * 60 * 1000 < Date.now()) {
-      return res.status(410).json({ error: 'Link expired. The 24-hour access window has closed.' });
-    }
-
     await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
 
     const safeName = safeFilename(file.name);
     const inline = file.mimetype === 'application/pdf';
+    const tgStatus = (file as any).tg_upload_status ?? 'done';
+
+    // ── Temp-file fallback: serve from ephemeral disk while bg upload is in-flight ──
+    if (tgStatus !== 'done') {
+      if (tgStatus === 'failed') {
+        return res.status(503).json({ error: 'Upload to Telegram failed. Please contact support or re-upload.' });
+      }
+      // 'pending' or 'uploading' — try to stream from temp file
+      const tempPath = (file as any).temp_file_path as string | undefined;
+      if (tempPath) {
+        try {
+          const stream = fsSync.createReadStream(tempPath);
+          await new Promise<void>((resolve, reject) => {
+            let opened = false;
+            stream.once('open', () => {
+              opened = true;
+              resolve();
+            });
+            stream.once('error', (err) => {
+              if (!opened) {
+                reject(err);
+              }
+            });
+          });
+
+          const stat = await fs.stat(tempPath);
+          res.setHeader('Content-Type', file.mimetype || 'application/octet-stream');
+          res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${safeName}"`);
+          res.setHeader('Content-Length', String(stat.size));
+          res.setHeader('Accept-Ranges', 'bytes');
+
+          stream.on('error', (err) => {
+            console.error('[download-tempfile] stream error:', err);
+            if (!res.headersSent) res.status(500).json({ error: 'Failed to stream temp file.' });
+          });
+
+          stream.pipe(res);
+          return;
+        } catch (err: any) {
+          // temp file not accessible or stream failed to open — fall through to Telegram
+          console.warn(`[download-tempfile] temp file not accessible: ${tempPath}`, err?.message || err);
+        }
+      }
+      return res.status(503).json({ error: 'File is still being processed. Please try again in a moment.' });
+    }
 
     if (file.storage_mode === 'secure') {
       if (!auth) {
@@ -325,9 +567,11 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
       }
       const dbUser = await User.findById(auth.id) as any;
       const dlSession: string | undefined = auth.session || dbUser?.telegram_session || undefined;
-      const dlChannelId: number | undefined = auth.channel_id || dbUser?.channel_id || undefined;
-      if (!dlSession || !dlChannelId) {
-        return res.status(401).json({ error: 'Telegram session required for this file. Please re-link Telegram.' });
+      
+      const candidateChannels = buildCandidateChannels(file.channel_id, auth, dbUser);
+
+      if (!dlSession || candidateChannels.length === 0) {
+        return res.status(401).json({ error: 'Telegram session / channel required for this file. Please re-link Telegram.' });
       }
 
       const range = parseRangeHeader(
@@ -337,19 +581,36 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
 
       const client = await acquireClient(dlSession);
       try {
-        await streamFileToResponse(
-          client,
-          dlChannelId,
-          parseInt(file.telegram_message_id, 10),
-          res,
-          {
-            fileSize: file.size,
-            mimetype: file.mimetype || 'application/octet-stream',
-            filename: safeName,
-            inline,
-            range,
+        let streamSuccess = false;
+        let lastErr: any = null;
+        for (const channelId of candidateChannels) {
+          try {
+            await streamFileToResponse(
+              client,
+              channelId,
+              parseInt(file.telegram_message_id, 10),
+              res,
+              {
+                fileSize: file.size,
+                mimetype: file.mimetype || 'application/octet-stream',
+                filename: safeName,
+                inline,
+                range,
+              }
+            );
+            streamSuccess = true;
+            break;
+          } catch (err: any) {
+            lastErr = err;
+            if (res.headersSent) {
+              throw err;
+            }
+            console.warn(`[download] failed attempting channel ${channelId}:`, err?.message || err);
           }
-        );
+        }
+        if (!streamSuccess) {
+          throw lastErr || new Error('All download channel attempts failed');
+        }
       } catch (err: any) {
         if (isSessionAuthError(err?.message || '')) {
           await invalidateClient(dlSession);
@@ -424,7 +685,7 @@ router.get('/note-content/:slug', async (req, res) => {
     const file = await File.findOne({ slug });
     if (!file) return res.status(404).json({ error: 'File not found.' });
 
-    let buffer: Buffer;
+    let buffer = Buffer.alloc(0);
 
     if (file.storage_mode === 'secure') {
       if (!auth) {
@@ -432,17 +693,34 @@ router.get('/note-content/:slug', async (req, res) => {
       }
       const dbUser2 = await User.findById(auth.id) as any;
       const noteSession: string | undefined = auth.session || dbUser2?.telegram_session || undefined;
-      const noteChannelId: number | undefined = auth.channel_id || dbUser2?.channel_id || undefined;
-      if (!noteSession || !noteChannelId) {
-        return res.status(401).json({ error: 'Telegram session required' });
+      
+      const candidateChannels = buildCandidateChannels(file.channel_id, auth, dbUser2);
+
+      if (!noteSession || candidateChannels.length === 0) {
+        return res.status(401).json({ error: 'Telegram session / channel required' });
       }
+
       const client = await acquireClient(noteSession);
       try {
-        buffer = await downloadFile(
-          client,
-          noteChannelId,
-          parseInt(file.telegram_message_id, 10)
-        );
+        let bufferSuccess = false;
+        let lastErr: any = null;
+        for (const channelId of candidateChannels) {
+          try {
+            buffer = await downloadFile(
+              client,
+              channelId,
+              parseInt(file.telegram_message_id, 10)
+            );
+            bufferSuccess = true;
+            break;
+          } catch (err: any) {
+            lastErr = err;
+            console.warn(`[note-content] failed attempting channel ${channelId}:`, err?.message || err);
+          }
+        }
+        if (!bufferSuccess) {
+          throw lastErr || new Error('All download channel attempts failed');
+        }
       } finally {
         releaseClient(noteSession);
       }
@@ -476,7 +754,7 @@ router.get('/zip-list/:slug', async (req, res) => {
       return res.status(400).json({ error: 'ZIP file too large for preview.' });
     }
 
-    let buffer: Buffer;
+    let buffer = Buffer.alloc(0);
 
     if (file.storage_mode === 'secure') {
       if (!auth) {
@@ -484,17 +762,34 @@ router.get('/zip-list/:slug', async (req, res) => {
       }
       const dbUser3 = await User.findById(auth.id) as any;
       const zipSession: string | undefined = auth.session || dbUser3?.telegram_session || undefined;
-      const zipChannelId: number | undefined = auth.channel_id || dbUser3?.channel_id || undefined;
-      if (!zipSession || !zipChannelId) {
-        return res.status(401).json({ error: 'Telegram session required' });
+      
+      const candidateChannels = buildCandidateChannels(file.channel_id, auth, dbUser3);
+
+      if (!zipSession || candidateChannels.length === 0) {
+        return res.status(401).json({ error: 'Telegram session / channel required' });
       }
+
       const client = await acquireClient(zipSession);
       try {
-        buffer = await downloadFile(
-          client,
-          zipChannelId,
-          parseInt(file.telegram_message_id, 10)
-        );
+        let bufferSuccess = false;
+        let lastErr: any = null;
+        for (const channelId of candidateChannels) {
+          try {
+            buffer = await downloadFile(
+              client,
+              channelId,
+              parseInt(file.telegram_message_id, 10)
+            );
+            bufferSuccess = true;
+            break;
+          } catch (err: any) {
+            lastErr = err;
+            console.warn(`[zip-list] failed attempting channel ${channelId}:`, err?.message || err);
+          }
+        }
+        if (!bufferSuccess) {
+          throw lastErr || new Error('All download channel attempts failed');
+        }
       } finally {
         releaseClient(zipSession);
       }
@@ -514,11 +809,18 @@ router.get('/zip-list/:slug', async (req, res) => {
   }
 });
 
-router.get('/mydrops', async (req, res) => {
+router.get('/mydrops', mydropsLimiter, async (req, res) => {
   try {
     const auth = extractAuth(req);
     if (!auth) return res.status(401).json({ error: 'Authentication required' });
-    const files = await UserFile.find({ user_id: auth.id }).sort({ created_at: -1 });
+    const files = await UserFile.find({
+      user_id: auth.id,
+      $or: [
+        { expiry_at: { $exists: false } },
+        { expiry_at: null },
+        { expiry_at: { $gt: new Date() } }
+      ]
+    }).sort({ created_at: -1 });
     res.json({ files });
   } catch (err) {
     console.error('mydrops fetch error:', err);
@@ -533,11 +835,21 @@ async function deleteUserDrop(slug: string, auth: any): Promise<{ ok: boolean; r
   const fileMeta = await File.findOne({ slug });
   if (fileMeta) {
     try {
-      if (fileMeta.storage_mode === 'secure' && auth.session && auth.channel_id) {
+      const dbUser = await User.findById(auth.id);
+      const candidateChannels = buildCandidateChannels(fileMeta.channel_id, auth, dbUser);
+
+      if (fileMeta.storage_mode === 'secure' && auth.session && candidateChannels.length > 0) {
         const { deleteMessage } = await import('./telegram.js');
         const client = await acquireClient(auth.session);
         try {
-          await deleteMessage(client, auth.channel_id, parseInt(fileMeta.telegram_message_id, 10));
+          for (const channelId of candidateChannels) {
+            try {
+              await deleteMessage(client, channelId, parseInt(fileMeta.telegram_message_id, 10));
+              break;
+            } catch (err) {
+              console.warn(`[delete] failed attempting channel ${channelId}:`, err);
+            }
+          }
         } finally {
           releaseClient(auth.session);
         }
@@ -601,15 +913,43 @@ router.post('/mydrops/bulk-delete', async (req, res) => {
   }
 });
 
-// GET /upload-progress/:uploadId — polled by frontend during processing phase
-router.get('/upload-progress/:uploadId', (req, res) => {
-  const { uploadId } = req.params;
-  const progress = getUploadProgress(uploadId);
-  if (!progress) {
-    // Unknown ID — either already done/cleaned or never started
-    return res.json({ totalBytes: 0, processedBytes: 0, totalChunks: 0, processedChunks: 0, done: true });
+// (upload-progress route is registered at the top of this file, before the global limiter)
+
+// GET /api/notifications/active
+router.get('/notifications/active', async (_req, res) => {
+  try {
+    const notifications = await Notification.find({ active: true }).sort({ created_at: -1 }).lean();
+    res.json(notifications);
+  } catch (err: any) {
+    console.error('[API] Error fetching active notifications:', err);
+    res.status(500).json({ error: 'Failed to fetch active notifications', details: err?.message });
   }
-  res.json(progress);
+});
+
+// GET /api/notifications/stream
+router.get('/notifications/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+
+  registerSseClient(res);
+
+  // Send an initial comment to establish connection
+  res.write(': sse-keep-alive\n\n');
+
+  const interval = setInterval(() => {
+    try {
+      res.write(': sse-keep-alive\n\n');
+    } catch {
+      clearInterval(interval);
+    }
+  }, 30000);
+
+  req.on('close', () => {
+    clearInterval(interval);
+    unregisterSseClient(res);
+  });
 });
 
 export default router;
