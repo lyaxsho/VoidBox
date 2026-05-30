@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { LogOut, Calendar, AtSign, Mail, LinkIcon } from 'lucide-react';
+import { LogOut, Calendar, AtSign, Mail, LinkIcon, Lock } from 'lucide-react';
+import { useToast } from './Toast';
 
 interface ProfileMenuProps {
   open: boolean;
@@ -17,6 +18,8 @@ interface ProfileMenuProps {
   onSignOut: () => void;
   onUnlinkTelegram?: () => Promise<void>;
   onLinkTelegram?: () => void;
+  onChangeName?: (firstName: string, lastName?: string) => Promise<{ error: { message: string } | null; user?: any }>;
+  onRequestPasswordChange?: () => Promise<{ error: { message: string } | null; message?: string }>;
 }
 
 function formatDateWithOrdinal(dateString: string) {
@@ -37,13 +40,50 @@ function formatDateWithOrdinal(dateString: string) {
   return `${day}${getOrdinal(day)} ${month} ${year}`;
 }
 
-const ProfileMenu: React.FC<ProfileMenuProps> = ({ open, onClose, user, onSignOut, onUnlinkTelegram, onLinkTelegram }) => {
+const ProfileMenu: React.FC<ProfileMenuProps> = ({ open, onClose, user, onSignOut, onUnlinkTelegram, onLinkTelegram, onChangeName, onRequestPasswordChange }) => {
+  const toast = useToast();
   const [photoError, setPhotoError] = React.useState(false);
   const [unlinking, setUnlinking] = React.useState(false);
+  const [isEditingName, setIsEditingName] = React.useState(false);
+  const [firstName, setFirstName] = React.useState(user.firstName);
+  const [lastName, setLastName] = React.useState(user.lastName);
+  const [savingName, setSavingName] = React.useState(false);
+  const [requestingPasswordChange, setRequestingPasswordChange] = React.useState(false);
 
   React.useEffect(() => {
-    setPhotoError(false); // Reset on open
-  }, [open]);
+    if (open) {
+      setPhotoError(false); // Reset on open
+      setIsEditingName(false); // Reset on open
+      setFirstName(user.firstName);
+      setLastName(user.lastName);
+    }
+  }, [open, user.email, user.firstName, user.lastName]);
+
+  const handleSaveName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firstName.trim() || !onChangeName) return;
+    setSavingName(true);
+    const { error } = await onChangeName(firstName.trim(), lastName.trim());
+    setSavingName(false);
+    if (error) {
+      toast.error(error.message || 'Failed to update name');
+    } else {
+      toast.success('Profile name updated');
+      setIsEditingName(false);
+    }
+  };
+
+  const handleChangePassword = async () => {
+    if (!onRequestPasswordChange) return;
+    setRequestingPasswordChange(true);
+    const { error, message } = await onRequestPasswordChange();
+    setRequestingPasswordChange(false);
+    if (error) {
+      toast.error(error.message || 'Failed to request password change');
+    } else {
+      toast.success(message || 'Verification email sent. Check your inbox.');
+    }
+  };
 
   React.useEffect(() => {
     if (open) {
@@ -105,12 +145,62 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({ open, onClose, user, onSignOu
                     {initials || '?'}
                   </div>
                 )}
-                <h2
-                  className="text-2xl font-normal text-gray-900 dark:text-white text-center"
-                  style={{ fontFamily: 'Playfair Display, serif' }}
-                >
-                  {user.firstName} {user.lastName}
-                </h2>
+                {isEditingName ? (
+                  <form onSubmit={handleSaveName} className="w-full mt-3 space-y-2.5">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={firstName}
+                        onChange={e => setFirstName(e.target.value)}
+                        placeholder="First name"
+                        required
+                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-gray-400 dark:focus:border-gray-600 transition-colors"
+                      />
+                      <input
+                        type="text"
+                        value={lastName}
+                        onChange={e => setLastName(e.target.value)}
+                        placeholder="Last name (opt)"
+                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-gray-400 dark:focus:border-gray-600 transition-colors"
+                      />
+                    </div>
+                    <div className="flex gap-2 justify-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEditingName(false);
+                          setFirstName(user.firstName);
+                          setLastName(user.lastName);
+                        }}
+                        className="px-4 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingName || !firstName.trim()}
+                        className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-gray-900 dark:bg-white text-white dark:text-black disabled:opacity-50 transition-colors"
+                      >
+                        {savingName ? 'Saving…' : 'Save'}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="flex flex-col items-center">
+                    <h2
+                      className="text-2xl font-normal text-gray-900 dark:text-white text-center"
+                      style={{ fontFamily: 'Playfair Display, serif' }}
+                    >
+                      {user.firstName} {user.lastName}
+                    </h2>
+                    <button
+                      onClick={() => setIsEditingName(true)}
+                      className="mt-1.5 text-xs text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 underline underline-offset-2 transition-colors focus:outline-none"
+                    >
+                      Edit Profile Name
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="divide-y divide-gray-100 dark:divide-gray-900">
@@ -160,6 +250,16 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({ open, onClose, user, onSignOu
                   >
                     <LinkIcon size={14} />
                     {unlinking ? 'Unlinking…' : 'Unlink Telegram'}
+                  </button>
+                )}
+                {onRequestPasswordChange && (
+                  <button
+                    onClick={handleChangePassword}
+                    disabled={requestingPasswordChange}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400 hover:border-gray-400 dark:hover:border-gray-600 hover:text-gray-900 dark:hover:text-white hover:bg-gray-50/50 dark:hover:bg-white/5 transition-all text-sm font-medium disabled:opacity-50"
+                  >
+                    <Lock size={14} />
+                    {requestingPasswordChange ? 'Sending Link…' : 'Change Password'}
                   </button>
                 )}
                 <button
