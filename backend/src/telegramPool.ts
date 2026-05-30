@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import type { TelegramClient } from 'telegram';
 import { createClient } from './telegram.js';
 
-const IDLE_MS = 5 * 60 * 1000;
+const IDLE_MS = 30 * 60 * 1000;       // 30 min — long enough to survive large uploads
 const CLEANUP_INTERVAL_MS = 60 * 1000;
 
 interface PoolEntry {
@@ -18,9 +18,10 @@ function poolKey(sessionStr: string): string {
 }
 
 async function ensureConnected(entry: PoolEntry): Promise<void> {
-  if ((entry.client as any)._sender) {
-    return;
-  }
+  const connected = entry.client.connected;
+  if (connected) return;
+
+  // Not connected — reconnect
   if (!entry.connectPromise) {
     entry.connectPromise = entry.client.connect().then(() => undefined).finally(() => {
       entry.connectPromise = null;
