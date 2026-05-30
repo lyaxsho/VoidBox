@@ -1,8 +1,11 @@
-import { TelegramClient, Api } from 'telegram';
+import { TelegramClient, Api, utils } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
+import { ConnectionTCPObfuscated } from 'telegram/network/connection/index.js';
 import type { Response } from 'express';
 import { TelegramFileInfo } from './types.js';
 import bigInt from 'big-integer';
+import { setUploadProgressBytes } from './uploadProgressStore.js';
+
 
 const TG_API_ID = parseInt(process.env.TG_API_ID || '0', 10);
 const TG_API_HASH = process.env.TG_API_HASH || '';
@@ -27,7 +30,9 @@ export function createClient(sessionStr: string): TelegramClient {
   const session = new StringSession(sessionStr);
   const client = new TelegramClient(session, TG_API_ID, TG_API_HASH, {
     connectionRetries: 3,
+    connection: ConnectionTCPObfuscated,
   });
+  client.setLogLevel('none' as any);
   (client as any)._errorHandler = async (err: any) => {
     const msg: string = err?.message || String(err);
     if (msg.includes('TIMEOUT')) return;
@@ -111,47 +116,235 @@ export async function createDriveChannel(client: TelegramClient): Promise<number
   return typeof channel.id === 'bigint' ? Number(channel.id) : Number(channel.id);
 }
 
-// Upload a file to the user's channel
+// Find existing VoidBox Drive channel for a user — returns the channel ID if found, otherwise undefined
+export async function findDriveChannel(client: TelegramClient): Promise<number | undefined> {
+  const dialogs = await client.getDialogs({});
+  for (const dialog of dialogs) {
+    if (dialog.id && dialog.isChannel && dialog.title === 'VoidBox Drive') {
+      const peerIdStr = dialog.id.toString();
+      if (peerIdStr.startsWith('-100')) {
+        const positiveIdStr = peerIdStr.substring(4);
+        return Number(positiveIdStr);
+      }
+    }
+  }
+  return undefined;
+}
+
+
+// Helper function to upload file parts in parallel using multiple MTProto connections
+export async function uploadFileInParallel(
+  client: TelegramClient,
+  fileOrPath: Buffer | string,
+  filename: string,
+  fileSize: number,
+  workersCount = 8,
+  progressCallback?: (progress: number) => void
+): Promise<Api.InputFile | Api.InputFileBig> {
+  const isPath = typeof fileOrPath === 'string';
+  const size = fileSize;
+
+  const crypto = await import('crypto');
+  const fileId = bigInt(crypto.randomBytes(8).readBigInt64BE().toString());
+
+  const isLarge = size > 10 * 1024 * 1024; // 10MB threshold
+
+  // Determine appropriate part size (KB)
+  const partSizeKB = size < 104857600 ? 128 : size < 786432000 ? 256 : 512;
+  const partSize = partSizeKB * 1024;
+  const partCount = Math.floor((size + partSize - 1) / partSize);
+
+  // Acquire / connect separate parallel senders
+  const dcId = client.session.dcId;
+  const senders: any[] = [];
+  let fileHandle: any = null;
+
+  try {
+    for (let i = 0; i < workersCount; i++) {
+      const sender = (client as any)._createExportedSender(dcId);
+      await (client as any)._connectSender(sender, dcId);
+      senders.push(sender);
+    }
+
+    const fs = await import('fs/promises');
+    let buffer: Buffer | null = null;
+
+    if (isPath) {
+      fileHandle = await fs.open(fileOrPath as string, 'r');
+    } else {
+      buffer = fileOrPath as Buffer;
+    }
+
+    let progress = 0;
+    let activeUploads = 0;
+    let partIndex = 0;
+
+    let settled = false;
+    await new Promise<void>((resolve, reject) => {
+      const safeResolve = () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+      const safeReject = (err: any) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      };
+
+      async function next() {
+        if (settled) return;
+        if (partIndex >= partCount) {
+          if (activeUploads === 0) safeResolve();
+          return;
+        }
+
+        const currentPart = partIndex++;
+        const sender = senders[currentPart % workersCount];
+        const start = currentPart * partSize;
+        const end = Math.min(start + partSize, size);
+        const chunkSize = end - start;
+
+        activeUploads++;
+
+        try {
+          let chunk: Buffer;
+          if (fileHandle) {
+            chunk = Buffer.alloc(chunkSize);
+            const { bytesRead } = await fileHandle.read(chunk, 0, chunkSize, start);
+            if (bytesRead !== chunkSize) {
+              chunk = chunk.subarray(0, bytesRead);
+            }
+          } else {
+            chunk = buffer!.subarray(start, end);
+          }
+
+          let retries = 5;
+          while (retries > 0) {
+            try {
+              await sender.send(
+                isLarge
+                  ? new Api.upload.SaveBigFilePart({
+                      fileId,
+                      filePart: currentPart,
+                      fileTotalParts: partCount,
+                      bytes: chunk,
+                    })
+                  : new Api.upload.SaveFilePart({
+                      fileId,
+                      filePart: currentPart,
+                      bytes: chunk,
+                    })
+              );
+              break;
+            } catch (err: any) {
+              retries--;
+              if (retries === 0) throw err;
+              await new Promise(r => setTimeout(r, 1000));
+            }
+          }
+
+          activeUploads--;
+          progress++;
+          if (progressCallback) {
+            progressCallback(progress / partCount);
+          }
+
+          next();
+        } catch (err) {
+          activeUploads--;
+          safeReject(err);
+        }
+      }
+
+      // Stagger worker starts to spread CPU encryption load over time
+      const initialWorkers = Math.min(workersCount, partCount);
+      for (let w = 0; w < initialWorkers; w++) {
+        setTimeout(() => next(), w * 350);
+      }
+    });
+  } finally {
+    if (fileHandle) {
+      try {
+        await fileHandle.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    // Clean up parallel senders
+    for (const sender of senders) {
+      try {
+        await sender.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  return isLarge
+    ? new Api.InputFileBig({
+        id: fileId,
+        parts: partCount,
+        name: filename,
+      })
+    : new Api.InputFile({
+        id: fileId,
+        parts: partCount,
+        name: filename,
+        md5Checksum: '',
+      });
+}
+
+// Upload a file to the user's channel using parallel senders
 export async function sendFileToChannel(
   client: TelegramClient,
   channelId: number,
-  fileBuffer: Buffer,
+  fileOrPath: Buffer | string,
   filename: string,
   mimetype: string,
+  fileSize?: number,
+  uploadId?: string,
 ): Promise<TelegramFileInfo> {
   const peer = new Api.PeerChannel({ channelId: bigInt(channelId) });
   const inputPeer = await client.getInputEntity(peer);
 
-  const { CustomFile } = await import('telegram/client/uploads.js');
-  const os = await import('os');
-  const fs = await import('fs');
-  const pathMod = await import('path');
-  const tmpPath = pathMod.default.join(
-    os.default.tmpdir(),
-    `voidbox_upload_${Date.now()}_${filename}`
-  );
-
-  let customFile: InstanceType<typeof CustomFile>;
-  try {
-    fs.writeFileSync(tmpPath, fileBuffer);
-    customFile = new CustomFile(filename, fileBuffer.length, tmpPath);
-  } catch {
-    customFile = new CustomFile(filename, fileBuffer.length, '', fileBuffer);
+  const isPath = typeof fileOrPath === 'string';
+  let size: number;
+  if (isPath) {
+    if (fileSize !== undefined) {
+      size = fileSize;
+    } else {
+      const { stat } = await import('fs/promises');
+      const stats = await stat(fileOrPath);
+      size = stats.size;
+    }
+  } else {
+    size = fileOrPath.length;
   }
 
   let result: any;
-  try {
-    result = await client.sendFile(inputPeer, {
-      file: customFile,
-      forceDocument: true,
-    });
-  } finally {
-    try {
-      fs.unlinkSync(tmpPath);
-    } catch {
-      /* ignore */
+  const secureConcurrency = process.env.SECURE_UPLOAD_CONCURRENCY
+    ? parseInt(process.env.SECURE_UPLOAD_CONCURRENCY, 10)
+    : 4; // Default to 4 connections to prevent CPU/event-loop starvation
+  const inputFile = await uploadFileInParallel(
+    client,
+    fileOrPath,
+    filename,
+    size,
+    secureConcurrency,
+    (progress: number) => {
+      if (uploadId) {
+        setUploadProgressBytes(uploadId, Math.floor(progress * size));
+      }
     }
-  }
+  );
+
+  result = await client.sendFile(inputPeer, {
+    file: inputFile,
+    forceDocument: true,
+  });
 
   const messageId = result?.id || result?.message?.id;
   const media = result?.media;
@@ -171,6 +364,41 @@ export async function sendFileToChannel(
     message_id: String(messageId),
     file_unique_id: fileUniqueId,
   };
+}
+
+function getDcId(media: any): number | undefined {
+  if (!media) return undefined;
+  if (media.document && typeof media.document.dcId === 'number') {
+    return media.document.dcId;
+  }
+  if (media.photo && typeof media.photo.dcId === 'number') {
+    return media.photo.dcId;
+  }
+  if (typeof media.dcId === 'number') {
+    return media.dcId;
+  }
+  return undefined;
+}
+
+class RateLimiter {
+  private targetBytesPerMs: number;
+  private startMs: number;
+  private bytesProcessed = 0;
+
+  constructor(targetMBps: number) {
+    this.targetBytesPerMs = (targetMBps * 1024 * 1024) / 1000;
+    this.startMs = Date.now();
+  }
+
+  async throttle(bytes: number): Promise<void> {
+    this.bytesProcessed += bytes;
+    const elapsedMs = Date.now() - this.startMs;
+    const expectedMs = this.bytesProcessed / this.targetBytesPerMs;
+    const sleepMs = Math.floor(expectedMs - elapsedMs);
+    if (sleepMs > 1) {
+      await new Promise(r => setTimeout(r, sleepMs));
+    }
+  }
 }
 
 /** Stream file bytes to an HTTP response (supports Range for video seek). */
@@ -203,45 +431,174 @@ export async function streamFileToResponse(
     res.setHeader('Content-Length', String(fileSize));
   }
 
+  const fileBytesToDownload = contentLength;
+  const envConcurrency = process.env.SECURE_DOWNLOAD_CONCURRENCY
+    ? parseInt(process.env.SECURE_DOWNLOAD_CONCURRENCY, 10)
+    : 4;
+
+  const concurrency = fileBytesToDownload < 1024 * 1024
+    ? 1
+    : fileBytesToDownload < 10 * 1024 * 1024
+      ? 2
+      : envConcurrency;
+
+  const CHUNK_SIZE = 512 * 1024; // 512 KB
+  const firstBlock = Math.floor(start / CHUNK_SIZE);
+  const lastBlock = Math.floor(end / CHUNK_SIZE);
+
+  const info = utils.getFileInfo(message.media! as any);
+  const targetDcId = info.dcId ?? client.session.dcId;
+
+  const LARGE_FILE_THRESHOLD = 500 * 1024 * 1024;
+  const targetMBps = parseFloat(process.env.SECURE_DOWNLOAD_RATE_MBPS || '3');
+  const rateLimiter = fileSize > LARGE_FILE_THRESHOLD ? new RateLimiter(targetMBps) : null;
+
+  const senders: any[] = [];
+  const completedChunks = new Map<number, Buffer>();
+  let nextBlockToWrite = firstBlock;
+  let isWriting = false;
   let aborted = false;
+  let downloadError: any = null;
+  let bytesSent = 0;
+
   const onClose = () => {
     aborted = true;
   };
   res.on('close', onClose);
 
-  try {
-    let bytesSent = 0;
-    const iter = client.iterDownload({
-      file: message.media!,
-      offset: bigInt(start),
-      requestSize: STREAM_CHUNK_SIZE,
-      fileSize: bigInt(fileSize),
-    });
+  async function triggerWrite() {
+    if (isWriting) return;
+    isWriting = true;
 
-    for await (const chunk of iter) {
+    try {
+      while (completedChunks.has(nextBlockToWrite) && !aborted) {
+        const chunkBytes = completedChunks.get(nextBlockToWrite)!;
+
+        const alignedStart = nextBlockToWrite * CHUNK_SIZE;
+        const alignedEnd = (nextBlockToWrite + 1) * CHUNK_SIZE - 1;
+        const overlapStart = Math.max(start, alignedStart);
+        const overlapEnd = Math.min(end, alignedEnd);
+
+        const sliceStart = overlapStart - alignedStart;
+        const length = overlapEnd - overlapStart + 1;
+
+        const actualSliceStart = Math.min(sliceStart, chunkBytes.length);
+        const actualSliceEnd = Math.min(sliceStart + length, chunkBytes.length);
+        const slice = chunkBytes.subarray(actualSliceStart, actualSliceEnd);
+
+        if (slice.length > 0) {
+          const canWriteMore = res.write(slice);
+          bytesSent += slice.length;
+          if (!canWriteMore) {
+            await new Promise<void>((resolve) => res.once('drain', resolve));
+          }
+        }
+
+        completedChunks.delete(nextBlockToWrite);
+        nextBlockToWrite++;
+      }
+
+      if (nextBlockToWrite > lastBlock && !aborted) {
+        res.end();
+      }
+    } catch (err: any) {
+      downloadError = err;
+      aborted = true;
+    } finally {
+      isWriting = false;
+    }
+  }
+
+  const blockIndices: number[] = [];
+  for (let i = firstBlock; i <= lastBlock; i++) {
+    blockIndices.push(i);
+  }
+  let nextIndexToDownload = 0;
+  const maxWindowSize = concurrency * 2;
+
+  async function worker(sender: any) {
+    while (nextIndexToDownload < blockIndices.length && !aborted) {
+      const blockIdx = blockIndices[nextIndexToDownload++];
+      const offset = blockIdx * CHUNK_SIZE;
+
+      // Limit memory buffer sliding window
+      while (blockIdx > nextBlockToWrite + maxWindowSize && !aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+
       if (aborted) break;
 
-      let slice: Buffer = chunk;
-      const remaining = contentLength - bytesSent;
-      if (slice.length > remaining) {
-        slice = slice.subarray(0, remaining);
+      try {
+        let retries = 5;
+        let chunkBytes: Buffer | null = null;
+        while (retries > 0 && !aborted) {
+          try {
+            const resObj = await client.invokeWithSender(
+              new Api.upload.GetFile({
+                location: info.location,
+                offset: bigInt(offset),
+                limit: CHUNK_SIZE,
+              }),
+              sender
+            ) as any;
+            chunkBytes = resObj.bytes;
+            break;
+          } catch (err: any) {
+            retries--;
+            if (retries === 0) throw err;
+            await new Promise((r) => setTimeout(r, 1000));
+          }
+        }
+
+        if (chunkBytes && !aborted) {
+          if (rateLimiter) {
+            await rateLimiter.throttle(chunkBytes.length);
+          }
+          completedChunks.set(blockIdx, chunkBytes);
+          await triggerWrite();
+        }
+      } catch (err: any) {
+        downloadError = err;
+        aborted = true;
+        break;
       }
+    }
+  }
 
-      if (slice.length === 0) break;
-
-      if (!res.write(slice)) {
-        await new Promise<void>((resolve) => res.once('drain', resolve));
-      }
-      bytesSent += slice.length;
-
-      if (bytesSent >= contentLength) break;
+  try {
+    // 1. Establish parallel senders (TCP connections)
+    for (let i = 0; i < concurrency; i++) {
+      const sender = (client as any)._createExportedSender(targetDcId);
+      await (client as any)._connectSender(sender, targetDcId);
+      senders.push(sender);
     }
 
-    if (!aborted) {
-      res.end();
+    if (aborted) {
+      throw new Error('Download aborted by client');
+    }
+
+    // 2. Start workers
+    const workerPromises = senders.map((sender) => worker(sender));
+    await Promise.all(workerPromises);
+
+    if (downloadError) {
+      throw downloadError;
+    }
+  } catch (err: any) {
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to download file.' });
+    } else {
+      res.destroy();
     }
   } finally {
     res.off('close', onClose);
+    for (const sender of senders) {
+      try {
+        await sender.disconnect();
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 
