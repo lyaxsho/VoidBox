@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { motion } from 'framer-motion';
-import { Home, Upload, FileText, FolderOpen, Settings, LogOut } from 'lucide-react';
+import { Home, Upload, FileText, FolderOpen, Settings, LogOut, Bell } from 'lucide-react';
 import { User } from '../hooks/useAuth';
 import { PageType } from '../types';
 import Lottie from 'lottie-react';
@@ -25,6 +25,8 @@ interface SidebarProps {
   profileOpen?: boolean;
   onUnlinkTelegram?: () => Promise<void>;
   onLinkTelegram?: () => void;
+  unreadNotificationsCount?: number;
+  onNotificationClick?: () => void;
 }
 
 const Sidebar: React.FC<SidebarProps> = ({
@@ -43,6 +45,8 @@ const Sidebar: React.FC<SidebarProps> = ({
   profileOpen: propProfileOpen,
   onUnlinkTelegram,
   onLinkTelegram,
+  unreadNotificationsCount = 0,
+  onNotificationClick,
 }) => {
   const navItems = [
     { id: 'home' as PageType, icon: Home, label: 'Home' },
@@ -180,6 +184,34 @@ const Sidebar: React.FC<SidebarProps> = ({
             </motion.button>
           );
         })}
+        {onNotificationClick && (
+          <motion.div
+            className="flex justify-center mt-2"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: navItems.length * 0.1 + 0.15 }}
+          >
+            <motion.button
+              onClick={onNotificationClick}
+              className="w-12 h-12 rounded-xl flex items-center justify-center transition-colors group relative text-gray-500 dark:text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-900 focus:outline-none"
+              whileHover={{ scale: 1.1 }}
+              whileTap={{ scale: 0.95 }}
+              title="Notifications"
+              type="button"
+            >
+              <Bell size={20} />
+              {unreadNotificationsCount > 0 && (
+                <span className="absolute top-2 right-2 min-w-[16px] h-4 bg-red-500 text-white text-[9px] font-bold rounded-full flex items-center justify-center px-1">
+                  {unreadNotificationsCount}
+                </span>
+              )}
+              <div className="absolute left-16 bg-gray-900 dark:bg-white text-white dark:text-black px-3 py-2 rounded-lg text-sm font-medium opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50 hidden sm:block">
+                Notifications
+              </div>
+            </motion.button>
+          </motion.div>
+        )}
+
         <motion.div
           className="flex justify-center mt-4"
           initial={{ opacity: 0, y: 20 }}
