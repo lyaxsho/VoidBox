@@ -1,17 +1,13 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lyaxsho/VoidBox/main/frontend/public/darkpro.png">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/lyaxsho/VoidBox/main/frontend/public/lightpro.png">
-  <img alt="VoidBox Logo" src="https://raw.githubusercontent.com/lyaxsho/VoidBox/main/frontend/public/lightpro.png" width="160" />
-</picture>
+<img alt="VoidBox: drop a file, get a link. The bytes live in Telegram." src="docs/readme/hero.svg" width="100%" />
 
 # VoidBox — Version ख
 ## Modern, Privacy-Focused, Telegram-Powered Cloud Storage
 
 VoidBox is an outstanding, secure, and privacy-friendly file and text storage web application that transforms **Telegram** into an infinite, free cloud storage driver. It features a modern React SPA frontend, a TypeScript Express backend, and leverages MongoDB Atlas to map users, files, and channels dynamically.
 
-[Live Demo](https://voidbox.lyaxsh.com) · [Backend API](https://voidbox-backend.fly.dev/api)
+[Live Demo](https://voidbox.lyaxsh.com) · Backend on [Railway](https://railway.com)
 
 ---
 
@@ -31,6 +27,8 @@ VoidBox is an outstanding, secure, and privacy-friendly file and text storage we
 
 ## 🧭 Architecture
 
+<img alt="Standard storage: up to 2 GB in a shared bot channel. Secure storage: up to 5 GB in your own Telegram channel." src="docs/readme/storage-modes.svg" width="100%" />
+
 VoidBox supports two distinct storage types:
 1. **Standard Storage (Shared Bot Channel)**: Uploads are sent to a shared bot channel. Public share links are generated with randomly hashed slugs. Anyone with the URL can view/download.
 2. **Secure Storage (User Private Channel)**: Uploads are sent to the user's private channel using their own MTProto session. This ensures maximum privacy, requiring the user's active Telegram authentication to decrypt or stream the content.
@@ -43,7 +41,7 @@ graph TB
     subgraph Vercel["Vercel CDN"]
         CDN["Static Frontend Bundle"]
     end
-    subgraph Fly["Fly.io · voidbox-backend"]
+    subgraph Railway["Railway · voidbox-backend"]
         API["Express API<br/>:4000"]
         Cron["Hourly cron<br/>expired file cleanup"]
         Queue["Standard upload queue"]
@@ -105,10 +103,23 @@ graph TB
 *   **QR Code Sharing:** SVG QR code generation for quick file sharing to mobile devices.
 *   **Web Share Integration:** Triggers the native mobile OS sharing sheet on touch devices, falling back to clipboard copying on desktop.
 
+### ⚡ Background Uploads (Secure Mode)
+*   **Worker-Thread Encryption:** MTProto AES-IGE runs in a dedicated Worker Thread (`uploadWorker.ts`), so health checks and API calls stay fast during multi-GB uploads.
+*   **Native AES-IGE:** `nativeAesIge.ts` implements IGE on top of Node's OpenSSL AES (AES-NI) instead of pure-JS crypto.
+*   **Parallel Senders:** Large files upload through several MTProto connections at once, with staggered starts to spread CPU load.
+*   **Upload Now, Send Later:** Files land on disk, the API answers immediately, and the Telegram transfer finishes in the background (`bgUploadStore.ts`). The preview page shows live speed, ETA and CPU-throttle warnings.
+*   **Rate Limits per User:** `SECURE_UPLOAD_RATE_MBPS` / `SECURE_DOWNLOAD_RATE_MBPS` cap large transfers so a small VM keeps its CPU credits.
+
+### 🔔 Notifications & Accounts
+*   **Live Announcements:** Admins publish notifications that reach open tabs instantly over Server-Sent Events (`sse.ts`), with an unread badge in the sidebar.
+*   **Password Reset:** Emailed 15-minute reset links and a dedicated change-password page.
+*   **Expiry Presets & Watcher:** Pick an expiry when dropping a file or note; the app warns you before your own drops expire.
+
 ### 🛠️ Admin Dashboard
 *   **Aggregate Analytics:** Comprehensive charts illustrating total users, verified accounts, active Telegram connections, and overall storage usage.
 *   **User Management Sheet:** View, filter, verify, designate admin privileges, unlink Telegram sessions, or remove accounts entirely.
 *   **Global File Control:** Browse, search, and delete any standard file drop.
+*   **Notification Manager:** Create, edit and remove site-wide announcements.
 
 ---
 
@@ -128,10 +139,18 @@ VoidBox/
 │   │   ├── telegramPool.ts       # GramJS client connection pooling manager
 │   │   ├── standardStorage.ts    # Direct & chunked upload distribution logics
 │   │   ├── uploadQueue.ts        # Concurrency-controlled standard upload queue
+│   │   ├── secureUpload.ts       # Spawns secure uploads in a Worker Thread
+│   │   ├── uploadWorker.ts       # Worker: MTProto encryption + parallel upload
+│   │   ├── nativeAesIge.ts       # AES-256-IGE on Node's native crypto
+│   │   ├── bgUploadStore.ts      # Registry of in-flight background uploads
+│   │   ├── uploadProgressStore.ts # Progress/ETA for upload polling
+│   │   ├── sse.ts                # Server-Sent Events for live notifications
+│   │   ├── fleetTelemetry.ts     # Optional CPU/memory/disk heartbeat
 │   │   ├── email.ts              # Resend email templates (Verify & Magic link)
 │   │   └── cron.ts               # Expired file cleanup worker
 │   ├── Dockerfile
-│   ├── fly.toml
+│   ├── railway.json          # Railway build + healthcheck config
+│   ├── fly.toml              # Legacy Fly.io config
 │   └── package.json
 ├── frontend/
 │   ├── src/
@@ -142,6 +161,8 @@ VoidBox/
 │   │   │   ├── FilePreviewPage.tsx # Dynamic multimedia content renderer
 │   │   │   ├── LoginPage.tsx     # Strength-check forms & magic link portals
 │   │   │   ├── AdminPage.tsx     # Platform analytics dashboard
+│   │   │   ├── NotificationPanel.tsx # Announcement inbox
+│   │   │   ├── ChangePasswordPage.tsx # Password reset form
 │   │   │   └── Sidebar.tsx       # Desktop layout navigation panel
 │   │   ├── hooks/
 │   │   │   ├── useAuth.ts        # Client login credentials & token tracker
@@ -152,6 +173,8 @@ VoidBox/
 │   │   └── main.tsx              # React mounting root
 │   ├── tailwind.config.js
 │   └── package.json
+├── docs/readme/              # README artwork (generated SVGs)
+├── scripts/readme-art/       # Satori script that renders docs/readme/*.svg
 └── readme.md                     # Documentation
 ```
 
@@ -160,6 +183,8 @@ VoidBox/
 ## 🔄 Dynamic Workflows
 
 ### 1. Upload Flow (Standard vs. Secure Storage)
+
+<img alt="Upload flow: drop, encrypt and send, land in Telegram, share and expire" src="docs/readme/upload-flow.svg" width="100%" />
 
 VoidBox determines standard vs. secure storage modes based on the user's preferences and linked Telegram accounts:
 
@@ -315,15 +340,19 @@ TG_API_HASH=your_telegram_api_hash       # Get from my.telegram.org
 TELEGRAM_BOT_TOKEN=your_bot_token        # Get from @BotFather
 TELEGRAM_CHANNEL_ID=-100xxxxxxxxxx        # ID of your shared Telegram storage channel
 
-# Concurrency
-STANDARD_UPLOAD_CONCURRENCY=2
+# Concurrency & throttling
+STANDARD_UPLOAD_CONCURRENCY=4
+SECURE_UPLOAD_CONCURRENCY=2
+SECURE_UPLOAD_RATE_MBPS=3
+SECURE_DOWNLOAD_RATE_MBPS=3
+TZ=Asia/Kolkata
 ```
 
 #### Frontend Configuration (`frontend/.env`)
 Create a `.env` file inside the `frontend` folder:
 
 ```env
-VITE_BACKEND_URL=https://voidbox-backend.fly.dev/api
+VITE_BACKEND_URL=https://<your-railway-domain>/api
 ```
 
 ---
@@ -363,6 +392,9 @@ npm run dev
 *   `POST /api/auth/link-telegram/verify` — Validates the Telegram OTP code and optional 2FA password to save the session.
 *   `DELETE /api/auth/link-telegram` — Removes active Telegram session integrations.
 *   `PATCH /api/auth/secure-upload` — Toggle user's default storage mode (Standard vs. Secure).
+*   `PATCH /api/auth/change-name` — Update the display name.
+*   `POST /api/auth/request-password-change` — Email a 15-minute password reset link.
+*   `POST /api/auth/reset-password` — Set a new password using the emailed token.
 *   `GET  /api/auth/queue-status` — Retrieve current job status for standard file uploads.
 
 ### 📁 File & Storage Routes
@@ -376,6 +408,8 @@ npm run dev
 *   `POST /api/mydrops/bulk-delete` — Batch deletion endpoint (supports up to 100 slugs).
 *   `POST /api/flag` — Flag drops for abuse.
 *   `GET  /api/upload-progress/:uploadId` — Poll status/progress of background chunk processing.
+*   `GET  /api/notifications/active` — Active announcements for the current user.
+*   `GET  /api/notifications/stream` — Server-Sent Events stream of new announcements.
 
 ### 🛡️ Admin Routes
 *   `GET  /api/admin/stats` — Retrieve global system counts and storage metrics.
@@ -384,24 +418,45 @@ npm run dev
 *   `DELETE /api/admin/users/:id` — Delete a user and clean up all their files.
 *   `GET  /api/admin/files` — Fetch a paginated list of all public standard files.
 *   `DELETE /api/admin/files/:id` — Remove a file from standard storage.
+*   `GET|POST /api/admin/notifications` — List or create announcements.
+*   `PATCH|DELETE /api/admin/notifications/:id` — Edit or remove an announcement.
 
 ---
 
 ## 🚀 Deployment
 
-### Backend Service (Fly.io / Railway / Render)
-Deploy using the provided `Dockerfile`. For Fly.io:
+### Backend Service (Railway)
+The backend builds from `backend/Dockerfile`; `backend/railway.json` sets the health check (`GET /`) and restart policy.
+
+1. Create a Railway project and a service from this repository, with **Root Directory** set to `backend`.
+2. Add every variable from the backend `.env` above under **Variables**. Do not set `PORT`: Railway injects it.
+3. Deploy, then open **Settings → Networking → Generate Domain**.
+4. Point the frontend's `VITE_BACKEND_URL` at `https://<that-domain>/api` and redeploy the frontend.
+
+Or deploy straight from your machine with the Railway CLI:
 ```sh
 cd backend
-fly launch
+railway link
+railway up
 ```
-Make sure to configure all environment variables under your hosting provider's dashboard settings.
+
+`backend/fly.toml` is kept for anyone who prefers Fly.io (`fly deploy` from `backend/`).
 
 ### Frontend Client (Vercel / Netlify)
 Connect your repository and point the build configuration to the `frontend/` folder:
 *   **Build Command:** `npm run build`
 *   **Output Directory:** `dist`
 *   **Build Environment Variable:** `VITE_BACKEND_URL=https://your-backend-api.com/api`
+
+---
+
+## 🎨 README Artwork
+The banner and diagrams in `docs/readme/` are rendered from code with [Satori](https://github.com/vercel/satori). Edit `scripts/readme-art/generate.mjs`, then:
+```sh
+cd scripts/readme-art
+npm install
+npm run build
+```
 
 ---
 
