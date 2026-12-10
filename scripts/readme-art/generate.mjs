@@ -17,6 +17,9 @@ const fonts = [
   { name: 'Deva', weight: 700, data: await font('noto-sans-devanagari', 'noto-sans-devanagari-devanagari-700-normal.woff') },
 ];
 
+// The VoidBox logo (white on transparent), trimmed from frontend/public/darkpro.png.
+const logo = `data:image/png;base64,${(await readFile(path.resolve(here, '../../docs/readme/logo.png'))).toString('base64')}`;
+
 // Palette: an ink-violet void, Telegram's own blue as the event horizon.
 const C = {
   void: '#120F24',
@@ -119,11 +122,8 @@ const hero = h(
   // Wordmark + promise.
   h(
     'div',
-    { flexDirection: 'column', position: 'absolute', left: 80, top: 92, width: 700 },
-    text(
-      { fontFamily: 'Bricolage', fontWeight: 800, fontSize: 132, color: C.paper, letterSpacing: -5, lineHeight: 1 },
-      'VoidBox',
-    ),
+    { flexDirection: 'column', position: 'absolute', left: 80, top: 54, width: 700 },
+    { type: 'img', props: { src: logo, width: 291, height: 210, style: { width: 291, height: 210 } } },
     text(
       { fontFamily: 'Plex', fontWeight: 400, fontSize: 30, color: C.paper, marginTop: 26, lineHeight: 1.35, width: 600 },
       'Drop a file, get a link. The bytes live in Telegram, not on our disks.',
