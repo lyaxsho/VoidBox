@@ -7,9 +7,13 @@ import {
   streamFileToResponse,
   parseRangeHeader,
   isSessionAuthError,
+  streamPartsToResponse,
+  downloadParts,
+  deleteMessage,
 } from './telegram.js';
-import { acquireClient, releaseClient, invalidateClient } from './telegramPool.js';
-import { secureUploadInWorker } from './secureUpload.js';
+import { acquireClient, releaseClient, invalidateClient, secureMaxBytes, MAX_UPLOAD_BYTES, TELEGRAM_FILE_MAX } from './telegramPool.js';
+import { isBotMtprotoConfigured, botChannelId, botSessionString, getBotClient } from './botMtproto.js';
+import { uploadPartsInWorker, splitParts } from './secureUpload.js';
 import {
   streamBotFileToResponse,
   downloadBotFileBuffer,
@@ -24,7 +28,7 @@ import {
   STANDARD_CHUNK_SIZE,
 } from './standardStorage.js';
 import { extractAuth, usesSecureStorage } from './jwtAuth.js';
-import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification } from './models.js';
+import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, type IUser } from './models.js';
 import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
 import { registerBgUpload, completeBgUpload, failBgUpload, getBgUpload } from './bgUploadStore.js';
 import crypto from 'crypto';
@@ -34,6 +38,12 @@ import AdmZip from 'adm-zip';
 import rateLimit from 'express-rate-limit';
 
 const router = Router();
+
+const localUploadDir = isLocalDevelopmentStorage();
+function isLocalDevelopmentStorage() {
+  return process.env.NODE_ENV === 'development' && process.env.VOIDBOX_LOCAL_UPLOAD_DIR
+    ? path.resolve(process.env.VOIDBOX_LOCAL_UPLOAD_DIR) : null;
+}
 
 function buildCandidateChannels(
   fileChannelId: number | undefined | null,
@@ -103,14 +113,14 @@ function safeFilename(name: string): string {
 
 async function resolveSecureMode(req: Request): Promise<{
   auth: NonNullable<ReturnType<typeof extractAuth>>;
-  user: NonNullable<Awaited<ReturnType<typeof User.findById>>>;
+  user: IUser;
   secure: boolean;
   effectiveSession: string | undefined;
   effectiveChannelId: number | undefined;
 } | null> {
   const auth = extractAuth(req);
   if (!auth) return null;
-  const user = await User.findById(auth.id) as any;
+  const user = await User.findById(auth.id);
   if (!user) return null;
   // Fall back to DB values if JWT is missing session/channel (stale token scenario)
   const effectiveSession: string | undefined = auth.session || user.telegram_session || undefined;
@@ -125,6 +135,11 @@ async function resolveSecureMode(req: Request): Promise<{
 }
 
 // POST /upload
+// Public: upload limits, so the app can check sizes before sending anything.
+router.get('/limits', (_req, res) => {
+  res.json({ maxUploadBytes: MAX_UPLOAD_BYTES, telegramPartBytes: TELEGRAM_FILE_MAX });
+});
+
 router.post('/upload', async (req: Request, res: Response) => {
   const resolved = await resolveSecureMode(req);
   if (!resolved) {
@@ -133,6 +148,10 @@ router.post('/upload', async (req: Request, res: Response) => {
 
   const { auth, user, effectiveSession, effectiveChannelId } = resolved;
   const isNote = req.body.is_note === 'true';
+  const folder = cleanName(req.body.folder);
+  if (folder && !user.folders?.includes(folder)) {
+    return res.status(400).json({ error: 'The selected folder no longer exists.' });
+  }
   const secure = isNote ? false : resolved.secure;
 
   const u = user as any;
@@ -162,14 +181,12 @@ router.post('/upload', async (req: Request, res: Response) => {
   const { name, size, mimetype, data, tempFilePath } = file;
   const tempPath = tempFilePath;
 
-  const maxSize = secure ? 5 * 1024 * 1024 * 1024 : STANDARD_MAX_BYTES;
+  // Files larger than Telegram's per-file limit are stored as several parts, so the only cap is
+  // the server's temp disk (MAX_UPLOAD_BYTES). Standard over the legacy Bot API keeps its 2 GB cap.
+  const maxSize = secure || isBotMtprotoConfigured() ? MAX_UPLOAD_BYTES : STANDARD_MAX_BYTES;
   if (size > maxSize) {
     if (tempPath) fs.unlink(tempPath).catch(() => {});
-    return res.status(413).json({
-      error: secure
-        ? 'File too large (max 5GB for Secure Upload).'
-        : `File too large (max ${STANDARD_MAX_BYTES / 1024 / 1024}MB on standard storage).`,
-    });
+    return res.status(413).json({ error: `File too large (max ${Math.round(maxSize / 1024 ** 3)} GB per upload).` });
   }
 
   const slug = crypto.randomBytes(12).toString('base64url');
@@ -196,6 +213,31 @@ router.post('/upload', async (req: Request, res: Response) => {
   }
   const uploadId = typeof req.body.upload_id === 'string' ? req.body.upload_id : crypto.randomUUID();
 
+  // The isolated localhost launcher provides a dedicated filesystem store for demo uploads.
+  if (localUploadDir && !secure) {
+    const storedPath = path.join(localUploadDir, slug);
+    try {
+      await fs.mkdir(localUploadDir, { recursive: true });
+      if (tempPath) {
+        await fs.copyFile(tempPath, storedPath, fsSync.constants.COPYFILE_EXCL);
+        await fs.unlink(tempPath).catch(() => {});
+      } else {
+        await fs.writeFile(storedPath, data, { flag: 'wx' });
+      }
+      await File.create({ name, size, mimetype, slug, uploader_ip, storage_mode, expiry_at,
+        telegram_file_id: '', telegram_message_id: '', tg_upload_status: 'done', temp_file_path: storedPath });
+      await UserFile.create({ user_id: auth.id, name, size, mimetype, slug, storage_mode, expiry_at,
+        notes: req.body.notes || undefined, folder, thumbnail: req.body.thumbnail || undefined, type: isNote ? 'note' : 'file' });
+      return res.status(201).json({ slug, storage_mode, bg_upload: false, backend: 'local',
+        file: { name, size, mimetype, created_at: new Date().toISOString(), download_count: 0, expiry_at: expiry_at ?? null } });
+    } catch (error) {
+      await Promise.allSettled([File.deleteOne({ slug }), fs.unlink(storedPath)]);
+      if (tempPath) await fs.unlink(tempPath).catch(() => {});
+      console.error('[local-upload] save failed:', error);
+      return res.status(500).json({ error: 'Could not save file locally.' });
+    }
+  }
+
   const uploadSource = tempPath || data;
 
   // ════════════════════════════════════════════════════════════════════════════
@@ -205,6 +247,9 @@ router.post('/upload', async (req: Request, res: Response) => {
     if (!tempPath) {
       return res.status(400).json({ error: 'Temp file path missing — cannot use worker upload.' });
     }
+    // One Telegram file per part: 2000 MiB, or 4000 MiB when the linked account has Premium.
+    const secureParts = splitParts(size, await secureMaxBytes(effectiveSession!));
+    const multiPart = secureParts.length > 1;
 
     try {
       // 1. Create DB records immediately with status='pending'
@@ -218,6 +263,7 @@ router.post('/upload', async (req: Request, res: Response) => {
         bg_upload_id: uploadId,
         download_count: 0,
         channel_id: effectiveChannelId,
+        ...(multiPart && { is_chunked: true, total_chunks: secureParts.length, part_transport: 'mtproto' }),
         ...(expiry_at && { expiry_at }),
       });
       await UserFile.create({
@@ -228,6 +274,7 @@ router.post('/upload', async (req: Request, res: Response) => {
         size,
         storage_mode,
         notes: req.body.notes || null,
+        folder,
         type: isNote ? 'note' : 'file',
         thumbnail: req.body.thumbnail || undefined,
         ...(expiry_at && { expiry_at }),
@@ -255,7 +302,7 @@ router.post('/upload', async (req: Request, res: Response) => {
     setImmediate(async () => {
       try {
         await File.updateOne({ slug }, { tg_upload_status: 'uploading' });
-        const tgInfo = await secureUploadInWorker({
+        const stored = await uploadPartsInWorker({
           sessionStr: effectiveSession!,
           channelId: effectiveChannelId!,
           filePath: tempPath,
@@ -263,10 +310,16 @@ router.post('/upload', async (req: Request, res: Response) => {
           mimetype,
           fileSize: size,
           uploadId,
+          parts: secureParts,
         });
+        if (multiPart) {
+          await FileChunk.insertMany(stored.map((p, i) => ({
+            file_slug: slug, chunk_index: i, telegram_file_id: p.file_id, telegram_message_id: p.message_id, size: p.size,
+          })));
+        }
+        const tgInfo = stored[0];
         await File.updateOne({ slug }, {
-          telegram_file_id: tgInfo.file_id,
-          telegram_message_id: tgInfo.message_id,
+          ...(multiPart ? {} : { telegram_file_id: tgInfo.file_id, telegram_message_id: tgInfo.message_id }),
           tg_upload_status: 'done',
           $unset: { temp_file_path: '', bg_upload_id: '' },
         });
@@ -322,7 +375,7 @@ router.post('/upload', async (req: Request, res: Response) => {
         if (uploadId) markUploadDone(uploadId);
         await UserFile.create({
           user_id: auth.id, name, slug, mimetype, size, storage_mode,
-          notes: req.body.notes || null, type: 'note',
+          notes: req.body.notes || null, folder, type: 'note',
           thumbnail: req.body.thumbnail || undefined,
           ...(expiry_at && { expiry_at }),
         });
@@ -345,7 +398,7 @@ router.post('/upload', async (req: Request, res: Response) => {
       });
       await UserFile.create({
         user_id: auth.id, name, slug, mimetype, size, storage_mode,
-        notes: req.body.notes || null, type: 'note',
+        notes: req.body.notes || null, folder, type: 'note',
         thumbnail: req.body.thumbnail || undefined,
         ...(expiry_at && { expiry_at }),
       });
@@ -365,8 +418,11 @@ router.post('/upload', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Temp file path missing.' });
   }
 
-  const totalChunks = size > STANDARD_CHUNK_SIZE ? Math.ceil(size / STANDARD_CHUNK_SIZE) : 1;
-  const isChunked = size > STANDARD_CHUNK_SIZE;
+  // Standard storage: the shared bot over MTProto (≤2000 MiB parts) when configured, else Bot API chunks.
+  const viaMtproto = isBotMtprotoConfigured();
+  const mtParts = viaMtproto ? splitParts(size, TELEGRAM_FILE_MAX) : [];
+  const totalChunks = viaMtproto ? mtParts.length : size > STANDARD_CHUNK_SIZE ? Math.ceil(size / STANDARD_CHUNK_SIZE) : 1;
+  const isChunked = viaMtproto || size > STANDARD_CHUNK_SIZE;
 
   try {
     // Create DB records immediately
@@ -377,6 +433,7 @@ router.post('/upload', async (req: Request, res: Response) => {
       storage_mode,
       is_chunked: isChunked,
       ...(isChunked && { total_chunks: totalChunks }),
+      ...(viaMtproto && { part_transport: 'mtproto' }),
       tg_upload_status: 'pending',
       temp_file_path: tempPath,
       bg_upload_id: uploadId,
@@ -391,6 +448,7 @@ router.post('/upload', async (req: Request, res: Response) => {
       size,
       storage_mode,
       notes: req.body.notes || null,
+      folder,
       type: 'file',
       thumbnail: req.body.thumbnail || undefined,
       ...(expiry_at && { expiry_at }),
@@ -418,7 +476,22 @@ router.post('/upload', async (req: Request, res: Response) => {
     try {
       await File.updateOne({ slug }, { tg_upload_status: 'uploading' });
 
-      if (isChunked) {
+      if (viaMtproto) {
+        const stored = await uploadPartsInWorker({
+          sessionStr: await botSessionString(),
+          channelId: botChannelId(),
+          filePath: tempPath,
+          filename: uniqueName,
+          mimetype,
+          fileSize: size,
+          uploadId,
+          parts: mtParts,
+        });
+        await FileChunk.insertMany(stored.map((p, i) => ({
+          file_slug: slug, chunk_index: i, telegram_file_id: p.file_id, telegram_message_id: p.message_id, size: p.size,
+        })));
+        await File.updateOne({ slug }, { tg_upload_status: 'done', $unset: { temp_file_path: '', bg_upload_id: '' } });
+      } else if (isChunked) {
         await uploadChunkedViaQueue(uploadSource, uniqueName, size, async (chunkIndex, _total, tgInfo) => {
           const chunkBytes = Math.min(STANDARD_CHUNK_SIZE, size - chunkIndex * STANDARD_CHUNK_SIZE);
           updateUploadProgress(uploadId, chunkBytes);
@@ -511,22 +584,25 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
     if (file.expiry_at && new Date(file.expiry_at) < new Date()) {
       return res.status(410).json({ error: 'File expired.' });
     }
-    await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
+    // In-app previews (?preview=1) and range requests after the first byte are not downloads.
+    const rangeHdr = typeof req.headers.range === 'string' ? req.headers.range : '';
+    if (req.query.preview !== '1' && (!rangeHdr || /^bytes=0-/.test(rangeHdr))) {
+      await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
+    }
 
     const safeName = safeFilename(file.name);
     const inline = file.mimetype === 'application/pdf';
     const tgStatus = (file as any).tg_upload_status ?? 'done';
 
     // ── Temp-file fallback: serve from ephemeral disk while bg upload is in-flight ──
-    if (tgStatus !== 'done') {
-      if (tgStatus === 'failed') {
-        return res.status(503).json({ error: 'Upload to Telegram failed. Please contact support or re-upload.' });
-      }
-      // 'pending' or 'uploading' — try to stream from temp file
+    if (tgStatus !== 'done' || (file as any).temp_file_path) {
+      // pending, uploading or failed: the temp file (kept on failure) is the copy to serve
       const tempPath = (file as any).temp_file_path as string | undefined;
       if (tempPath) {
         try {
-          const stream = fsSync.createReadStream(tempPath);
+          const stat = await fs.stat(tempPath);
+          const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, stat.size);
+          const stream = fsSync.createReadStream(tempPath, range ? { start: range.start, end: range.end } : undefined);
           await new Promise<void>((resolve, reject) => {
             let opened = false;
             stream.once('open', () => {
@@ -540,11 +616,16 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
             });
           });
 
-          const stat = await fs.stat(tempPath);
           res.setHeader('Content-Type', file.mimetype || 'application/octet-stream');
           res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${safeName}"`);
-          res.setHeader('Content-Length', String(stat.size));
           res.setHeader('Accept-Ranges', 'bytes');
+          if (range) {
+            res.status(206);
+            res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${stat.size}`);
+            res.setHeader('Content-Length', String(range.end - range.start + 1));
+          } else {
+            res.setHeader('Content-Length', String(stat.size));
+          }
 
           stream.on('error', (err) => {
             console.error('[download-tempfile] stream error:', err);
@@ -558,7 +639,7 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
           console.warn(`[download-tempfile] temp file not accessible: ${tempPath}`, err?.message || err);
         }
       }
-      return res.status(503).json({ error: 'File is still being processed. Please try again in a moment.' });
+      return res.status(503).json({ error: tgStatus === 'failed' ? 'Upload to Telegram failed. Please re-upload this file.' : 'File is still being processed. Please try again in a moment.' });
     }
 
     if (file.storage_mode === 'secure') {
@@ -583,6 +664,15 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
       try {
         let streamSuccess = false;
         let lastErr: any = null;
+        // Multi-part Secure file: stream its parts in order from the file's channel.
+        if (file.is_chunked && (file as any).part_transport === 'mtproto') {
+          const parts = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
+          if (parts.length !== file.total_chunks) return res.status(500).json({ error: 'File parts missing.' });
+          await streamPartsToResponse(client, file.channel_id || candidateChannels[0],
+            parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })), res,
+            { fileSize: file.size, mimetype: file.mimetype || 'application/octet-stream', filename: safeName, inline, range });
+          return;
+        }
         for (const channelId of candidateChannels) {
           try {
             await streamFileToResponse(
@@ -624,6 +714,17 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
       } finally {
         releaseClient(dlSession);
       }
+      return;
+    }
+
+    if (file.is_chunked && (file as any).part_transport === 'mtproto') {
+      // Standard file stored by the bot over MTProto (≤2000 MiB parts).
+      const parts = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
+      if (parts.length !== file.total_chunks) return res.status(500).json({ error: 'File parts missing.' });
+      const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, file.size);
+      await streamPartsToResponse(await getBotClient(), botChannelId(),
+        parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })), res,
+        { fileSize: file.size, mimetype: file.mimetype || 'application/octet-stream', filename: safeName, inline, range });
       return;
     }
 
@@ -677,6 +778,12 @@ router.post('/flag', async (req, res) => {
   }
 });
 
+/** A temp file is kept only while the Telegram copy is pending, uploading or failed: then it is the copy to read. */
+async function readTempCopy(file: any): Promise<Buffer | null> {
+  if (!file.temp_file_path) return null;
+  try { return await fs.readFile(file.temp_file_path); } catch { return null; }
+}
+
 router.get('/note-content/:slug', async (req, res) => {
   const auth = extractAuth(req);
   const { slug } = req.params;
@@ -686,8 +793,13 @@ router.get('/note-content/:slug', async (req, res) => {
     if (!file) return res.status(404).json({ error: 'File not found.' });
 
     let buffer = Buffer.alloc(0);
+    const tempCopy = await readTempCopy(file);
 
-    if (file.storage_mode === 'secure') {
+    if (tempCopy) {
+      buffer = tempCopy;
+    } else if ((file.tg_upload_status ?? 'done') !== 'done') {
+      return res.status(503).json({ error: 'File is still being processed. Please try again in a moment.' });
+    } else if (file.storage_mode === 'secure') {
       if (!auth) {
         return res.status(401).json({ error: 'Authentication required (private storage).' });
       }
@@ -724,6 +836,10 @@ router.get('/note-content/:slug', async (req, res) => {
       } finally {
         releaseClient(noteSession);
       }
+    } else if (file.is_chunked && (file as any).part_transport === 'mtproto') {
+      const parts = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
+      buffer = await downloadParts(await getBotClient(), botChannelId(),
+        parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })));
     } else if (file.is_chunked) {
       const chunks = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
       buffer = await downloadChunkedBotFileBuffer(chunks);
@@ -755,8 +871,13 @@ router.get('/zip-list/:slug', async (req, res) => {
     }
 
     let buffer = Buffer.alloc(0);
+    const tempCopy = await readTempCopy(file);
 
-    if (file.storage_mode === 'secure') {
+    if (tempCopy) {
+      buffer = tempCopy;
+    } else if ((file.tg_upload_status ?? 'done') !== 'done') {
+      return res.status(503).json({ error: 'File is still being processed. Please try again in a moment.' });
+    } else if (file.storage_mode === 'secure') {
       if (!auth) {
         return res.status(401).json({ error: 'Authentication required (private storage).' });
       }
@@ -793,6 +914,10 @@ router.get('/zip-list/:slug', async (req, res) => {
       } finally {
         releaseClient(zipSession);
       }
+    } else if (file.is_chunked && (file as any).part_transport === 'mtproto') {
+      const parts = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
+      buffer = await downloadParts(await getBotClient(), botChannelId(),
+        parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })));
     } else if (file.is_chunked) {
       const chunks = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
       buffer = await downloadChunkedBotFileBuffer(chunks);
@@ -813,14 +938,18 @@ router.get('/mydrops', mydropsLimiter, async (req, res) => {
   try {
     const auth = extractAuth(req);
     if (!auth) return res.status(401).json({ error: 'Authentication required' });
-    const files = await UserFile.find({
-      user_id: auth.id,
-      $or: [
-        { expiry_at: { $exists: false } },
-        { expiry_at: null },
-        { expiry_at: { $gt: new Date() } }
-      ]
-    }).sort({ created_at: -1 });
+    const files = await UserFile.aggregate([
+      { $match: { user_id: auth.id, trashed_at: null } },
+      { $lookup: { from: File.collection.name, localField: 'slug', foreignField: 'slug', as: 'fileMeta' } },
+      { $set: { expiry_at: { $cond: [
+        { $gt: [{ $size: '$fileMeta' }, 0] },
+        { $ifNull: [{ $arrayElemAt: ['$fileMeta.expiry_at', 0] }, null] },
+        '$expiry_at',
+      ] } } },
+      { $match: { $or: [{ expiry_at: null }, { expiry_at: { $gt: new Date() } }] } },
+      { $project: { fileMeta: 0 } },
+      { $sort: { created_at: -1 } },
+    ]);
     res.json({ files });
   } catch (err) {
     console.error('mydrops fetch error:', err);
@@ -828,8 +957,59 @@ router.get('/mydrops', mydropsLimiter, async (req, res) => {
   }
 });
 
-async function deleteUserDrop(slug: string, auth: any): Promise<{ ok: boolean; reason?: string }> {
-  const userFile = await UserFile.findOne({ slug, user_id: auth.id });
+// Trash changes a vault entry only. Existing share links keep their expiry and access rules.
+router.get('/mydrops/trash', mydropsLimiter, async (req, res) => {
+  const owner = extractAuth(req);
+  if (!owner) return res.status(401).json({ error: 'Authentication required' });
+  try {
+    const files = await UserFile.find({ user_id: owner.id, trashed_at: { $ne: null } }).sort({ trashed_at: -1 }).lean();
+    res.json({ files });
+  } catch {
+    res.status(500).json({ error: 'Could not load Trash' });
+  }
+});
+
+router.post('/mydrops/trash', async (req, res) => {
+  const owner = extractAuth(req);
+  if (!owner) return res.status(401).json({ error: 'Authentication required' });
+  const slugs = req.body?.slugs as unknown;
+  const operation = req.body?.operation as unknown;
+  if (!Array.isArray(slugs) || !slugs.length || slugs.length > 100 ||
+    slugs.some(s => typeof s !== 'string' || !s || s.length > 128) ||
+    typeof operation !== 'string' || !/^[a-f0-9-]{36}$/i.test(operation)) {
+    return res.status(400).json({ error: 'Invalid Trash request' });
+  }
+  try {
+    const scope = { user_id: owner.id, slug: { $in: slugs } };
+    await UserFile.updateMany({ ...scope, trashed_at: null },
+      { $set: { trashed_at: new Date(), trash_operation: operation } });
+    const files = await UserFile.find({ ...scope, trash_operation: operation }).select('slug -_id').lean();
+    res.json({ moved: files.map(file => file.slug), operation });
+  } catch {
+    res.status(500).json({ error: 'Could not move files to Trash' });
+  }
+});
+
+router.post('/mydrops/trash/restore', async (req, res) => {
+  const owner = extractAuth(req);
+  if (!owner) return res.status(401).json({ error: 'Authentication required' });
+  const { slug, operation } = req.body ?? {};
+  const bySlug = typeof slug === 'string' && slug.length > 0 && slug.length <= 128;
+  const byOperation = typeof operation === 'string' && /^[a-f0-9-]{36}$/i.test(operation);
+  if (bySlug === byOperation) return res.status(400).json({ error: 'Specify one file or move operation' });
+  try {
+    const result = await UserFile.updateMany(
+      { user_id: owner.id, trashed_at: { $ne: null }, trash_purging: { $ne: true }, ...(bySlug ? { slug } : { trash_operation: operation }) },
+      { $unset: { trashed_at: 1, trash_operation: 1 } },
+    );
+    res.json({ restored: result.modifiedCount });
+  } catch {
+    res.status(500).json({ error: 'Could not restore files' });
+  }
+});
+
+async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promise<{ ok: boolean; reason?: string }> {
+  const userFile = await UserFile.findOne({ slug, user_id: auth.id, ...(fromTrash ? { trash_purging: true } : { trash_purging: { $ne: true } }) });
   if (!userFile) return { ok: false, reason: 'not_found' };
 
   const fileMeta = await File.findOne({ slug });
@@ -838,20 +1018,25 @@ async function deleteUserDrop(slug: string, auth: any): Promise<{ ok: boolean; r
       const dbUser = await User.findById(auth.id);
       const candidateChannels = buildCandidateChannels(fileMeta.channel_id, auth, dbUser);
 
-      if (fileMeta.storage_mode === 'secure' && auth.session && candidateChannels.length > 0) {
-        const { deleteMessage } = await import('./telegram.js');
-        const client = await acquireClient(auth.session);
+      const delSession: string | undefined = auth.session || (dbUser as any)?.telegram_session || undefined;
+      if (fileMeta.storage_mode === 'secure' && delSession && candidateChannels.length > 0) {
+        const client = await acquireClient(delSession);
         try {
+          // A multi-part Secure file is several messages; delete every part.
+          const ids = fileMeta.is_chunked
+            ? (await FileChunk.find({ file_slug: slug })).map((c) => parseInt(c.telegram_message_id, 10))
+            : [parseInt(fileMeta.telegram_message_id, 10)];
           for (const channelId of candidateChannels) {
             try {
-              await deleteMessage(client, channelId, parseInt(fileMeta.telegram_message_id, 10));
+              for (const id of ids) await deleteMessage(client, channelId, id);
+              if (fileMeta.is_chunked) await FileChunk.deleteMany({ file_slug: slug });
               break;
             } catch (err) {
               console.warn(`[delete] failed attempting channel ${channelId}:`, err);
             }
           }
         } finally {
-          releaseClient(auth.session);
+          releaseClient(delSession);
         }
       } else if (fileMeta.storage_mode === 'standard') {
         if (fileMeta.is_chunked) {
@@ -867,11 +1052,33 @@ async function deleteUserDrop(slug: string, auth: any): Promise<{ ok: boolean; r
     } catch (tgErr: any) {
       console.error('Telegram delete error (non-fatal):', tgErr?.message);
     }
+    if (localUploadDir && fileMeta.temp_file_path && path.dirname(path.resolve(fileMeta.temp_file_path)) === localUploadDir) {
+      await fs.unlink(fileMeta.temp_file_path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    }
     await File.deleteOne({ slug });
   }
   await UserFile.deleteOne({ slug, user_id: auth.id });
   return { ok: true };
 }
+
+router.delete('/mydrops/trash/:slug', async (req, res) => {
+  const owner = extractAuth(req);
+  if (!owner) return res.status(401).json({ error: 'Authentication required' });
+  const scope = { user_id: owner.id, slug: req.params.slug };
+  try {
+    const claim = await UserFile.findOneAndUpdate(
+      { ...scope, trashed_at: { $ne: null }, trash_purging: { $ne: true } },
+      { $set: { trash_purging: true } },
+    );
+    if (!claim) return res.status(404).json({ error: 'File unavailable in Trash' });
+    await deleteUserDrop(req.params.slug, owner, true);
+    res.json({ success: true });
+  } catch (error) {
+    await UserFile.updateOne(scope, { $unset: { trash_purging: 1 } }).catch(() => {});
+    console.error('[trash] delete failed:', error);
+    res.status(500).json({ error: 'Could not permanently delete file' });
+  }
+});
 
 router.delete('/mydrops/:slug', async (req, res) => {
   try {
@@ -911,6 +1118,97 @@ router.post('/mydrops/bulk-delete', async (req, res) => {
     console.error('mydrops bulk-delete error:', err);
     res.status(500).json({ error: 'Failed to bulk-delete user files.' });
   }
+});
+
+// ── Organisation: folders, stars, tags ────────────────────────────────────────
+const MAX_NAME = 60;
+const cleanName = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, MAX_NAME) : '');
+
+// Store expiry on File, the record used by downloads and cleanup.
+router.patch('/mydrops/:slug/expiry', async (req, res) => {
+  try {
+    const auth = extractAuth(req);
+    if (!auth) return res.status(401).json({ error: 'Authentication required' });
+    const value: unknown = req.body?.expiry_at;
+    const expiry = typeof value === 'string' ? new Date(value) : null;
+    const now = new Date();
+    if (value !== null && (!expiry || !(expiry > now))) {
+      return res.status(400).json({ error: 'Choose a future expiry date or Never.' });
+    }
+    const slug = req.params.slug;
+    if (!await UserFile.exists({ slug, user_id: auth.id })) {
+      return res.status(404).json({ error: 'File not found' });
+    }
+    const file = await File.findOneAndUpdate(
+      { slug, $or: [{ expiry_at: null }, { expiry_at: { $gt: now } }] },
+      { $set: { expiry_at: expiry } },
+      { new: true, projection: { expiry_at: 1 } }
+    );
+    if (!file) return res.status(404).json({ error: 'The file has expired or no longer exists.' });
+    return res.json({ expiry_at: file.expiry_at ?? null });
+  } catch (err) {
+    console.error('mydrops expiry error:', err);
+    return res.status(500).json({ error: 'Could not change expiry.' });
+  }
+});
+// PATCH /mydrops/:slug  { folder?, starred?, tags? }
+router.patch('/mydrops/:slug', async (req, res) => {
+  try {
+    const auth = extractAuth(req);
+    if (!auth) return res.status(401).json({ error: 'Authentication required' });
+    const set: Record<string, unknown> = {};
+    if ('folder' in req.body) set.folder = cleanName(req.body.folder);
+    if ('starred' in req.body) set.starred = req.body.starred === true;
+    if ('tags' in req.body) {
+      if (!Array.isArray(req.body.tags)) return res.status(400).json({ error: 'tags must be an array' });
+      set.tags = [...new Set(req.body.tags.map(cleanName).filter(Boolean))].slice(0, 12);
+    }
+    if (Object.keys(set).length === 0) return res.status(400).json({ error: 'Nothing to update' });
+    const file = await UserFile.findOneAndUpdate({ slug: req.params.slug, user_id: auth.id }, { $set: set }, { new: true });
+    if (!file) return res.status(404).json({ error: 'File not found' });
+    if (typeof set.folder === 'string' && set.folder) {
+      await User.updateOne({ _id: auth.id }, { $addToSet: { folders: set.folder } });
+    }
+    res.json({ file });
+  } catch (err) {
+    console.error('mydrops patch error:', err);
+    res.status(500).json({ error: 'Failed to update file.' });
+  }
+});
+
+// POST /folders { name }  — create an (empty) folder
+router.post('/folders', async (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  const name = cleanName(req.body?.name);
+  if (!name) return res.status(400).json({ error: 'Folder name required' });
+  const user = await User.findByIdAndUpdate(auth.id, { $addToSet: { folders: name } }, { new: true });
+  res.json({ folders: user?.folders || [] });
+});
+
+// PATCH /folders/:name { name }  — rename; moves its files too
+router.patch('/folders/:name', async (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  const from = cleanName(req.params.name);
+  const to = cleanName(req.body?.name);
+  if (!from || !to) return res.status(400).json({ error: 'Folder name required' });
+  await UserFile.updateMany({ user_id: auth.id, folder: from }, { $set: { folder: to } });
+  const user = await User.findById(auth.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  user.folders = [...new Set((user.folders || []).map((f) => (f === from ? to : f)))];
+  await user.save();
+  res.json({ folders: user.folders });
+});
+
+// DELETE /folders/:name  — removes the folder; its files move to the top level
+router.delete('/folders/:name', async (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  const name = cleanName(req.params.name);
+  await UserFile.updateMany({ user_id: auth.id, folder: name }, { $set: { folder: '' } });
+  const user = await User.findByIdAndUpdate(auth.id, { $pull: { folders: name } }, { new: true });
+  res.json({ folders: user?.folders || [] });
 });
 
 // (upload-progress route is registered at the top of this file, before the global limiter)

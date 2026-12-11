@@ -15,6 +15,8 @@ export interface IFile extends Document {
     storage_mode: StorageMode;
     is_chunked: boolean;
     total_chunks?: number;
+    /** How chunks were stored: undefined/'bot_api' = Bot API (≤19 MB pieces), 'mtproto' = MTProto parts (≤2000 MiB). */
+    part_transport?: 'bot_api' | 'mtproto';
     download_count: number;
     expiry_at?: Date;
     link_accessed_at?: Date;
@@ -39,6 +41,7 @@ const fileSchema = new Schema<IFile>({
     storage_mode: { type: String, enum: ['secure', 'standard'], default: 'standard' },
     is_chunked: { type: Boolean, default: false },
     total_chunks: { type: Number },
+    part_transport: { type: String, enum: ['bot_api', 'mtproto'] },
     download_count: { type: Number, default: 0 },
     expiry_at: { type: Date },
     link_accessed_at: { type: Date },
@@ -71,6 +74,8 @@ export interface IUser {
     photo_url?: string;
     channel_id?: number;
     channel_ids?: number[];
+    /** Folder names the user created (folders can be empty). */
+    folders?: string[];
     created_at: Date;
 }
 
@@ -94,6 +99,7 @@ const userSchema = new Schema<IUser>({
     photo_url: { type: String },
     channel_id: { type: Number },
     channel_ids: { type: [Number], default: [] },
+    folders: { type: [String], default: [] },
     created_at: { type: Date, default: Date.now },
 }, { _id: false });
 
@@ -127,6 +133,13 @@ export interface IUserFile extends Document {
     type: string;
     thumbnail?: string;
     expiry_at?: Date;
+    trashed_at?: Date;
+    trash_operation?: string;
+    trash_purging?: boolean;
+    /** Folder name inside the owner's vault; empty = top level. */
+    folder?: string;
+    starred?: boolean;
+    tags?: string[];
 }
 
 const userFileSchema = new Schema<IUserFile>({
@@ -141,6 +154,12 @@ const userFileSchema = new Schema<IUserFile>({
     type: { type: String, default: 'file' },
     thumbnail: { type: String },
     expiry_at: { type: Date },
+    trashed_at: { type: Date },
+    trash_operation: { type: String },
+    trash_purging: { type: Boolean },
+    folder: { type: String, default: '' },
+    starred: { type: Boolean, default: false },
+    tags: { type: [String], default: [] },
 });
 
 userFileSchema.index({ user_id: 1, created_at: -1 });
@@ -157,7 +176,7 @@ export interface IFileChunk extends Document {
 const fileChunkSchema = new Schema<IFileChunk>({
     file_slug: { type: String, required: true, index: true },
     chunk_index: { type: Number, required: true },
-    telegram_file_id: { type: String, required: true },
+    telegram_file_id: { type: String, default: '' },
     telegram_message_id: { type: String, required: true },
     size: { type: Number, required: true },
 });

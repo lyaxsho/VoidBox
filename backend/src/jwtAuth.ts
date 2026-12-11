@@ -17,8 +17,11 @@ export interface JwtPayload {
   is_admin?: boolean;
   telegram_linked: boolean;
   telegram_id?: number;
+  /** Only present in tokens issued before 2026-12-10. /auth/me swaps those for clean tokens. */
   session?: string;
   channel_id?: number;
+  /** 'download' = short-lived token that may only be used in a download URL. */
+  scope?: 'download';
 }
 
 export function buildJwtPayload(
@@ -33,7 +36,9 @@ export function buildJwtPayload(
     is_admin: user.is_admin || undefined,
     telegram_linked: telegramLinked,
     telegram_id: user.telegram_id,
-    session: session || undefined,
+    // The Telegram session is NOT embedded: a JWT is only signed, not encrypted, so anyone
+    // holding the token could read the session and take over the Telegram account.
+    // Routes load the session from the database instead (user.telegram_session).
     channel_id: user.channel_id,
   };
 }
@@ -48,15 +53,26 @@ export function extractAuth(req: Request): JwtPayload | null {
   if (authHeader?.startsWith('Bearer ')) {
     token = authHeader.split(' ')[1];
   }
+  let fromQuery = false;
   if (!token && typeof req.query.token === 'string') {
     token = req.query.token;
+    fromQuery = true;
   }
   if (!token) return null;
   try {
-    return jwt.verify(token, JWT_SECRET) as JwtPayload;
+    const payload = jwt.verify(token, JWT_SECRET) as JwtPayload;
+    // URLs get copied, shared and logged, so a token in the URL must be a download-only token,
+    // and a download-only token must never work as a login.
+    if (fromQuery !== (payload.scope === 'download')) return null;
+    return payload;
   } catch {
     return null;
   }
+}
+
+/** Download-only token for <video src>, <img src> and file links. Read access only, 12 h. */
+export function signDownloadToken(userId: string): string {
+  return jwt.sign({ id: userId, scope: 'download' }, JWT_SECRET, { expiresIn: '12h' });
 }
 
 export function userResponse(user: IUser, extra?: { channel_id?: number }) {
@@ -74,7 +90,9 @@ export function userResponse(user: IUser, extra?: { channel_id?: number }) {
     telegram_id: user.telegram_id,
     channel_id: extra?.channel_id ?? user.channel_id,
     channel_ids: user.channel_ids || [],
+    folders: user.folders || [],
     created_at: user.created_at,
+    download_token: signDownloadToken(String(user._id)),
   };
 }
 

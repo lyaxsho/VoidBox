@@ -23,6 +23,8 @@ export interface StreamFileOptions {
   filename: string;
   inline?: boolean;
   range?: ByteRange | null;
+  /** Write only the bytes (no headers, no end): used to stream one part of a multi-part file. */
+  partial?: boolean;
 }
 
 // Create a GramJS client from a session string
@@ -69,13 +71,37 @@ export function parseRangeHeader(
   return { start, end };
 }
 
+const peerCache = new WeakMap<TelegramClient, Map<number, Api.TypeInputPeer>>();
+
+/**
+ * Input peer for a channel. A user session usually has it cached; a bot logged in over MTProto
+ * often does not, but bots may look up channels they administer with access hash 0.
+ */
+export async function inputChannelPeer(client: TelegramClient, channelId: number): Promise<Api.TypeInputPeer> {
+  let cache = peerCache.get(client);
+  if (!cache) { cache = new Map(); peerCache.set(client, cache); }
+  const hit = cache.get(channelId);
+  if (hit) return hit;
+  let peer: Api.TypeInputPeer;
+  try {
+    peer = await client.getInputEntity(new Api.PeerChannel({ channelId: bigInt(channelId) }));
+  } catch {
+    const got: any = await client.invoke(new Api.channels.GetChannels({
+      id: [new Api.InputChannel({ channelId: bigInt(channelId), accessHash: bigInt.zero })],
+    }));
+    const ch = got.chats[0];
+    peer = new Api.InputPeerChannel({ channelId: ch.id, accessHash: ch.accessHash });
+  }
+  cache.set(channelId, peer);
+  return peer;
+}
+
 export async function getChannelMessage(
   client: TelegramClient,
   channelId: number,
   messageId: number
 ): Promise<Api.Message> {
-  const peer = new Api.PeerChannel({ channelId: bigInt(channelId) });
-  const inputPeer = await client.getInputEntity(peer);
+  const inputPeer = await inputChannelPeer(client, channelId);
 
   const result = await client.invoke(
     new Api.channels.GetMessages({
@@ -419,16 +445,18 @@ export async function streamFileToResponse(
   const disposition = inline ? 'inline' : 'attachment';
   const safeName = filename.replace(/[^\x20-\x7E]/g, '_');
 
-  res.setHeader('Content-Type', mimetype || 'application/octet-stream');
-  res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
+  if (!options.partial) {
+    res.setHeader('Content-Type', mimetype || 'application/octet-stream');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
 
-  if (range) {
-    res.status(206);
-    res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
-    res.setHeader('Content-Length', String(contentLength));
-  } else {
-    res.setHeader('Content-Length', String(fileSize));
+    if (range) {
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+      res.setHeader('Content-Length', String(contentLength));
+    } else {
+      res.setHeader('Content-Length', String(fileSize));
+    }
   }
 
   const fileBytesToDownload = contentLength;
@@ -498,7 +526,7 @@ export async function streamFileToResponse(
         nextBlockToWrite++;
       }
 
-      if (nextBlockToWrite > lastBlock && !aborted) {
+      if (nextBlockToWrite > lastBlock && !aborted && !options.partial) {
         res.end();
       }
     } catch (err: any) {
@@ -585,6 +613,7 @@ export async function streamFileToResponse(
       throw downloadError;
     }
   } catch (err: any) {
+    if (options.partial) throw err;
     if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to download file.' });
     } else {
@@ -600,6 +629,58 @@ export async function streamFileToResponse(
       }
     }
   }
+}
+
+export interface StoredPart { messageId: number; size: number }
+
+/**
+ * Stream a file stored as several Telegram messages, in order, honouring an HTTP Range across
+ * part boundaries (video seeking works on multi-part files).
+ */
+export async function streamPartsToResponse(
+  client: TelegramClient,
+  channelId: number,
+  parts: StoredPart[],
+  res: Response,
+  options: Omit<StreamFileOptions, 'partial'>
+): Promise<void> {
+  const { fileSize, mimetype, filename, inline, range } = options;
+  const start = range?.start ?? 0;
+  const end = range?.end ?? fileSize - 1;
+  const safeName = filename.replace(/[^\x20-\x7E]/g, '_');
+  res.setHeader('Content-Type', mimetype || 'application/octet-stream');
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${safeName}"`);
+  if (range) {
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+  }
+  res.setHeader('Content-Length', String(end - start + 1));
+  try {
+    let partStart = 0;
+    for (const part of parts) {
+      const partEnd = partStart + part.size - 1;
+      if (partEnd >= start && partStart <= end && !res.destroyed) {
+        await streamFileToResponse(client, channelId, part.messageId, res, {
+          fileSize: part.size, mimetype, filename, inline, partial: true,
+          range: { start: Math.max(start, partStart) - partStart, end: Math.min(end, partEnd) - partStart },
+        });
+      }
+      partStart += part.size;
+      if (partStart > end) break;
+    }
+    res.end();
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ error: 'Failed to download file.' });
+    else res.destroy();
+  }
+}
+
+/** Whole multi-part file in memory (small files only: notes, ZIP listing). */
+export async function downloadParts(client: TelegramClient, channelId: number, parts: StoredPart[]): Promise<Buffer> {
+  const bufs: Buffer[] = [];
+  for (const part of parts) bufs.push(await downloadFile(client, channelId, part.messageId));
+  return Buffer.concat(bufs);
 }
 
 /** Download full file into memory (ZIP listing, small notes). */

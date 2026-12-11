@@ -29,7 +29,7 @@
 
 import { parentPort, workerData } from 'worker_threads';
 import './env.js';
-import { patchGramJsCrypto } from './nativeAesIge.js';
+import { patchGramJsCrypto } from './wasmIge.js';
 patchGramJsCrypto();
 
 import { TelegramClient, Api } from 'telegram';
@@ -45,9 +45,11 @@ interface WorkerInput {
   mimetype: string;
   fileSize: number;
   concurrency: number;
+  /** Byte ranges of the temp file, each stored as its own Telegram file. Default: whole file. */
+  parts?: { offset: number; size: number }[];
 }
 
-const { sessionStr, channelId, fileOrPath, filename, fileSize, concurrency } =
+const { sessionStr, channelId, fileOrPath, filename, fileSize, concurrency, parts: partList } =
   workerData as WorkerInput;
 
 const TG_API_ID = parseInt(process.env.TG_API_ID || '0', 10);
@@ -80,15 +82,9 @@ class RateLimiter {
 }
 
 async function run() {
-  // Only throttle large files (>500 MB) — small files finish before burst credits drain.
-  // 3 MB/s on shared-cpu-2x = ~4% CPU, well under the 12.5% sustained baseline.
   const LARGE_FILE_THRESHOLD = 500 * 1024 * 1024;
   const targetMBps = parseFloat(process.env.SECURE_UPLOAD_RATE_MBPS || '3');
   const rateLimiter = fileSize > LARGE_FILE_THRESHOLD ? new RateLimiter(targetMBps) : null;
-  if (rateLimiter) {
-    console.log(`[worker] Large file (${(fileSize / 1024 / 1024).toFixed(0)} MB) — throttling to ${targetMBps} MB/s`);
-  }
-
 
   const session = new StringSession(sessionStr);
   const client = new TelegramClient(session, TG_API_ID, TG_API_HASH, {
@@ -100,15 +96,19 @@ async function run() {
 
   const crypto = await import('crypto');
   const fs = await import('fs/promises');
-
-  const isLarge = fileSize > 10 * 1024 * 1024;
-  const partSize = 512 * 1024; // 512 KB — fewest round-trips
-  const partCount = Math.ceil(fileSize / partSize);
-
-  const fileId = bigInt(crypto.randomBytes(8).readBigInt64BE().toString());
   const dcId = (client.session as any).dcId as number;
 
-  // Open connections — 2 is enough, staggered so only 1 encrypts at a time
+  // Channel peer: user sessions know it; a bot may need GetChannels with access hash 0.
+  let inputPeer: any;
+  try {
+    inputPeer = await client.getInputEntity(new Api.PeerChannel({ channelId: bigInt(channelId) }));
+  } catch {
+    const got: any = await client.invoke(new Api.channels.GetChannels({
+      id: [new Api.InputChannel({ channelId: bigInt(channelId), accessHash: bigInt.zero })],
+    }));
+    inputPeer = new Api.InputPeerChannel({ channelId: got.chats[0].id, accessHash: got.chats[0].accessHash });
+  }
+
   const senders: any[] = [];
   for (let i = 0; i < concurrency; i++) {
     const sender = (client as any)._createExportedSender(dcId);
@@ -116,51 +116,43 @@ async function run() {
     senders.push(sender);
   }
 
+  const ranges = partList?.length ? partList : [{ offset: 0, size: fileSize }];
   const fileHandle = await fs.open(fileOrPath, 'r');
   let uploadedBytes = 0;
-  let activeUploads = 0;
-  let partIndex = 0;
+  const results: { file_id: string; message_id: string; file_unique_id: string; size: number }[] = [];
 
-  try {
+  /** Upload one byte range of the temp file as one Telegram document. */
+  async function uploadRange(base: number, rangeSize: number, name: string) {
+    const isLarge = rangeSize > 10 * 1024 * 1024;
+    const partSize = 512 * 1024; // 512 KB: fewest round-trips
+    const partCount = Math.ceil(rangeSize / partSize);
+    const fileId = bigInt(crypto.randomBytes(8).readBigInt64BE().toString());
+    let activeUploads = 0;
+    let partIndex = 0;
+
     await new Promise<void>((resolve, reject) => {
       async function next() {
         if (partIndex >= partCount) {
           if (activeUploads === 0) resolve();
           return;
         }
-
         const currentPart = partIndex++;
         const sender = senders[currentPart % concurrency];
         const offset = currentPart * partSize;
-        const chunkSize = Math.min(partSize, fileSize - offset);
-
+        const chunkSize = Math.min(partSize, rangeSize - offset);
         activeUploads++;
-
         try {
           const chunk = Buffer.alloc(chunkSize);
-          const { bytesRead } = await fileHandle.read(chunk, 0, chunkSize, offset);
+          const { bytesRead } = await fileHandle.read(chunk, 0, chunkSize, base + offset);
           const actualChunk = bytesRead < chunkSize ? chunk.subarray(0, bytesRead) : chunk;
-
-          // Throttle BEFORE sending — ensures encryption+network fits within
-          // the rate budget. The sleep here is what prevents burst exhaustion.
           if (rateLimiter) await rateLimiter.throttle(actualChunk.length);
-
           let retries = 5;
           while (retries > 0) {
             try {
               await sender.send(
                 isLarge
-                  ? new Api.upload.SaveBigFilePart({
-                      fileId,
-                      filePart: currentPart,
-                      fileTotalParts: partCount,
-                      bytes: actualChunk,
-                    })
-                  : new Api.upload.SaveFilePart({
-                      fileId,
-                      filePart: currentPart,
-                      bytes: actualChunk,
-                    })
+                  ? new Api.upload.SaveBigFilePart({ fileId, filePart: currentPart, fileTotalParts: partCount, bytes: actualChunk })
+                  : new Api.upload.SaveFilePart({ fileId, filePart: currentPart, bytes: actualChunk })
               );
               break;
             } catch (err: any) {
@@ -169,64 +161,43 @@ async function run() {
               await new Promise(r => setTimeout(r, 1500));
             }
           }
-
           uploadedBytes += actualChunk.length;
           activeUploads--;
-
           parentPort!.postMessage({ type: 'progress', bytes: Math.min(uploadedBytes, fileSize) });
-
           next();
         } catch (err) {
           activeUploads--;
           reject(err);
         }
       }
-
       // Stagger worker starts (350ms apart) so workers don't encrypt simultaneously
       const slots = Math.min(concurrency, partCount);
-      for (let w = 0; w < slots; w++) {
-        setTimeout(() => next(), w * 350);
-      }
+      for (let w = 0; w < slots; w++) setTimeout(() => next(), w * 350);
     });
+
+    const inputFile = isLarge
+      ? new Api.InputFileBig({ id: fileId, parts: partCount, name })
+      : new Api.InputFile({ id: fileId, parts: partCount, name, md5Checksum: '' });
+    const result: any = await client.sendFile(inputPeer, { file: inputFile, forceDocument: true });
+    const media = result?.media;
+    const docId = media?.document ? String(media.document.id) : media?.photo ? String(media.photo.id) : '';
+    return { file_id: docId, message_id: String(result?.id || result?.message?.id), file_unique_id: docId, size: rangeSize };
+  }
+
+  try {
+    for (let i = 0; i < ranges.length; i++) {
+      const name = ranges.length === 1 ? filename : `${filename}.part${String(i + 1).padStart(3, '0')}`;
+      results.push(await uploadRange(ranges[i].offset, ranges[i].size, name));
+    }
   } finally {
     await fileHandle.close().catch(() => {});
     for (const sender of senders) {
       try { await sender.disconnect(); } catch {}
     }
   }
-
-  // Commit to channel
-  const inputFile = isLarge
-    ? new Api.InputFileBig({ id: fileId, parts: partCount, name: filename })
-    : new Api.InputFile({ id: fileId, parts: partCount, name: filename, md5Checksum: '' });
-
-  const peer = new Api.PeerChannel({ channelId: bigInt(channelId) });
-  const inputPeer = await client.getInputEntity(peer);
-
-  const result: any = await client.sendFile(inputPeer, {
-    file: inputFile,
-    forceDocument: true,
-  });
-
   await client.disconnect();
 
-  const messageId = result?.id || result?.message?.id;
-  const media = result?.media;
-  let fileIdStr = '';
-  let fileUniqueId = '';
-
-  if (media?.document) {
-    fileIdStr = String(media.document.id);
-    fileUniqueId = String(media.document.id);
-  } else if (media?.photo) {
-    fileIdStr = String(media.photo.id);
-    fileUniqueId = String(media.photo.id);
-  }
-
-  parentPort!.postMessage({
-    type: 'done',
-    result: { file_id: fileIdStr, message_id: String(messageId), file_unique_id: fileUniqueId },
-  });
+  parentPort!.postMessage({ type: 'done', result: results[0], parts: results });
 }
 
 run().catch(err => {

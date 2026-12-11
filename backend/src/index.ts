@@ -1,6 +1,6 @@
 import './env.js'; // Must be first — loads .env before other modules
 import { startFleetTelemetry } from './fleetTelemetry.js';
-import { patchGramJsCrypto } from './nativeAesIge.js';
+import { patchGramJsCrypto } from './wasmIge.js';
 patchGramJsCrypto();
 
 const isDev = process.env.NODE_ENV !== 'production';
@@ -46,12 +46,15 @@ import { connectDB } from './db.js';
 import { cleanupExpiredFiles } from './cron.js';
 import { standardUploadQueue } from './uploadQueue.js';
 import { getActiveTempPaths } from './bgUploadStore.js';
+import { MAX_UPLOAD_BYTES } from './telegramPool.js';
 
 const app = express();
 const PORT = process.env.PORT || 4000;
 
-// Trust proxy for Railway/Cloudflare
+// One proxy hop in front (Caddy on the VM)
 app.set('trust proxy', 1);
+// Plain-string query values only: 'extended' parsing turns ?token[$ne]=x into a Mongo operator.
+app.set('query parser', 'simple');
 
 const allowedOrigins = process.env.FRONTEND_URL
   ? process.env.FRONTEND_URL.split(',').map(s => s.trim())
@@ -65,7 +68,8 @@ app.use(cors({
 }));
 app.use(json());
 app.use(fileUpload({
-  limits: { fileSize: 5 * 1024 * 1024 * 1024 },
+  // Whole-upload ceiling (temp disk). Files above Telegram's per-file limit are stored in parts.
+  limits: { fileSize: MAX_UPLOAD_BYTES },
   useTempFiles: true,
   tempFileDir: UPLOAD_TEMP_DIR_PATH,
   abortOnLimit: true,
@@ -146,9 +150,10 @@ app.get('/api/queue-stats', requireAdmin, (req, res) => {
 connectDB()
   .then(() => {
     if (!isDev) startFleetTelemetry();
-    const server = app.listen(PORT, () => {
+    const onListening = () => {
       console.log(`VoidBox backend listening on port ${PORT}`);
-    });
+    };
+    const server = process.env.VOIDBOX_LOCAL_UPLOAD_DIR ? app.listen(Number(PORT), 'localhost', onListening) : app.listen(PORT, onListening);
     server.requestTimeout = 4 * 60 * 60 * 1000; // 4 hours for large file uploads
     server.headersTimeout = 4 * 60 * 60 * 1000 + 60 * 1000; // slightly larger than requestTimeout
 
@@ -255,3 +260,4 @@ connectDB()
     console.error('Failed to connect to MongoDB:', err);
     process.exit(1);
   });
+

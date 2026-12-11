@@ -80,3 +80,34 @@ function cleanupIdleClients(): void {
 }
 
 setInterval(cleanupIdleClients, CLEANUP_INTERVAL_MS).unref();
+/**
+ * Telegram's per-file cap: 4000 upload parts of 512 KB = 2000 MiB ("2 GB"), doubled with Premium.
+ * Bots logged in over MTProto get the non-Premium limit. Larger files are stored as several parts.
+ */
+export const TELEGRAM_FILE_MAX = 2000 * 1024 * 1024;
+export const TELEGRAM_PREMIUM_FILE_MAX = 4000 * 1024 * 1024;
+
+/** Largest upload VoidBox accepts in total (any mode). The whole file sits on the server's disk
+ *  until Telegram has it, so keep this below the free temp space. Override with MAX_UPLOAD_GB. */
+export const MAX_UPLOAD_BYTES = Math.round(parseFloat(process.env.MAX_UPLOAD_GB || '8') * 1024 ** 3);
+const limitCache = new Map<string, { bytes: number; at: number }>();
+
+/**
+ * Largest single Telegram file (one part) the linked account can store in its channel. Secure uploads are sent as one
+ * Telegram file from the user's own account, so the account's Telegram limit applies.
+ * Cached for 30 minutes per session; falls back to the non-Premium limit if Telegram can't be asked.
+ */
+export async function secureMaxBytes(sessionStr: string): Promise<number> {
+  const hit = limitCache.get(sessionStr);
+  if (hit && Date.now() - hit.at < 30 * 60_000) return hit.bytes;
+  let bytes = TELEGRAM_FILE_MAX;
+  try {
+    const client = await acquireClient(sessionStr);
+    try {
+      const me = (await client.getMe()) as { premium?: boolean };
+      if (me?.premium) bytes = TELEGRAM_PREMIUM_FILE_MAX;
+    } finally { releaseClient(sessionStr); }
+  } catch { /* keep the safe default */ }
+  limitCache.set(sessionStr, { bytes, at: Date.now() });
+  return bytes;
+}

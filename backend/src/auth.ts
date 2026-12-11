@@ -237,7 +237,8 @@ router.post('/magic-link/request', async (req, res) => {
 
 router.get('/magic-link/verify', async (req, res) => {
   try {
-    const token = req.query.token as string;
+    // Must be a plain string: ?token[$ne]=x would otherwise match any user's token.
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
     if (!token) return res.status(400).json({ error: 'Missing token' });
     const user = await User.findOne({ magic_link_token: token });
     if (!user) return res.status(400).json({ error: 'Invalid or expired sign-in link' });
@@ -263,7 +264,7 @@ router.get('/magic-link/verify', async (req, res) => {
 
 router.get('/verify-email', async (req, res) => {
   try {
-    const token = req.query.token as string;
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
     if (!token) {
       return res.status(400).json({ error: 'Missing verification token' });
     }
@@ -573,23 +574,22 @@ router.get('/me', async (req, res) => {
       user = (await User.findById(user._id))!;
     }
 
-    // Case B: JWT has no session but DB has one (user logged out and back in before migration).
-    //         Issue a refreshed token with the session embedded.
-    if (!auth.session && user.telegram_session) {
+    // Tokens issued before 2026-12-10 carried the Telegram session. Swap them for a clean one.
+    if (auth.session) {
       const { token, user: u } = await issueTokenForUser(user, user.telegram_session);
-      console.log(`[me] issued refreshed token with session for ${auth.id}`);
+      console.log(`[me] replaced legacy token that embedded the Telegram session for ${auth.id}`);
       return res.json({ user: u, token });
     }
 
     // ── Lazy profile photo refresh ─────────────────────────────────────────
     const needsPhotoRefresh =
-      auth.session &&
+      user.telegram_session &&
       user.telegram_id &&
       (!user.photo_url || user.photo_url.startsWith('https://t.me'));
 
     if (needsPhotoRefresh) {
       try {
-        const client = createTelegramClient(auth.session!);
+        const client = createTelegramClient(user.telegram_session!);
         await client.connect();
         const photoBuffer = await client.downloadProfilePhoto('me') as Buffer | null | undefined;
         await client.disconnect();
@@ -716,7 +716,7 @@ router.post('/request-password-change', async (req, res) => {
 router.post('/reset-password', async (req, res) => {
   try {
     const { token, password } = req.body;
-    if (!token || !password) {
+    if (typeof token !== 'string' || !token || !password) {
       return res.status(400).json({ error: 'Token and password are required' });
     }
     if (String(password).length < 8) {

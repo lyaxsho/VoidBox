@@ -24,15 +24,36 @@ export interface SecureUploadOptions {
   fileSize: number;
   uploadId?: string;
   concurrency?: number;
+  /** Byte ranges stored as separate Telegram files (multi-part). Default: the whole file. */
+  parts?: { offset: number; size: number }[];
 }
 
-export function secureUploadInWorker(opts: SecureUploadOptions): Promise<TelegramFileInfo> {
+export type StoredPartInfo = TelegramFileInfo & { size: number };
+
+/** Split a file into parts no larger than maxPart (each becomes one Telegram file). */
+export function splitParts(size: number, maxPart: number): { offset: number; size: number }[] {
+  const out: { offset: number; size: number }[] = [];
+  for (let offset = 0; offset < size; offset += maxPart) out.push({ offset, size: Math.min(maxPart, size - offset) });
+  return out.length ? out : [{ offset: 0, size: 0 }];
+}
+
+/** Upload every part; resolves with one entry per part, in order. */
+export async function uploadPartsInWorker(opts: SecureUploadOptions): Promise<StoredPartInfo[]> {
+  return runWorker(opts);
+}
+
+export async function secureUploadInWorker(opts: SecureUploadOptions): Promise<TelegramFileInfo> {
+  const parts = await runWorker(opts);
+  return parts[0];
+}
+
+function runWorker(opts: SecureUploadOptions): Promise<StoredPartInfo[]> {
   // Default to 2 staggered connections — enough to saturate a Telegram DC link
   // over ~180ms RTT without triggering simultaneous CPU bursts on shared vCPUs.
   const concurrency = opts.concurrency
     ?? parseInt(process.env.SECURE_UPLOAD_CONCURRENCY || '2', 10);
 
-  return new Promise<TelegramFileInfo>((resolve, reject) => {
+  return new Promise<StoredPartInfo[]>((resolve, reject) => {
     const workerPath = path.join(__dirname, 'uploadWorker.js');
 
     const worker = new Worker(workerPath, {
@@ -46,6 +67,7 @@ export function secureUploadInWorker(opts: SecureUploadOptions): Promise<Telegra
         mimetype: opts.mimetype,
         fileSize: opts.fileSize,
         concurrency,
+        parts: opts.parts,
       },
     });
 
@@ -55,7 +77,7 @@ export function secureUploadInWorker(opts: SecureUploadOptions): Promise<Telegra
           setUploadProgressBytes(opts.uploadId, msg.bytes);
         }
       } else if (msg.type === 'done') {
-        resolve(msg.result as TelegramFileInfo);
+        resolve((msg.parts ?? [msg.result]) as StoredPartInfo[]);
       } else if (msg.type === 'error') {
         reject(new Error(msg.message));
       }

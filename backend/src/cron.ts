@@ -27,7 +27,7 @@ export async function cleanupExpiredFiles() {
             console.error(`[cron] failed standard file deletion:`, e?.message);
           });
         }
-      } else if (file.storage_mode === 'secure' && file.telegram_message_id) {
+      } else if (file.storage_mode === 'secure' && (file.telegram_message_id || file.is_chunked)) {
         // For secure files, locate the uploader's session and channel ID
         const userFile = await UserFile.findOne({ slug: file.slug });
         if (userFile) {
@@ -46,15 +46,19 @@ export async function cleanupExpiredFiles() {
           }
 
           if (user && user.telegram_session && candidateChannels.length > 0) {
-            const parsedId = parseInt(file.telegram_message_id, 10);
-            if (!Number.isInteger(parsedId) || parsedId <= 0) {
-              console.warn(`[cron] invalid telegram_message_id: ${file.telegram_message_id} for file ${file.slug}, skipping deleteMessage`);
+            // Multi-part Secure files are several messages; delete every part.
+            const ids = file.is_chunked
+              ? (await FileChunk.find({ file_slug: file.slug })).map((c) => parseInt(c.telegram_message_id, 10))
+              : [parseInt(file.telegram_message_id, 10)];
+            if (!ids.length || ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+              console.warn(`[cron] invalid telegram_message_id for file ${file.slug}, skipping deleteMessage`);
             } else {
               const client = await acquireClient(user.telegram_session);
               try {
                 for (const channelId of candidateChannels) {
                   try {
-                    await deleteMessage(client, channelId, parsedId);
+                    for (const id of ids) await deleteMessage(client, channelId, id);
+                    if (file.is_chunked) await FileChunk.deleteMany({ file_slug: file.slug }).catch(() => {});
                     break;
                   } catch (e: any) {
                     console.error(`[cron] failed secure file deletion attempt on channel ${channelId}:`, e?.message);

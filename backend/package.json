@@ -11,6 +11,7 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
+    "@mtcute/wasm": "^0.32.9",
     "adm-zip": "^0.5.16",
     "axios": "^1.10.0",
     "bcrypt": "^6.0.0",
