@@ -1,6 +1,7 @@
 /**
  * Measures real Telegram upload and download speed from this server, using the same code paths
- * as Standard storage (the shared bot over MTProto). Run it where the backend runs (Railway shell):
+ * as Standard storage (the shared bot over MTProto). Run it on the server the backend runs on (the Azure VM),
+ * from the backend folder so it reads the same .env:
  *
  *   npm run build && node dist/bench-transfer.js 256          # 256 MB test file
  *
