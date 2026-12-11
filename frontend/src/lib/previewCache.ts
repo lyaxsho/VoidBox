@@ -1,6 +1,8 @@
 import { BASE_URL, getFileInfo, getDownloadUrl, pdfThumbFromData, textThumbFromString } from './api';
 
 const TTL_MS = 5 * 60 * 1000;
+/** Image bytes for tiles and previews stay longer: they never change for a slug. */
+const PREVIEW_TTL_MS = 30 * 60 * 1000;
 
 interface CacheEntry<T> { value: T; expiresAt: number }
 
@@ -24,8 +26,8 @@ function getEntry<T>(map: Map<string, CacheEntry<T>>, key: string, revokeExpired
   return entry.value;
 }
 
-function setEntry<T>(map: Map<string, CacheEntry<T>>, key: string, value: T): void {
-  map.set(key, { value, expiresAt: Date.now() + TTL_MS });
+function setEntry<T>(map: Map<string, CacheEntry<T>>, key: string, value: T, ttl = TTL_MS): void {
+  map.set(key, { value, expiresAt: Date.now() + ttl });
 }
 
 export function peekFileInfo(slug: string): any | null {
@@ -86,7 +88,7 @@ export async function getCachedPreviewUrl(slug: string): Promise<string> {
   if (!res.ok) throw new Error('Failed to fetch preview data');
   const blob = await res.blob();
   const objectUrl = URL.createObjectURL(blob);
-  setEntry(previewUrlCache, slug, objectUrl);
+  setEntry(previewUrlCache, slug, objectUrl, PREVIEW_TTL_MS);
   return objectUrl;
 }
 

@@ -78,6 +78,19 @@ function relTime(d: string | Date | undefined): string {
   return new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+/** Tile shapes survive page switches (and reloads in this tab), so the gallery doesn't jump on return. */
+const ASPECT_KEY = 'vb-tile-aspects';
+const tileAspectCache: Record<string, number> = (() => {
+  try { return JSON.parse(sessionStorage.getItem(ASPECT_KEY) || '{}'); } catch { return {}; }
+})();
+let aspectSaveTimer: ReturnType<typeof setTimeout> | undefined;
+function saveTileAspects() {
+  clearTimeout(aspectSaveTimer);
+  aspectSaveTimer = setTimeout(() => { try { sessionStorage.setItem(ASPECT_KEY, JSON.stringify(tileAspectCache)); } catch { /* full */ } }, 400);
+}
+/** The grid plays its entrance once per visit to the app, not on every return to My Drops. */
+let dropsGridShown = false;
+
 /** Tile artwork per kind, matching the V2-Drops board. Real thumbnails win when present. */
 /** Small images load their real bytes (shared with the preview page cache); big ones keep the artwork. */
 export function useImageSrc(file: FileItem, kind: string): string | undefined {
@@ -241,11 +254,14 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [isTouch, setIsTouch] = useState(false);
   // Thumbnail aspect ratio per drop: phone grid tiles take the shape of their thumbnail (masonry).
-  const [tileAspects, setTileAspects] = useState<Record<string, number>>({});
+  const [tileAspects, setTileAspects] = useState<Record<string, number>>(() => ({ ...tileAspectCache }));
   const rememberAspect = useCallback((slug: string, ratio: number) => {
     const clamped = Math.min(1.9, Math.max(0.62, ratio));
+    if (Math.abs((tileAspectCache[slug] ?? 0) - clamped) >= 0.01) { tileAspectCache[slug] = clamped; saveTileAspects(); }
     setTileAspects(previous => Math.abs((previous[slug] ?? 0) - clamped) < 0.01 ? previous : { ...previous, [slug]: clamped });
   }, []);
+  const [animateGrid] = useState(() => !dropsGridShown);
+  useEffect(() => { dropsGridShown = true; }, []);
 
   // Keep a stable ref to fetchUserFiles so effects don't need it in their
   // dependency arrays. Adding an unstable function to deps causes infinite loops:
@@ -1045,8 +1061,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               className="flex gap-5 items-start"
             >
             <div className="flex-1 min-w-0">
-              <VaultRows items={filteredFiles} rowKey={file => file.slug || file.id}
-                grid="columns-2 gap-2.5 [&>*]:mb-2.5 [&>*]:break-inside-avoid sm:columns-auto sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:gap-3 sm:[&>*]:mb-0 xl:grid-cols-4 2xl:grid-cols-5"
+              <VaultRows animate={animateGrid} items={filteredFiles} rowKey={file => file.slug || file.id}
+                grid="vb-masonry [columns:9.5rem_2] sm:[columns:13rem_5] gap-2.5 sm:gap-3 [&>*]:mb-2.5 sm:[&>*]:mb-3 [&>*]:break-inside-avoid"
                 render={(file, index) => {
                 const slug = file.slug || file.id;
                 const expiry = getExpiryInfo(file.expiry_at);
@@ -1070,7 +1086,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
 
                 >
                   <div style={tileAspects[slug] ? { aspectRatio: String(tileAspects[slug]) } : undefined}
-                    className={`relative ${tileAspects[slug] ? '' : 'h-[112px]'} sm:!aspect-auto sm:h-[78px] flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]`}>
+                    className={`relative ${tileAspects[slug] ? '' : 'h-[112px] sm:h-[132px]'} flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]`}>
                     <CardPixels />
                     <TileArt file={file} kind={kind} tilt={!isTouch && !reducedMotion} onAspect={ratio => rememberAspect(slug, ratio)} />
                     {expiry && (
@@ -1086,7 +1102,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                   </div>
                   <div className="relative z-[3] flex items-center gap-1.5 px-3 py-1.5">
                     <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                      <button type="button" data-drop-handle="" aria-keyshortcuts="Space" className="line-clamp-2 break-words [overflow-wrap:anywhere] text-left text-[13.5px] leading-snug text-black dark:text-white sm:line-clamp-none sm:truncate sm:text-[14.5px]">{file.type === 'note' ? (file.name || 'Untitled note') : file.name}</button>
+                      <button type="button" data-drop-handle="" aria-keyshortcuts="Space" className="line-clamp-2 break-words [overflow-wrap:anywhere] text-left text-[13.5px] leading-snug text-black dark:text-white sm:text-[14.5px]">{file.type === 'note' ? (file.name || 'Untitled note') : file.name}</button>
                       <span className="text-[12px] sm:text-[12.5px] text-black/52 dark:text-white/52 tabular truncate">
                         {file.type === 'note' ? (file.size ? `Note · ${formatBytes(file.size)}` : 'Note') : `${formatBytes(file.size || 0)} · ${when}`}
                       </span>
