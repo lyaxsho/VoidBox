@@ -35,7 +35,7 @@ import crypto from 'crypto';
 import { registerSseClient, unregisterSseClient } from './sse.js';
 import path from 'path';
 import AdmZip from 'adm-zip';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 
 const router = Router();
 
@@ -71,8 +71,26 @@ function buildCandidateChannels(
   return candidateChannels;
 }
 const isDev = process.env.NODE_ENV !== 'production';
+
+/**
+ * Read-only file traffic: previews, thumbnails, video range requests, file info. One library page
+ * or one video seek makes dozens of these, so they get their own generous per-IP budget instead of
+ * sharing the general one (which used to 429 previews and thumbnails during normal browsing).
+ */
+const MEDIA_READ = /^\/(download|thumb|file|note-content|zip-list)\//;
+export function isMediaRead(method: string, path: string): boolean {
+  return (method === 'GET' || method === 'HEAD') && MEDIA_READ.test(path);
+}
+const mediaLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: isDev ? 50_000 : 1500,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => !isMediaRead(req.method, req.path),
+});
+
 // Global: 200 req/min — generous enough for library pages, tight enough to block abuse
-const limiter = rateLimit({ windowMs: 60 * 1000, max: isDev ? 5_000 : 200 });
+const limiter = rateLimit({ windowMs: 60 * 1000, max: isDev ? 5_000 : 200, skip: (req) => isMediaRead(req.method, req.path) });
 
 // Progress polling: dedicated 500 req/min limiter (registered BEFORE global limiter)
 const progressLimiter = rateLimit({
@@ -101,6 +119,7 @@ const mydropsLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+router.use(mediaLimiter);
 router.use(limiter);
 
 /** Thumbnails come from the browser as small JPEG data URLs. Anything else, or anything big, is dropped. */
@@ -592,7 +611,8 @@ router.get('/file/:slug', async (req, res) => {
 const downloadLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: isDev ? 5_000 : 20,
-  keyGenerator: (req) => `${req.params.slug}:${(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'anon') as string}`,
+  // req.ip honours 'trust proxy' (Caddy); the raw X-Forwarded-For header can be set by anyone.
+  keyGenerator: (req) => `${req.params.slug}:${ipKeyGenerator(req.ip || 'anon')}`,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many download requests for this file. Try again in a minute.' },

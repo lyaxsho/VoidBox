@@ -40,7 +40,7 @@ import os from 'os';
 import path from 'path';
 const { json } = pkg;
 const UPLOAD_TEMP_DIR_PATH = process.env.UPLOAD_TEMP_DIR || path.join(os.tmpdir(), 'voidbox_uploads');
-import router from './routes.js';
+import router, { isMediaRead } from './routes.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
 import { connectDB } from './db.js';
@@ -105,7 +105,9 @@ app.use(rateLimit({
   legacyHeaders: false,
   skip: (req) => {
     const url = req.originalUrl || req.url || '';
-    return url.includes('/upload-progress/') || url.includes('/mydrops');
+    // Previews, thumbnails and video ranges have their own per-minute limiter in routes.ts.
+    const apiPath = url.split('?')[0].replace(/^\/api(?=\/)/, '');
+    return url.includes('/upload-progress/') || url.includes('/mydrops') || isMediaRead(req.method, apiPath);
   },
 }));
 
