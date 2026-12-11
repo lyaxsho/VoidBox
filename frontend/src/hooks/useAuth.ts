@@ -179,12 +179,29 @@ export function useAuth() {
         body: JSON.stringify({ email }),
       });
       const data = await res.json();
-      if (!res.ok) return { error: data.error || 'Failed to send magic link' };
+      if (!res.ok) return { error: data.error || 'Failed to send sign-in code' };
       return { message: data.message };
     } catch {
       return { error: 'Network error' };
     }
   }, []);
+
+  /** Exchange a 6-digit emailed code (verification or sign-in) for a session. */
+  const verifyEmailCode = useCallback(async (email: string, code: string): Promise<{ error: { message: string } | null }> => {
+    try {
+      const res = await fetch(`${BASE_URL}/api/auth/email-code/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code }),
+      });
+      const data = await res.json();
+      if (!res.ok) return { error: { message: data.error || 'Code check failed' } };
+      persistSession(data.token, data.user);
+      return { error: null };
+    } catch {
+      return { error: { message: 'Network error' } };
+    }
+  }, [persistSession]);
 
   const sendLinkCode = useCallback(async (phoneNumber: string) => {
     try {
@@ -336,6 +353,7 @@ export function useAuth() {
     checkEmail,
     resendVerification,
     requestMagicLink,
+    verifyEmailCode,
     setSecureUpload,
     unlinkTelegram,
     sendLinkCode,

@@ -1,8 +1,8 @@
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
 import Stepper, { Step as GuideStep } from './approved/Stepper/Stepper';
-import CodeSlots from './approved/CodeSlots/CodeSlots';
-import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Phone, Lock } from './icons';
+import CodeSlots, { type CodeSlotsStatus } from './approved/CodeSlots/CodeSlots';
+import { CloseButton, FieldError, ModalPanel, codeSlotColors, formatCountdown, useCountdown, useIsDark } from './ModalKit';
+import { Check, Eye, EyeOff, Lock, Send } from './icons';
 
 interface LinkTelegramModalProps {
   onSendCode: (phone: string) => Promise<{
@@ -19,261 +19,279 @@ interface LinkTelegramModalProps {
     data: { requiresPassword?: boolean; tempToken?: string } | null;
   }>;
   onVerify2FA: (password: string, tempToken: string) => Promise<{ error: { message: string } | null }>;
-  onSuccess: () => void;
+  onSuccess?: () => void;
   onClose: () => void;
 }
 
-type Step = 'phone' | 'otp' | '2fa';
+type Step = 'phone' | 'code' | '2fa' | 'done';
 
-const inputClass =
-  'w-full py-3.5 px-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black text-neutral-900 dark:text-white font-medium placeholder-neutral-400 dark:placeholder-neutral-600 focus:outline-none focus:border-neutral-500 dark:focus:border-neutral-500 transition-colors text-base';
+const CODE_LENGTH = 5;
+const digits = (s: string) => s.replace(/\D/g, '');
 
-export default function LinkTelegramModal({
-  onSendCode,
-  onVerifyCode,
-  onVerify2FA,
-  onSuccess,
-  onClose,
-}: LinkTelegramModalProps) {
+/** Splits a pasted full number ("+44 7700 900123") into country code and the rest. Best effort: 1–3 digit codes. */
+function splitInternational(raw: string): { cc: string; num: string } | null {
+  const trimmed = raw.trim();
+  if (!/^(\+|00)/.test(trimmed)) return null;
+  const all = digits(trimmed.replace(/^00/, ''));
+  if (all.length < 8) return null;
+  // A space or dash after the code is the most reliable separator.
+  const spaced = trimmed.replace(/^(\+|00)/, '').match(/^(\d{1,3})[\s\-.)]/);
+  const ccLen = spaced ? spaced[1].length : all.startsWith('1') || all.startsWith('7') ? 1 : all.length > 11 ? 3 : 2;
+  return { cc: all.slice(0, ccLen), num: all.slice(ccLen) };
+}
+
+export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2FA, onSuccess, onClose }: LinkTelegramModalProps) {
+  const dark = useIsDark();
   const [step, setStep] = useState<Step>('phone');
-  const [show2FATab, setShow2FATab] = useState(false);
-  const [phoneNumber, setPhoneNumber] = useState('');
+  const [needs2FA, setNeeds2FA] = useState(false);
+  const [cc, setCc] = useState('');
+  const [num, setNum] = useState('');
   const [phoneCode, setPhoneCode] = useState('');
+  const [codeStatus, setCodeStatus] = useState<CodeSlotsStatus>('idle');
   const [phoneCodeHash, setPhoneCodeHash] = useState('');
   const [tempToken, setTempToken] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [countdown, setCountdown] = useState(0);
+  const [resendLeft, setResendLeft] = useCountdown();
+  const ccRef = useRef<HTMLInputElement>(null);
+  const numRef = useRef<HTMLInputElement>(null);
+  const doneTimer = useRef<ReturnType<typeof setTimeout>>();
 
-  useEffect(() => {
-    if (countdown <= 0) return;
-    const t = setInterval(() => setCountdown((c) => c - 1), 1000);
-    return () => clearInterval(t);
-  }, [countdown]);
+  useEffect(() => { (cc ? numRef : ccRef).current?.focus(); /* first render only */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => clearTimeout(doneTimer.current), []);
 
-  useEffect(() => {
-  }, [step]);
+  const phone = `+${cc}${digits(num)}`;
+  const prettyPhone = `+${cc} ${num.trim()}`;
+  const labels = needs2FA ? ['Phone', 'Code', 'Password'] : ['Phone', 'Code'];
+  const stepNumber = step === 'phone' ? 1 : step === 'code' ? 2 : step === '2fa' ? 3 : labels.length + 1;
 
-  const visibleSteps: Step[] = show2FATab ? ['phone', 'otp', '2fa'] : ['phone', 'otp'];
-  const stepIndex = visibleSteps.indexOf(step);
-
-  const STEP_LABELS: Record<Step, string> = { phone: 'Phone', otp: 'Code', '2fa': '2FA' };
-
-  const handleSend = async () => {
-    if (!phoneNumber.trim()) {
-      setError('Enter your phone number with country code (e.g. +1...)');
-      return;
-    }
-    setLoading(true);
+  const finish = () => {
+    setStep('done');
     setError('');
-    const { error: err, data } = await onSendCode(phoneNumber);
-    setLoading(false);
-    if (err) { setError(err.message); return; }
-    setPhoneCodeHash(data!.phoneCodeHash);
-    setTempToken(data!.tempToken);
-    setCountdown(data!.timeout || 60);
-    setStep('otp');
+    onSuccess?.();
+    doneTimer.current = setTimeout(onClose, 1500);
   };
 
-  const handleVerify = async () => {
+  const onPhonePaste = (e: ClipboardEvent<HTMLInputElement>) => {
+    const split = splitInternational(e.clipboardData.getData('text'));
+    if (!split) return;
+    e.preventDefault();
+    setCc(split.cc);
+    setNum(split.num);
+    setError('');
+    numRef.current?.focus();
+  };
+
+  const sendCode = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (loading) return;
+    if (!cc) { setError('Add your country code, like 44 or 91.'); ccRef.current?.focus(); return; }
+    if (cc.length + digits(num).length < 8) { setError('That number looks too short. Check it and include the country code.'); numRef.current?.focus(); return; }
     setLoading(true);
     setError('');
-    const { error: err, data } = await onVerifyCode(phoneNumber, phoneCode, phoneCodeHash, tempToken);
+    const { error: err, data } = await onSendCode(phone);
     setLoading(false);
-    if (err) { setError(err.message); return; }
+    if (err || !data) { setError(err?.message || "Couldn't send the code. Try again."); return; }
+    setPhoneCodeHash(data.phoneCodeHash);
+    setTempToken(data.tempToken);
+    setResendLeft(data.timeout > 0 ? Math.min(data.timeout, 180) : 60);
+    setPhoneCode('');
+    setCodeStatus('idle');
+    setStep('code');
+  };
+
+  const verifyCode = async (value = phoneCode) => {
+    if (value.length !== CODE_LENGTH || loading) return;
+    setLoading(true);
+    setError('');
+    const { error: err, data } = await onVerifyCode(phone, value, phoneCodeHash, tempToken);
+    setLoading(false);
+    if (err) {
+      setError(/invalid|wrong|incorrect/i.test(err.message) ? "That code didn't match. Check Telegram and try again." : err.message);
+      setCodeStatus('error');
+      return;
+    }
     if (data?.requiresPassword) {
-      setTempToken(data.tempToken!);
-      setShow2FATab(true);
+      setTempToken(data.tempToken || tempToken);
+      setNeeds2FA(true);
       setStep('2fa');
       return;
     }
-    onSuccess();
-    onClose();
+    setCodeStatus('success');
+    finish();
   };
 
-  const handle2FA = async () => {
+  const verifyPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!password || loading) return;
     setLoading(true);
     setError('');
     const { error: err } = await onVerify2FA(password, tempToken);
     setLoading(false);
     if (err) { setError(err.message); return; }
-    onSuccess();
-    onClose();
+    finish();
   };
 
-  const handleChangeNumber = () => {
+  const changeNumber = () => {
     setStep('phone');
     setPhoneCode('');
+    setCodeStatus('idle');
     setPhoneCodeHash('');
     setTempToken('');
-    setCountdown(0);
+    setResendLeft(0);
     setError('');
-    setShow2FATab(false);
+    setNeeds2FA(false);
+    setTimeout(() => numRef.current?.focus(), 0);
   };
 
+  const spinner = <span className="vbm-spin" aria-hidden="true" />;
+
+  const steps = (
+    <Stepper step={stepNumber} showFooter={false} frame={false} width="100%" linear transition="none" disableStepIndicators theme={dark ? 'dark' : 'light'} className="vbm-steps">
+      {labels.map((label) => <GuideStep key={label} title={label} />)}
+    </Stepper>
+  );
+
+  if (step === 'done') {
+    return (
+      <ModalPanel className="vbm">
+        <div className="flex flex-col items-center text-center pt-5 pb-2" role="status">
+          <span className="vbm-ok"><Check size={24} /></span>
+          <h2 className="vbm-h mt-3.5">Telegram linked</h2>
+          <p className="vbm-sub mt-1.5">Secure uploads are on. Choose Secure when you upload.</p>
+        </div>
+        {steps}
+        <button type="button" className="vb-primary vbm-primary mt-5" onClick={onClose} autoFocus>Done</button>
+      </ModalPanel>
+    );
+  }
+
   return (
-    <motion.div
-      initial={{ scale: 0.96, opacity: 0, y: 8 }}
-      animate={{ scale: 1, opacity: 1, y: 0 }}
-      exit={{ scale: 0.96, opacity: 0, y: 8 }}
-      transition={{ type: 'spring', stiffness: 320, damping: 30 }}
-      className="relative bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
-      style={{ fontFamily: 'Inter, sans-serif' }}
-    >
-      <button
-        type="button"
-        onClick={onClose}
-        className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 transition-colors text-xl leading-none z-10"
-      >
-        ×
-      </button>
-
-      <div className="px-8 pt-8 pb-6 border-b border-neutral-100 dark:border-neutral-900">
-        <h2
-          className="text-3xl font-normal text-neutral-900 dark:text-white mb-1"
-         
-        >
-          Link Telegram
-        </h2>
-        <p className="text-sm font-medium text-neutral-400 dark:text-neutral-600">
-          Enables Secure Upload — files stored in your private channel
-        </p>
+    <ModalPanel className="vbm">
+      <CloseButton onClick={onClose} />
+      <span className="vbm-tg"><Send size={22} /></span>
+      <div className="mt-3.5 pr-8">
+        <h2 className="vbm-h">Link Telegram</h2>
+        <p className="vbm-sub mt-1.5">Secure uploads are kept in a private channel in your own Telegram account. Files pass through VoidBox's server on the way there.</p>
       </div>
+      {steps}
+      <div className="vbm-sep" />
 
-      <Stepper step={stepIndex + 1} showFooter={false} frame={false} width="100%" linear
-        transition="none" disableStepIndicators className="vb-telegram-stepper">
-        {visibleSteps.map(value => <GuideStep key={value} title={STEP_LABELS[value]} />)}
-      </Stepper>
-      {step === 'otp' && <button type="button" className="px-8 text-sm underline" onClick={handleChangeNumber}>
-        Change phone number
-      </button>}
-      <div className="px-8 py-6 space-y-4">
-        <AnimatePresence>
-          {error && (
-            <motion.p
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              className="text-sm font-medium text-neutral-500 text-center"
-            >
-              {error}
-            </motion.p>
-          )}
-        </AnimatePresence>
-
-        <AnimatePresence mode="wait">
-          {step === 'phone' && (
-            <motion.div
-              key="phone"
-              initial={{ opacity: 0, x: 16 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -16 }}
-              transition={{ duration: 0.18 }}
-              className="space-y-3"
-            >
-              <p className="text-sm text-neutral-500 dark:text-neutral-500">
-                Enter your Telegram phone number with country code.
-              </p>
-              <div className="relative">
-                <Phone className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-300 dark:text-neutral-700" size={16} />
+      {step === 'phone' && (
+        <form className="vbm-stack" onSubmit={(e) => void sendCode(e)} noValidate>
+          <div>
+            <label className="vbm-label" htmlFor="vbm-tg-num">Telegram phone number</label>
+            <div className="vbm-phone" data-invalid={!!error} data-busy={loading}>
+              <label>
+                <span aria-hidden="true">+</span>
                 <input
-                  type="tel"
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-                  placeholder="+1 234 567 8900"
-                  className={`${inputClass} pl-9`}
-                  autoFocus
+                  ref={ccRef}
+                  aria-label="Country code"
+                  inputMode="numeric"
+                  autoComplete="tel-country-code"
+                  maxLength={4}
+                  placeholder="44"
+                  value={cc}
+                  readOnly={loading}
+                  onPaste={onPhonePaste}
+                  onChange={(e) => {
+                    const v = digits(e.target.value).slice(0, 4);
+                    setCc(v);
+                    setError('');
+                    if (v.length === 3 || (v.length >= 1 && e.target.value.endsWith(' '))) numRef.current?.focus();
+                  }}
                 />
-              </div>
-              <motion.button
-                onClick={handleSend}
-                disabled={loading}
-                className="w-full py-3.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
-                whileTap={{ scale: 0.98 }}
-                whileHover={{ scale: 1.01 }}
-              >
-                {loading ? 'Sending…' : 'Send code'}
-              </motion.button>
-            </motion.div>
-          )}
+              </label>
+              <input
+                id="vbm-tg-num"
+                ref={numRef}
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel-national"
+                placeholder="7700 900123"
+                value={num}
+                readOnly={loading}
+                aria-invalid={!!error}
+                aria-describedby={error ? 'vbm-tg-err' : 'vbm-tg-hint'}
+                onPaste={onPhonePaste}
+                onKeyDown={(e) => { if (e.key === 'Backspace' && !num) ccRef.current?.focus(); }}
+                onChange={(e) => { setNum(e.target.value.replace(/[^\d\s-]/g, '')); setError(''); }}
+              />
+            </div>
+            {error ? <FieldError id="vbm-tg-err">{error}</FieldError> : <p id="vbm-tg-hint" className="vbm-hint">Telegram will send a login code to this number.</p>}
+          </div>
+          <button type="submit" className="vb-primary vbm-primary" disabled={loading || !cc || !digits(num)}>
+            {loading ? <>{spinner}Sending code…</> : 'Send code'}
+          </button>
+        </form>
+      )}
 
-          {step === 'otp' && (
-            <motion.div
-              key="otp"
-              initial={{ opacity: 0, x: 16 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -16 }}
-              transition={{ duration: 0.18 }}
-              className="space-y-3"
-            >
-              <p className="text-sm text-neutral-500 dark:text-neutral-500">
-                Enter the code Telegram sent to{' '}
-                <span className="font-semibold text-neutral-700 dark:text-neutral-300">{phoneNumber}</span>.
-              </p>
-              <div onKeyDown={(event) => { if (event.key === 'Enter' && phoneCode.length === 5 && !loading) void handleVerify(); }}>
-                <CodeSlots length={5} value={phoneCode} autoFocus ariaLabel="Telegram verification code"
-                  status={error ? 'error' : 'idle'} onChange={(code) => { setPhoneCode(code); setError(''); }} />
-              </div>
-              <motion.button
-                onClick={handleVerify}
-                disabled={loading}
-                className="w-full py-3.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
-                whileTap={{ scale: 0.98 }}
-                whileHover={{ scale: 1.01 }}
-              >
-                {loading ? 'Verifying…' : 'Verify & link'}
-              </motion.button>
-              <button
-                type="button"
-                disabled={countdown > 0 || loading}
-                onClick={handleSend}
-                className="w-full text-sm font-medium text-neutral-400 dark:text-neutral-600 hover:text-neutral-600 dark:hover:text-neutral-400 disabled:opacity-40 transition-colors py-1"
-              >
-                {countdown > 0 ? `Resend in ${countdown}s` : 'Resend code'}
+      {step === 'code' && (
+        <form className="vbm-stack" onSubmit={(e) => { e.preventDefault(); void verifyCode(); }}>
+          <p className="vbm-sub">
+            Enter the code Telegram sent to <b>{prettyPhone}</b>{' '}
+            <button type="button" className="vbm-link" onClick={changeNumber}>Change</button>
+          </p>
+          <div>
+            <div className="vbm-code">
+              <CodeSlots
+                length={CODE_LENGTH}
+                value={phoneCode}
+                autoFocus
+                slotSize={52}
+                gap={10}
+                ariaLabel="Telegram verification code"
+                status={codeStatus}
+                {...codeSlotColors(dark)}
+                onChange={(next) => { setPhoneCode(next); if (next) { setError(''); if (codeStatus === 'error') setCodeStatus('idle'); } }}
+                onComplete={(full) => void verifyCode(full)}
+              />
+            </div>
+            {error && <FieldError center>{error}</FieldError>}
+          </div>
+          <button type="submit" className="vb-primary vbm-primary" disabled={phoneCode.length !== CODE_LENGTH || loading}>
+            {loading ? <>{spinner}Verifying…</> : 'Verify and link'}
+          </button>
+          <div className="vbm-meta justify-center">
+            {resendLeft > 0
+              ? <span className="vbm-faint">Resend code in {formatCountdown(resendLeft)}</span>
+              : <button type="button" className="vbm-btn sm" disabled={loading} onClick={() => void sendCode()}>Resend code</button>}
+          </div>
+        </form>
+      )}
+
+      {step === '2fa' && (
+        <form className="vbm-stack" onSubmit={(e) => void verifyPassword(e)}>
+          <div>
+            <label className="vbm-label" htmlFor="vbm-tg-pw">Telegram password</label>
+            <div className="vbm-field" data-invalid={!!error} data-busy={loading}>
+              <Lock size={16} />
+              <input
+                id="vbm-tg-pw"
+                autoFocus
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="off"
+                value={password}
+                readOnly={loading}
+                aria-invalid={!!error}
+                aria-describedby={error ? 'vbm-tg-pw-err' : 'vbm-tg-pw-hint'}
+                onChange={(e) => { setPassword(e.target.value); setError(''); }}
+              />
+              <button type="button" className="vbm-eye" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}>
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
-            </motion.div>
-          )}
-
-          {step === '2fa' && (
-            <motion.div
-              key="2fa"
-              initial={{ opacity: 0, x: 16 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -16 }}
-              transition={{ duration: 0.18 }}
-              className="space-y-3"
-            >
-              <p className="text-sm text-neutral-500 dark:text-neutral-500">
-                Your account has Two-Step Verification enabled. Enter your Telegram password.
-              </p>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-300 dark:text-neutral-700" size={16} />
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handle2FA()}
-                  placeholder="Telegram 2FA password"
-                  className={`${inputClass} pl-9`}
-                  autoFocus
-                />
-              </div>
-              <motion.button
-                onClick={handle2FA}
-                disabled={loading}
-                className="w-full py-3.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
-                whileTap={{ scale: 0.98 }}
-                whileHover={{ scale: 1.01 }}
-              >
-                {loading ? 'Verifying…' : 'Confirm'}
-              </motion.button>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-    </motion.div>
+            </div>
+            {error
+              ? <FieldError id="vbm-tg-pw-err">{error}</FieldError>
+              : <p id="vbm-tg-pw-hint" className="vbm-hint">Your account has Two-Step Verification. This is your Telegram cloud password, not your VoidBox one.</p>}
+          </div>
+          <button type="submit" className="vb-primary vbm-primary" disabled={!password || loading}>
+            {loading ? <>{spinner}Confirming…</> : 'Confirm'}
+          </button>
+        </form>
+      )}
+    </ModalPanel>
   );
 }
-
