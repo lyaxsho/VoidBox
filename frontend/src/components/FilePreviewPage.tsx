@@ -2,7 +2,7 @@ import { trashRequest } from '../lib/trash';
 import { Atmosphere } from './approved/atmosphere';
 import { IconAction, DeleteHold } from './approved/controls';
 import CopyChip from './CopyChip';
-import React, { lazy, Suspense, useEffect, useState, useRef } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Download, Clock, Code, Eye, QrCode, X, AlertTriangle, Plus, File as FileIcon, Link as LinkIcon, Star, Database, Calendar, Lock, Globe } from './icons';
@@ -194,7 +194,6 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const [zipError, setZipError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
-  const downloadCallbackRef = useRef<((pct: number) => void) | null>(null);
   const cachedPreviewUrl = peekPreviewUrl(initialSlug);
   const [previewUrl, setPreviewUrl] = useState<string | null>(cachedPreviewUrl);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -326,14 +325,6 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     const etaMins = Math.round(remainingS / 60);
     const speedMBps = speedBps / (1024 * 1024);
     const total = bgProgress.totalBytes;
-
-    // CPU throttle detected: speed < 1.8 MB/s and file is large
-    if (speedMBps < 1.8 && total > 200 * 1024 * 1024) {
-      return {
-        msg: 'Server CPU throttled by hypervisor — upload will be slow but will complete.',
-        kind: 'throttle',
-      };
-    }
 
     // Slow speed warning for large files
     if (speedMBps < 3 && total > 100 * 1024 * 1024 && etaMins > 5) {
@@ -676,28 +667,13 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     if (!fileInfo || downloading || isChannelMismatch) return;
     const slug = (file as any).slug || file.id;
 
+    // One request only: the browser's own download manager shows progress. (A second fetch just
+    // to drive a % bar used to download every file twice and halve the speed.)
     setDownloading(true);
     setDownloadProgress(0);
-
-    // Instant Chrome save dialog / download manager entry
     triggerNativeDownload(slug);
-
-    const onProgress = (pct: number) => {
-      setDownloadProgress(pct);
-    };
-    downloadCallbackRef.current = onProgress;
-
-    try {
-      await trackDownloadProgress(slug, onProgress);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Download failed';
-      alert(msg);
-    } finally {
-      setDownloading(false);
-      setDownloadProgress(0);
-      unsubscribeDownloadProgress(slug, onProgress);
-      downloadCallbackRef.current = null;
-    }
+    toast.success('Download started');
+    setTimeout(() => setDownloading(false), 2000);
   };
 
   // Preview rendering

@@ -321,14 +321,6 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const etaMins = getEtaMinutes(item);
     const speedMBps = speedBps / (1024 * 1024);
 
-    // CPU throttle detected: speed < 1.8 MB/s and file is large
-    if (speedMBps < 1.8 && total > 200 * 1024 * 1024) {
-      return {
-        msg: 'Server CPU throttled by hypervisor — upload will be slow but will complete.',
-        kind: 'throttle',
-      };
-    }
-
     // Slow speed warning for large files (not throttle, just slow network)
     if (speedMBps < 3 && total > 100 * 1024 * 1024 && etaMins !== null && etaMins > 5) {
       return {

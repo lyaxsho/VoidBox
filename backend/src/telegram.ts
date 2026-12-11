@@ -427,6 +427,68 @@ class RateLimiter {
   }
 }
 
+// ── Reused download connections ────────────────────────────────────────────────
+// Opening senders costs ~0.25-1 s, and a video player sends a Range request per buffer/seek, so
+// senders are pooled per client + DC and closed after a quiet minute.
+interface SenderPool { ready: Promise<any[]>; users: number; timer?: ReturnType<typeof setTimeout> }
+const senderPools = new WeakMap<TelegramClient, Map<number, SenderPool>>();
+const POOL_IDLE_MS = 60_000;
+
+async function borrowSenders(client: TelegramClient, dcId: number, count: number) {
+  let byDc = senderPools.get(client);
+  if (!byDc) { byDc = new Map(); senderPools.set(client, byDc); }
+  let pool = byDc.get(dcId);
+  if (!pool) {
+    const made: SenderPool = {
+      users: 0,
+      ready: (async () => {
+        const senders: any[] = [];
+        for (let i = 0; i < count; i++) {
+          const sender = (client as any)._createExportedSender(dcId);
+          await (client as any)._connectSender(sender, dcId);
+          senders.push(sender);
+        }
+        return senders;
+      })(),
+    };
+    made.ready.catch(() => { if (byDc!.get(dcId) === made) byDc!.delete(dcId); });
+    byDc.set(dcId, made);
+    pool = made;
+  }
+  const p = pool;
+  p.users++;
+  if (p.timer) { clearTimeout(p.timer); p.timer = undefined; }
+  const close = () => {
+    if (byDc!.get(dcId) === p) byDc!.delete(dcId);
+    p.ready.then((ss) => ss.forEach((x) => x.disconnect().catch(() => {}))).catch(() => {});
+  };
+  let senders: any[];
+  try { senders = await p.ready; } catch (err) { p.users--; throw err; }
+  return {
+    senders: senders.slice(0, count),
+    release(broken = false) {
+      p.users--;
+      if (broken) return close();
+      if (p.users === 0) p.timer = setTimeout(close, POOL_IDLE_MS);
+    },
+  };
+}
+
+// Message lookups are cached briefly: every Range request needs the file location.
+const messageCache = new WeakMap<TelegramClient, Map<string, { msg: Api.Message; at: number }>>();
+const MESSAGE_TTL_MS = 20 * 60_000;
+async function cachedChannelMessage(client: TelegramClient, channelId: number, messageId: number, fresh = false) {
+  let m = messageCache.get(client);
+  if (!m) { m = new Map(); messageCache.set(client, m); }
+  const key = `${channelId}:${messageId}`;
+  const hit = m.get(key);
+  if (!fresh && hit && Date.now() - hit.at < MESSAGE_TTL_MS) return hit.msg;
+  const msg = await getChannelMessage(client, channelId, messageId);
+  if (m.size > 500) m.clear();
+  m.set(key, { msg, at: Date.now() });
+  return msg;
+}
+
 /** Stream file bytes to an HTTP response (supports Range for video seek). */
 export async function streamFileToResponse(
   client: TelegramClient,
@@ -435,7 +497,7 @@ export async function streamFileToResponse(
   res: Response,
   options: StreamFileOptions
 ): Promise<void> {
-  const message = await getChannelMessage(client, channelId, messageId);
+  const message = await cachedChannelMessage(client, channelId, messageId);
   const { fileSize, mimetype, filename, inline, range } = options;
 
   const start = range?.start ?? 0;
@@ -474,7 +536,7 @@ export async function streamFileToResponse(
   const firstBlock = Math.floor(start / CHUNK_SIZE);
   const lastBlock = Math.floor(end / CHUNK_SIZE);
 
-  const info = utils.getFileInfo(message.media! as any);
+  let info = utils.getFileInfo(message.media! as any);
   const targetDcId = info.dcId ?? client.session.dcId;
 
   const LARGE_FILE_THRESHOLD = 500 * 1024 * 1024;
@@ -482,7 +544,8 @@ export async function streamFileToResponse(
   const targetMBps = parseFloat(process.env.SECURE_DOWNLOAD_RATE_MBPS || '0');
   const rateLimiter = targetMBps > 0 && fileSize > LARGE_FILE_THRESHOLD ? new RateLimiter(targetMBps) : null;
 
-  const senders: any[] = [];
+  let senders: any[] = [];
+  let releaseSenders: (broken?: boolean) => void = () => {};
   const completedChunks = new Map<number, Buffer>();
   let nextBlockToWrite = firstBlock;
   let isWriting = false;
@@ -575,6 +638,12 @@ export async function streamFileToResponse(
           } catch (err: any) {
             retries--;
             if (retries === 0) throw err;
+            if (/FILE_REFERENCE/.test(err?.message || '')) {
+              // Cached message is stale: fetch a fresh file reference.
+              const fresh = await cachedChannelMessage(client, channelId, messageId, true);
+              info = utils.getFileInfo(fresh.media! as any);
+              continue;
+            }
             await new Promise((r) => setTimeout(r, 1000));
           }
         }
@@ -595,12 +664,11 @@ export async function streamFileToResponse(
   }
 
   try {
-    // 1. Establish parallel senders (TCP connections)
-    for (let i = 0; i < concurrency; i++) {
-      const sender = (client as any)._createExportedSender(targetDcId);
-      await (client as any)._connectSender(sender, targetDcId);
-      senders.push(sender);
-    }
+    // 1. Borrow pooled senders (TCP connections), opened once per client + DC
+    const maxConcurrency = Math.max(envConcurrency, 1);
+    const borrowed = await borrowSenders(client, targetDcId, maxConcurrency);
+    senders = borrowed.senders.slice(0, concurrency);
+    releaseSenders = borrowed.release;
 
     if (aborted) {
       throw new Error('Download aborted by client');
@@ -622,13 +690,8 @@ export async function streamFileToResponse(
     }
   } finally {
     res.off('close', onClose);
-    for (const sender of senders) {
-      try {
-        await sender.disconnect();
-      } catch {
-        // ignore
-      }
-    }
+    // A Telegram error may mean a dead connection: drop the pool so the next request reconnects.
+    releaseSenders(!!downloadError);
   }
 }
 

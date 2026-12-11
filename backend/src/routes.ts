@@ -570,6 +570,8 @@ const downloadLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many download requests for this file. Try again in a minute.' },
+  // Video players send many Range requests while buffering and seeking; only count real downloads.
+  skip: (req) => req.query.preview === '1' || (typeof req.headers.range === 'string' && !/^bytes=0-/.test(req.headers.range)),
 });
 
 router.get('/download/:slug', downloadLimiter, async (req: Request, res: Response) => {
