@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { DeleteHold } from './approved/controls';
 import {
   Users, FileText, HardDrive, ShieldCheck, Search, Trash2,
   CheckCircle, XCircle, Shield, Unlink, ChevronLeft, ChevronRight,
   RefreshCw, Lock,
-} from 'lucide-react';
+} from './icons';
 
 const BASE_URL = (import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000/api').replace(/\/api$/, '');
 
@@ -268,13 +269,11 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
   };
 
   const deleteUser = async (id: string) => {
-    if (!confirm('Delete this user and all their files? This cannot be undone.')) return;
     const res = await adminFetch(`/users/${id}`, { method: 'DELETE' });
     if (res.ok) { fetchUsers(userPage, userQ); fetchStats(); }
   };
 
   const deleteFile = async (id: string) => {
-    if (!confirm('Delete this file?')) return;
     const res = await adminFetch(`/files/${id}`, { method: 'DELETE' });
     if (res.ok) { fetchFiles(filePage, fileQ); fetchStats(); }
   };
@@ -287,15 +286,15 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
           initial={{ scale: 0.96, opacity: 0, y: 8 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
           transition={{ type: 'spring', stiffness: 320, damping: 30 }}
-          className="w-full max-w-sm bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-2xl shadow-2xl p-10"
+          className="w-full max-w-sm bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-2xl shadow-2xl p-10"
           style={{ fontFamily: 'Inter, sans-serif' }}
         >
           <div className="text-center mb-8">
-            <Lock className="mx-auto mb-4 text-gray-300 dark:text-gray-700" size={32} />
-            <h1 className="text-2xl font-normal text-gray-900 dark:text-white" style={{ fontFamily: 'Playfair Display, serif' }}>
+            <Lock className="mx-auto mb-4 text-neutral-300 dark:text-neutral-700" size={32} />
+            <h1 className="text-2xl font-normal text-neutral-900 dark:text-white">
               Admin Access
             </h1>
-            <p className="text-sm text-gray-400 mt-1">Enter your admin secret to continue</p>
+            <p className="text-sm text-neutral-400 mt-1">Enter your admin secret to continue</p>
           </div>
           <form onSubmit={handleAuth} className="space-y-3">
             <input
@@ -304,12 +303,12 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
               onChange={e => setSecretInput(e.target.value)}
               placeholder="Admin secret"
               autoFocus
-              className="w-full py-3 px-4 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white text-sm focus:outline-none focus:border-gray-500 dark:focus:border-gray-500 transition-colors"
+              className="w-full py-3 px-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black text-neutral-900 dark:text-white text-sm focus:outline-none focus:border-neutral-500 dark:focus:border-neutral-500 transition-colors"
             />
             {authError && <p className="text-xs text-red-500 text-center">{authError}</p>}
             <motion.button
               type="submit"
-              className="w-full py-3 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-black text-sm font-bold"
+              className="w-full py-3 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-sm font-bold"
               whileTap={{ scale: 0.98 }}
             >
               Enter
@@ -321,20 +320,20 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[#0a0a0a]" style={{ fontFamily: 'Inter, sans-serif' }}>
-      <div className="border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-black px-6 py-4 flex items-center justify-between">
-        <span className="text-xl font-normal text-gray-900 dark:text-white" style={{ fontFamily: 'Playfair Display, serif' }}>
+    <div className="min-h-screen bg-neutral-50 dark:bg-[#0a0a0a]" style={{ fontFamily: 'Inter, sans-serif' }}>
+      <div className="border-b border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black px-6 py-4 flex items-center justify-between">
+        <span className="text-xl font-normal text-neutral-900 dark:text-white">
           VoidBox Admin
         </span>
         <div className="flex items-center gap-3">
           {actionMsg && (
             <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="text-xs text-emerald-500 font-medium">
+              className="text-xs text-neutral-500 font-medium">
               {actionMsg}
             </motion.span>
           )}
           <button onClick={() => { fetchStats(); tab === 'users' && fetchUsers(userPage, userQ); tab === 'files' && fetchFiles(filePage, fileQ); tab === 'notifications' && fetchNotifications(notifPage); }}
-            className="p-2 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-900 transition-colors">
+            className="p-2 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 transition-colors">
             <RefreshCw size={15} />
           </button>
         </div>
@@ -343,14 +342,14 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
       <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
 
         {statsLoading && (
-          <div className="flex items-center justify-center p-8 bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl">
-            <RefreshCw className="animate-spin text-gray-400 mr-2" size={16} />
-            <span className="text-sm text-gray-500">Loading admin statistics...</span>
+          <div className="flex items-center justify-center p-8 bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-xl">
+            <RefreshCw className="animate-spin text-neutral-400 mr-2" size={16} />
+            <span className="text-sm text-neutral-500">Loading admin statistics...</span>
           </div>
         )}
 
         {statsError && (
-          <div className="p-4 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/50 rounded-xl text-sm text-red-600 dark:text-red-400">
+          <div className="p-4 bg-neutral-50 dark:bg-neutral-950/20 border border-neutral-200 dark:border-neutral-900/50 rounded-xl text-sm text-neutral-600 dark:text-neutral-400">
             <strong>Error:</strong> {statsError}
           </div>
         )}
@@ -363,22 +362,22 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
               { icon: <FileText size={18}/>, label: 'Total Files',   value: stats.files.total,   sub: `${stats.files.secure} secure · ${stats.files.standard} standard` },
               { icon: <HardDrive size={18}/>, label: 'Storage Used', value: formatSize(stats.storage), sub: 'across all files' },
             ].map(c => (
-              <div key={c.label} className="bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-5">
-                <div className="flex items-center gap-2 text-gray-400 mb-3">{c.icon}<span className="text-xs font-medium uppercase tracking-wide">{c.label}</span></div>
-                <p className="text-2xl font-semibold text-gray-900 dark:text-white">{c.value}</p>
-                <p className="text-xs text-gray-400 mt-1">{c.sub}</p>
+              <div key={c.label} className="bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-xl p-5">
+                <div className="flex items-center gap-2 text-neutral-400 mb-3">{c.icon}<span className="text-xs font-medium uppercase tracking-wide">{c.label}</span></div>
+                <p className="text-2xl font-semibold text-neutral-900 dark:text-white">{c.value}</p>
+                <p className="text-xs text-neutral-400 mt-1">{c.sub}</p>
               </div>
             ))}
           </div>
         )}
 
-        <div className="flex gap-1 bg-gray-100 dark:bg-gray-900 rounded-xl p-1 w-fit">
+        <div className="flex gap-1 bg-neutral-100 dark:bg-neutral-900 rounded-xl p-1 w-fit">
           {(['stats', 'users', 'files', 'notifications'] as const).map(t => (
             <button key={t} onClick={() => setTab(t)}
               className={`px-4 py-2 rounded-lg text-sm font-medium capitalize transition-colors ${
                 tab === t
-                  ? 'bg-white dark:bg-black text-gray-900 dark:text-white shadow-sm'
-                  : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+                  ? 'bg-white dark:bg-black text-neutral-900 dark:text-white shadow-sm'
+                  : 'text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300'
               }`}>
               {t}
             </button>
@@ -388,77 +387,74 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
         <AnimatePresence mode="wait">
           {tab === 'users' && (
             <motion.div key="users" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-              <div className="bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-900 flex items-center gap-3">
+              <div className="bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-neutral-100 dark:border-neutral-900 flex items-center gap-3">
                   <div className="relative flex-1 max-w-xs">
-                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                     <input
                       value={userQ}
                       onChange={e => { setUserQ(e.target.value); setUserPage(1); }}
                       placeholder="Search by email…"
-                      className="w-full pl-8 pr-3 py-2 text-sm rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-gray-400 transition-colors"
+                      className="w-full pl-8 pr-3 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black text-neutral-900 dark:text-white focus:outline-none focus:border-neutral-400 transition-colors"
                     />
                   </div>
-                  <span className="text-xs text-gray-400">{userTotal} user{userTotal !== 1 ? 's' : ''}</span>
+                  <span className="text-xs text-neutral-400">{userTotal} user{userTotal !== 1 ? 's' : ''}</span>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="border-b border-gray-100 dark:border-gray-900">
+                      <tr className="border-b border-neutral-100 dark:border-neutral-900">
                         {['User', 'Status', 'Files', 'Joined', 'Actions'].map(h => (
-                          <th key={h} className="px-5 py-3 text-left text-xs font-medium text-gray-400 uppercase tracking-wide">{h}</th>
+                          <th key={h} className="px-5 py-3 text-left text-xs font-medium text-neutral-400 uppercase tracking-wide">{h}</th>
                         ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-50 dark:divide-gray-900">
+                    <tbody className="divide-y divide-neutral-50 dark:divide-neutral-900">
                       {loading ? (
-                        <tr><td colSpan={5} className="px-5 py-8 text-center text-gray-400 text-sm">Loading…</td></tr>
+                        <tr><td colSpan={5} className="px-5 py-8 text-center text-neutral-400 text-sm">Loading…</td></tr>
                       ) : users.length === 0 ? (
-                        <tr><td colSpan={5} className="px-5 py-8 text-center text-gray-400 text-sm">No users found</td></tr>
+                        <tr><td colSpan={5} className="px-5 py-8 text-center text-neutral-400 text-sm">No users found</td></tr>
                       ) : users.map(u => (
-                        <tr key={u._id} className="hover:bg-gray-50 dark:hover:bg-gray-950 transition-colors">
+                        <tr key={u._id} className="hover:bg-neutral-50 dark:hover:bg-neutral-950 transition-colors">
                           <td className="px-5 py-3.5">
-                            <div className="font-medium text-gray-900 dark:text-white text-sm">{u.email || '—'}</div>
-                            <div className="text-xs text-gray-400">{u.first_name}{u.last_name ? ` ${u.last_name}` : ''}</div>
+                            <div className="font-medium text-neutral-900 dark:text-white text-sm">{u.email || '—'}</div>
+                            <div className="text-xs text-neutral-400">{u.first_name}{u.last_name ? ` ${u.last_name}` : ''}</div>
                           </td>
                           <td className="px-5 py-3.5">
                             <div className="flex flex-wrap gap-1.5">
                               {u.email_verified
-                                ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400"><CheckCircle size={10}/>Verified</span>
-                                : <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-red-50 dark:bg-red-950 text-red-500"><XCircle size={10}/>Unverified</span>
+                                ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-neutral-50 dark:bg-neutral-950 text-neutral-600 dark:text-neutral-400"><CheckCircle size={10}/>Verified</span>
+                                : <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-neutral-50 dark:bg-neutral-950 text-neutral-500"><XCircle size={10}/>Unverified</span>
                               }
-                              {u.is_admin && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400"><Shield size={10}/>Admin</span>}
-                              {u.telegram_id && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400">TG</span>}
+                              {u.is_admin && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-neutral-50 dark:bg-neutral-950 text-neutral-600 dark:text-neutral-400"><Shield size={10}/>Admin</span>}
+                              {u.telegram_id && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-neutral-50 dark:bg-neutral-950 text-neutral-600 dark:text-neutral-400">TG</span>}
                             </div>
                           </td>
-                          <td className="px-5 py-3.5 text-gray-600 dark:text-gray-400">
+                          <td className="px-5 py-3.5 text-neutral-600 dark:text-neutral-400">
                             <div>{u.file_count} files</div>
                             <div className="text-xs">{formatSize(u.total_size)}</div>
                           </td>
-                          <td className="px-5 py-3.5 text-gray-500 dark:text-gray-500 text-xs">{formatDate(u.created_at)}</td>
+                          <td className="px-5 py-3.5 text-neutral-500 dark:text-neutral-500 text-xs">{formatDate(u.created_at)}</td>
                           <td className="px-5 py-3.5">
                             <div className="flex items-center gap-1">
                               {!u.email_verified && (
                                 <button onClick={() => userAction(u._id, 'verify_email')} title="Verify email"
-                                  className="p-1.5 rounded-lg text-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-950 transition-colors">
+                                  className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-50 dark:hover:bg-neutral-950 transition-colors">
                                   <CheckCircle size={14}/>
                                 </button>
                               )}
                               <button onClick={() => userAction(u._id, 'toggle_admin')} title={u.is_admin ? 'Remove admin' : 'Make admin'}
-                                className={`p-1.5 rounded-lg transition-colors ${u.is_admin ? 'text-purple-500 hover:bg-purple-50 dark:hover:bg-purple-950' : 'text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-900'}`}>
+                                className={`p-1.5 rounded-lg transition-colors ${u.is_admin ? 'text-neutral-500 hover:bg-neutral-50 dark:hover:bg-neutral-950' : 'text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900'}`}>
                                 <Shield size={14}/>
                               </button>
                               {u.telegram_id && (
                                 <button onClick={() => userAction(u._id, 'unlink_telegram')} title="Unlink Telegram"
-                                  className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-900 transition-colors">
+                                  className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900 transition-colors">
                                   <Unlink size={14}/>
                                 </button>
                               )}
-                              <button onClick={() => deleteUser(u._id)} title="Delete user"
-                                className="p-1.5 rounded-lg text-red-400 hover:bg-red-50 dark:hover:bg-red-950 transition-colors">
-                                <Trash2 size={14}/>
-                              </button>
+                              <DeleteHold doneLabel="Deleted" onHold={() => void deleteUser(u._id)}>Hold to delete user</DeleteHold>
                             </div>
                           </td>
                         </tr>
@@ -468,15 +464,15 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
                 </div>
 
                 {userPages > 1 && (
-                  <div className="px-5 py-3 border-t border-gray-100 dark:border-gray-900 flex items-center justify-between">
-                    <span className="text-xs text-gray-400">Page {userPage} of {userPages}</span>
+                  <div className="px-5 py-3 border-t border-neutral-100 dark:border-neutral-900 flex items-center justify-between">
+                    <span className="text-xs text-neutral-400">Page {userPage} of {userPages}</span>
                     <div className="flex gap-1">
                       <button disabled={userPage === 1} onClick={() => setUserPage(p => p - 1)}
-                        className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 transition-colors">
+                        className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-30 transition-colors">
                         <ChevronLeft size={15}/>
                       </button>
                       <button disabled={userPage === userPages} onClick={() => setUserPage(p => p + 1)}
-                        className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 transition-colors">
+                        className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-30 transition-colors">
                         <ChevronRight size={15}/>
                       </button>
                     </div>
@@ -488,58 +484,55 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
 
           {tab === 'files' && (
             <motion.div key="files" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-              <div className="bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-900 flex items-center gap-3">
+              <div className="bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-neutral-100 dark:border-neutral-900 flex items-center gap-3">
                   <div className="relative flex-1 max-w-xs">
-                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                     <input
                       value={fileQ}
                       onChange={e => { setFileQ(e.target.value); setFilePage(1); }}
                       placeholder="Search by filename…"
-                      className="w-full pl-8 pr-3 py-2 text-sm rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-gray-400 transition-colors"
+                      className="w-full pl-8 pr-3 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black text-neutral-900 dark:text-white focus:outline-none focus:border-neutral-400 transition-colors"
                     />
                   </div>
-                  <span className="text-xs text-gray-400">{fileTotal} file{fileTotal !== 1 ? 's' : ''}</span>
+                  <span className="text-xs text-neutral-400">{fileTotal} file{fileTotal !== 1 ? 's' : ''}</span>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="border-b border-gray-100 dark:border-gray-900">
+                      <tr className="border-b border-neutral-100 dark:border-neutral-900">
                         {['File', 'Owner', 'Size', 'Mode', 'Downloads', 'Uploaded', 'Actions'].map(h => (
-                          <th key={h} className="px-5 py-3 text-left text-xs font-medium text-gray-400 uppercase tracking-wide">{h}</th>
+                          <th key={h} className="px-5 py-3 text-left text-xs font-medium text-neutral-400 uppercase tracking-wide">{h}</th>
                         ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-50 dark:divide-gray-900">
+                    <tbody className="divide-y divide-neutral-50 dark:divide-neutral-900">
                       {loading ? (
-                        <tr><td colSpan={7} className="px-5 py-8 text-center text-gray-400 text-sm">Loading…</td></tr>
+                        <tr><td colSpan={7} className="px-5 py-8 text-center text-neutral-400 text-sm">Loading…</td></tr>
                       ) : files.length === 0 ? (
-                        <tr><td colSpan={7} className="px-5 py-8 text-center text-gray-400 text-sm">No files found</td></tr>
+                        <tr><td colSpan={7} className="px-5 py-8 text-center text-neutral-400 text-sm">No files found</td></tr>
                       ) : files.map(f => (
-                        <tr key={f._id} className="hover:bg-gray-50 dark:hover:bg-gray-950 transition-colors">
+                        <tr key={f._id} className="hover:bg-neutral-50 dark:hover:bg-neutral-950 transition-colors">
                           <td className="px-5 py-3.5">
-                            <div className="font-medium text-gray-900 dark:text-white max-w-[200px] truncate">{f.name}</div>
-                            <div className="text-xs text-gray-400">{f.mimetype}</div>
+                            <div className="font-medium text-neutral-900 dark:text-white max-w-[200px] truncate">{f.name}</div>
+                            <div className="text-xs text-neutral-400">{f.mimetype}</div>
                           </td>
-                          <td className="px-5 py-3.5 text-gray-500 dark:text-gray-400 text-xs">{f.user_email}</td>
-                          <td className="px-5 py-3.5 text-gray-600 dark:text-gray-400">{formatSize(f.size)}</td>
+                          <td className="px-5 py-3.5 text-neutral-500 dark:text-neutral-400 text-xs">{f.user_email}</td>
+                          <td className="px-5 py-3.5 text-neutral-600 dark:text-neutral-400">{formatSize(f.size)}</td>
                           <td className="px-5 py-3.5">
                             <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
                               f.storage_mode === 'secure'
-                                ? 'bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400'
-                                : 'bg-gray-100 dark:bg-gray-900 text-gray-500'
+                                ? 'bg-neutral-50 dark:bg-neutral-950 text-neutral-600 dark:text-neutral-400'
+                                : 'bg-neutral-100 dark:bg-neutral-900 text-neutral-500'
                             }`}>
                               {f.storage_mode}
                             </span>
                           </td>
-                          <td className="px-5 py-3.5 text-gray-500 dark:text-gray-500">{f.download_count}</td>
-                          <td className="px-5 py-3.5 text-gray-500 dark:text-gray-500 text-xs">{formatDate(f.created_at)}</td>
+                          <td className="px-5 py-3.5 text-neutral-500 dark:text-neutral-500">{f.download_count}</td>
+                          <td className="px-5 py-3.5 text-neutral-500 dark:text-neutral-500 text-xs">{formatDate(f.created_at)}</td>
                           <td className="px-5 py-3.5">
-                            <button onClick={() => deleteFile(f._id)} title="Delete file"
-                              className="p-1.5 rounded-lg text-red-400 hover:bg-red-50 dark:hover:bg-red-950 transition-colors">
-                              <Trash2 size={14}/>
-                            </button>
+                            <DeleteHold doneLabel="Deleted" onHold={() => void deleteFile(f._id)}>Hold to delete</DeleteHold>
                           </td>
                         </tr>
                       ))}
@@ -548,15 +541,15 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
                 </div>
 
                 {filePages > 1 && (
-                  <div className="px-5 py-3 border-t border-gray-100 dark:border-gray-900 flex items-center justify-between">
-                    <span className="text-xs text-gray-400">Page {filePage} of {filePages}</span>
+                  <div className="px-5 py-3 border-t border-neutral-100 dark:border-neutral-900 flex items-center justify-between">
+                    <span className="text-xs text-neutral-400">Page {filePage} of {filePages}</span>
                     <div className="flex gap-1">
                       <button disabled={filePage === 1} onClick={() => setFilePage(p => p - 1)}
-                        className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 transition-colors">
+                        className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-30 transition-colors">
                         <ChevronLeft size={15}/>
                       </button>
                       <button disabled={filePage === filePages} onClick={() => setFilePage(p => p + 1)}
-                        className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 transition-colors">
+                        className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-30 transition-colors">
                         <ChevronRight size={15}/>
                       </button>
                     </div>
@@ -571,35 +564,35 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 
                 {/* Push announcement form */}
-                <div className="lg:col-span-1 bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-6">
-                  <h3 className="text-base font-semibold text-gray-900 dark:text-white mb-4">Push New Notification</h3>
+                <div className="lg:col-span-1 bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
+                  <h3 className="text-base font-semibold text-neutral-900 dark:text-white mb-4">Push New Notification</h3>
                   <form onSubmit={pushNotification} className="space-y-4">
                     <div>
-                      <label className="block text-xs font-medium text-gray-400 uppercase tracking-wider mb-1.5">Title</label>
+                      <label className="block text-xs font-medium text-neutral-400 uppercase tracking-wider mb-1.5">Title</label>
                       <input
                         type="text"
                         value={notifTitle}
                         onChange={e => setNotifTitle(e.target.value)}
                         placeholder="e.g. Scheduled Maintenance"
                         required
-                        className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white text-sm focus:outline-none focus:border-gray-400 dark:focus:border-gray-600 transition-colors"
+                        className="w-full px-4 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black text-neutral-900 dark:text-white text-sm focus:outline-none focus:border-neutral-400 dark:focus:border-neutral-600 transition-colors"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-gray-400 uppercase tracking-wider mb-1.5">Message Content</label>
+                      <label className="block text-xs font-medium text-neutral-400 uppercase tracking-wider mb-1.5">Message Content</label>
                       <textarea
                         value={notifContent}
                         onChange={e => setNotifContent(e.target.value)}
                         placeholder="Type notification message here..."
                         required
                         rows={5}
-                        className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white text-sm focus:outline-none focus:border-gray-400 dark:focus:border-gray-600 transition-colors resize-none"
+                        className="w-full px-4 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black text-neutral-900 dark:text-white text-sm focus:outline-none focus:border-neutral-400 dark:focus:border-neutral-600 transition-colors resize-none"
                       />
                     </div>
                     <motion.button
                       type="submit"
                       disabled={notifPublishing}
-                      className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-black text-sm font-semibold transition-transform disabled:opacity-50"
+                      className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-sm font-semibold transition-transform disabled:opacity-50"
                       whileTap={{ scale: 0.98 }}
                     >
                       {notifPublishing ? 'Pushing…' : 'Push Notification'}
@@ -608,14 +601,14 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
                 </div>
 
                 {/* Notifications list */}
-                <div className="lg:col-span-2 bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden flex flex-col justify-between">
-                  <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-900 flex items-center justify-between">
-                    <h3 className="text-base font-semibold text-gray-900 dark:text-white">Pushed Notifications</h3>
-                    <span className="text-xs text-gray-400">{notifTotal} announcement{notifTotal !== 1 ? 's' : ''}</span>
+                <div className="lg:col-span-2 bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden flex flex-col justify-between">
+                  <div className="px-5 py-4 border-b border-neutral-100 dark:border-neutral-900 flex items-center justify-between">
+                    <h3 className="text-base font-semibold text-neutral-900 dark:text-white">Pushed Notifications</h3>
+                    <span className="text-xs text-neutral-400">{notifTotal} announcement{notifTotal !== 1 ? 's' : ''}</span>
                   </div>
 
                   {notificationsError && (
-                    <div className="p-4 m-5 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/50 rounded-xl text-sm text-red-600 dark:text-red-400">
+                    <div className="p-4 m-5 bg-neutral-50 dark:bg-neutral-950/20 border border-neutral-200 dark:border-neutral-900/50 rounded-xl text-sm text-neutral-600 dark:text-neutral-400">
                       <strong>Error:</strong> {notificationsError}
                     </div>
                   )}
@@ -623,30 +616,30 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
                   <div className="overflow-x-auto flex-1">
                     <table className="w-full text-sm">
                       <thead>
-                        <tr className="border-b border-gray-100 dark:border-gray-900">
+                        <tr className="border-b border-neutral-100 dark:border-neutral-900">
                           {['Notification Details', 'Status', 'Sent Date', 'Actions'].map(h => (
-                            <th key={h} className="px-5 py-3 text-left text-xs font-medium text-gray-400 uppercase tracking-wide">{h}</th>
+                            <th key={h} className="px-5 py-3 text-left text-xs font-medium text-neutral-400 uppercase tracking-wide">{h}</th>
                           ))}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-gray-50 dark:divide-gray-900">
+                      <tbody className="divide-y divide-neutral-50 dark:divide-neutral-900">
                         {loading && notifications.length === 0 ? (
-                          <tr><td colSpan={4} className="px-5 py-8 text-center text-gray-400 text-sm">Loading…</td></tr>
+                          <tr><td colSpan={4} className="px-5 py-8 text-center text-neutral-400 text-sm">Loading…</td></tr>
                         ) : notifications.length === 0 ? (
-                          <tr><td colSpan={4} className="px-5 py-8 text-center text-gray-400 text-sm">No notifications sent yet.</td></tr>
+                          <tr><td colSpan={4} className="px-5 py-8 text-center text-neutral-400 text-sm">No notifications sent yet.</td></tr>
                         ) : notifications.map(n => (
-                          <tr key={n._id} className="hover:bg-gray-50 dark:hover:bg-gray-950 transition-colors">
+                          <tr key={n._id} className="hover:bg-neutral-50 dark:hover:bg-neutral-950 transition-colors">
                             <td className="px-5 py-3.5 max-w-[300px]">
-                              <div className="font-semibold text-gray-900 dark:text-white text-sm">{n.title}</div>
-                              <div className="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2">{n.content}</div>
+                              <div className="font-semibold text-neutral-900 dark:text-white text-sm">{n.title}</div>
+                              <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 line-clamp-2">{n.content}</div>
                             </td>
                             <td className="px-5 py-3.5">
                               <button
                                 onClick={() => toggleNotification(n._id, n.active)}
                                 className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium transition-colors ${
                                   n.active
-                                    ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'
-                                    : 'bg-red-50 dark:bg-red-950/20 text-red-500 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30'
+                                    ? 'bg-neutral-50 dark:bg-neutral-950/30 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900/40'
+                                    : 'bg-neutral-50 dark:bg-neutral-950/20 text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900/30'
                                 }`}
                               >
                                 {n.active ? (
@@ -662,7 +655,7 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
                                 )}
                               </button>
                             </td>
-                            <td className="px-5 py-3.5 text-gray-500 dark:text-gray-500 text-xs">
+                            <td className="px-5 py-3.5 text-neutral-500 dark:text-neutral-500 text-xs">
                               {formatDate(n.created_at)}
                             </td>
                             <td className="px-5 py-3.5">
@@ -670,7 +663,7 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
                                 <button
                                   onClick={() => deleteNotification(n._id)}
                                   title="Unsend / Delete notification"
-                                  className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950 transition-colors"
+                                  className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-50 dark:hover:bg-neutral-950 transition-colors"
                                 >
                                   <Trash2 size={14} />
                                 </button>
@@ -683,15 +676,15 @@ export default function AdminPage({ currentUser }: AdminPageProps) {
                   </div>
 
                   {notifPages > 1 && (
-                    <div className="px-5 py-3 border-t border-gray-100 dark:border-gray-900 flex items-center justify-between">
-                      <span className="text-xs text-gray-400">Page {notifPage} of {notifPages}</span>
+                    <div className="px-5 py-3 border-t border-neutral-100 dark:border-neutral-900 flex items-center justify-between">
+                      <span className="text-xs text-neutral-400">Page {notifPage} of {notifPages}</span>
                       <div className="flex gap-1">
                         <button disabled={notifPage === 1} onClick={() => setNotifPage(p => p - 1)}
-                          className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 transition-colors">
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-30 transition-colors">
                           <ChevronLeft size={15}/>
                         </button>
                         <button disabled={notifPage === notifPages} onClick={() => setNotifPage(p => p + 1)}
-                          className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-30 transition-colors">
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-30 transition-colors">
                           <ChevronRight size={15}/>
                         </button>
                       </div>

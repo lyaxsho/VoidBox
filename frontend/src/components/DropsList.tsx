@@ -1,0 +1,189 @@
+import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
+import { VaultRows } from './VaultSurfaces';
+import { IconAction } from './approved/controls';
+import SpringCheck from './approved/SpringCheck/SpringCheck';
+import React, { useState } from 'react';
+import { motion } from 'framer-motion';
+import type { FileItem } from '../types';
+import { File as FileIcon, FileText, Film, Music, Archive, Code, Lock, Globe, Star, MoreHorizontal, Link as LinkIcon, Download, Trash2, FolderOpen, Check, Image, Eye, ArrowRight } from './icons';
+
+interface Props {
+  files: FileItem[];
+  folders: string[];
+  selectMode: boolean;
+  selected: Set<string>;
+  onToggleSelect: (slug: string) => void;
+  onOpen: (f: FileItem) => void;
+  onPreview: (f: FileItem) => void;
+  onStar: (f: FileItem) => void;
+  onMove: (f: FileItem, folder: string) => void;
+  onCopyLink: (f: FileItem) => void;
+  onDownload: (f: FileItem) => void;
+  onDelete: (f: FileItem) => void;
+}
+
+
+export function fileKind(f: FileItem): { label: string; Icon: React.ComponentType<any> } {
+  if (f.type === 'note') return { label: 'Note', Icon: FileText };
+  const ext = (f.name || '').split('.').pop()?.toLowerCase() || '';
+  const mime = f.mimetype || '';
+  const label = ext && ext.length <= 5 && ext !== (f.name || '').toLowerCase() ? ext.toUpperCase() : 'File';
+  if (mime.startsWith('video/')) return { label, Icon: Film };
+  if (mime.startsWith('audio/')) return { label, Icon: Music };
+  if (mime.startsWith('image/')) return { label, Icon: Image };
+  if (['zip', 'rar', 'tar', 'gz', '7z', 'bz2'].includes(ext)) return { label, Icon: Archive };
+  if (['js', 'ts', 'tsx', 'jsx', 'py', 'go', 'rs', 'java', 'c', 'cpp', 'cs', 'rb', 'php', 'swift', 'json', 'html', 'css'].includes(ext)) return { label, Icon: Code };
+  return { label, Icon: FileIcon };
+}
+
+export function formatSize(bytes = 0): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = bytes / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
+export function relativeTime(iso?: string | Date): string {
+  if (!iso) return '';
+  const t = new Date(iso).getTime();
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return 'Just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} ${h === 1 ? 'hour' : 'hours'} ago`;
+  const d = Math.round(h / 24);
+  if (d === 1) return 'Yesterday';
+  if (d < 7) return `${d} days ago`;
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(new Date(t));
+}
+
+/** "in 20 h" / "in 6 days" / "Never", plus whether it is urgent (under 12 h). */
+export function expiryLabel(iso?: string | null): { text: string; urgent: boolean } {
+  if (!iso) return { text: 'Never', urgent: false };
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 0) return { text: 'Expired', urgent: true };
+  const h = ms / 3_600_000;
+  if (h < 1) return { text: `in ${Math.max(1, Math.round(ms / 60_000))} min`, urgent: true };
+  if (h < 48) return { text: `in ${Math.round(h)} h`, urgent: h < 12 };
+  return { text: `in ${Math.round(h / 24)} days`, urgent: false };
+}
+
+const RowMenu: React.FC<{ file: FileItem; folders: string[]; onClose: () => void; anchor: HTMLButtonElement } & Pick<Props, 'onOpen' | 'onPreview' | 'onStar' | 'onMove' | 'onCopyLink' | 'onDownload' | 'onDelete'>> = ({ file, folders, onClose, anchor, onOpen, onPreview, onStar, onMove, onCopyLink, onDownload, onDelete }) => {
+  const [moving, setMoving] = useState(false);
+  const item = dropActionClass;
+  const run = (fn: () => void) => () => { fn(); onClose(); };
+  return (
+    <DropActionsPopup anchor={anchor} close={onClose}>
+      {!moving ? (
+        <>
+          <button role="menuitem" className={item} onClick={run(() => onPreview(file))}><Eye size={15} />Quick preview <kbd aria-hidden="true" className="ml-auto text-xs opacity-60">Space</kbd></button>
+          <button role="menuitem" className={item} onClick={run(() => onOpen(file))}><ArrowRight size={15} />Open</button>
+          <button role="menuitem" className={item} onClick={run(() => onStar(file))}><Star size={16} />{file.starred ? 'Remove star' : 'Star'}</button>
+          <button role="menuitem" className={item} onClick={() => setMoving(true)}><FolderOpen size={16} />Move to folder</button>
+          <button role="menuitem" className={item} onClick={run(() => onCopyLink(file))}><LinkIcon size={16} />Copy link</button>
+          <button role="menuitem" className={item} onClick={run(() => onDownload(file))}><Download size={16} />Download</button>
+          <div className="h-px my-1 bg-black/[0.07] dark:bg-white/[0.08]" />
+          <button role="menuitem" className={`${item} !text-danger`} onClick={run(() => onDelete(file))}><Trash2 size={16} />Move to Trash</button>
+        </>
+      ) : (
+        <>
+          <button role="menuitem" className={item} onClick={run(() => onMove(file, ''))}>
+            {!file.folder ? <Check size={16} /> : <span className="w-4" />}No folder
+          </button>
+          {folders.map((name) => (
+            <button key={name} role="menuitem" className={item} onClick={run(() => onMove(file, name))}>
+              {file.folder === name ? <Check size={16} /> : <span className="w-4" />}<span className="truncate">{name}</span>
+            </button>
+          ))}
+        </>
+      )}
+    </DropActionsPopup>
+  );
+};
+
+/** Table-like list of drops (desktop); collapses to name + meta on small screens. */
+const DropsList: React.FC<Props> = (p) => {
+  const [menu, setMenu] = useState<{ slug: string; anchor: HTMLButtonElement } | null>(null);
+  return (
+    <div className="overflow-x-auto -mx-2 px-2 pb-24">
+      <div className="min-w-0 md:min-w-[860px] flex flex-col gap-1">
+        <div className="hidden md:grid grid-cols-[28px_minmax(0,2.6fr)_80px_120px_110px_90px_120px_36px] items-center gap-4 px-4 py-2 text-[12.5px] text-neutral-600 dark:text-neutral-400">
+          <span /><span>Name</span><span>Type</span><span>Storage</span><span>Expires</span><span>Size</span><span>Added</span><span />
+        </div>
+        <VaultRows items={p.files} rowKey={f => f.slug || f.id} render={f => {
+          const slug = f.slug || f.id;
+          const { label, Icon } = fileKind(f);
+          const exp = expiryLabel(f.expiry_at);
+          const isSel = p.selected.has(slug);
+          const openOrSelect = (event: React.MouseEvent) => {
+            if (p.selectMode || event.ctrlKey || event.metaKey || event.shiftKey) p.onToggleSelect(slug);
+            else p.onOpen(f);
+          };
+          return (
+            <motion.div
+              key={slug} data-drop-slug={slug} data-drop-name={f.name}
+              onClick={openOrSelect}
+              className={`group relative flex md:grid md:grid-cols-[28px_minmax(0,2.6fr)_80px_120px_110px_90px_120px_36px] items-center gap-4 px-4 py-3 rounded-2xl cursor-pointer text-[14px] border ${
+                isSel ? 'bg-black/[0.05] dark:bg-white/[0.07] border-black/10 dark:border-white/15' : 'border-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.045] hover:border-black/[0.06] dark:hover:border-white/[0.08]'
+              }`}
+            >
+              <span onClick={(event) => event.stopPropagation()}>
+                <SpringCheck label="" checked={isSel} ariaLabel={isSel ? 'Deselect file' : 'Select file'} strike="none"
+                  boxSize={19} color="#9d91c0" onChange={() => p.onToggleSelect(slug)} />
+              </span>
+              <span className="flex items-center gap-3.5 min-w-0 flex-1 md:flex-none">
+                <span className="w-10 h-10 flex-none rounded-xl flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] text-black dark:text-white">
+                  <Icon size={18} />
+                </span>
+                <span className="flex flex-col min-w-0">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <button type="button" data-drop-handle="" aria-keyshortcuts="Space" className="min-w-0 truncate text-left font-medium text-black dark:text-white hover:underline underline-offset-4"
+                      onClick={(e) => { e.stopPropagation(); openOrSelect(e); }}>{f.name}</button>
+                    {f.starred && <Star size={13} className="flex-none fill-current text-black dark:text-white" aria-label="Starred" />}
+                  </span>
+                  <span className="text-xs text-neutral-600 dark:text-neutral-400 truncate">
+                    {f.folder || (f.type === 'note' ? 'Note' : 'No folder')}
+                    <span className="md:hidden"> · {formatSize(f.size)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
+                  </span>
+                </span>
+              </span>
+              <span className="hidden md:block"><span className="text-xs px-2.5 py-1 rounded-full border border-black/10 dark:border-white/12 text-black/70 dark:text-white/75">{label}</span></span>
+              <span className="hidden md:flex items-center gap-2 text-black/75 dark:text-white/80">
+                {f.storage_mode === 'secure' ? <Lock size={14} /> : <Globe size={14} />}
+                {f.storage_mode === 'secure' ? 'Secure' : 'Standard'}
+              </span>
+              <span className="hidden md:block">
+                {exp.urgent ? (
+                  <span className="text-xs px-2.5 py-1 rounded-full bg-black text-white dark:bg-white dark:text-black tabular">{exp.text}</span>
+                ) : (
+                  <span className="text-neutral-600 dark:text-neutral-400 tabular">{exp.text}</span>
+                )}
+              </span>
+              <span className="hidden md:block text-black/70 dark:text-white/70 tabular">{formatSize(f.size)}</span>
+              <span className="hidden md:block text-neutral-600 dark:text-neutral-400">{relativeTime(f.created_at || f.uploadedAt)}</span>
+              <span className="relative flex justify-end">
+                <IconAction
+                  type="button"
+                  aria-label="More actions" aria-haspopup="menu" aria-expanded={menu?.slug === slug}
+                  onClick={(e) => { e.stopPropagation(); const anchor = e.currentTarget; setMenu(current => current?.slug === slug ? null : { slug, anchor }); }}
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-black/50 dark:text-white/50 hover:text-black dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+                >
+                  <MoreHorizontal size={18} />
+                </IconAction>
+                {menu?.slug === slug && (
+                  <RowMenu file={f} folders={p.folders} anchor={menu.anchor} onClose={() => setMenu(null)} onOpen={p.onOpen}
+                    onPreview={p.onPreview} onStar={p.onStar} onMove={p.onMove} onCopyLink={p.onCopyLink} onDownload={p.onDownload} onDelete={p.onDelete} />
+                )}
+              </span>
+            </motion.div>
+          );
+        }} />
+      </div>
+    </div>
+  );
+};
+
+export default DropsList;

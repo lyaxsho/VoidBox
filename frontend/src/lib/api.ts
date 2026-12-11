@@ -78,6 +78,8 @@ export async function generateThumbnail(file: File): Promise<string | undefined>
 }
 
 export interface UploadResponse {
+  bg_upload?: boolean;
+  backend?: 'local';
   slug: string;
   file: {
     name: string;
@@ -97,6 +99,8 @@ export async function uploadFile(
     user_id?: string;
     upload_id?: string;
     thumbnail?: string;
+    folder?: string;
+    notes?: string;
     onProgress?: (progress: number, loaded: number, total: number) => void;
     signal?: AbortSignal;
   }
@@ -109,6 +113,8 @@ export async function uploadFile(
     if (options?.user_id) formData.append('user_id', options.user_id);
     if (options?.upload_id) formData.append('upload_id', options.upload_id);
     if (options?.thumbnail) formData.append('thumbnail', options.thumbnail);
+    if (options?.folder) formData.append('folder', options.folder);
+    if (options?.notes) formData.append('notes', options.notes);
 
     const xhr = new XMLHttpRequest();
 
@@ -208,10 +214,23 @@ export async function getFileInfo(slug: string) {
   return res.json();
 }
 
-export function getDownloadUrl(slug: string) {
-  const token = localStorage.getItem('voidbox_token');
-  const url = `${BASE_URL}/download/${slug}`;
-  return token ? `${url}?token=${encodeURIComponent(token)}` : url;
+/** Download-only token from the stored user (never the login token: URLs get shared and logged). */
+export function getDownloadToken(): string | null {
+  try {
+    return JSON.parse(localStorage.getItem('voidbox_user') || 'null')?.download_token || null;
+  } catch {
+    return null;
+  }
+}
+
+/** `preview` marks in-app viewing so it is not counted as a download. */
+export function getDownloadUrl(slug: string, opts: { preview?: boolean } = {}) {
+  const token = getDownloadToken();
+  const params = new URLSearchParams();
+  if (token) params.set('token', token);
+  if (opts.preview) params.set('preview', '1');
+  const q = params.toString();
+  return `${BASE_URL}/download/${slug}${q ? `?${q}` : ''}`;
 }
 
 function downloadAuthHeaders(): HeadersInit {

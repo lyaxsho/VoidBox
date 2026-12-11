@@ -16,6 +16,10 @@ export interface FileItem {
   /** Background upload status — undefined means 'done' (legacy records) */
   tg_upload_status?: 'pending' | 'uploading' | 'done' | 'failed';
   bg_upload_id?: string;
+  /** Organisation */
+  folder?: string;
+  starred?: boolean;
+  tags?: string[];
 }
 
 export interface AppState {

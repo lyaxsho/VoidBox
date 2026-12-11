@@ -1,10 +1,13 @@
+import BellToggle from './approved/BellToggle/BellToggle';
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { LogOut, Calendar, AtSign, Mail, LinkIcon, Lock } from 'lucide-react';
+import { LogOut, Calendar, LinkIcon, Lock } from './icons';
 import { useToast } from './Toast';
 
 interface ProfileMenuProps {
   open: boolean;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
   onClose: () => void;
   user: {
     firstName: string;
@@ -20,6 +23,8 @@ interface ProfileMenuProps {
   onLinkTelegram?: () => void;
   onChangeName?: (firstName: string, lastName?: string) => Promise<{ error: { message: string } | null; user?: any }>;
   onRequestPasswordChange?: () => Promise<{ error: { message: string } | null; message?: string }>;
+  /** Vault totals shown in the panel. */
+  stats?: { usedBytes: number; securePct: number; drops: number };
 }
 
 function formatDateWithOrdinal(dateString: string) {
@@ -40,9 +45,10 @@ function formatDateWithOrdinal(dateString: string) {
   return `${day}${getOrdinal(day)} ${month} ${year}`;
 }
 
-const ProfileMenu: React.FC<ProfileMenuProps> = ({ open, onClose, user, onSignOut, onUnlinkTelegram, onLinkTelegram, onChangeName, onRequestPasswordChange }) => {
+const ProfileMenu: React.FC<ProfileMenuProps> = ({ open, theme, onToggleTheme, onClose, user, onSignOut, onUnlinkTelegram, onLinkTelegram, onChangeName, onRequestPasswordChange, stats }) => {
+  const [confirmUnlink, setConfirmUnlink] = React.useState(false);
   const toast = useToast();
-  const [photoError, setPhotoError] = React.useState(false);
+  const [uploadAlerts, setUploadAlerts] = React.useState(() => localStorage.getItem('vb-upload-alerts') !== 'off');
   const [unlinking, setUnlinking] = React.useState(false);
   const [isEditingName, setIsEditingName] = React.useState(false);
   const [firstName, setFirstName] = React.useState(user.firstName);
@@ -52,7 +58,6 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({ open, onClose, user, onSignOu
 
   React.useEffect(() => {
     if (open) {
-      setPhotoError(false); // Reset on open
       setIsEditingName(false); // Reset on open
       setFirstName(user.firstName);
       setLastName(user.lastName);
@@ -96,183 +101,130 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({ open, onClose, user, onSignOu
     };
   }, [open]);
 
-  const initials =
-    (user.firstName?.[0] ?? '').toUpperCase() +
-    (user.lastName?.[0] ?? '').toUpperCase();
+
+  const initials = ((user.firstName?.[0] || '') + (user.lastName?.[0] || '')).toUpperCase() || (user.email?.[0] || '?').toUpperCase();
+  const gb = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${Math.max(0, Math.round(n / 1024))} KB`;
+  const row = 'flex items-center gap-3 px-5 py-3.5';
+  const ghost = 'h-9 px-3.5 rounded-[11px] border border-black/10 dark:border-white/12 text-[13px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] disabled:opacity-50';
 
   return (
     <AnimatePresence>
       {open && (
-        <>
-          <div className="fixed inset-0 z-[99998] pointer-events-none select-none">
-            <div className="absolute inset-0 bg-black/50 dark:bg-black/70" />
-          </div>
+        <motion.div
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/45 backdrop-blur-[10px]"
+          onClick={onClose}
+          role="dialog" aria-modal="true" aria-label="Account and settings"
+        >
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[99999] flex items-center justify-center px-4"
-            onClick={onClose}
-            style={{ pointerEvents: 'auto' }}
+            initial={{ scale: 0.96, opacity: 0, y: 8 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.97, opacity: 0, y: 6 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            className="relative w-full max-w-[420px] max-h-[90dvh] overflow-y-auto vb-drop-surface rounded-[24px] border border-black/[0.1] dark:border-white/[0.14] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)] text-black dark:text-white"
+            onClick={(e) => e.stopPropagation()}
           >
-            <motion.div
-              initial={{ scale: 0.96, opacity: 0, y: 8 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.96, opacity: 0, y: 8 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 30 }}
-              className="relative bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden"
-              style={{ fontFamily: 'Inter, sans-serif' }}
-              onClick={e => e.stopPropagation()}
-            >
-              <button
-                className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-900 transition-colors text-xl leading-none"
-                onClick={onClose}
-                aria-label="Close"
-              >
-                ×
-              </button>
+            {/* Identity */}
+            <div className="flex items-center gap-3.5 px-5 pt-5 pb-4">
+              <span className="grid size-12 shrink-0 place-items-center rounded-full bg-gradient-to-b from-[#2a2a31] to-[#141418] border border-white/10 text-[15px] font-semibold text-white">
+                {user.photoUrl ? <img src={user.photoUrl} alt="" className="size-full rounded-full object-cover" /> : initials}
+              </span>
+              {isEditingName ? (
+                <form onSubmit={handleSaveName} className="flex-1 min-w-0 flex flex-col gap-2">
+                  <div className="flex gap-2">
+                    <input aria-label="First name" autoFocus value={firstName} onChange={(e) => setFirstName(e.target.value)} required placeholder="First name"
+                      className="min-w-0 flex-1 h-9 rounded-[10px] border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.05] px-2.5 text-[14px]" />
+                    <input aria-label="Last name" value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="Last name"
+                      className="min-w-0 flex-1 h-9 rounded-[10px] border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.05] px-2.5 text-[14px]" />
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="submit" disabled={savingName || !firstName.trim()} className="h-8 px-3 rounded-[10px] bg-[#cfc9ff] text-[#0b0a14] text-[12.5px] font-semibold disabled:opacity-50">{savingName ? 'Saving…' : 'Save'}</button>
+                    <button type="button" onClick={() => { setIsEditingName(false); setFirstName(user.firstName); setLastName(user.lastName); }} className="h-8 px-3 rounded-[10px] text-[12.5px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]">Cancel</button>
+                  </div>
+                </form>
+              ) : (
+                <div className="flex-1 min-w-0 flex flex-col">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <strong className="font-medium text-[16px] truncate">{`${user.firstName} ${user.lastName ?? ''}`.trim() || 'Your account'}</strong>
+                    {onChangeName && <button type="button" onClick={() => setIsEditingName(true)} className="shrink-0 text-[12px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Edit</button>}
+                  </span>
+                  <span className="text-[13px] text-black/55 dark:text-white/55 truncate">{user.email}</span>
+                </div>
+              )}
+              <button type="button" onClick={onClose} aria-label="Close" className="grid size-8 shrink-0 place-items-center self-start rounded-[9px] bg-black/[0.05] dark:bg-white/[0.06] hover:bg-black/[0.1] dark:hover:bg-white/[0.12]">×</button>
+            </div>
 
-              <div className="flex flex-col items-center px-8 pt-8 pb-6 border-b border-gray-100 dark:border-gray-900">
-                {user.photoUrl && !photoError ? (
-                  <img
-                    src={user.photoUrl}
-                    alt={user.firstName}
-                    className="w-16 h-16 rounded-full object-cover ring-1 ring-gray-200 dark:ring-gray-800 mb-4"
-                    onError={() => setPhotoError(true)}
-                  />
-                ) : (
-                  <div className="w-16 h-16 rounded-full bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 flex items-center justify-center text-xl font-medium text-gray-600 dark:text-gray-400 mb-4 select-none">
-                    {initials || '?'}
-                  </div>
-                )}
-                {isEditingName ? (
-                  <form onSubmit={handleSaveName} className="w-full mt-3 space-y-2.5">
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={firstName}
-                        onChange={e => setFirstName(e.target.value)}
-                        placeholder="First name"
-                        required
-                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-gray-400 dark:focus:border-gray-600 transition-colors"
-                      />
-                      <input
-                        type="text"
-                        value={lastName}
-                        onChange={e => setLastName(e.target.value)}
-                        placeholder="Last name (opt)"
-                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-gray-400 dark:focus:border-gray-600 transition-colors"
-                      />
-                    </div>
-                    <div className="flex gap-2 justify-center">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsEditingName(false);
-                          setFirstName(user.firstName);
-                          setLastName(user.lastName);
-                        }}
-                        className="px-4 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={savingName || !firstName.trim()}
-                        className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-gray-900 dark:bg-white text-white dark:text-black disabled:opacity-50 transition-colors"
-                      >
-                        {savingName ? 'Saving…' : 'Save'}
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="flex flex-col items-center">
-                    <h2
-                      className="text-2xl font-normal text-gray-900 dark:text-white text-center"
-                      style={{ fontFamily: 'Playfair Display, serif' }}
-                    >
-                      {user.firstName} {user.lastName}
-                    </h2>
-                    <button
-                      onClick={() => setIsEditingName(true)}
-                      className="mt-1.5 text-xs text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 underline underline-offset-2 transition-colors focus:outline-none"
-                    >
-                      Edit Profile Name
-                    </button>
-                  </div>
-                )}
+            {/* Vault */}
+            {stats && (
+              <div className="mx-5 mb-4 rounded-2xl border border-black/[0.08] dark:border-white/[0.09] p-4 flex flex-col gap-2.5">
+                <div className="flex items-baseline justify-between"><strong className="font-medium text-[14px]">{gb(stats.usedBytes)} stored</strong><span className="text-[12.5px] text-black/50 dark:text-white/50">{stats.drops} drops · no limit</span></div>
+                <div className="h-2 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="img" aria-label={`${Math.round(stats.securePct)}% in Secure`}>
+                  <div className="h-full rounded-full bg-gradient-to-r from-[#8f86e6] to-[#e2deff]" style={{ width: `${Math.min(100, Math.max(0, stats.securePct))}%` }} />
+                </div>
+                <span className="text-[12.5px] text-black/55 dark:text-white/55">{Math.round(stats.securePct)}% in Secure, the rest in Standard</span>
               </div>
+            )}
 
-              <div className="divide-y divide-gray-100 dark:divide-gray-900">
-                {user.email && (
-                  <div className="flex items-center gap-3 px-8 py-4">
-                    <Mail size={15} className="text-gray-400 dark:text-gray-600 flex-shrink-0" />
-                    <span className="text-sm text-gray-700 dark:text-gray-300 truncate">{user.email}</span>
-                  </div>
-                )}
-                {user.username && (
-                  <div className="flex items-center gap-3 px-8 py-4">
-                    <AtSign size={15} className="text-gray-400 dark:text-gray-600 flex-shrink-0" />
-                    <span className="text-sm text-gray-700 dark:text-gray-300">@{user.username}</span>
-                    <span className="ml-auto text-xs text-gray-400 dark:text-gray-600">Telegram</span>
-                  </div>
-                )}
-                {user.createdAt && (
-                  <div className="flex items-center gap-3 px-8 py-4">
-                    <Calendar size={15} className="text-gray-400 dark:text-gray-600 flex-shrink-0" />
-                    <span className="text-sm text-gray-700 dark:text-gray-300">{formatDateWithOrdinal(user.createdAt)}</span>
-                    <span className="ml-auto text-xs text-gray-400 dark:text-gray-600">Joined</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="px-8 pb-6 pt-4 space-y-2">
+            <div className="border-t border-black/[0.07] dark:border-white/[0.07] divide-y divide-black/[0.07] dark:divide-white/[0.07]">
+              {/* Telegram */}
+              <div className={row}>
+                <LinkIcon size={16} className="shrink-0 opacity-60" />
+                <span className="flex-1 min-w-0 flex flex-col">
+                  <span className="text-[14px]">Telegram</span>
+                  <span className="text-[12.5px] text-black/50 dark:text-white/50 truncate">{user.telegramLinked ? (user.username ? `Linked as @${user.username}` : 'Linked, Secure uploads on') : 'Link for private Secure storage'}</span>
+                </span>
                 {!user.telegramLinked && onLinkTelegram && (
-                  <button
-                    onClick={() => { onClose(); setTimeout(onLinkTelegram, 150); }}
-                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400 hover:border-blue-400 dark:hover:border-blue-700 hover:text-blue-500 dark:hover:text-blue-400 hover:bg-blue-50/50 dark:hover:bg-blue-950/20 transition-all text-sm font-medium"
-                  >
-                    <LinkIcon size={14} />
-                    Link Telegram
-                  </button>
+                  <button type="button" onClick={() => { onClose(); setTimeout(onLinkTelegram, 150); }} className="h-9 px-3.5 rounded-[11px] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] text-[#0b0a14] text-[13px] font-semibold">Link</button>
                 )}
-                {user.telegramLinked && onUnlinkTelegram && (
-                  <button
-                    onClick={async () => {
-                      if (!confirm('Unlink Telegram? Secure Upload will be disabled and existing secure files will be inaccessible until you re-link.')) return;
-                      setUnlinking(true);
-                      await onUnlinkTelegram();
-                      setUnlinking(false);
-                      onClose();
-                    }}
-                    disabled={unlinking}
-                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400 hover:border-orange-400 dark:hover:border-orange-700 hover:text-orange-500 dark:hover:text-orange-400 hover:bg-orange-50/50 dark:hover:bg-orange-950/20 transition-all text-sm font-medium disabled:opacity-50"
-                  >
-                    <LinkIcon size={14} />
-                    {unlinking ? 'Unlinking…' : 'Unlink Telegram'}
-                  </button>
-                )}
-                {onRequestPasswordChange && (
-                  <button
-                    onClick={handleChangePassword}
-                    disabled={requestingPasswordChange}
-                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400 hover:border-gray-400 dark:hover:border-gray-600 hover:text-gray-900 dark:hover:text-white hover:bg-gray-50/50 dark:hover:bg-white/5 transition-all text-sm font-medium disabled:opacity-50"
-                  >
-                    <Lock size={14} />
-                    {requestingPasswordChange ? 'Sending Link…' : 'Change Password'}
-                  </button>
-                )}
-                <button
-                  onClick={onSignOut}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400 hover:border-red-400 dark:hover:border-red-800 hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50/50 dark:hover:bg-red-950/20 transition-all text-sm font-medium"
-                >
-                  <LogOut size={14} />
-                  Sign out
-                </button>
+                {user.telegramLinked && onUnlinkTelegram && (confirmUnlink ? (
+                  <span className="flex gap-1.5">
+                    <button type="button" className={ghost} onClick={() => setConfirmUnlink(false)}>Keep</button>
+                    <button type="button" disabled={unlinking} className="h-9 px-3.5 rounded-[11px] text-[13px] text-danger hover:bg-red-500/10 disabled:opacity-50"
+                      onClick={async () => { setUnlinking(true); await onUnlinkTelegram(); setUnlinking(false); setConfirmUnlink(false); onClose(); }}>{unlinking ? 'Unlinking…' : 'Unlink'}</button>
+                  </span>
+                ) : <button type="button" className={ghost} onClick={() => setConfirmUnlink(true)}>Unlink</button>)}
               </div>
-            </motion.div>
+              {confirmUnlink && <p className="px-5 py-3 text-[12.5px] text-black/60 dark:text-white/60">Secure uploads stop, and your Secure files stay unavailable until you link again.</p>}
+
+              {/* Alerts */}
+              <div className={row}>
+                <span className="flex-1 flex flex-col">
+                  <span className="text-[14px]">Upload completion alerts</span>
+                  <span className="text-[12.5px] text-black/50 dark:text-white/50">A notification when a long upload finishes</span>
+                </span>
+                <BellToggle badge={false} offLabel="Off" onLabel="On" label="Upload completion alerts" size="sm" pressed={uploadAlerts} onChange={(pressed) => {
+                  setUploadAlerts(pressed);
+                  localStorage.setItem('vb-upload-alerts', pressed ? 'on' : 'off');
+                }} />
+              </div>
+
+              {/* Account */}
+              <div className={row}>
+                <span className="flex-1 text-[14px]">Appearance · {theme === 'dark' ? 'Dark' : 'Light'}</span>
+                <button type="button" aria-label="Change theme" onClick={onToggleTheme} className={ghost}>Use {theme === 'dark' ? 'light' : 'dark'}</button>
+              </div>
+              {user.createdAt && (
+                <div className={row}>
+                  <Calendar size={16} className="shrink-0 opacity-60" />
+                  <span className="flex-1 text-[14px]">Member since</span>
+                  <span className="text-[13px] text-black/55 dark:text-white/55">{formatDateWithOrdinal(user.createdAt)}</span>
+                </div>
+              )}
+              {onRequestPasswordChange && (
+                <div className={row}>
+                  <Lock size={16} className="shrink-0 opacity-60" />
+                  <span className="flex-1 text-[14px]">Password</span>
+                  <button type="button" onClick={handleChangePassword} disabled={requestingPasswordChange} className={ghost}>{requestingPasswordChange ? 'Sending link…' : 'Change'}</button>
+                </div>
+              )}
+              <div className={row}>
+                <LogOut size={16} className="shrink-0 opacity-60" />
+                <span className="flex-1 text-[14px]">Sign out of VoidBox</span>
+                <button type="button" onClick={onSignOut} className={ghost}>Sign out</button>
+              </div>
+            </div>
           </motion.div>
-        </>
+        </motion.div>
       )}
     </AnimatePresence>
   );

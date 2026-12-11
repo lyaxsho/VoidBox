@@ -1,0 +1,21 @@
+.vb-landing { background: #050506; color: #f4f4f5; min-height: 100vh; }
+.vb-landing button:focus-visible, .vb-landing a:focus-visible { outline: 2px solid #cfc9ff; outline-offset: 3px; }
+
+/* Pinned film: the 1440×900 composition is centred and scaled to fit the viewport. */
+.vb-film { position: relative; height: 100vh; overflow: hidden; background: #050506; }
+.vb-film-box { position: absolute; left: 50%; top: 50%; width: 1440px; height: 900px; transform-origin: 50% 50%; }
+.vb-film-metal { position: absolute; width: 150px; height: 111px; z-index: 8; pointer-events: none; opacity: 0; }
+
+/* Static versions */
+.vb-stack-section { position: relative; overflow: hidden; border-top: 1px solid rgba(255, 255, 255, .06); }
+.vb-stack-section:first-child { border-top: 0; }
+.vb-stack-box { width: 1440px; height: 900px; transform-origin: 0 0; }
+.vb-landing-phone > main { width: 100% !important; max-width: 560px; margin: 0 auto; }
+
+.vb-landing-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 28px 40px; border-top: 1px solid rgba(255, 255, 255, .08); font-size: 13px; color: rgba(255, 255, 255, .5); }
+.vb-landing-footer nav { display: flex; gap: 22px; }
+.vb-landing-footer a, .vb-landing-footer button { color: rgba(255, 255, 255, .65); background: none; border: 0; font: inherit; cursor: pointer; text-decoration: none; }
+.vb-landing-footer a:hover, .vb-landing-footer button:hover { color: #fff; }
+
+/* The app stylesheet sets span to Inter; headline spans here must keep the serif. */
+.vb-landing h1 span, .vb-landing h2 span { font-family: inherit; }

@@ -28,5 +28,45 @@ export function useUserFiles() {
     }
   };
 
-  return { files, setUserFiles, fetchUserFiles, loading, hasFetched };
+  const authHeaders = (): HeadersInit => {
+    const token = localStorage.getItem('voidbox_token');
+    return { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  };
+
+  /** Apply the server-confirmed update without rolling back edits to other drops. */
+  const updateFile = async (slug: string, patch: Partial<Pick<FileItem, 'folder' | 'starred' | 'tags'>>) => {
+    const res = await fetch(`${BASE_URL}/mydrops/${encodeURIComponent(slug)}`, { method: 'PATCH', headers: authHeaders(), body: JSON.stringify(patch) });
+    if (!res.ok) {
+      throw new Error((await res.json().catch(() => ({}))).error || 'Could not update the drop');
+    }
+    const { file } = await res.json();
+    setFiles((prev) => prev.map((current) => ((current.slug || current.id) === slug ? { ...current, folder: file.folder, starred: file.starred, tags: file.tags } : current)));
+  };
+
+  const createFolder = async (name: string): Promise<string[]> => {
+    const res = await fetch(`${BASE_URL}/folders`, { method: 'POST', headers: authHeaders(), body: JSON.stringify({ name }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not create the folder');
+    return data.folders || [];
+  };
+
+  const renameFolder = async (from: string, name: string): Promise<string[]> => {
+    const res = await fetch(`${BASE_URL}/folders/${encodeURIComponent(from)}`, {
+      method: 'PATCH', headers: authHeaders(), body: JSON.stringify({ name }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not rename the folder');
+    setFiles(current => current.map(file => file.folder === from ? { ...file, folder: name } : file));
+    return data.folders;
+  };
+
+  const deleteFolder = async (name: string): Promise<string[]> => {
+    const res = await fetch(`${BASE_URL}/folders/${encodeURIComponent(name)}`, { method: 'DELETE', headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not delete the folder');
+    setFiles(current => current.map(file => file.folder === name ? { ...file, folder: '' } : file));
+    return data.folders || [];
+  };
+
+  return { renameFolder, deleteFolder, files, setUserFiles, fetchUserFiles, loading, hasFetched, updateFile, createFolder };
 }

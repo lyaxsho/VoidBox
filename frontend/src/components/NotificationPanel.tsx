@@ -1,6 +1,9 @@
+import { VaultRows } from './VaultSurfaces';
+import GradualBlur from './approved/GradualBlur/GradualBlur';
+import { useRef } from 'react';
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Bell, CheckCheck, RefreshCw } from 'lucide-react';
+import { X, Bell, CheckCheck, RefreshCw } from './icons';
 
 interface Notification {
   _id: string;
@@ -51,7 +54,7 @@ function renderContentWithLinks(content: string) {
               href={cleanUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300 font-semibold underline break-all"
+              className="text-neutral-500 hover:text-neutral-600 dark:text-neutral-400 dark:hover:text-neutral-300 font-semibold underline break-all"
             >
               {cleanUrl}
             </a>
@@ -74,6 +77,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
   onRefresh,
   refreshing = false,
 }) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [selectedNotif, setSelectedNotif] = useState<Notification | null>(null);
   const unreadCount = notifications.filter((n) => !readIds.includes(n._id)).length;
 
@@ -101,7 +105,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={onClose}
-              className="fixed inset-0 bg-black/60 backdrop-blur-md"
+              className="fixed inset-0 vb-scrim"
             />
 
             {/* Centered Modal - Borderless */}
@@ -117,10 +121,10 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
               {/* Header - Borderless */}
               <div className="p-5 flex items-center justify-between pb-3">
                 <div className="flex items-center gap-2">
-                  <Bell size={20} className="text-gray-900 dark:text-white" />
-                  <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Notifications</h2>
+                  <Bell size={20} className="text-neutral-900 dark:text-white" />
+                  <h2 className="text-lg font-semibold text-neutral-900 dark:text-white">Notifications</h2>
                   {unreadCount > 0 && (
-                    <span className="bg-red-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">
+                    <span className="bg-neutral-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">
                       {unreadCount} new
                     </span>
                   )}
@@ -130,7 +134,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                     <button
                       onClick={onRefresh}
                       disabled={refreshing}
-                      className="p-2 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors disabled:opacity-50"
+                      className="p-2 rounded-lg text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-white/5 transition-colors disabled:opacity-50"
                       title="Refresh"
                     >
                       <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
@@ -138,7 +142,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                   )}
                   <button
                     onClick={onClose}
-                    className="p-2 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors"
+                    className="p-2 rounded-lg text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-white/5 transition-colors"
                     title="Close"
                   >
                     <X size={18} />
@@ -147,48 +151,50 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
               </div>
 
               {/* List - Card layout with modern spacing */}
-              <div className="flex-1 overflow-y-auto p-5 pt-2 space-y-3">
+              <div className="relative flex min-h-0 flex-1 flex-col">
+              <div ref={scrollRef} className="overflow-y-auto p-5 pt-2">
                 {notifications.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center p-12 text-center text-gray-400 dark:text-gray-600 min-h-[250px]">
-                    <Bell size={40} className="stroke-[1.5] mb-4 text-gray-300 dark:text-gray-700" />
+                  <div className="flex flex-col items-center justify-center p-12 text-center text-neutral-400 dark:text-neutral-600 min-h-[250px]">
+                    <Bell size={40} className="stroke-[1.5] mb-4 text-neutral-300 dark:text-neutral-700" />
                     <p className="text-sm font-medium">All caught up!</p>
                     <p className="text-xs mt-1">No notifications from administrators right now.</p>
                   </div>
                 ) : (
-                  notifications.map((n) => {
+                  <VaultRows items={notifications} rowKey={n => n._id} grid="gap-3" render={n => {
                     const isUnread = !readIds.includes(n._id);
                     return (
-                      <div
-                        key={n._id}
+                      <button type="button"
                         onClick={() => handleNotifClick(n)}
-                        className={`p-4 rounded-xl transition-all relative flex gap-3 cursor-pointer hover:scale-[1.01] ${
+                        className={`w-full text-left p-4 rounded-xl transition-all relative flex gap-3 cursor-pointer hover:scale-[1.01] ${
                           isUnread
-                            ? 'bg-blue-500/10 hover:bg-blue-500/15 text-blue-950 dark:text-blue-100'
-                            : 'bg-gray-50 dark:bg-white/5 hover:bg-gray-100/80 dark:hover:bg-white/10'
+                            ? 'bg-neutral-500/10 hover:bg-neutral-500/15 text-neutral-950 dark:text-neutral-100'
+                            : 'bg-neutral-50 dark:bg-white/5 hover:bg-neutral-100/80 dark:hover:bg-white/10'
                         }`}
                       >
                         <div className="flex-1 min-w-0">
                           <div className="flex items-start justify-between gap-2">
-                            <h3 className={`text-sm text-gray-900 dark:text-white truncate ${
+                            <h3 className={`text-sm text-neutral-900 dark:text-white truncate ${
                               isUnread ? 'font-semibold' : 'font-medium'
                             }`}>
                               {n.title}
                             </h3>
-                            <span className="text-[10px] text-gray-400 dark:text-gray-500 whitespace-nowrap pt-0.5">
+                            <span className="text-[10px] text-neutral-400 dark:text-neutral-500 whitespace-nowrap pt-0.5">
                               {formatRelativeTime(n.created_at)}
                             </span>
                           </div>
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5 leading-relaxed line-clamp-2">
+                          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1.5 leading-relaxed line-clamp-2">
                             {n.content}
                           </p>
                         </div>
                         {isUnread && (
-                          <div className="w-2 h-2 rounded-full bg-blue-500 shrink-0 mt-1.5" />
+                          <div className="w-2 h-2 rounded-full bg-neutral-500 shrink-0 mt-1.5" />
                         )}
-                      </div>
+                      </button>
                     )
-                  })
+                  }} />
                 )}
+              </div>
+              {!!notifications.length && <GradualBlur position="bottom" height={16} strength={1.5} container={scrollRef} autoHide />}
               </div>
 
               {/* Actions footer - Borderless */}
@@ -196,7 +202,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                 <div className="p-5 pt-2 bg-white dark:bg-black">
                   <button
                     onClick={onMarkAllRead}
-                    className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gray-100 dark:bg-white/10 hover:bg-gray-200 dark:hover:bg-white/15 text-gray-900 dark:text-white text-xs font-semibold transition-colors"
+                    className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-neutral-100 dark:bg-white/10 hover:bg-neutral-200 dark:hover:bg-white/15 text-neutral-900 dark:text-white text-xs font-semibold transition-colors"
                   >
                     <CheckCheck size={14} />
                     Mark all as read
@@ -228,20 +234,20 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
             >
               <button
                 onClick={() => setSelectedNotif(null)}
-                className="absolute right-4 top-4 p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors"
+                className="absolute right-4 top-4 p-1.5 rounded-lg text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-white/5 transition-colors"
                 title="Close"
               >
                 <X size={16} />
               </button>
 
               <div className="mt-2">
-                <span className="text-[10px] text-gray-400 dark:text-gray-500 uppercase tracking-wider font-semibold">
+                <span className="text-[10px] text-neutral-400 dark:text-neutral-500 uppercase tracking-wider font-semibold">
                   Announcement Details
                 </span>
-                <h3 className="text-lg font-bold text-gray-900 dark:text-white mt-1 leading-snug">
+                <h3 className="text-lg font-bold text-neutral-900 dark:text-white mt-1 leading-snug">
                   {selectedNotif.title}
                 </h3>
-                <span className="text-[11px] text-gray-400 dark:text-gray-500 block mt-1">
+                <span className="text-[11px] text-neutral-400 dark:text-neutral-500 block mt-1">
                   Sent {new Date(selectedNotif.created_at).toLocaleString('en-GB', {
                     day: '2-digit',
                     month: 'short',
@@ -252,14 +258,14 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                 </span>
               </div>
 
-              <div className="mt-5 pt-4 overflow-y-auto max-h-[50vh] text-sm text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-wrap">
+              <div className="mt-5 pt-4 overflow-y-auto max-h-[50vh] text-sm text-neutral-700 dark:text-neutral-300 leading-relaxed whitespace-pre-wrap">
                 {renderContentWithLinks(selectedNotif.content)}
               </div>
 
               <div className="mt-6 flex justify-end">
                 <button
                   onClick={() => setSelectedNotif(null)}
-                  className="px-5 py-2.5 rounded-xl bg-gray-100 dark:bg-white/10 hover:bg-gray-200 dark:hover:bg-white/15 text-xs font-semibold text-gray-900 dark:text-white transition-colors"
+                  className="px-5 py-2.5 rounded-xl bg-neutral-100 dark:bg-white/10 hover:bg-neutral-200 dark:hover:bg-white/15 text-xs font-semibold text-neutral-900 dark:text-white transition-colors"
                 >
                   Close
                 </button>

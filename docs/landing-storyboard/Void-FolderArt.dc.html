@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VoidBox folder (static, for small screens)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#050506}
+</style>
+</helmet>
+<svg viewBox="0 0 440 330" width="{{ w }}" height="{{ h }}" style="display: block; overflow: visible;" aria-hidden="true">
+  <defs>
+    <linearGradient id="faBack" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2c31"></stop><stop offset=".55" stop-color="#1a1b1f"></stop><stop offset="1" stop-color="#121214"></stop></linearGradient>
+    <linearGradient id="faFront" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2e2f35"></stop><stop offset=".5" stop-color="#1c1d22"></stop><stop offset="1" stop-color="#121214"></stop></linearGradient>
+    <linearGradient id="faRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".85"></stop><stop offset=".6" stop-color="#fff" stop-opacity=".12"></stop><stop offset="1" stop-color="#fff" stop-opacity="0"></stop></linearGradient>
+    <radialGradient id="faCore" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff"></stop><stop offset=".35" stop-color="#e6e3ff" stop-opacity=".85"></stop><stop offset="1" stop-color="#cfcaff" stop-opacity="0"></stop></radialGradient>
+    <radialGradient id="faShadow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#000" stop-opacity=".7"></stop><stop offset="1" stop-color="#000" stop-opacity="0"></stop></radialGradient>
+    <linearGradient id="faSheet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2f1f7"></stop><stop offset=".6" stop-color="#d3d2dd"></stop><stop offset="1" stop-color="#a9a8b6"></stop></linearGradient>
+  </defs>
+  <ellipse cx="220" cy="304" rx="180" ry="26" fill="url(#faShadow)"></ellipse>
+  <path d="M92 66 Q92 54 104 54 L158 54 Q166 54 171 59 L186 74 Q191 79 199 79 L340 79 Q352 79 352 91 L352 300 L92 300 Z" fill="url(#faBack)"></path>
+  <ellipse cx="222" cy="128" rx="96" ry="20" fill="url(#faCore)" opacity="{{ glow }}"></ellipse>
+  <sc-if value="{{ sheets }}" hint-placeholder-val="{{ true }}">
+    <g>
+      <g transform="translate(122 58) rotate(-7 44 64)"><path d="M0 8 a8 8 0 0 1 8 -8 h56 l24 24 v96 a8 8 0 0 1 -8 8 h-72 a8 8 0 0 1 -8 -8 z" fill="url(#faSheet)"></path></g>
+      <g transform="translate(168 70) rotate(-2 44 64)"><path d="M0 8 a8 8 0 0 1 8 -8 h56 l24 24 v96 a8 8 0 0 1 -8 8 h-72 a8 8 0 0 1 -8 -8 z" fill="url(#faSheet)"></path></g>
+      <g transform="translate(216 62) rotate(5 44 64)"><path d="M0 8 a8 8 0 0 1 8 -8 h56 l24 24 v96 a8 8 0 0 1 -8 8 h-72 a8 8 0 0 1 -8 -8 z" fill="url(#faSheet)"></path></g>
+      <g transform="translate(258 54) rotate(9 44 64)"><path d="M0 8 a8 8 0 0 1 8 -8 h56 l24 24 v96 a8 8 0 0 1 -8 8 h-72 a8 8 0 0 1 -8 -8 z" fill="url(#faSheet)"></path></g>
+    </g>
+  </sc-if>
+  <path d="M44 120 Q44 106 58 106 L134 106 Q143 106 149 112 L167 130 Q173 136 182 136 L380 136 Q395 136 394 150 L378 330 L62 330 Z" fill="url(#faFront)"></path>
+  <path d="M62 330 L44 120 Q44 106 58 106 L134 106 Q143 106 149 112 L167 130 Q173 136 182 136 L380 136 Q395 136 394 150 L378 330" fill="none" stroke="url(#faRim)" stroke-width="1.1"></path>
+</svg>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"width":{"editor":"int","default":300},"sheets":{"editor":"boolean","default":false},"$preview":{"width":300,"height":225}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const w = parseFloat(this.props.width == null ? 300 : this.props.width) || 300;
+    const sheets = this.props.sheets === true || this.props.sheets === 'true';
+    return { w, h: Math.round(w * 0.75), sheets, glow: sheets ? 0.9 : 0.4 };
+  }
+}
+</script>
+</body>
+</html>

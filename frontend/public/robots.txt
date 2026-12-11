@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://voidbox.lyaxsh.com/sitemap.xml

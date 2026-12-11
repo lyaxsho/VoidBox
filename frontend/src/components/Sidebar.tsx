@@ -1,13 +1,19 @@
-import React, { useRef } from 'react';
+import MetallicPaint from './approved/MetallicPaint/MetallicPaint';
+import { useReducedMotion } from 'framer-motion';
+import { IconAction } from './approved/controls';
+import React, { useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
+import Glass from './Glass';
 import { motion } from 'framer-motion';
-import { Home, Upload, FileText, FolderOpen, Settings, LogOut, Bell } from 'lucide-react';
+import { Home, Upload, FileText, FolderOpen, LogOut, Bell, Info, Plus, User as UserIcon, ChevronLeft, ChevronRight } from './icons';
+import type { FileItem } from '../types';
 import { User } from '../hooks/useAuth';
 import { PageType } from '../types';
-import Lottie from 'lottie-react';
-import guestAnimation from '../../wired-outline-21-avatar-hover-looking-around.json';
 import ThemeToggle from './ThemeToggle';
-import ProfileMenu from './ProfileMenu';
 import { useState } from 'react';
+
+// Upstream Liquid preset; sizing and playback stay tuned for the sidebar.
+const liquidLogo = { density: 2.6, softness: 0.1, edgeBend: 0.92, distortion: 0.22, dispersion: 0.45, angle: 70 };
 
 interface SidebarProps {
   currentPage: PageType;
@@ -23,10 +29,22 @@ interface SidebarProps {
   toggleRef?: React.RefObject<HTMLButtonElement>;
   setProfileOpen?: (open: boolean) => void;
   profileOpen?: boolean;
-  onUnlinkTelegram?: () => Promise<void>;
   onLinkTelegram?: () => void;
   unreadNotificationsCount?: number;
   onNotificationClick?: () => void;
+  files?: FileItem[];
+  folders?: string[];
+  activeFolder?: string | null;
+  onOpenFolder?: (name: string) => void;
+  onNewFolder?: () => void;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+}
+
+function formatStored(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(0, Math.round(bytes / 1024))} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(bytes < 100 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
 const Sidebar: React.FC<SidebarProps> = ({
@@ -43,17 +61,36 @@ const Sidebar: React.FC<SidebarProps> = ({
   toggleRef,
   setProfileOpen,
   profileOpen: propProfileOpen,
-  onUnlinkTelegram,
   onLinkTelegram,
   unreadNotificationsCount = 0,
   onNotificationClick,
+  files = [],
+  folders = [],
+  activeFolder = null,
+  onOpenFolder,
+  onNewFolder,
+  collapsed: railMode = false,
+  onToggleCollapse,
 }) => {
+  const reduce = useReducedMotion();
+  // The logo is rendered with MetallicPaint wherever WebGL2 runs; the plain wordmark is the fallback.
+  const [metal] = useState(() => !reduce && typeof document !== 'undefined' && !!document.createElement('canvas').getContext('webgl2'));
+  // Rail mode (not pinned): hover or keyboard focus slides the full sidebar over the page.
+  // The page keeps its rail margin, so nothing reflows while it is open.
+  const [hoverOpen, setHoverOpen] = useState(false);
+  const hoverTimer = useRef<number>();
+  const openSoon = (delay: number) => { window.clearTimeout(hoverTimer.current); hoverTimer.current = window.setTimeout(() => setHoverOpen(true), delay); };
+  const closeSoon = (delay: number) => { window.clearTimeout(hoverTimer.current); hoverTimer.current = window.setTimeout(() => setHoverOpen(false), delay); };
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
+  useEffect(() => { if (!railMode) setHoverOpen(false); }, [railMode]);
+  const overlay = railMode && (hoverOpen || !!propProfileOpen);
+  const collapsed = railMode && !overlay;
   const navItems = [
     { id: 'home' as PageType, icon: Home, label: 'Home' },
     { id: 'upload' as PageType, icon: Upload, label: 'Upload' },
     { id: 'text' as PageType, icon: FileText, label: 'Text' },
     { id: 'library' as PageType, icon: FolderOpen, label: 'My Drops' },
-    { id: 'policies' as PageType, icon: Settings, label: 'Policies' },
+    { id: 'policies' as PageType, icon: Info, label: 'About' },
   ];
 
   const handleNavClick = (page: PageType) => {
@@ -63,10 +100,8 @@ const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
-  const [internalProfileOpen, setInternalProfileOpen] = useState(false);
-  const profileOpen = typeof propProfileOpen === 'boolean' ? propProfileOpen : internalProfileOpen;
+  const [, setInternalProfileOpen] = useState(false);
   const setProfileOpenProp = setProfileOpen || setInternalProfileOpen;
-  const lottieRef = useRef<any>(null); // Always call useRef at the top
 
   if (isMobile) {
     return (
@@ -76,7 +111,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden"
+            className="fixed inset-0 vb-scrim z-40 lg:hidden"
             onClick={onClose}
           />
         )}
@@ -84,7 +119,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           initial={{ x: -256 }}
           animate={{ x: isOpen ? 0 : -256 }}
           transition={{ type: "spring", stiffness: 300, damping: 30 }}
-          className="fixed left-0 top-0 h-full w-64 bg-white dark:bg-black border-r border-gray-200 dark:border-gray-800 z-50 lg:hidden"
+          className="fixed left-0 top-0 h-full w-64 bg-white dark:bg-black border-r border-neutral-200 dark:border-neutral-800 z-50 lg:hidden"
         >
           <div className="p-6">
             <button
@@ -110,8 +145,8 @@ const Sidebar: React.FC<SidebarProps> = ({
                     transition={{ delay: index * 0.1 }}
                     onClick={() => handleNavClick(item.id)}
                     className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-colors ${currentPage === item.id
-                      ? 'bg-gray-900 dark:bg-white text-white dark:text-black'
-                      : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-900'
+                      ? 'bg-neutral-900 dark:bg-white text-white dark:text-black'
+                      : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-900'
                       }`}
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
@@ -127,7 +162,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             {user && onSignOut && (
               <motion.button
                 onClick={onSignOut}
-                className="w-full flex items-center space-x-3 px-4 py-3 rounded-xl text-gray-600 dark:text-gray-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
+                className="w-full flex items-center space-x-3 px-4 py-3 rounded-xl text-neutral-600 dark:text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-900/20 transition-colors"
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
               >
@@ -141,166 +176,197 @@ const Sidebar: React.FC<SidebarProps> = ({
     );
   }
 
-  return (
-    <div className="fixed left-0 top-0 h-full w-20 bg-white dark:bg-black border-r border-white dark:border-black flex flex-col items-center py-6 z-20">
-      <motion.button
-        type="button"
-        onClick={() => handleNavClick('home')}
-        className="mb-8 w-12 h-12 rounded-xl flex items-center justify-center"
-        initial={{ scale: 0 }}
-        animate={{ scale: 1 }}
-        transition={{ delay: 0.1 }}
-        aria-label="Go to Home"
+  const folderNames = Array.from(new Set([...folders, ...(user?.folders || []), ...files.map((f) => f.folder || '').filter(Boolean)])).sort();
+  const folderCount = (name: string) => files.filter((f) => f.folder === name).length;
+  const initials = `${(user?.first_name?.[0] ?? '').toUpperCase()}${(user?.last_name?.[0] ?? '').toUpperCase()}` || 'V';
+
+  function navRow(id: PageType, href: string, Icon: typeof Home, label: string, hint?: string) {
+    const active = currentPage === id && !activeFolder;
+    return (
+      <Link
+        to={href}
+        aria-current={active ? 'page' : undefined}
+        title={collapsed ? label : undefined}
+        aria-label={collapsed ? label : undefined}
+        className={`vb-rail-link group relative flex items-center gap-3.5 h-[46px] px-[18px] rounded-[15px] text-[14.5px] ${
+          active ? 'text-black dark:text-white' : 'text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white'
+        }`}
       >
-        {theme === 'dark' ? (
-          <img src="/dark.png" alt="VoidBox" className="w-8 h-8" />
-        ) : (
-          <img src="/light.png" alt="VoidBox" className="w-8 h-8" />
+        {active && (
+          <motion.span
+            layoutId="vb-side-lens"
+            className="absolute inset-0 rounded-[15px] bg-gradient-to-b from-black/[0.08] to-black/[0.03] dark:from-white/[0.12] dark:to-white/[0.05] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_0_0_1px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_0_0_1px_rgba(255,255,255,0.08)]"
+            transition={{ type: 'spring', stiffness: 520, damping: 42, mass: 0.8 }}
+          />
         )}
-      </motion.button>
+        <Icon size={19} className="relative shrink-0" />
+        <span aria-hidden={collapsed} className={`vb-sidebar-label relative ${collapsed ? 'opacity-0 -translate-x-2' : 'opacity-100 translate-x-0'}`}>{label}</span>
+        {active && !collapsed && <span aria-hidden="true" className={`relative ${hint ? 'order-last ml-2' : 'ml-auto'} w-1.5 h-1.5 rounded-full bg-black dark:bg-white`} />}
+        {hint && !collapsed && (
+          <kbd className="relative ml-auto text-[11px] font-sans text-black/40 dark:text-white/40 border border-black/10 dark:border-white/15 rounded-md px-1.5 leading-[18px]">
+            {hint}
+          </kbd>
+        )}
+      </Link>
+    );
+  }
 
-      <nav className="flex flex-col space-y-4 flex-1">
-        {navItems.map((item, index) => {
-          const Icon = item.icon;
-          return (
-            <motion.button
-              key={item.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.1 + 0.2 }}
-              onClick={() => onPageChange(item.id)}
-              className={`w-12 h-12 rounded-xl flex items-center justify-center transition-colors group relative ${currentPage === item.id
-                ? 'bg-gray-900 dark:bg-white text-white dark:text-black'
-                : 'text-gray-500 dark:text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-900'
-                }`}
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
-            >
-              <Icon size={20} />
-
-              <div className="absolute left-16 bg-gray-900 dark:bg-white text-white dark:text-black px-3 py-2 rounded-lg text-sm font-medium opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50">
-                {item.label}
-              </div>
-            </motion.button>
-          );
-        })}
-        {onNotificationClick && (
-          <motion.div
-            className="flex justify-center mt-2"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: navItems.length * 0.1 + 0.15 }}
-          >
-            <motion.button
-              onClick={onNotificationClick}
-              className="w-12 h-12 rounded-xl flex items-center justify-center transition-colors group relative text-gray-500 dark:text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-900 focus:outline-none"
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
-              title="Notifications"
-              type="button"
-            >
-              <Bell size={20} />
-              {unreadNotificationsCount > 0 && (
-                <span className="absolute top-2 right-2 min-w-[16px] h-4 bg-red-500 text-white text-[9px] font-bold rounded-full flex items-center justify-center px-1">
-                  {unreadNotificationsCount}
+  return (
+    <div
+      onMouseEnter={(e) => { if (railMode && e.nativeEvent instanceof MouseEvent && matchMedia('(hover: hover)').matches) openSoon(70); }}
+      onMouseLeave={() => { if (railMode) closeSoon(300); }}
+      onFocus={() => { if (railMode) openSoon(0); }}
+      onBlur={(e) => { if (railMode && !e.currentTarget.contains(e.relatedTarget as Node)) closeSoon(0); }}
+    >
+    <Glass as="aside" radius={28} bezel={26} strength={56} className={`vb-sidebar fixed left-4 top-4 bottom-4 overflow-hidden whitespace-nowrap ${collapsed ? 'w-[76px]' : 'w-[248px]'} ${overlay ? 'z-40 shadow-[0_30px_90px_-20px_rgba(0,0,0,0.85)]' : 'z-20'}`}>
+      <span aria-hidden="true" className={`pointer-events-none absolute inset-0 rounded-[28px] bg-white dark:bg-[#0b0b0d] transition-opacity duration-200 ${overlay ? 'opacity-100' : 'opacity-0'}`} />
+      <div className="relative h-full flex flex-col py-6 px-2.5">
+        <div className="relative h-[112px] shrink-0 mb-4">
+          <Link to={user ? '/dashboard' : '/'} aria-label="VoidBox home" className={`absolute top-0 ${collapsed ? 'left-2 w-10 h-10' : 'left-[42px] w-36 h-28'}`}>
+            <span aria-hidden={!collapsed} className={`absolute left-0 top-0 vb-sidebar-label ${collapsed ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
+            {(
+              metal ? (
+                <span role="img" aria-label="VoidBox" className="vb-sidebar-metal block w-10 h-10">
+                  <MetallicPaint {...liquidLogo} text="vb" scale={1} intro={false} paused={!collapsed} fontFamily="'Playfair Display', serif" fontWeight={500} lightMode={theme !== 'dark'} speed={0.25} dpr={1} />
                 </span>
+              ) : <span className="block font-serif italic text-[26px] leading-none text-black dark:text-white">vb</span>
+            )}
+            </span>
+              <span aria-hidden={collapsed} className={`absolute left-0 -top-5 block w-36 h-36 vb-sidebar-label ${collapsed ? 'opacity-0 -translate-x-2 pointer-events-none' : 'opacity-100 translate-x-0'}`}>
+                <img src={theme === 'dark' ? '/voidbox-wordmark-dark.png' : '/voidbox-wordmark-light.png'} alt="VoidBox" width={384} height={384}
+                  className={`h-auto w-full object-contain ${metal ? 'opacity-30' : ''}`} />
+                {metal && <span className="vb-sidebar-metal pointer-events-none absolute inset-0" aria-hidden="true">
+                  <MetallicPaint {...liquidLogo} paused={collapsed} scale={1} intro={false} imageSrc="/voidbox-wordmark-dark.png" lightMode={theme !== 'dark'} speed={0.25} dpr={1} />
+                </span>}
+              </span>
+          </Link>
+          {onToggleCollapse && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              aria-label={railMode ? 'Keep sidebar open' : 'Auto-hide sidebar'}
+              aria-pressed={!railMode}
+              title={`${railMode ? 'Keep sidebar open' : 'Auto-hide sidebar'} ( [ )`}
+              style={{ transform: collapsed ? 'translate(12px, 58px)' : 'translate(190px, 0px)' }}
+              className="vb-sidebar-toggle absolute left-0 top-0 w-8 h-8 rounded-full flex items-center justify-center text-black/45 dark:text-white/45 hover:text-black dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+            >
+              {railMode ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+            </button>
+          )}
+        </div>
+
+        <nav aria-label="Main" className="flex flex-col gap-1">
+          {navRow('home', user ? '/dashboard' : '/', Home, user ? 'Dashboard' : 'Home')}
+          {navRow('upload', '/upload', Upload, 'Upload', 'U')}
+          {navRow('text', '/text', FileText, 'Notes', 'N')}
+          {navRow('library', '/library', FolderOpen, 'My Drops')}
+          {!user && navRow('policies', '/policies', Info, 'About')}
+        </nav>
+
+        {user && (
+          <div {...(collapsed ? { inert: '' } : {})} aria-hidden={collapsed} className={`vb-sidebar-label w-[220px] shrink-0 ${collapsed ? 'opacity-0 pointer-events-none -translate-x-2' : 'opacity-100 translate-x-0'}`}>
+            <div className="h-px bg-black/[0.07] dark:bg-white/[0.08] mx-3 my-4" />
+            <div className="flex items-center px-3.5 pb-1.5">
+              <span className="text-xs text-black/45 dark:text-white/40">Folders</span>
+              <IconAction
+                type="button"
+                onClick={onNewFolder}
+                aria-label="New folder"
+                className="ml-auto w-6 h-6 rounded-full flex items-center justify-center text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+              >
+                <Plus size={14} />
+              </IconAction>
+            </div>
+            <div className="flex flex-col gap-0.5 overflow-y-auto min-h-0 max-h-[34vh] -mx-1 px-1">
+              {folderNames.length === 0 && (
+                <button type="button" onClick={onNewFolder} className="text-left text-[13px] text-black/45 dark:text-white/40 px-3.5 py-2 rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.05]">
+                  Group drops into folders
+                </button>
               )}
-              <div className="absolute left-16 bg-gray-900 dark:bg-white text-white dark:text-black px-3 py-2 rounded-lg text-sm font-medium opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50 hidden sm:block">
-                Notifications
-              </div>
-            </motion.button>
-          </motion.div>
+              {folderNames.map((name) => {
+                const active = activeFolder === name;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    data-drop-folder={name}
+                    onClick={() => onOpenFolder?.(name)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`relative flex items-center gap-3 h-9 px-3.5 rounded-xl text-[14px] ${active ? 'text-black dark:text-white' : 'text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white'}`}
+                  >
+                    {active && (
+                      <motion.span layoutId="vb-side-lens" className="absolute inset-0 rounded-xl bg-black/[0.06] dark:bg-white/[0.09]" transition={{ type: 'spring', stiffness: 520, damping: 42 }} />
+                    )}
+                    <span className="relative w-2 h-2 rounded-[3px] border border-current opacity-70" />
+                    <span className="relative truncate">{name}</span>
+                    <span className="relative ml-auto text-xs tabular text-neutral-600 dark:text-neutral-400">{folderCount(name)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         )}
 
-        <motion.div
-          className="flex justify-center mt-4"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: navItems.length * 0.1 + 0.2 }}
-        >
-          {toggleTheme && (
-            <ThemeToggle
-              theme={theme}
-              onToggle={toggleTheme}
-              ref={toggleRef}
-            />
-          )}
-        </motion.div>
-      </nav>
+        <div className="flex-1" />
 
-      <div className="mt-auto space-y-4">
-        {user && onSignOut ? (
-          <>
-            <motion.button
-              onClick={() => setProfileOpenProp(true)}
-              className={`w-12 h-12 rounded-xl flex items-center justify-center transition-colors group relative overflow-hidden ${profileOpen
-                ? 'ring-2 ring-gray-900 dark:ring-white'
-                : 'hover:ring-2 hover:ring-gray-300 dark:hover:ring-gray-600'
-                }`}
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
-              title="Profile"
-            >
-              {user?.photo_url ? (
-                <img
-                  src={user.photo_url}
-                  alt={user.first_name}
-                  className="w-12 h-12 rounded-xl object-cover"
-                  onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
-                />
-              ) : (
-                <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-sm font-semibold select-none ${profileOpen ? 'bg-gray-900 dark:bg-white text-white dark:text-black' : 'bg-gray-100 dark:bg-gray-900 text-gray-600 dark:text-gray-400'}`}>
-                  {(user?.first_name?.[0] ?? '').toUpperCase()}{(user?.last_name?.[0] ?? '').toUpperCase() || ''}
-                </div>
-              )}
-              <div className="absolute left-16 bg-gray-900 dark:bg-white text-white dark:text-black px-3 py-2 rounded-lg text-sm font-medium opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50">
-                Profile
-              </div>
-            </motion.button>
-            {profileOpen && (
-              <div className="absolute left-0 top-0 w-full h-full z-50 flex items-center justify-center">
-                <ProfileMenu
-                  open={profileOpen}
-                  onClose={() => setProfileOpenProp(false)}
-                  user={{
-                    firstName: user.first_name || '',
-                    lastName: user.last_name || '',
-                    username: user.username || '',
-                    email: user.email || '',
-                    photoUrl: user.photo_url || '',
-                    createdAt: user.created_at || '',
-                    telegramLinked: user.telegram_linked,
-                  }}
-                  onSignOut={onSignOut!}
-                  onUnlinkTelegram={onUnlinkTelegram}
-                  onLinkTelegram={onLinkTelegram}
-                />
-              </div>
-            )}
-          </>
-        ) : (
-          <motion.button
-            className={`w-12 h-12 rounded-xl flex items-center justify-center transition-colors group relative p-0 text-gray-500 dark:text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-900 focus:outline-none`}
-            onClick={triggerLoginModal}
-            whileHover={{ scale: 1.1 }}
-            whileTap={{ scale: 0.95 }}
-            style={{ border: 'none', background: 'none' }}
-            onMouseEnter={() => lottieRef.current?.play?.()}
-            onMouseLeave={() => lottieRef.current?.stop?.()}
-          >
-            <Lottie
-              lottieRef={lottieRef}
-              animationData={guestAnimation}
-              loop={false}
-              autoplay={false}
-              style={{ width: 31, height: 31 }}
-            />
-            <div className="absolute left-16 bg-gray-900 dark:bg-white text-white dark:text-black px-3 py-2 rounded-lg text-sm font-medium opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50">
-              Guest Mode
+        {user && (() => {
+          const total = files.reduce((n, f) => n + (f.size || 0), 0);
+          const secure = files.filter((f) => f.storage_mode === 'secure').reduce((n, f) => n + (f.size || 0), 0);
+          const pct = total ? Math.round((secure / total) * 100) : 0;
+          const C = 2 * Math.PI * 16;
+          return (
+            <div {...(collapsed ? { inert: '' } : {})} aria-hidden={collapsed} className={`vb-sidebar-label w-[220px] shrink-0 rounded-[18px] border border-black/[0.08] dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.03] p-3.5 mb-2.5 flex items-center gap-3 ${collapsed ? 'opacity-0 pointer-events-none -translate-x-2' : 'opacity-100 translate-x-0'}`}>
+              <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true" className="flex-none">
+                <circle cx="20" cy="20" r="16" fill="none" className="stroke-black/10 dark:stroke-white/10" strokeWidth="4" />
+                <circle cx="20" cy="20" r="16" fill="none" stroke="#b9b1f5" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${(pct / 100) * C} ${C}`} transform="rotate(-90 20 20)" />
+              </svg>
+              <span className="flex flex-col min-w-0 text-[13px]">
+                <strong className="font-semibold text-black dark:text-white tabular">{formatStored(total)} stored</strong>
+                {user.telegram_linked ? (
+                  <span className="text-xs text-black/50 dark:text-white/50">{pct}% in Secure</span>
+                ) : (
+                  <button type="button" onClick={onLinkTelegram} className="text-left text-xs text-black/55 dark:text-white/55 underline underline-offset-2 hover:text-black dark:hover:text-white">Link Telegram for private storage</button>
+                )}
+              </span>
             </div>
-          </motion.button>
+          );
+        })()}
+
+        {user ? (
+          <div className="shrink-0 flex flex-col gap-1 border-t border-black/[0.07] dark:border-white/[0.08] pt-2">
+            {onNotificationClick && (
+              <button type="button" onClick={onNotificationClick} aria-label="Notifications" title={collapsed ? 'Notifications' : undefined}
+                className="relative flex h-11 items-center gap-3.5 rounded-[14px] px-[18px] text-black/60 dark:text-white/60 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]">
+                <span className="relative shrink-0"><Bell size={19} />
+                  {unreadNotificationsCount > 0 && <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[#cfc9ff]" />}
+                </span>
+                <span aria-hidden={collapsed} className={`vb-sidebar-label ${collapsed ? 'opacity-0 -translate-x-2' : 'opacity-100 translate-x-0'}`}>Notifications</span>
+              </button>
+            )}
+            <button type="button" onClick={() => setProfileOpenProp(true)} aria-label="Account and settings" aria-haspopup="dialog"
+              title={collapsed ? 'Account and settings' : undefined}
+              className="relative flex h-12 items-center gap-3 rounded-[14px] px-[13.5px] text-left hover:bg-black/[0.04] dark:hover:bg-white/[0.06]">
+              {user.photo_url ? <img src={user.photo_url} alt="" className="size-7 shrink-0 rounded-full object-cover" /> : (
+                <span className="size-7 shrink-0 grid place-items-center rounded-full bg-black/[0.07] dark:bg-white/10 text-[11px] font-semibold">{initials}</span>
+              )}
+              <span aria-hidden={collapsed} className={`vb-sidebar-label flex min-w-0 flex-col ${collapsed ? 'opacity-0 -translate-x-2' : 'opacity-100 translate-x-0'}`}>
+                <span className="truncate text-[13.5px] text-black dark:text-white">{[user.first_name, user.last_name].filter(Boolean).join(' ') || user.email}</span>
+                <span className="truncate text-xs text-black/45 dark:text-white/45">Account &amp; settings</span>
+              </span>
+            </button>
+          </div>
+        ) : (
+          <button type="button" onClick={triggerLoginModal} aria-label="Sign in"
+            className="h-12 shrink-0 rounded-full flex items-center justify-center gap-2 bg-gradient-to-b from-white to-neutral-300 text-black font-semibold text-sm ring-1 ring-black/10">
+            <UserIcon size={19} />{!collapsed && 'Sign in'}
+          </button>
+        )}
+        {!user && toggleTheme && <div className="flex justify-center mt-2"><ThemeToggle theme={theme} onToggle={toggleTheme} ref={toggleRef} /></div>}
+        {user && (
+          <Link to="/policies" tabIndex={collapsed ? -1 : undefined} aria-hidden={collapsed} className={`vb-sidebar-label mt-2.5 px-2 text-[12px] text-black/40 dark:text-white/40 hover:text-black dark:hover:text-white ${collapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>About &amp; privacy</Link>
         )}
       </div>
+    </Glass>
     </div>
   );
 };

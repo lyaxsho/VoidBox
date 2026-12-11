@@ -1,13 +1,35 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Upload } from 'lucide-react';
+import UploadFolder from './UploadFolder';
 
 interface Props {
   onFiles: (files: File[]) => void;
+  /** Keep catching drops but draw nothing (the Upload page shows its own folder). */
+  hideVisual?: boolean;
+  /** Told when a file drag enters or leaves the window. */
+  onDragActive?: (active: boolean, label?: string) => void;
 }
 
-const GlobalDropOverlay: React.FC<Props> = ({ onFiles }) => {
+/** Browsers hide file names until the drop; count and type are all a drag reveals. */
+function describeDrag(e: DragEvent): string {
+  const items = Array.from(e.dataTransfer?.items || []).filter((i) => i.kind === 'file');
+  if (items.length > 1) return `${items.length} files`;
+  const t = items[0]?.type || '';
+  if (t === 'application/pdf') return 'PDF file';
+  if (t.startsWith('image/')) return 'Image';
+  if (t.startsWith('video/')) return 'Video';
+  if (t.startsWith('audio/')) return 'Audio file';
+  if (t.includes('zip') || t.includes('compressed') || t.includes('tar')) return 'Archive';
+  if (t.startsWith('text/')) return 'Text file';
+  return '1 file';
+}
+
+const GlobalDropOverlay: React.FC<Props> = ({ onFiles, hideVisual = false, onDragActive }) => {
   const [active, setActive] = useState(false);
+  const activeCb = useRef(onDragActive);
+  activeCb.current = onDragActive;
+  const labelRef = useRef<string | undefined>(undefined);
+  useEffect(() => { activeCb.current?.(active, labelRef.current); }, [active]);
   const dragCounter = useRef(0);
 
   useEffect(() => {
@@ -19,6 +41,7 @@ const GlobalDropOverlay: React.FC<Props> = ({ onFiles }) => {
 
     const onEnter = (e: DragEvent) => {
       if (!isFileDrag(e)) return;
+      if (dragCounter.current === 0) labelRef.current = describeDrag(e);
       dragCounter.current++;
       setActive(true);
     };
@@ -39,12 +62,6 @@ const GlobalDropOverlay: React.FC<Props> = ({ onFiles }) => {
       e.preventDefault();
       dragCounter.current = 0;
       setActive(false);
-      // Reject drops outside the centered 70% box — accidental drops are ignored
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const dx = Math.abs(e.clientX - vw / 2);
-      const dy = Math.abs(e.clientY - vh / 2);
-      if (dx > vw * 0.35 || dy > vh * 0.35) return;
       const files = Array.from(e.dataTransfer?.files || []);
       if (files.length > 0) onFiles(files);
     };
@@ -63,7 +80,7 @@ const GlobalDropOverlay: React.FC<Props> = ({ onFiles }) => {
 
   return (
     <AnimatePresence>
-      {active && (
+      {active && !hideVisual && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -79,17 +96,11 @@ const GlobalDropOverlay: React.FC<Props> = ({ onFiles }) => {
             transition={{ type: 'spring', stiffness: 360, damping: 28 }}
             className="w-[70%] h-[70%] text-center rounded-3xl border-2 border-dashed border-white/40 bg-white/5 flex flex-col items-center justify-center"
           >
-            <motion.div
-              animate={{ y: [0, -8, 0] }}
-              transition={{ duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
-              className="mb-4"
-            >
-              <Upload size={56} className="mx-auto text-white" />
-            </motion.div>
-            <p className="text-3xl font-light text-white mb-2" style={{ fontFamily: 'Playfair Display, serif' }}>
+            <UploadFolder className="w-64 h-auto mb-3" mode="carry" />
+            <p className="text-3xl font-light text-white mb-2">
               Drop to upload
             </p>
-            <p className="text-sm text-white/60" style={{ fontFamily: 'system-ui, sans-serif' }}>
+            <p className="text-sm text-white/60">
               Release anywhere on the page
             </p>
           </motion.div>

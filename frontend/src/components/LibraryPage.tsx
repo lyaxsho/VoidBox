@@ -1,8 +1,29 @@
-import React, { useState, useEffect, useRef } from 'react';
+import NewFolderDialog from './NewFolderDialog';
+import Folder from './approved/Folder/Folder';
+import TiltedCard from './approved/TiltedCard/TiltedCard';
+import PixelCard from './approved/PixelCard/PixelCard';
+import { createPortal } from 'react-dom';
+import { useLibraryDrag } from '../hooks/useLibraryDrag';
+import { useReducedMotion } from 'framer-motion';
+import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
+import { CardLighting, VaultRows } from './VaultSurfaces';
+import StarBorder from './approved/StarBorder/StarBorder';
+import TrashPanel from './TrashPanel';
+import Shredder from './approved/Shredder/Shredder';
+import FuseButton from './approved/FuseButton/FuseButton';
+import { trashRequest } from '../lib/trash';
+import { PrimaryAction, DeleteHold } from './approved/controls';
+import { IconAction } from './approved/controls';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Trash2, FolderOpen, Download, Search, X, ArrowUpDown, Check, Link as LinkIcon, CheckSquare, Square, RefreshCw } from 'lucide-react';
+import DropsList, { fileKind } from './DropsList';
+import DropPeek from './DropPeek';
+import FolderPeek from './FolderPeek';
+import InlineFolderName from './InlineFolderName';
+import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal } from './icons';
 import { FileItem, PageType } from '../types';
-import { BASE_URL, shareOrCopy } from '../lib/api';
+import { shareOrCopy, getDownloadUrl } from '../lib/api';
+import { getCachedPreviewUrl, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
 
 function formatBytes(n: number): string {
@@ -31,56 +52,147 @@ function getExpiryInfo(expiry_at?: string | null): { label: string; tone: 'safe'
   return { label: `expires in ${label}`, tone };
 }
 
-function getFileGlass(file: FileItem): { baseBg: string; labelColor: string; glow: string; label: string } {
+type TileKind = 'image' | 'video' | 'audio' | 'doc' | 'archive' | 'code' | 'note' | 'other';
+function tileKind(file: FileItem): TileKind {
+  if (file.type === 'note') return 'note';
   const ext = (file.name || '').split('.').pop()?.toLowerCase() || '';
   const mime = file.mimetype || '';
-  if (file.type === 'note')
-    return { baseBg: '#120d1e', labelColor: '#c4b5fd', glow: 'rgba(139,92,246,0.18)', label: 'NOTE' };
-  if (ext === 'pdf' || mime === 'application/pdf')
-    return { baseBg: '#1a0808', labelColor: '#fca5a5', glow: 'rgba(239,68,68,0.18)', label: 'PDF' };
-  if (mime.startsWith('audio/') || ['mp3','wav','flac','aac','ogg','m4a'].includes(ext))
-    return { baseBg: '#1a0812', labelColor: '#f9a8d4', glow: 'rgba(236,72,153,0.18)', label: ext.toUpperCase() || 'AUDIO' };
-  if (mime.startsWith('video/') || ['mp4','mov','avi','mkv','webm'].includes(ext))
-    return { baseBg: '#060f1e', labelColor: '#93c5fd', glow: 'rgba(59,130,246,0.18)', label: ext.toUpperCase() || 'VIDEO' };
-  if (['zip','rar','tar','gz','7z','bz2'].includes(ext))
-    return { baseBg: '#171005', labelColor: '#fcd34d', glow: 'rgba(245,158,11,0.18)', label: ext.toUpperCase() };
-  if (['doc','docx'].includes(ext) || mime.includes('word'))
-    return { baseBg: '#050e1c', labelColor: '#7dd3fc', glow: 'rgba(14,165,233,0.18)', label: ext.toUpperCase() };
-  if (['xls','xlsx','csv'].includes(ext) || mime.includes('sheet'))
-    return { baseBg: '#05180d', labelColor: '#6ee7b7', glow: 'rgba(16,185,129,0.18)', label: ext.toUpperCase() };
-  if (['ppt','pptx'].includes(ext) || mime.includes('presentation'))
-    return { baseBg: '#190d05', labelColor: '#fdba74', glow: 'rgba(249,115,22,0.18)', label: ext.toUpperCase() };
-  if (['js','ts','jsx','tsx','py','go','rs','java','cpp','c','cs','rb','php','swift'].includes(ext))
-    return { baseBg: '#051717', labelColor: '#67e8f9', glow: 'rgba(6,182,212,0.18)', label: ext.toUpperCase() };
-  if (['jpg','jpeg','png','gif','webp','svg','bmp'].includes(ext) || mime.startsWith('image/'))
-    return { baseBg: '#05180f', labelColor: '#5eead4', glow: 'rgba(20,184,166,0.18)', label: ext.toUpperCase() || 'IMG' };
-  if (['txt','md','rtf'].includes(ext))
-    return { baseBg: '#0e0f11', labelColor: '#cbd5e1', glow: 'rgba(100,116,139,0.18)', label: ext.toUpperCase() };
-  return { baseBg: '#0c0d0f', labelColor: '#94a3b8', glow: 'rgba(100,116,139,0.12)', label: ext.toUpperCase() || 'FILE' };
+  if (mime.startsWith('image/') || ['png','jpg','jpeg','gif','webp','avif','svg','heic'].includes(ext)) return 'image';
+  if (mime.startsWith('video/') || ['mp4','mkv','mov','webm','avi'].includes(ext)) return 'video';
+  if (mime.startsWith('audio/') || ['mp3','wav','flac','m4a','ogg'].includes(ext)) return 'audio';
+  if (['zip','rar','7z','tar','gz','tgz','bz2','xz'].includes(ext)) return 'archive';
+  if (['js','ts','tsx','jsx','py','go','rs','java','c','cpp','h','json','html','css','sh','yml','yaml','toml','env','example'].includes(ext)) return 'code';
+  if (['pdf','doc','docx','txt','md','rtf','odt','ppt','pptx','xls','xlsx','csv','epub'].includes(ext) || mime === 'application/pdf' || mime.startsWith('text/')) return 'doc';
+  return 'other';
 }
+
+function relTime(d: string | Date | undefined): string {
+  if (!d) return '';
+  const ms = Date.now() - new Date(d).getTime();
+  const m = Math.round(ms / 60000), h = Math.round(ms / 3600000), days = Math.round(ms / 86400000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  if (h < 24) return `${h} h ago`;
+  if (days === 1) return 'Yesterday';
+  if (days < 30) return `${days} days ago`;
+  return new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+/** Tile artwork per kind, matching the V2-Drops board. Real thumbnails win when present. */
+/** Small images load their real bytes (shared with the preview page cache); big ones keep the artwork. */
+export function useImageSrc(file: FileItem, kind: string): string | undefined {
+  const [src, setSrc] = useState<string | undefined>(file.thumbnail);
+  useEffect(() => {
+    if (file.thumbnail || kind !== 'image' || (file.size || 0) > 8 * 1024 * 1024) { setSrc(file.thumbnail); return; }
+    let live = true;
+    getCachedPreviewUrl(file.slug || file.id).then((u) => { if (live) setSrc(u); }).catch(() => {});
+    return () => { live = false; };
+  }, [file.slug, file.id, file.thumbnail, file.size, kind]);
+  return src;
+}
+
+const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean }> = ({ file, kind, tilt }) => {
+  const imgSrc = useImageSrc(file, kind);
+  const posterAnchor = useRef<HTMLDivElement>(null);
+  const [poster, setPoster] = useState<{ slug: string; url: string }>();
+  const [failed, setFailed] = useState<string>();
+  const slug = file.slug || file.id;
+  const rememberImageError = useCallback((url: string) => setFailed(url), []);
+  const candidate = imgSrc && imgSrc !== failed ? imgSrc : poster?.slug === slug ? poster.url : undefined;
+  const visibleImage = candidate === failed ? undefined : candidate;
+
+  useEffect(() => {
+    if (kind !== 'video' || visibleImage || !posterAnchor.current) return;
+    let active = true;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      void getVideoPoster(slug).then(url => { if (active && url) setPoster({ slug, url }); });
+    });
+    observer.observe(posterAnchor.current);
+    return () => { active = false; observer.disconnect(); };
+  }, [kind, slug, visibleImage]);
+
+  const paper = <FilePaper file={file} compact={!!visibleImage && (kind === 'image' || kind === 'video')} />;
+  if (visibleImage && (kind === 'image' || kind === 'video')) {
+    const thumbnail = <img draggable={false} src={visibleImage} alt="" loading="lazy" decoding="async"
+      onError={() => rememberImageError(visibleImage)} className="absolute inset-0 size-full object-cover" />;
+    return (
+      <>
+        <div className="absolute inset-0 z-0">
+          {tilt ? (
+            <TiltedCard containerWidth="100%" containerHeight="100%" imageWidth="100%" imageHeight="100%" radius={0}
+              rotateAmplitude={3} scaleOnHover={1} shadow={0} glare={0} parallax={0} showTooltip={false} intro={false}>
+              {thumbnail}
+            </TiltedCard>
+          ) : thumbnail}
+        </div>
+        {kind === 'video' && <PlayBadge />}
+        <span className="pointer-events-none absolute bottom-2 left-2 z-[3]">{paper}</span>
+      </>
+    );
+  }
+  return (
+    <div ref={kind === 'video' ? posterAnchor : undefined} className="absolute inset-0 flex items-center justify-center gap-3 px-3">
+      {paper}
+      {kind === 'note' && <span className="min-w-0 max-w-[65%] line-clamp-2 text-left text-xs text-black/60 dark:text-white/60">
+        {file.content || file.notes || 'Open to read this note.'}
+      </span>}
+    </div>
+  );
+};
+
+function FilePaper({ file, compact }: { file: FileItem; compact: boolean }) {
+  const label = file.type === 'note' ? 'NOTE' : fileKind(file).label.toUpperCase();
+  return (
+    <span aria-hidden="true" className={`relative z-[3] flex shrink-0 flex-col gap-0.5 bg-gradient-to-b from-[#f1f0f6] to-[#c9c8d4] shadow-[0_6px_16px_#0005] ${compact ? 'h-7 w-6 rounded px-1 pt-1' : 'h-14 w-11 rounded-lg px-1.5 pt-2'}`}>
+      <span className="h-0.5 w-2/3 bg-black/40" />
+      <span className="h-px w-full bg-black/25" />
+      <span className="h-px w-3/4 bg-black/25" />
+      <span className={`absolute font-semibold text-black/70 ${compact ? 'bottom-0.5 right-0.5 text-[6px]' : 'bottom-1 right-1 text-[8px]'}`}>{label}</span>
+    </span>
+  );
+}
+
+function CardPixels() {
+  return <PixelCard className="vb-library-pixels" noFocus hoverFromParent trigger="hover" opacity={0.34}
+      gap={9} intro={false} clickPulse={false} colors={['#9b8abc', '#d4c7f4', '#746388']} />;
+}
+
+const PlayBadge: React.FC = () => (
+  <span className="relative z-[3] w-8 h-8 rounded-full bg-white/[0.14] border border-white/30 backdrop-blur flex items-center justify-center">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+  </span>
+);
 
 interface LibraryPageProps {
   files: FileItem[];
   onPageChange: (page: PageType) => void;
   onFileSelect: (file: FileItem) => void;
-  onFileDelete: (id: string) => void;
-  theme: 'dark' | 'light';
   user?: any;
-  triggerLoginModal?: () => void;
   fetchUserFiles: (userId: string) => Promise<void>;
   filesLoading?: boolean;
   filesFetched?: boolean;
+  activeFolder?: string | null;
+  folders?: string[];
+  onRenameFolder: (from: string, name: string) => Promise<void>;
+  onDeleteFolder: (name: string) => Promise<void>;
+  onOpenFolder: (name: string) => void;
+  onClearFolder?: () => void;
+  onNewFolder?: () => void;
+  /** Creates a folder by name (inline, no dialog). */
+  onCreateFolder?: (name: string) => Promise<unknown>;
+  onUpdateFile?: (slug: string, patch: Partial<Pick<FileItem, 'folder' | 'starred' | 'tags'>>) => Promise<void>;
 }
 
 const SkeletonCard: React.FC = () => (
-  <div className="relative rounded-2xl overflow-hidden aspect-[4/3] bg-gray-100 dark:bg-[#0c0d0f] border border-gray-200 dark:border-white/[0.06] animate-pulse">
-    <div className="absolute inset-0 bg-gradient-to-br from-white/[0.06] via-transparent to-white/[0.02]" />
+  <div className="relative rounded-2xl overflow-hidden aspect-[4/3] bg-white dark:bg-black border border-black/10 dark:border-white/10 animate-pulse">
     <div className="absolute inset-0 flex items-center justify-center">
-      <div className="px-5 py-2 rounded-xl bg-white/5 border border-white/10 w-20 h-7" />
+      <div className="h-10 w-20 rounded bg-black/[0.06] dark:bg-white/[0.08]" />
     </div>
     <div className="absolute bottom-0 left-0 right-0 px-4 py-3 space-y-2">
-      <div className="h-3 w-3/5 rounded bg-gray-200 dark:bg-white/10" />
-      <div className="h-2 w-1/3 rounded bg-gray-200 dark:bg-white/10" />
+      <div className="h-3 w-3/5 rounded bg-neutral-200 dark:bg-white/10" />
+      <div className="h-2 w-1/3 rounded bg-neutral-200 dark:bg-white/10" />
     </div>
   </div>
 );
@@ -89,13 +201,19 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   files,
   onPageChange,
   onFileSelect,
-  onFileDelete,
-  theme,
   user,
-  triggerLoginModal,
   fetchUserFiles,
   filesLoading,
-  filesFetched
+  filesFetched,
+  activeFolder = null,
+  folders = [],
+  onOpenFolder,
+  onRenameFolder,
+  onDeleteFolder,
+  onNewFolder,
+  onCreateFolder,
+  onClearFolder,
+  onUpdateFile,
 }) => {
   const toast = useToast();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -166,20 +284,22 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     };
   }, [isTouch, user, fetchUserFiles]);
 
-  const [filter, setFilter] = useState<'all' | 'files' | 'notes'>('all');
+  const [filter, setFilter] = useState<'all' | 'images' | 'videos' | 'documents' | 'archives' | 'notes' | 'starred' | 'expiring'>('all');
+  const [actionMenu, setActionMenu] = useState<{ key: string; anchor: HTMLButtonElement } | null>(null);
+  const menuFor = actionMenu?.key;
+  const toggleMenu = (key: string, anchor: HTMLButtonElement) => {
+    setActionMenu(current => current?.key === key ? null : { key, anchor });
+  };
+  const [viewMode, setViewModeState] = useState<'grid' | 'list'>(() => (localStorage.getItem('voidbox-drops-view') as 'grid' | 'list') || 'grid');
+  const setViewMode = (v: 'grid' | 'list') => { setViewModeState(v); localStorage.setItem('voidbox-drops-view', v); };
   const [confirmDelete, setConfirmDelete] = useState<{ open: boolean; file?: FileItem }>({ open: false });
-  const [selectMode, setSelectMode] = useState(false);
   const [selectedSlugs, setSelectedSlugs] = useState<Set<string>>(new Set());
+  const [selectedFolders, setSelectedFolders] = useState<Set<string>>(new Set());
+  const [deletingFolders, setDeletingFolders] = useState<string[]>([]);
+  const selectMode = selectedSlugs.size + selectedFolders.size > 0;
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
 
-  const toggleSelectMode = () => {
-    setSelectMode((m) => {
-      const next = !m;
-      if (!next) setSelectedSlugs(new Set());
-      return next;
-    });
-  };
   const toggleSelected = (slug: string) => {
     setSelectedSlugs((prev) => {
       const next = new Set(prev);
@@ -190,33 +310,112 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const selectAllVisible = (visible: FileItem[]) => {
     setSelectedSlugs(new Set(visible.map((f) => f.slug || f.id)));
   };
-  const clearSelection = () => setSelectedSlugs(new Set());
-  const handleBulkDelete = async () => {
-    if (!user?.id || selectedSlugs.size === 0) return;
-    setBulkDeleting(true);
+  const clearSelection = () => { setSelectedSlugs(new Set()); setSelectedFolders(new Set()); };
+  const toggleFolderSelected = (name: string) => setSelectedFolders(previous => {
+    const next = new Set(previous);
+    if (next.has(name)) next.delete(name); else next.add(name);
+    return next;
+  });
+  const reducedMotion = useReducedMotion();
+  const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
+  const [starredFolders, setStarredFolders] = useState<string[]>([]);
+  const folderStarsKey = `voidbox-folder-stars:${user?.id ?? ''}`;
+  useEffect(() => {
     try {
-      const token = localStorage.getItem('voidbox_token');
-      const res = await fetch(`${BASE_URL}/mydrops/bulk-delete`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ slugs: Array.from(selectedSlugs) }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Bulk delete failed');
-      toast.success(`Deleted ${data.deleted} file${data.deleted === 1 ? '' : 's'}`);
-      if (data.failed?.length) toast.error(`${data.failed.length} failed to delete`);
-      await fetchUserFiles(user.id);
-      setSelectedSlugs(new Set());
-      setSelectMode(false);
-      setConfirmBulkDelete(false);
-    } catch (err: any) {
-      toast.error(err.message || 'Bulk delete failed');
+      const saved: unknown = JSON.parse(localStorage.getItem(folderStarsKey) ?? '[]');
+      setStarredFolders(Array.isArray(saved) ? saved.filter(value => typeof value === 'string') : []);
+    } catch {
+      setStarredFolders([]);
+    }
+  }, [folderStarsKey]);
+  const saveFolderStars = (names: string[]) => {
+    localStorage.setItem(folderStarsKey, JSON.stringify(names));
+    setStarredFolders(names);
+  };
+  const handleDeleteFolders = async () => {
+    setBulkDeleting(true);
+    const deleted: string[] = [];
+    try {
+      for (const name of deletingFolders) {
+        await onDeleteFolder(name);
+        deleted.push(name);
+      }
+      toast.success(`${deleted.length} ${deleted.length === 1 ? 'folder' : 'folders'} deleted. Files kept in My Drops.`);
+      setDeletingFolders([]);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not delete folders');
+      setDeletingFolders(current => current.filter(name => !deleted.includes(name)));
     } finally {
+      setSelectedFolders(current => new Set([...current].filter(name => !deleted.includes(name))));
+      saveFolderStars(starredFolders.filter(name => !deleted.includes(name)));
       setBulkDeleting(false);
     }
+  };
+  const [previewFolder, setPreviewFolder] = useState<string | null>(null);
+  const [showTrash, setShowTrash] = useState(false);
+  const [discard, setDiscard] = useState<{id: string; name: string} | null>(null);
+  const [undo, setUndo] = useState<{ operation: string; count: number; expiresAt: number } | null>(null);
+  useEffect(() => {
+    const raw = sessionStorage.getItem('voidbox-trash-undo');
+    if (!raw) return;
+    sessionStorage.removeItem('voidbox-trash-undo');
+    try {
+      const pending = JSON.parse(raw);
+      if (pending.expiresAt > Date.now()) setUndo(pending);
+    } catch { /* Ignore stale session data. */ }
+  }, []);
+
+  const moveToTrash = async (slugs: string[], animate = false) => {
+    if (!user?.id || !slugs.length) return false;
+    try {
+      const operation = crypto.randomUUID();
+      const data = await trashRequest<{ operation: string; moved: string[] }>('', { slugs, operation });
+      if (!data.moved.length) throw new Error('No files moved to Trash');
+      if (animate && !reducedMotion) {
+        const first = files.find(f => (f.slug || f.id) === data.moved[0]);
+        setDiscard({ id: data.operation, name: data.moved.length > 1 ? `${data.moved.length} files` : first?.name || 'File' });
+      }
+      setSelectedSlugs(previous => new Set([...previous].filter(slug => !data.moved.includes(slug))));
+      setUndo({ operation: data.operation, count: data.moved.length, expiresAt: Date.now() + 10000 });
+      void fetchUserFiles(user.id);
+      return true;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not move files to Trash');
+      return false;
+    }
+  };
+
+  const dragCount = useLibraryDrag(selectedSlugs, async (slugs, destination) => {
+    if ('trash' in destination) {
+      await moveToTrash(slugs, true);
+      return;
+    }
+    if (!onUpdateFile) return;
+    const moving = files.filter(file => slugs.includes(file.slug || file.id) && (file.folder || '') !== destination.folder);
+    if (!moving.length) return;
+    const results = await Promise.allSettled(moving.map(file => onUpdateFile(file.slug || file.id, { folder: destination.folder })));
+    const failed = results.filter(result => result.status === 'rejected').length;
+    const moved = moving.length - failed;
+    if (moved) toast.success(`${moved} ${moved === 1 ? 'file' : 'files'} moved to ${destination.folder || 'My Drops'}`);
+    if (failed) toast.error(`${failed} ${failed === 1 ? 'file could' : 'files could'} not be moved`);
+  });
+
+  const restore = async (selection: { slug: string } | { operation: string }) => {
+    if (!user?.id) return;
+    const data = await trashRequest<{ restored: number }>('/restore', selection);
+    if ('operation' in selection) setUndo(current => current?.operation === selection.operation ? null : current);
+    toast.info(data.restored ? 'Restored from Trash' : 'No matching files in Trash');
+    void fetchUserFiles(user.id);
+  };
+
+  const handleBulkDelete = async () => {
+    setBulkDeleting(true);
+    try {
+      if (await moveToTrash(Array.from(selectedSlugs))) {
+        setSelectedSlugs(new Set());
+        setConfirmBulkDelete(false);
+      }
+    } finally { setBulkDeleting(false); }
   };
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -285,11 +484,19 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     return new Date(f.created_at || f.uploadedAt || 0).getTime();
   };
 
-  const filteredFiles = files
+  const WEEK = 7 * 86_400_000;
+  const scoped = activeFolder ? files.filter((f) => f.folder === activeFolder) : files;
+  const expiringSoon = scoped.filter((f) => f.expiry_at && new Date(f.expiry_at).getTime() - Date.now() < WEEK && new Date(f.expiry_at).getTime() > Date.now()).length;
+  const filteredFiles = scoped
     .filter(file => {
-      if (filter === 'files' && file.type !== 'file') return false;
+      if (filter === 'images' && tileKind(file) !== 'image') return false;
+      if (filter === 'videos' && tileKind(file) !== 'video') return false;
+      if (filter === 'documents' && tileKind(file) !== 'doc') return false;
+      if (filter === 'archives' && tileKind(file) !== 'archive') return false;
       if (filter === 'notes' && file.type !== 'note') return false;
-      if (search && !(file.name || '').toLowerCase().includes(search)) return false;
+      if (filter === 'starred' && !file.starred) return false;
+      if (filter === 'expiring' && !(file.expiry_at && new Date(file.expiry_at).getTime() - Date.now() < WEEK)) return false;
+      if (search && ![file.name, file.folder, ...(file.tags ?? [])].some((value) => value?.toLowerCase().includes(search))) return false;
       if (file.expiry_at && new Date(file.expiry_at).getTime() <= Date.now()) return false;
       return true;
     })
@@ -302,43 +509,163 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       return sortDir === 'asc' ? cmp : -cmp;
     });
 
-  const sortLabels: Record<SortKey, string> = { date: 'Date', name: 'Name', size: 'Size', type: 'Type' };
+  const sortLabels: Record<SortKey, string> = { date: 'Updated', name: 'Name', size: 'Size', type: 'Type' };
+
+  // Quick preview is separate from opening a file.
+  const [peek, setPeek] = useState<FileItem | null>(null);
+  const [peekFolder, setPeekFolder] = useState<string | null>(null);
+  // Windows-style new folder: /library?new=1 (from the sidebar, Dashboard…) or the New folder button.
+  const [draftFolder, setDraftFolder] = useState(() => new URLSearchParams(window.location.search).get('new') === '1');
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('new') !== '1') return;
+    setDraftFolder(true);
+    const url = new URL(window.location.href); url.searchParams.delete('new');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search);
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      // Quick Look open: Escape or Space closes it (like macOS), unless typing in a field.
+      if (peekFolder && target instanceof HTMLElement && !target.closest('input, textarea, select, [contenteditable]') &&
+        (event.key === 'Escape' || event.code === 'Space' || event.key === ' ')) { event.preventDefault(); setPeekFolder(null); return; }
+      if (peek && target instanceof HTMLElement && !target.closest('input, textarea, select, [contenteditable]') &&
+        (event.key === 'Escape' || ((event.code === 'Space' || event.key === ' ') && !target.closest('.flip-card')))) {
+        event.preventDefault(); setPeek(null); return;
+      }
+      if (event.defaultPrevented || !(target instanceof HTMLElement) ||
+        target.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]')) return;
+      if (event.key === 'Escape' && peek) { setPeek(null); return; }
+      if (target.closest('.flip-card') || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat ||
+        (event.code !== 'Space' && event.key !== ' ' && event.key !== 'Spacebar')) return;
+      const folderTile = target.closest<HTMLElement>('[data-folder-peek]') ?? document.querySelector<HTMLElement>('[data-folder-peek]:hover');
+      if (folderTile && !target.closest('[data-tile-menu]')) { event.preventDefault(); setPeek(null); setPeekFolder(folderTile.dataset.folderPeek!); return; }
+      const control = target.closest('button, a, [role="button"], [role="checkbox"]');
+      if (!event.altKey && control && !control.matches('[data-drop-handle]')) return;
+      const tile = target.closest<HTMLElement>('[data-drop-slug]') ??
+        document.querySelector<HTMLElement>('[data-drop-slug]:hover');
+      const slug = tile?.dataset.dropSlug ?? (selectedSlugs.size === 1 ? [...selectedSlugs][0] : undefined);
+      const file = filteredFiles.find(file => (file.slug || file.id) === slug);
+      if (!file) return;
+      event.preventDefault();
+      setPeek(current => (current?.slug || current?.id) === slug ? null : file);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [filteredFiles, peek, selectedSlugs]);
+  useEffect(() => {
+    if (peek && activeFolder && files.find(f => (f.slug || f.id) === (peek.slug || peek.id))?.folder !== activeFolder) setPeek(null);
+    else if (peek && !files.some((f) => (f.slug || f.id) === (peek.slug || peek.id))) setPeek(null);
+    else if (peek) setPeek(files.find((f) => (f.slug || f.id) === (peek.slug || peek.id)) || null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [files, activeFolder]);
+  const copyDropLink = async (f: FileItem) => {
+    const r = await shareOrCopy({ title: f.name || 'VoidBox file', text: 'Shared via VoidBox', url: `${window.location.origin}/file/${f.slug || f.id}` });
+    if (r === 'copied') toast.success('Link copied'); else if (r === 'failed') toast.error('Could not copy the link');
+  };
+  const downloadDrop = (f: FileItem) => {
+    const iframe = document.createElement('iframe');
+    iframe.style.display = 'none';
+    iframe.src = getDownloadUrl(f.slug || f.id);
+    document.body.appendChild(iframe);
+    setTimeout(() => iframe.remove(), 10000);
+  };
 
   const handleFileView = (file: FileItem) => {
     onFileSelect(file);
-  };
-
-  const formatDate = (date: Date) => {
-    return new Intl.DateTimeFormat('en-US', {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    }).format(date);
   };
 
   const handleDelete = async (file: FileItem) => {
     setConfirmDelete({ open: true, file });
   };
   const confirmDeleteFile = async () => {
-    if (!user?.id || !confirmDelete.file) return;
-    const token = localStorage.getItem('voidbox_token');
-    await fetch(`${BASE_URL}/mydrops/${confirmDelete.file.slug}`, {
-      method: 'DELETE',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (typeof fetchUserFiles === 'function') await fetchUserFiles(user.id);
-    if (typeof onPageChange === 'function') onPageChange('library');
-    setConfirmDelete({ open: false });
+    if (!confirmDelete.file) return;
+    setBulkDeleting(true);
+    try {
+      if (await moveToTrash([confirmDelete.file.slug || confirmDelete.file.id])) setConfirmDelete({ open: false });
+    } finally { setBulkDeleting(false); }
   };
   const cancelDelete = () => setConfirmDelete({ open: false });
+
+  // Quick Look: centered dialog over a blurred page; the grid never changes shape.
+  const quickPreview = createPortal(
+    <AnimatePresence>
+      {peekFolder && !peek && (
+        <motion.div
+          key="quick-look-folder"
+          role="dialog" aria-modal="true" aria-label={`Quick Look: folder ${peekFolder}`}
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/45 backdrop-blur-[10px]"
+          onClick={() => setPeekFolder(null)}
+        >
+          <FolderPeek name={peekFolder} files={files.filter((f) => f.folder === peekFolder)}
+            onClose={() => setPeekFolder(null)}
+            onOpenFolder={() => { const n = peekFolder; setPeekFolder(null); onOpenFolder?.(n); }}
+            onPeekFile={(f) => { setPeekFolder(null); setPeek(f); }} />
+        </motion.div>
+      )}
+      {peek && (
+        <motion.div
+          key="quick-look"
+          role="dialog" aria-modal="true" aria-label={`Quick Look: ${peek.name}`}
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/45 backdrop-blur-[10px]"
+          onClick={() => setPeek(null)}
+        >
+          <DropPeek
+            key={peek.slug || peek.id}
+            file={peek}
+            onClose={() => setPeek(null)}
+            onOpen={handleFileView}
+            onDownload={downloadDrop}
+            onCopyLink={copyDropLink}
+            onStar={(f) => onUpdateFile?.(f.slug || f.id, { starred: !f.starred }).catch((e) => toast.error(e.message))}
+            onTags={onUpdateFile ? (f, tags) => onUpdateFile(f.slug || f.id, { tags }).catch((e) => toast.error(e.message)) : undefined}
+          />
+        </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body,
+  );
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      className="min-h-screen p-6 md:p-12 bg-white dark:bg-black"
+      className="min-h-screen px-5 md:px-12 pt-6 md:pt-9 bg-white dark:bg-black"
     >
+      {renamingFolder !== null && createPortal(
+        <NewFolderDialog open initialName={renamingFolder} onClose={() => setRenamingFolder(null)}
+          onCreate={async name => {
+            if (name === renamingFolder) return;
+            if (folders.includes(name)) throw new Error('A folder with that name already exists.');
+            await onRenameFolder(renamingFolder, name);
+            if (starredFolders.includes(renamingFolder)) {
+              saveFolderStars(starredFolders.map(folder => folder === renamingFolder ? name : folder));
+            }
+          }} />, document.body)}
+      {showTrash && <TrashPanel close={() => setShowTrash(false)} restore={restore} />}
+      {(dragCount > 0 || discard) && createPortal(
+        <div className="vb-drop-dock" aria-label="Drop destinations">
+          {dragCount > 0 && <div className="vb-drop-folders">
+            {activeFolder && <div data-drop-folder="">My Drops</div>}
+            {folders.filter(name => name !== activeFolder).map(name => <div key={name} data-drop-folder={name}><FolderOpen size={15} />{name}</div>)}
+          </div>}
+          {dragCount > 0 && <div data-drop-trash="" className="vb-drop-bin"><Trash2 size={18} /> Drop into Trash</div>}
+          {discard && <div className="vb-shredder-stage" aria-hidden="true">
+            <Shredder key={discard.id} items={[discard]} feedOnMount width={300} height={210} fallHeight={112} feedSpeed={105} stripWidth={12} slitHeight={7} slitColor="#09080b" className="vb-library-shredder"
+              renderItem={item => <div className="flex items-center gap-2.5 truncate rounded-xl border border-white/15 bg-[#1b1b20] px-4 py-3 text-sm font-medium text-[#f4f4f5] shadow-[inset_0_1px_0_rgba(255,255,255,.12)]"><Trash2 size={14} className="shrink-0 opacity-60" /><span className="truncate">{item.name}</span></div>}
+              onFeedComplete={() => setDiscard(current => current?.id === discard.id ? null : current)} />
+          </div>}
+        </div>, document.body)}
+      {undo && <aside className="vb-glass fixed bottom-24 lg:bottom-6 right-6 z-[100001] flex items-center gap-3 rounded-full py-2 pl-4 pr-2 text-sm text-black dark:text-white">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-black/[0.07] dark:bg-white/[0.12]" aria-hidden="true"><Trash2 size={14} /></span>
+        <span role="status">{undo.count === 1 ? 'File moved to Trash' : `${undo.count} files moved to Trash`}</span>
+        <FuseButton key={undo.operation} startArmed size="sm" fuseColor="#cfc9ff" undoWindow={Math.max(1, undo.expiresAt - Date.now())} pauseOnHover={false}
+          onUndo={() => void restore({ operation: undo.operation }).catch(error => { toast.error(error.message); setUndo(null); })}
+          onFuseEnd={() => setUndo(current => current?.operation === undo.operation ? null : current)} />
+      </aside>}
       {(pullDistance > 0 || refreshing) && (
         <div
           className="lg:hidden fixed left-0 right-0 flex items-center justify-center pointer-events-none z-20"
@@ -349,184 +676,200 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
             transition: refreshing ? 'opacity 0.2s' : 'none',
           }}
         >
-          <div className="w-10 h-10 rounded-full bg-white dark:bg-[#0c0d0f] border border-gray-200 dark:border-white/10 flex items-center justify-center shadow-lg">
+          <div className="w-10 h-10 rounded-full bg-white dark:bg-[#000000] border border-neutral-200 dark:border-white/10 flex items-center justify-center shadow-lg">
             <RefreshCw
               size={16}
-              className={`text-gray-700 dark:text-gray-300 ${refreshing ? 'animate-spin' : ''}`}
+              className={`text-neutral-700 dark:text-neutral-300 ${refreshing ? 'animate-spin' : ''}`}
               style={refreshing ? undefined : { transform: `rotate(${pullDistance * 3}deg)` }}
             />
           </div>
         </div>
       )}
-      <div className="max-w-6xl mx-auto">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          className="mb-12"
-        >
-          <div className="mb-6">
-            <h1 className="text-4xl font-light text-gray-900 dark:text-white mb-2" style={{ fontFamily: 'Playfair Display, serif' }}>
-              My Drops
-            </h1>
-            <p className="text-gray-600 dark:text-gray-400 flex flex-wrap items-center gap-x-2 gap-y-1" style={{ fontFamily: 'system-ui, sans-serif' }}>
-              <span>{filteredFiles.length} items{filteredFiles.length !== files.length ? ` of ${files.length}` : ''}</span>
-              <span className="text-gray-400 dark:text-gray-600">·</span>
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-xs">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                {formatBytes(files.reduce((sum, f) => sum + (f.size || 0), 0))} of <span className="text-base leading-none">∞</span> used
-              </span>
+      <div className="max-w-[1180px] mx-auto">
+        <header className="flex flex-wrap items-end gap-3.5 mb-5">
+          <div className="flex flex-col gap-2 flex-[1_1_380px] min-w-0">
+            <nav aria-label="Breadcrumb" className="text-[14px] text-black/50 dark:text-white/52">
+              <button type="button" onClick={() => onPageChange('home')} className="hover:text-black dark:hover:text-white">Home</button>
+              <span aria-hidden="true"> / </span>
+              {activeFolder ? <><button type="button" onClick={onClearFolder} className="hover:text-black dark:hover:text-white">My Drops</button><span aria-hidden="true"> / </span><span aria-current="page">{activeFolder}</span></> : <span aria-current="page">My Drops</span>}
+            </nav>
+            <div className="flex items-center gap-3.5">
+              <h1 className="font-serif font-normal text-[44px] md:text-[56px] leading-none tracking-[-0.025em] text-black dark:text-white">{activeFolder || 'My Drops'}</h1>
+              <span className="text-[13px] px-[11px] py-1 rounded-full border border-black/15 dark:border-white/14 tabular">{scoped.length} {scoped.length === 1 ? 'drop' : 'drops'}</span>
+            </div>
+            <p className="text-[15px] text-black/52 dark:text-white/52">
+              Everything you uploaded, in one place.{expiringSoon > 0 && ` ${expiringSoon} expire${expiringSoon === 1 ? 's' : ''} this week.`}
             </p>
           </div>
+          <label className="h-[46px] w-full sm:w-[320px] rounded-full flex items-center gap-2.5 pl-[18px] pr-2 border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] text-black/45 dark:text-white/45">
+            <Search size={17} />
+            <input ref={searchInputRef} type="text" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} aria-label="Search drops" placeholder="Search drops"
+              className="flex-1 min-w-0 bg-transparent border-0 text-[14px] text-black dark:text-white placeholder-black/45 dark:placeholder-white/45" />
+            {searchInput ? (
+              <IconAction type="button" onClick={() => setSearchInput('')} aria-label="Clear search" className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"><X size={14} /></IconAction>
+            ) : (
+              <kbd className="text-[11px] font-sans border border-black/14 dark:border-white/14 rounded-md px-1.5 mr-1">/</kbd>
+            )}
+          </label>
+          {user && (
+            <IconAction type="button" data-drop-trash="" onClick={() => setShowTrash(true)} aria-label="Open Trash"
+              className="h-[46px] w-[46px] rounded-full flex items-center justify-center border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] text-black/70 dark:text-white/75 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07]">
+              <Trash2 size={18} />
+            </IconAction>
+          )}
+          <PrimaryAction type="button" onClick={() => onPageChange('upload')}>Upload</PrimaryAction>
+        </header>
 
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.2 }}
-            className="space-y-3"
-            style={{ fontFamily: 'system-ui, sans-serif' }}
-          >
-            <div className="relative">
-              <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Search files... (press /)"
-                className="w-full pl-11 pr-10 h-11 rounded-xl bg-gray-50 dark:bg-[#0c0d0f] text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 border border-gray-200 dark:border-white/10 focus:border-gray-400 dark:focus:border-white/20 focus:outline-none text-sm transition-colors"
-              />
-              {searchInput && (
-                <button
-                  onClick={() => setSearchInput('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-md text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-200 dark:hover:bg-white/10 transition-colors"
-                  title="Clear"
+        <div className="flex flex-wrap items-center gap-2 mb-5">
+          {([
+            { id: 'all', label: 'All' }, { id: 'images', label: 'Images' }, { id: 'videos', label: 'Videos' },
+            { id: 'documents', label: 'Documents' }, { id: 'archives', label: 'Archives' }, { id: 'notes', label: 'Notes' },
+            { id: 'starred', label: 'Starred' }, { id: 'expiring', label: 'Expiring' },
+          ] as const).map((tab) => (
+            <button key={tab.id} type="button" aria-pressed={filter === tab.id} onClick={() => setFilter(tab.id)}
+              className={`h-[38px] px-[15px] rounded-full border text-[13.5px] whitespace-nowrap transition-colors ${filter === tab.id
+                ? 'border-[#cfc9ff]/50 bg-gradient-to-b from-[#cfc9ff]/[0.22] to-[#cfc9ff]/[0.06] text-black dark:text-white'
+                : 'border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-black/75 dark:text-white/75 hover:text-black dark:hover:text-white'}`}>
+              {tab.label}
+            </button>
+          ))}
+          <div className="flex-1" />
+          <div data-sort-menu className="relative">
+            <button type="button" onClick={() => setSortOpen((v) => !v)} aria-haspopup="menu" aria-expanded={sortOpen}
+              className="h-[38px] px-[15px] rounded-full border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] flex items-center gap-2 text-black/75 dark:text-white/75">
+              {sortLabels[sortKey]}
+              {sortDir === 'asc' ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+            <AnimatePresence>
+              {sortOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6, scale: 0.98, filter: 'blur(4px)' }}
+                  animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
+                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="absolute right-0 mt-2 w-48 rounded-xl vb-drop-surface z-30 p-1.5"
                 >
-                  <X size={14} />
-                </button>
+                  {(['date','name','size','type'] as SortKey[]).map((k) => (
+                    <button key={k} type="button"
+                      onClick={() => {
+                        if (sortKey === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                        else { setSortKey(k); setSortDir(k === 'name' || k === 'type' ? 'asc' : 'desc'); }
+                      }}
+                      className="w-full flex items-center justify-between px-3 h-10 rounded-xl text-sm text-black/80 dark:text-white/85 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+                    >
+                      <span className="flex items-center gap-2">{sortKey === k ? <Check size={14} /> : <span className="w-[14px]" />}{sortLabels[k]}</span>
+                      {sortKey === k && <span className="text-xs text-black/45 dark:text-white/45">{sortDir === 'asc' ? 'Ascending' : 'Descending'}</span>}
+                    </button>
+                  ))}
+                </motion.div>
               )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={toggleSelectMode}
-                  className={`flex items-center gap-1.5 px-3 h-9 rounded-lg text-sm whitespace-nowrap border transition-colors ${
-                    selectMode
-                      ? 'bg-gray-900 dark:bg-white text-white dark:text-black border-gray-900 dark:border-white'
-                      : 'bg-transparent text-gray-700 dark:text-gray-300 border-gray-200 dark:border-white/10 hover:bg-gray-100 dark:hover:bg-white/5'
-                  }`}
-                  title={selectMode ? 'Exit select mode' : 'Select multiple'}
-                >
-                  {selectMode ? <X size={14} /> : <CheckSquare size={14} />}
-                  <span>{selectMode ? 'Cancel' : 'Select'}</span>
-                </button>
-
-                <div data-sort-menu className="relative">
-                  <button
-                    onClick={() => setSortOpen((v) => !v)}
-                    className="flex items-center gap-1.5 px-3 h-9 rounded-lg text-sm text-gray-700 dark:text-gray-300 bg-transparent border border-gray-200 dark:border-white/10 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors whitespace-nowrap"
-                    title="Sort"
-                  >
-                    <ArrowUpDown size={14} />
-                    <span>{sortLabels[sortKey]}</span>
-                    <span className="text-gray-400">{sortDir === 'asc' ? '↑' : '↓'}</span>
-                  </button>
-                  <AnimatePresence>
-                    {sortOpen && (
-                      <motion.div
-                        initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                        transition={{ duration: 0.15 }}
-                        className="absolute left-0 mt-2 w-44 rounded-xl bg-white dark:bg-[#0c0d0f] border border-gray-200 dark:border-white/10 shadow-xl z-30 py-1"
-                      >
-                        {(['date','name','size','type'] as SortKey[]).map((k) => (
-                          <button
-                            key={k}
-                            onClick={() => {
-                              if (sortKey === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-                              else { setSortKey(k); setSortDir(k === 'name' || k === 'type' ? 'asc' : 'desc'); }
-                            }}
-                            className="w-full flex items-center justify-between px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors"
-                          >
-                            <span className="flex items-center gap-2">
-                              {sortKey === k ? <Check size={14} className="text-gray-900 dark:text-white" /> : <span className="w-[14px]" />}
-                              {sortLabels[k]}
-                            </span>
-                            {sortKey === k && (
-                              <span className="text-xs text-gray-500">{sortDir === 'asc' ? 'Asc' : 'Desc'}</span>
-                            )}
-                          </button>
-                        ))}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {[
-                  { id: 'all', label: 'All' },
-                  { id: 'files', label: 'Files' },
-                  { id: 'notes', label: 'Notes' },
-                ].map((tab) => (
-                  <motion.button
-                    key={tab.id}
-                    onClick={() => setFilter(tab.id as any)}
-                    className={`px-3.5 h-9 rounded-lg text-sm whitespace-nowrap border transition-colors ${
-                      filter === tab.id
-                        ? 'bg-gray-900 dark:bg-white text-white dark:text-black border-gray-900 dark:border-white'
-                        : 'bg-transparent text-gray-700 dark:text-gray-300 border-gray-200 dark:border-white/10 hover:bg-gray-100 dark:hover:bg-white/5'
-                    }`}
-                    whileTap={{ scale: 0.95 }}
-                  >
-                    {tab.label}
-                  </motion.button>
-                ))}
-              </div>
-            </div>
-          </motion.div>
-        </motion.div>
+            </AnimatePresence>
+          </div>
+          <div className="flex p-[3px] rounded-[13px] border border-black/10 dark:border-white/10" role="group" aria-label="View">
+            {(['grid', 'list'] as const).map((v) => (
+              <button key={v} type="button" aria-label={v === 'grid' ? 'Grid view' : 'List view'} aria-pressed={viewMode === v} onClick={() => setViewMode(v)}
+                className={`w-[34px] h-[30px] rounded-[10px] flex items-center justify-center ${viewMode === v ? 'bg-[#cfc9ff]/20 text-black dark:text-white' : 'text-black/55 dark:text-white/55'}`}>
+                {v === 'grid' ? <LayoutGrid size={15} /> : <List size={15} />}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <AnimatePresence>
           {selectMode && (
-            <motion.div
-              initial={{ opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.18 }}
-              className="sticky top-2 z-30 mb-4 flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-white/80 dark:bg-[#0c0d0f]/90 backdrop-blur-md border border-gray-200 dark:border-white/10 shadow-lg"
-              style={{ fontFamily: 'system-ui, sans-serif' }}
-            >
-              <div className="flex items-center gap-3 text-sm text-gray-900 dark:text-white">
-                <span className="font-medium">{selectedSlugs.size} selected</span>
-                <button
-                  onClick={() => selectAllVisible(filteredFiles)}
-                  className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white text-xs underline-offset-2 hover:underline"
-                >
-                  Select all
-                </button>
-                {selectedSlugs.size > 0 && (
-                  <button
-                    onClick={clearSelection}
-                    className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white text-xs underline-offset-2 hover:underline"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-              <button
-                onClick={() => setConfirmBulkDelete(true)}
-                disabled={selectedSlugs.size === 0 || bulkDeleting}
-                className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-sm transition-colors"
-              >
-                <Trash2 size={14} />
-                Delete {selectedSlugs.size > 0 ? `(${selectedSlugs.size})` : ''}
-              </button>
+            <motion.div role="toolbar" aria-label="Selected files"
+              initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.15 }}
+              className="vb-drop-surface sticky top-3 z-30 mb-4 flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-xl p-1.5 text-[13px]">
+              <span role="status" className="px-2 font-semibold tabular-nums">{selectedSlugs.size + selectedFolders.size} selected</span>
+              <button type="button" onClick={() => selectAllVisible(filteredFiles)}
+                className="rounded-lg px-2.5 py-1.5 hover:bg-black/5 dark:hover:bg-white/10">Select all</button>
+              {!activeFolder && <button type="button" onClick={() => setSelectedFolders(new Set(folders))}
+                className="rounded-lg px-2.5 py-1.5 hover:bg-black/5 dark:hover:bg-white/10">Select all folders</button>}
+              <button type="button" onClick={clearSelection} aria-label="Clear selection"
+                className="grid size-8 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"><X size={15} /></button>
+              {selectedSlugs.size > 0 && <button type="button" disabled={bulkDeleting} onClick={() => setConfirmBulkDelete(true)}
+                className="flex items-center gap-1.5 rounded-lg bg-red-500/10 px-2.5 py-1.5 font-medium text-danger hover:bg-red-500/20">
+                <Trash2 size={14} /> Move to Trash
+              </button>}
+              {selectedFolders.size > 0 && <button type="button" disabled={bulkDeleting} onClick={() => setDeletingFolders([...selectedFolders])}
+                className="flex items-center gap-1.5 rounded-lg bg-red-500/10 px-2.5 py-1.5 font-medium text-danger hover:bg-red-500/20">
+                <Trash2 size={14} />Delete folders ({selectedFolders.size})
+              </button>}
             </motion.div>
           )}
         </AnimatePresence>
+
+        <div className="flex gap-5 items-start">
+        <div className="flex-1 min-w-0">
+        {((!activeFolder && !searchInput.trim() && filter === 'all') || draftFolder) && (
+          <section aria-labelledby="my-drops-folders" className="mb-6">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 id="my-drops-folders" className="font-serif text-2xl">Folders</h2>
+              {(onCreateFolder || onNewFolder) && <button type="button" className="vb-glass-pill px-4 py-2 text-sm" onClick={() => (onCreateFolder ? setDraftFolder(true) : onNewFolder?.())}>New folder</button>}
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+              {draftFolder && onCreateFolder && (
+                <div className="flex min-h-[174px] items-center gap-4 rounded-2xl border border-[#cfc9ff]/50 bg-black/[0.025] dark:bg-white/[0.025] px-5">
+                  <FolderOpen size={34} className="shrink-0 opacity-70" />
+                  <InlineFolderName className="flex-1 min-w-0" existing={folders} onCreate={onCreateFolder}
+                    onDone={() => setDraftFolder(false)} />
+                </div>
+              )}
+              {[...folders].sort((a, b) => Number(starredFolders.includes(b)) - Number(starredFolders.includes(a))).map(name => {
+                const starred = starredFolders.includes(name);
+                const folderMenu = 'folder:' + name;
+                const contents = files.filter(file => file.folder === name);
+                return (
+                  <motion.div key={name} initial={reducedMotion ? false : { opacity: 0, y: 5 }}
+                    animate={{ opacity: 1, y: 0 }} whileHover={reducedMotion ? undefined : { y: -2 }}
+                    whileTap={reducedMotion ? undefined : { scale: 0.99 }} data-drop-folder={name} data-folder-peek={name} className={`relative isolate min-w-0 rounded-2xl ${menuFor === folderMenu ? 'z-40' : ''}`}
+                    onMouseEnter={() => setPreviewFolder(name)} onMouseLeave={() => setPreviewFolder(null)}>
+                    <CardPixels />
+                    <CardLighting />
+                    {starred && <StarBorder as="div" aria-hidden="true" className="vb-pin-border"
+                      radius={16} color="#e2e2e2" trailColor="#8c8c8c" backgroundColor="transparent"
+                      borderColor="var(--vb-pinned-edge)" glow={0.25} sparkle={false} />}
+                    <div aria-hidden="true" {...{ inert: '' }} className="pointer-events-none absolute inset-y-0 left-5 z-[3] flex w-36 items-center justify-center overflow-visible">
+                      <Folder size={0.45} variant="matte" color="#aaa1bc" paperColor="#ece6f5" tilt={0} intro={false}
+                        draggable={false} zoomOnClick={false} open={previewFolder === name && !reducedMotion && contents.length > 0}
+                        items={contents.slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))} />
+                    </div>
+                    <button type="button" aria-pressed={selectedFolders.has(name)} onClick={event => {
+                      if (event.ctrlKey || event.metaKey || selectMode) toggleFolderSelected(name); else onOpenFolder(name);
+                    }} onFocus={() => setPreviewFolder(name)} onBlur={() => setPreviewFolder(null)}
+                      className={`flex min-h-[174px] w-full flex-col justify-center gap-1 rounded-2xl border bg-black/[0.025] pl-40 pr-4 pt-8 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.06] ${selectedFolders.has(name) ? 'border-[#cfc9ff] ring-1 ring-[#cfc9ff]/40' : 'border-black/10 dark:border-white/10'}`}>
+                      <strong className="max-w-full truncate text-sm font-medium">{name}</strong>
+                      <span className="text-xs text-neutral-600 dark:text-neutral-400">{contents.length} {contents.length === 1 ? 'drop' : 'drops'}</span>
+                    </button>
+                    <div className="absolute right-2 top-2 z-[4] flex gap-1" data-tile-menu>
+                      {selectMode && <button type="button" aria-label={`Select folder ${name}`} aria-pressed={selectedFolders.has(name)}
+                        onClick={() => toggleFolderSelected(name)} className={`grid size-8 place-items-center rounded-lg border ${selectedFolders.has(name) ? 'bg-[#cfc9ff] text-black border-transparent' : 'border-black/20 dark:border-white/20'}`}>
+                        {selectedFolders.has(name) && <Check size={15} />}
+                      </button>}
+                      <button type="button" aria-label={starred ? `Unstar folder ${name}` : `Star folder ${name}`} aria-pressed={starred}
+                        className="grid size-8 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+                        onClick={() => saveFolderStars(starred ? starredFolders.filter(folder => folder !== name) : [...starredFolders, name])}>
+                        <Star size={16} className={starred ? 'fill-current text-[#a198d5] dark:text-[#e2deff]' : ''} />
+                      </button>
+                      <button type="button" aria-label={`More actions for folder ${name}`} aria-haspopup="menu" aria-expanded={menuFor === folderMenu}
+                        className="grid size-8 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+                        onClick={event => toggleMenu(folderMenu, event.currentTarget)}><MoreHorizontal size={17} /></button>
+                      {actionMenu?.key === folderMenu && <DropActionsPopup anchor={actionMenu.anchor} close={() => setActionMenu(null)}>
+                        <button role="menuitem" type="button" className={dropActionClass}
+                          onClick={() => { setActionMenu(null); setRenamingFolder(name); }}><Pencil size={15} />Rename folder</button>
+                        <button role="menuitem" type="button" className={dropActionClass}
+                          onClick={() => { setActionMenu(null); toggleFolderSelected(name); }}><CheckSquare size={15} />Select folder</button>
+                        <button role="menuitem" type="button" className={dropActionClass + ' !text-danger'}
+                          onClick={() => { setActionMenu(null); setDeletingFolders([name]); }}><Trash2 size={15} />Delete folder</button>
+                      </DropActionsPopup>}
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         <AnimatePresence mode="wait">
           {filesLoading && !filesFetched ? (
@@ -549,17 +892,17 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               exit={{ opacity: 0, y: -20 }}
               className="text-center py-20"
             >
-              <div className="w-20 h-20 bg-gray-100 dark:bg-gray-900 rounded-2xl flex items-center justify-center mx-auto mb-6">
-                <Search className="text-gray-400 dark:text-gray-600" size={32} />
+              <div className="w-20 h-20 bg-neutral-100 dark:bg-neutral-900 rounded-2xl flex items-center justify-center mx-auto mb-6">
+                <Search className="text-neutral-400 dark:text-neutral-600" size={32} />
               </div>
-              <h3 className="text-xl text-gray-900 dark:text-white mb-2">No matches.</h3>
-              <p className="text-gray-600 dark:text-gray-400 mb-8" style={{ fontFamily: 'system-ui, sans-serif' }}>
+              <h3 className="text-xl text-neutral-900 dark:text-white mb-2">No matches.</h3>
+              <p className="text-neutral-600 dark:text-neutral-400 mb-8">
                 {search ? `No files match "${search}".` : 'Try a different filter.'}
               </p>
               {search && (
                 <motion.button
                   onClick={() => setSearchInput('')}
-                  className="px-6 py-3 rounded-xl border border-gray-300 dark:border-gray-700 text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-gray-900 font-medium transition-colors"
+                  className="px-6 py-3 rounded-xl border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white hover:bg-neutral-50 dark:hover:bg-neutral-900 font-medium transition-colors"
                   whileHover={{ scale: 1.05 }}
                   whileTap={{ scale: 0.95 }}
                 >
@@ -579,15 +922,15 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                 initial={{ scale: 0 }}
                 animate={{ scale: 1 }}
                 transition={{ delay: 0.2, type: "spring", stiffness: 200 }}
-                className="w-20 h-20 bg-gray-100 dark:bg-gray-900 rounded-2xl flex items-center justify-center mx-auto mb-6"
+                className="w-20 h-20 bg-neutral-100 dark:bg-neutral-900 rounded-2xl flex items-center justify-center mx-auto mb-6"
               >
-                <FolderOpen className="text-gray-400 dark:text-gray-600" size={32} />
+                <FolderOpen className="text-neutral-400 dark:text-neutral-600" size={32} />
               </motion.div>
               <motion.h3
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{ delay: 0.4 }}
-                className="text-xl text-gray-900 dark:text-white mb-2"
+                className="text-xl text-neutral-900 dark:text-white mb-2"
               >
                 Nothing here yet.
               </motion.h3>
@@ -595,12 +938,12 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{ delay: 0.5 }}
-                className="text-gray-600 dark:text-gray-400 mb-8"
+                className="text-neutral-600 dark:text-neutral-400 mb-8"
               >
                 {filter === 'notes'
                   ? 'Create notes to get started.'
-                  : filter === 'files'
-                    ? 'Upload files to get started.'
+                  : filter !== 'all'
+                    ? 'Nothing matches this filter yet.'
                     : 'Upload files or create notes to get started.'}
               </motion.p>
               <motion.div
@@ -609,10 +952,10 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                 transition={{ delay: 0.6 }}
                 className="flex flex-col sm:flex-row gap-4 justify-center"
               >
-                {(filter === 'all' || filter === 'files') && (
+                {filter !== 'notes' && (
                   <motion.button
                     onClick={() => onPageChange('upload')}
-                    className="bg-gray-900 dark:bg-white text-white dark:text-black px-6 py-3 rounded-xl font-semibold transition-colors"
+                    className="bg-neutral-900 dark:bg-white text-white dark:text-black px-6 py-3 rounded-xl font-semibold transition-colors"
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
                   >
@@ -625,7 +968,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                     className={
                       filter === 'notes'
                         ? 'bg-white text-black px-6 py-3 rounded-xl font-semibold transition-colors dark:bg-white dark:text-black'
-                        : 'border border-gray-300 dark:border-gray-700 text-gray-900 dark:text-white px-6 py-3 rounded-xl font-semibold hover:border-gray-400 dark:hover:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-900 transition-colors'
+                        : 'border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white px-6 py-3 rounded-xl font-semibold hover:border-neutral-400 dark:hover:border-neutral-600 hover:bg-neutral-50 dark:hover:bg-neutral-900 transition-colors'
                     }
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
@@ -636,275 +979,201 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               </motion.div>
             </motion.div>
           ) : (
+            viewMode === 'list' ? (
+            <motion.div key="list" className="flex items-start gap-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+              <div className="min-w-0 flex-1"><DropsList
+                files={filteredFiles}
+                folders={Array.from(new Set([...folders, ...files.map((f) => f.folder || '').filter(Boolean)])).sort()}
+                selectMode={selectMode}
+                selected={selectedSlugs}
+                onToggleSelect={toggleSelected}
+                onOpen={handleFileView}
+                onPreview={setPeek}
+                onStar={(f) => onUpdateFile?.(f.slug || f.id, { starred: !f.starred }).catch((e) => toast.error(e.message))}
+                onMove={(f, folder) => onUpdateFile?.(f.slug || f.id, { folder }).then(() => toast.success(folder ? `Moved to ${folder}` : 'Removed from folder')).catch((e) => toast.error(e.message))}
+                onCopyLink={async (f) => {
+                  const r = await shareOrCopy({ title: f.name || 'VoidBox file', text: 'Shared via VoidBox', url: `${window.location.origin}/file/${f.slug || f.id}` });
+                  if (r === 'copied') toast.success('Link copied'); else if (r === 'failed') toast.error('Could not copy the link');
+                }}
+                onDownload={(f) => {
+                  const iframe = document.createElement('iframe');
+                  iframe.style.display = 'none';
+                  iframe.src = getDownloadUrl(f.slug || f.id);
+                  document.body.appendChild(iframe);
+                  setTimeout(() => iframe.remove(), 10000);
+                }}
+                onDelete={handleDelete}
+              /></div>
+            </motion.div>
+          ) : (
             <motion.div
               key="files"
               variants={{
                 hidden: {},
-                visible: { transition: { staggerChildren: 0.055, delayChildren: 0.05 } },
+                visible: { transition: { staggerChildren: 0.03 } },
               }}
               initial="hidden"
               animate="visible"
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
+              className="flex gap-5 items-start"
             >
-              {filteredFiles.map((file, index) => {
-                const glass = !file.thumbnail ? getFileGlass(file) : null;
-                const expiry = getExpiryInfo(file.expiry_at);
-                const expiryClass =
-                  expiry?.tone === 'expired' ? 'bg-red-500/20 text-red-200 border-red-400/30'
-                  : expiry?.tone === 'danger' ? 'bg-red-500/15 text-red-200 border-red-400/25'
-                  : expiry?.tone === 'warn' ? 'bg-amber-500/15 text-amber-200 border-amber-400/25'
-                  : 'bg-emerald-500/15 text-emerald-200 border-emerald-400/25';
+            <div className="flex-1 min-w-0">
+              <VaultRows items={filteredFiles} rowKey={file => file.slug || file.id}
+                grid="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 xl:grid-cols-4 2xl:grid-cols-5"
+                render={(file, index) => {
                 const slug = file.slug || file.id;
+                const expiry = getExpiryInfo(file.expiry_at);
+                const kind = tileKind(file);
+                const isPeek = !!peek && (peek.slug || peek.id) === slug;
                 const isSelected = selectedSlugs.has(slug);
-                const swipeEnabled = isTouch && !selectMode;
+                const when = relTime(file.created_at || file.uploadedAt);
                 return (
                 <motion.div
-                  key={file.slug || file.id || index}
-                  variants={{
-                    hidden: { opacity: 0, y: 26, scale: 0.96 },
-                    visible: {
-                      opacity: 1, y: 0, scale: 1,
-                      transition: { type: 'spring', stiffness: 300, damping: 24 },
-                    },
-                  }}
-                  className={`relative rounded-2xl aspect-[4/3] ${
-                    isSelected ? 'ring-2 ring-emerald-400 ring-offset-2 ring-offset-white dark:ring-offset-black' : ''
-                  }`}
-                  style={{ contentVisibility: 'auto', containIntrinsicSize: '300px 225px' } as React.CSSProperties}
-                  whileHover={
-                    !selectMode && file.storage_mode === 'standard'
-                      ? { scale: 1.02, boxShadow: '0 0 0 2px #ef4444, 0 0 16px 5px rgba(239,68,68,0.4)' }
-                      : { scale: 1.02 }
-                  }
-                  transition={{
-                    scale: { type: 'spring', stiffness: 380, damping: 26 },
-                    boxShadow: { duration: 0.22, ease: [0.4, 0, 0.2, 1] },
-                  }}
-                >
-                <div className="absolute inset-0 rounded-2xl overflow-hidden">
-                  {swipeEnabled && (
-                    <div className="absolute inset-0 bg-red-500 flex items-center justify-end pr-6 text-white">
-                      <Trash2 size={22} />
-                    </div>
-                  )}
-                <motion.div
-                  className={`relative group cursor-pointer rounded-2xl overflow-hidden w-full h-full`}
-                  drag={swipeEnabled ? 'x' : false}
-                  dragConstraints={{ left: -120, right: 0 }}
-                  dragElastic={0.15}
-                  dragSnapToOrigin
-                  onDragEnd={(_e, info) => {
-                    if (info.offset.x < -80) handleDelete(file);
-                  }}
-                  whileTap={{ scale: 0.985 }}
-                  transition={{ scale: { type: 'spring', stiffness: 380, damping: 26 } }}
+                  key={slug || index}
+                  data-drop-slug={slug} data-drop-name={file.name}
+                  whileHover={reducedMotion || menuFor === slug ? undefined : { y: -2 }}
+                  whileTap={reducedMotion ? undefined : { scale: 0.99 }}
+                  className={`group relative rounded-[20px] flex flex-col cursor-pointer ${menuFor === slug ? 'z-40' : ''} border bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] transition-[border-color,box-shadow] duration-200 ${isSelected || isPeek
+                    ? 'border-[#cfc9ff]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_0_0_1px_rgba(207,201,255,0.3),0_0_40px_-10px_rgba(207,201,255,0.45)]'
+                    : 'border-black/[0.08] dark:border-white/[0.09] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] hover:border-black/20 dark:hover:border-white/20'}`}
                   onClick={(e) => {
-                    if (selectMode) { toggleSelected(slug); return; }
-                    if (e.shiftKey) { setSelectMode(true); toggleSelected(slug); return; }
+                    if (selectMode || e.ctrlKey || e.metaKey || e.shiftKey) { toggleSelected(slug); return; }
                     handleFileView(file);
                   }}
+
                 >
-                  {file.thumbnail ? (
-                    <img src={file.thumbnail} alt="" loading="lazy" decoding="async" className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.2]" />
-                  ) : (
-                    <>
-                      <div className="absolute inset-0" style={{ background: glass!.baseBg }} />
-                      <div className="absolute inset-0 bg-gradient-to-br from-white/[0.07] via-transparent to-white/[0.02]" />
-                      <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent" />
-                      <div className="absolute inset-y-0 left-0 w-px bg-gradient-to-b from-white/15 via-white/5 to-transparent" />
-                      <div className="absolute inset-0 border border-white/[0.07] rounded-2xl pointer-events-none" />
-                      <div
-                        className="absolute inset-x-0 bottom-0 h-2/3 pointer-events-none"
-                        style={{ background: `radial-gradient(ellipse at 50% 110%, ${glass!.glow}, transparent 65%)` }}
-                      />
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <div
-                          className="px-5 py-2 rounded-xl border border-white/10 transition-transform duration-300 group-hover:scale-[1.4]"
-                          style={{
-                            background: 'rgba(255,255,255,0.05)',
-                            backdropFilter: 'blur(10px)',
-                            WebkitBackdropFilter: 'blur(10px)',
-                          }}
-                        >
-                          <span
-                            className="font-semibold tracking-[0.22em] text-sm select-none"
-                            style={{ fontFamily: 'system-ui, sans-serif', color: glass!.labelColor }}
-                          >
-                            {glass!.label}
-                          </span>
-                        </div>
-                      </div>
-                    </>
-                  )}
-
-                  {selectMode && (
-                    <div className={`absolute top-2 left-2 z-20 w-6 h-6 rounded-md flex items-center justify-center backdrop-blur-md border ${
-                      isSelected ? 'bg-emerald-500 border-emerald-400 text-white' : 'bg-black/40 border-white/30 text-white/70'
-                    }`}>
-                      {isSelected ? <Check size={14} /> : <Square size={14} />}
-                    </div>
-                  )}
-
-                  {expiry && !selectMode && (
-                    <div className={`absolute top-2 left-2 px-2 py-1 rounded-md backdrop-blur-md border text-[10px] font-medium tracking-wide ${expiryClass} z-10`} style={{ fontFamily: 'system-ui, sans-serif' }}>
-                      {expiry.label}
-                    </div>
-                  )}
-
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent transition-opacity duration-300 group-hover:opacity-0 pointer-events-none" />
-                  <div className="absolute bottom-0 left-0 right-0 px-4 py-3 transition-opacity duration-300 group-hover:opacity-0 pointer-events-none" style={{ fontFamily: 'system-ui, sans-serif' }}>
-                    <h3 className="text-white font-semibold text-sm line-clamp-1 drop-shadow-sm">{file.name}</h3>
-                    <span className="text-white/50 text-xs">
-                      {sortKey === 'size'
-                        ? formatBytes(file.size || 0)
-                        : formatDate(new Date(file.created_at || file.uploadedAt))}
+                  <div className="relative h-[78px] flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]">
+                    <CardPixels />
+                    <TileArt file={file} kind={kind} tilt={!isTouch && !reducedMotion} />
+                    {expiry && (
+                      <span className={`absolute left-2.5 top-2.5 z-[3] text-[11.5px] px-2 py-0.5 rounded-full tabular ${expiry.tone === 'danger' || expiry.tone === 'expired' ? 'bg-white text-black dark:bg-white dark:text-black shadow' : 'bg-black/55 text-white border border-white/15 backdrop-blur'}`}>
+                        {expiry.label.replace('expires ', '')}
+                      </span>
+                    )}
+                    {(isSelected || selectMode) && (
+                      <span className={`absolute right-2.5 top-2.5 z-[3] w-[22px] h-[22px] rounded-[7px] flex items-center justify-center ${isSelected ? 'bg-[#e2deff] text-black' : 'border border-white/40 bg-black/40'}`}>
+                        {isSelected && <Check size={13} strokeWidth={2.4} />}
+                      </span>
+                    )}
+                  </div>
+                  <div className="relative z-[3] flex items-center gap-1.5 px-3 py-1.5">
+                    <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+                      <button type="button" data-drop-handle="" aria-keyshortcuts="Space" className="truncate text-left text-[14.5px] text-black dark:text-white">{file.type === 'note' ? (file.name || 'Untitled note') : file.name}</button>
+                      <span className="text-[12.5px] text-black/52 dark:text-white/52 tabular truncate">
+                        {file.type === 'note' ? `Note · ${formatBytes(file.size || 0)}` : `${formatBytes(file.size || 0)} · ${when}`}
+                      </span>
                     </span>
+                    {onUpdateFile && <button type="button" aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred}
+                      className="flex size-8 shrink-0 items-center justify-center rounded-[10px] text-black/60 hover:bg-black/[0.05] dark:text-white/65 dark:hover:bg-white/[0.07]"
+                      onClick={event => { event.stopPropagation(); void onUpdateFile(slug, { starred: !file.starred }).catch(error => toast.error(error.message)); }}>
+                      <Star size={16} className={file.starred ? 'fill-current text-[#a198d5] dark:text-[#e2deff]' : ''} />
+                    </button>}
+                    <div className="relative flex-none" data-tile-menu>
+                      <button type="button" aria-label={`More actions for ${file.name}`} aria-haspopup="menu" aria-expanded={menuFor === slug}
+                        onClick={(e) => { e.stopPropagation(); toggleMenu(slug, e.currentTarget); }}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        className="w-8 h-8 -mr-1.5 rounded-[10px] flex items-center justify-center text-black/52 dark:text-white/52 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07] tracking-[1px] text-[13px]"><MoreHorizontal size={17} /></button>
+                      {actionMenu?.key === slug && <DropActionsPopup anchor={actionMenu.anchor} close={() => setActionMenu(null)}>
+                        {([
+                          ['Quick preview', Eye, () => setPeek(file)],
+                          ['Open', ArrowRight, () => handleFileView(file)],
+                          ['Copy link', LinkIcon, () => copyDropLink(file)],
+                          ...(file.type === 'file' ? [['Download', Download, () => downloadDrop(file)]] : []),
+                          [isSelected ? 'Deselect' : 'Select', CheckSquare, () => toggleSelected(slug)],
+                          ['Move to Trash', Trash2, () => handleDelete(file)],
+                        ] as [string, React.ComponentType<{size: number}>, () => void][]).map(([label, Glyph, run]) => (
+                          <button key={label} role="menuitem" type="button"
+                            className={dropActionClass + (label === 'Move to Trash' ? ' !text-danger' : '')}
+                            onClick={() => { setActionMenu(null); run(); }}>
+                            <Glyph size={15} />{label}
+                            {label === 'Quick preview' && <kbd aria-hidden="true" className="ml-auto text-[10px] opacity-55">Space</kbd>}
+                          </button>
+                        ))}
+                      </DropActionsPopup>}
+                    </div>
                   </div>
-
-                  <div
-                    className={`absolute top-2 right-2 flex gap-1 ${selectMode ? 'hidden' : 'opacity-0 group-hover:opacity-100'}`}
-                    style={{ transition: 'opacity 0.2s ease' }}
-                  >
-                    <motion.button
-                      onClick={async (e) => {
-                        e.stopPropagation();
-                        const slug = (file as any).slug || file.id;
-                        const link = `${window.location.origin}/file/${slug}`;
-                        const result = await shareOrCopy({
-                          title: file.name || 'VoidBox file',
-                          text: 'Shared via VoidBox',
-                          url: link,
-                        });
-                        if (result === 'shared') toast.success('Shared');
-                        else if (result === 'copied') toast.success('Link copied to clipboard');
-                        else if (result === 'failed') toast.error('Failed to copy link');
-                      }}
-                      className="p-1.5 rounded-lg bg-black/40 backdrop-blur-sm text-white hover:bg-black/60"
-                      style={{ transition: 'background 0.15s ease' }}
-                      whileHover={{ scale: 1.18 }}
-                      whileTap={{ scale: 0.88 }}
-                      transition={{ type: 'spring', stiffness: 520, damping: 20 }}
-                      title="Copy link"
-                    >
-                      <LinkIcon size={13} />
-                    </motion.button>
-                    <motion.button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const slug = (file as any).slug || file.id;
-                        const token = localStorage.getItem('voidbox_token');
-                        const url = `${BASE_URL}/download/${slug}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
-                        const iframe = document.createElement('iframe');
-                        iframe.style.display = 'none';
-                        iframe.src = url;
-                        document.body.appendChild(iframe);
-                        setTimeout(() => document.body.removeChild(iframe), 10000);
-                      }}
-                      className="p-1.5 rounded-lg bg-black/40 backdrop-blur-sm text-white hover:bg-black/60"
-                      style={{ transition: 'background 0.15s ease' }}
-                      whileHover={{ scale: 1.18 }}
-                      whileTap={{ scale: 0.88 }}
-                      transition={{ type: 'spring', stiffness: 520, damping: 20 }}
-                      title="Download"
-                    >
-                      <Download size={13} />
-                    </motion.button>
-                    <motion.button
-                      onClick={(e) => { e.stopPropagation(); handleDelete(file); }}
-                      className="p-1.5 rounded-lg bg-black/40 backdrop-blur-sm text-red-400 hover:bg-black/60"
-                      style={{ transition: 'background 0.15s ease' }}
-                      whileHover={{ scale: 1.18 }}
-                      whileTap={{ scale: 0.88 }}
-                      transition={{ type: 'spring', stiffness: 520, damping: 20 }}
-                      title="Delete"
-                    >
-                      <Trash2 size={13} />
-                    </motion.button>
-                  </div>
-                </motion.div>
-                </div>
                 </motion.div>
                 );
-              })}
+              }} />
+            </div>
             </motion.div>
-          )}
+          ))}
         </AnimatePresence>
+        </div>
+        </div>
       </div>
+      {quickPreview}
+      {deletingFolders.length > 0 && (
+        <div role="dialog" aria-modal="true" aria-label="Delete folders" className="fixed inset-0 z-50 flex items-center justify-center vb-scrim p-6" onClick={() => !bulkDeleting && setDeletingFolders([])}>
+          <div className="vb-drop-surface w-full max-w-md rounded-2xl p-8 text-center" onClick={event => event.stopPropagation()}>
+            <h2 className="mb-3 font-serif text-3xl">Delete {deletingFolders.length === 1 ? 'folder' : `${deletingFolders.length} folders`}?</h2>
+            <p className="mb-6 text-sm text-black/60 dark:text-white/60">{deletingFolders.join(', ')}. Files inside will stay in My Drops.</p>
+            <div className="flex justify-center gap-3">
+              <button type="button" disabled={bulkDeleting} onClick={() => setDeletingFolders([])} className="vb-glass-pill px-5 py-2">Cancel</button>
+              <DeleteHold disabled={bulkDeleting} onHold={() => void handleDeleteFolders()}>Hold to delete folders</DeleteHold>
+            </div>
+          </div>
+        </div>
+      )}
       {confirmBulkDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-6" onClick={() => !bulkDeleting && setConfirmBulkDelete(false)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center vb-scrim p-6" onClick={() => !bulkDeleting && setConfirmBulkDelete(false)}>
           <motion.div
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.95, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-            className="bg-white dark:bg-[#0c0d0f] rounded-2xl p-10 max-w-md w-full shadow-2xl text-center border border-gray-200 dark:border-white/10"
+            className="vb-glass-strong rounded-2xl p-10 max-w-md w-full text-center"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 className="text-3xl font-normal mb-4 text-gray-900 dark:text-white" style={{ fontFamily: 'Playfair Display, serif' }}>
-              Delete {selectedSlugs.size} files?
+            <h2 className="text-3xl font-normal mb-4 text-neutral-900 dark:text-white">
+              Move {selectedSlugs.size} files to Trash?
             </h2>
-            <p className="mb-8 text-gray-700 dark:text-gray-300 text-sm" style={{ fontFamily: 'system-ui, sans-serif' }}>
-              You're about to permanently delete <span className="font-semibold">{selectedSlugs.size}</span> file{selectedSlugs.size === 1 ? '' : 's'}.<br />
-              <span className="font-bold text-red-500">This cannot be undone.</span>
+            <p className="mb-8 text-neutral-700 dark:text-neutral-300 text-sm">
+              Move to Trash: <span className="font-semibold">{selectedSlugs.size}</span> file{selectedSlugs.size === 1 ? '' : 's'}.<br />
+              <span className="font-bold text-neutral-500">You can restore these files from Trash.</span>
             </p>
             <div className="flex justify-center gap-4">
               <motion.button
                 onClick={() => setConfirmBulkDelete(false)}
                 disabled={bulkDeleting}
-                className="px-6 py-3 rounded-xl bg-transparent text-gray-900 dark:text-white border border-gray-200 dark:border-white/10 hover:bg-gray-100 dark:hover:bg-white/5 font-semibold text-base transition-colors disabled:opacity-50"
+                className="px-6 py-3 rounded-xl bg-transparent text-neutral-900 dark:text-white border border-neutral-200 dark:border-white/10 hover:bg-neutral-100 dark:hover:bg-white/5 font-semibold text-base transition-colors disabled:opacity-50"
                 whileHover={{ scale: 1.04 }}
                 whileTap={{ scale: 0.97 }}
               >
                 Cancel
               </motion.button>
-              <motion.button
-                onClick={handleBulkDelete}
-                disabled={bulkDeleting}
-                className="px-6 py-3 rounded-xl bg-red-600 text-white font-semibold text-base shadow-md hover:bg-red-700 disabled:opacity-50 transition-colors"
-                whileHover={{ scale: 1.04 }}
-                whileTap={{ scale: 0.97 }}
-              >
-                {bulkDeleting ? 'Deleting...' : `Delete ${selectedSlugs.size}`}
-              </motion.button>
+              <DeleteHold disabled={bulkDeleting} doneLabel="Moved" onHold={() => void handleBulkDelete()}>Hold to move to Trash</DeleteHold>
             </div>
           </motion.div>
         </div>
       )}
 
       {confirmDelete.open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-6" onClick={cancelDelete}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center vb-scrim p-6" onClick={cancelDelete}>
           <motion.div
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.95, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-            className="bg-white dark:bg-[#0c0d0f] rounded-2xl p-10 max-w-md w-full shadow-2xl text-center border border-gray-200 dark:border-white/10"
+            className="vb-glass-strong rounded-2xl p-10 max-w-md w-full text-center"
             onClick={e => e.stopPropagation()}
           >
-            <h2 className="text-3xl font-normal mb-4 text-gray-900 dark:text-white" style={{ fontFamily: 'Playfair Display, serif' }}>
-              Delete File?
+            <h2 className="text-3xl font-normal mb-4 text-neutral-900 dark:text-white">
+              Move file to Trash?
             </h2>
-            <p className="mb-8 text-gray-700 dark:text-gray-300 text-sm font-normal" style={{ fontFamily: 'system-ui, sans-serif' }}>
+            <p className="mb-8 text-neutral-700 dark:text-neutral-300 text-sm font-normal">
               Are you sure you want to delete <span className="font-semibold">{confirmDelete.file?.name}</span>?<br />
-              <span className="font-bold text-red-500">You won&apos;t be able to recover this file again.</span>
+              <span className="font-bold text-neutral-500">You can restore this file from Trash.</span>
             </p>
             <div className="flex justify-center gap-4">
               <motion.button
                 onClick={cancelDelete}
-                className="px-6 py-3 rounded-xl bg-transparent text-gray-900 dark:text-white border border-gray-200 dark:border-white/10 hover:bg-gray-100 dark:hover:bg-white/5 font-semibold text-base transition-colors focus:outline-none"
+                className="px-6 py-3 rounded-xl bg-transparent text-neutral-900 dark:text-white border border-neutral-200 dark:border-white/10 hover:bg-neutral-100 dark:hover:bg-white/5 font-semibold text-base transition-colors focus:outline-none"
                 whileHover={{ scale: 1.04 }}
                 whileTap={{ scale: 0.97 }}
               >
                 Cancel
               </motion.button>
-              <motion.button
-                onClick={confirmDeleteFile}
-                className="px-6 py-3 rounded-xl bg-red-600 text-white font-semibold text-base transition-colors focus:outline-none shadow-md hover:bg-red-700"
-                whileHover={{ scale: 1.04 }}
-                whileTap={{ scale: 0.97 }}
-              >
-                Delete
-              </motion.button>
+              <DeleteHold disabled={bulkDeleting} doneLabel="Moved" onHold={() => void confirmDeleteFile()}>Hold to move to Trash</DeleteHold>
             </div>
           </motion.div>
         </div>
@@ -914,3 +1183,4 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
 };
 
 export default LibraryPage;
+

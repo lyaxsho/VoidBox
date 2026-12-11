@@ -18,7 +18,10 @@ export interface User {
   telegram_id?: number;
   channel_id?: number;
   channel_ids?: number[];
+  folders?: string[];
   created_at: string;
+  /** Read-only token for download URLs (12 h). */
+  download_token?: string;
 }
 
 function authHeaders(): HeadersInit {
@@ -33,7 +36,7 @@ export function useAuth() {
     const stored = localStorage.getItem(USER_KEY);
     return stored ? JSON.parse(stored) : null;
   });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem(TOKEN_KEY)));
 
   const persistSession = useCallback((token: string, u: User) => {
     localStorage.setItem(TOKEN_KEY, token);
@@ -319,7 +322,13 @@ export function useAuth() {
     return { error: null };
   }, []);
 
+  const syncFolders = (folders: string[]) => {
+    const token = localStorage.getItem('voidbox_token');
+    if (user && token) persistSession(token, { ...user, folders });
+  };
+
   return {
+    syncFolders,
     user,
     loading,
     signUp,

@@ -1,14 +1,34 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Upload, File, Film, FileText, Archive, X, Shield, Plus, Clock, AlertTriangle, Zap, CheckCircle2 } from 'lucide-react';
+import { VaultRows } from './VaultSurfaces';
+import { useReducedMotion } from 'framer-motion';
+import ThoughtLine from './approved/ThoughtLine/ThoughtLine';
+import CallChip from './approved/CallChip/CallChip';
+import { IconAction } from './approved/controls';
+import { PrimaryAction } from './approved/controls';
+import GlideSelect from './approved/GlideSelect/GlideSelect';
+import InlineFolderName from './InlineFolderName';
+import JellyRadio from './approved/JellyRadio/JellyRadio';
+import StatusMark from './approved/StatusMark/StatusMark';
+import React, { useState, useRef, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import { File as FileIcon, X, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag } from './icons';
+import UploadFolder from './UploadFolder';
+import { TiltCard } from './physics/TiltCard';
 import { PageType } from '../types';
-import { uploadFileWithRetry, generateThumbnail, BASE_URL } from '../lib/api';
-import { EXPIRY_PRESETS as presets, getMinDateTimeString } from '../lib/expiryUtils';
+import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL } from '../lib/api';
+import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import type { User } from '../hooks/useAuth';
-import SecureUploadGuide from './SecureUploadGuide';
 import { useToast } from './Toast';
 
+const expiryChoices: ExpiryPreset[] = [
+  { label: 'Never', value: 'none', ms: null },
+  ...EXPIRY_PRESETS.map((choice) => ({ ...choice, label: ({ '1h': '1 hour', '1d': '1 day', '7d': '7 days', '30d': '30 days' } as Record<string, string>)[choice.value] ?? choice.label })),
+];
+
 interface UploadPageProps {
+  /** A file is being dragged anywhere over the window. */
+  pageDragging?: boolean;
+  /** What is being dragged, e.g. "PDF file" or "3 files" (names are hidden until drop). */
+  dragLabel?: string;
   onPageChange: (page: PageType) => void;
   onFileAdd: (file: { name: string; type: 'file'; fileType: string; notes?: string; slug?: string }) => void;
   theme: 'dark' | 'light';
@@ -16,8 +36,11 @@ interface UploadPageProps {
   triggerLoginModal?: () => void;
   onSetSecureUpload?: (enabled: boolean) => Promise<{ error?: { message: string; code?: string } | null }>;
   onRequestLinkTelegram?: () => void;
-  pendingDropFile?: File | null;
+  pendingDropFiles?: File[] | null;
+  folders?: string[];
   onConsumePendingDrop?: () => void;
+  onNewFolder?: () => void;
+  onCreateFolder?: (name: string) => Promise<unknown>;
 }
 
 function formatBytes(bytes: number): string {
@@ -42,13 +65,17 @@ function formatDuration(ms: number): string {
 const UploadPage: React.FC<UploadPageProps> = ({
   onPageChange,
   onFileAdd,
-  theme,
   user,
   triggerLoginModal,
   onSetSecureUpload,
   onRequestLinkTelegram,
-  pendingDropFile,
+  pendingDropFiles,
+  folders = [],
   onConsumePendingDrop,
+  pageDragging = false,
+  dragLabel = 'Drop to upload',
+  onNewFolder,
+  onCreateFolder,
 }) => {
   const toast = useToast();
   const secureEnabled = Boolean(user?.secure_upload_enabled);
@@ -62,6 +89,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
     uploadedBytes: number;
     totalBytes: number;
     uploadId: string;
+    backendTrace?: string[];
+    thumbnail?: string;
+    thumbnailPending?: boolean;
     slug?: string;
     error?: string;
     uploadDurationMs?: number; // total time taken for a completed upload
@@ -86,29 +116,43 @@ const UploadPage: React.FC<UploadPageProps> = ({
   }, [user]);
 
   const [notes, setNotes] = useState('');
+  const [uploadTags, setUploadTags] = useState<string[]>([]);
+  const [namingFolder, setNamingFolder] = useState(false);
+  const [maxUploadBytes, setMaxUploadBytes] = useState(8 * 1024 ** 3);
+  useEffect(() => {
+    fetch(BASE_URL + '/limits').then((r) => (r.ok ? r.json() : null))
+      .then((l) => { if (l?.maxUploadBytes) setMaxUploadBytes(l.maxUploadBytes); }).catch(() => {});
+  }, []);
+  const [tagDraft, setTagDraft] = useState('');
+  const taggedSlugs = useRef<Set<string>>(new Set());
   const [showNoteInput, setShowNoteInput] = useState(false);
-  const [showExpiryInput, setShowExpiryInput] = useState(false);
-  const [selectedPreset, setSelectedPreset] = useState<'none' | '15m' | '1h' | '1d' | '7d' | '30d' | 'custom'>('none');
+  const [selectedPreset, setSelectedPreset] = useState<ExpiryPreset['value']>('none');
+  const [folder, setFolder] = useState('');
+  const [folderOpen, setFolderOpen] = useState(false);
+  const reduce = useReducedMotion();
+  const [folderDrag, setFolderDrag] = useState(false);
+  // Play the folder's drop sequence whenever files join the queue (drop, paste or browse).
+  const [dropKey, setDropKey] = useState(0);
+  const [dropName, setDropName] = useState('Drop to upload');
+  const prevQueueLen = useRef(0);
+  const [changingStorage, setChangingStorage] = useState(false);
   const [customExpiryDate, setCustomExpiryDate] = useState('');
 
-  const handlePresetClick = (presetValue: string) => {
-    setSelectedPreset(presetValue as any);
-    if (presetValue === 'custom') {
-      setCustomExpiryDate(getMinDateTimeString());
-    } else {
-      setCustomExpiryDate('');
-    }
-  };
+  const invalidExpiry = selectedPreset === 'custom' && !(new Date(customExpiryDate).getTime() > Date.now());
+  const selectedFolder = user && folders.includes(folder) ? folder : '';
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const thumbnails = useRef(new WeakMap<File, Promise<string | undefined>>());
+  const thumbnailQueue = useRef<Promise<unknown>>(Promise.resolve());
 
   const updateItem = (id: string, patch: Partial<QueueItem>) => {
     setQueue((q) => q.map((it) => (it.id === id ? { ...it, ...patch } : it)));
   };
 
   const enqueueFiles = (files: File[]) => {
-    const limitBytes = secureEnabled ? 5 * 1024 * 1024 * 1024 : 2 * 1024 * 1024 * 1024;
-    const limitLabel = secureEnabled ? '5GB' : '2GB';
+    // Same cap for both modes: big files are stored on Telegram in parts. The server is the authority.
+    const limitBytes = maxUploadBytes;
+    const limitLabel = `${Math.round(maxUploadBytes / 1024 ** 3)} GB`;
     const items: QueueItem[] = [];
     for (const file of files) {
       if (file.size > limitBytes) {
@@ -124,6 +168,17 @@ const UploadPage: React.FC<UploadPageProps> = ({
         totalBytes: file.size,
         uploadId: crypto.randomUUID(),
       });
+    }
+    for (const item of items) {
+      if (!/^(image|video)\//.test(item.file.type)) continue;
+      item.thumbnailPending = true;
+      let preview = thumbnails.current.get(item.file);
+      if (!preview) {
+        preview = thumbnailQueue.current.then(() => generateThumbnail(item.file)).catch(() => undefined);
+        thumbnailQueue.current = preview;
+        thumbnails.current.set(item.file, preview);
+      }
+      void preview.then(thumbnail => updateItem(item.id, { thumbnailPending: false, thumbnail }));
     }
     if (items.length > 0) setQueue((q) => [...q, ...items]);
   };
@@ -167,20 +222,15 @@ const UploadPage: React.FC<UploadPageProps> = ({
     return () => window.removeEventListener('beforeunload', handler);
   }, [isUploading]);
 
-  // Consume file dropped from global overlay — allow mid-upload drops
-  const consumedDropRef = useRef<File | null>(null);
+  // Consume each drop once, including Strict Mode's effect replay.
+  const consumedDropRef = useRef<File[] | null>(null);
   useEffect(() => {
-    if (!pendingDropFile) {
-      consumedDropRef.current = null;
-      return;
-    }
-    if (pendingDropFile === consumedDropRef.current) return;
-    consumedDropRef.current = pendingDropFile;
-    enqueueFiles([pendingDropFile]);
-    toast.success(`Added to queue: ${pendingDropFile.name}`);
+    if (!pendingDropFiles || pendingDropFiles === consumedDropRef.current) return;
+    consumedDropRef.current = pendingDropFiles;
+    enqueueFiles(pendingDropFiles);
     onConsumePendingDrop?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingDropFile]);
+  }, [pendingDropFiles]);
 
   // Paste-from-clipboard — allow during upload (adds to queue)
   useEffect(() => {
@@ -213,13 +263,6 @@ const UploadPage: React.FC<UploadPageProps> = ({
     return () => window.removeEventListener('paste', onPaste);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const currentItemStatus = queue.find((it) => it.uploadId === currentUploadId)?.status;
-
-  // No longer polling for server-side processing here.
-  // Background Telegram upload progress is shown in FilePreviewPage instead.
-  // We keep processingStats state for potential future use but don't actively poll it.
-
 
   // ── Speed / ETA helpers ────────────────────────────────────────────────────
   const getUploadSpeedString = (item: QueueItem) => {
@@ -305,13 +348,6 @@ const UploadPage: React.FC<UploadPageProps> = ({
     return null;
   };
 
-  const fileTypeIcons = [
-    { type: 'pdf', icon: File, label: 'PDF', color: 'text-red-500' },
-    { type: 'video', icon: Film, label: 'Video', color: 'text-blue-500' },
-    { type: 'text', icon: FileText, label: 'Text', color: 'text-green-500' },
-    { type: 'archive', icon: Archive, label: 'Archive', color: 'text-purple-500' },
-  ];
-
   const getFileType = (file: File) => {
     if (file.type.includes('pdf')) return 'pdf';
     if (file.type.includes('video')) return 'video';
@@ -334,7 +370,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     abortControllersRef.current.set(item.id, ac);
     updateItem(item.id, { status: 'uploading', progress: 0, uploadedBytes: 0, error: undefined });
     try {
-      const options: any = {
+      const options: Parameters<typeof uploadFileWithRetry>[1] = {
         upload_id: item.uploadId,
         signal: ac.signal,
         onProgress: (progress: number, loaded: number, total: number) => {
@@ -349,20 +385,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
           });
         },
       };
-      let expiry_at: string | undefined;
-      if (showExpiryInput) {
-        if (selectedPreset === 'custom' && customExpiryDate) {
-          expiry_at = new Date(customExpiryDate).toISOString();
-        } else if (selectedPreset !== 'none' && selectedPreset !== 'custom') {
-          const presetObj = presets.find((p) => p.value === selectedPreset);
-          if (presetObj && presetObj.ms) {
-            expiry_at = new Date(Date.now() + presetObj.ms).toISOString();
-          }
-        }
-      }
-      if (expiry_at) options.expiry_at = expiry_at;
+      options.expiry_at = computeExpiryAt(selectedPreset, customExpiryDate);
+      if (selectedFolder) options.folder = selectedFolder;
+      if (notes.trim()) options.notes = notes.trim();
       if (user?.id) options.user_id = user.id;
-      options.thumbnail = await generateThumbnail(item.file);
+      options.thumbnail = await thumbnails.current.get(item.file);
       const response = await uploadFileWithRetry(item.file, {
         ...options,
         maxRetries: 2,
@@ -380,7 +407,13 @@ const UploadPage: React.FC<UploadPageProps> = ({
         slug: response.slug,
       });
       const durationMs = Date.now() - startMs;
-      updateItem(item.id, { status: 'done', progress: 100, slug: response.slug, uploadDurationMs: durationMs });
+      updateItem(item.id, {
+        status: response.bg_upload ? 'processing' : 'done',
+        progress: 100, slug: response.slug, uploadDurationMs: durationMs,
+        backendTrace: response.bg_upload
+          ? ['File received', 'Metadata saved', 'Waiting for Telegram storage']
+          : ['File received', response.backend === 'local' ? 'Saved to local storage' : 'Storage confirmed'],
+      });
       return true;
     } catch (err: any) {
       if (err?.isAbort) {
@@ -407,7 +440,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       return;
     }
     const pending = queue.filter((it) => it.status === 'pending' || it.status === 'error');
-    if (pending.length === 0) return;
+    if (pending.length === 0 || invalidExpiry || changingStorage) return;
     setIsUploading(true);
     cancelRemainingRef.current = false;
 
@@ -423,518 +456,333 @@ const UploadPage: React.FC<UploadPageProps> = ({
     cancelRemainingRef.current = false;
     setCurrentUploadId('');
     if (successCount > 0) {
-      toast.success(`Uploaded ${successCount} file${successCount === 1 ? '' : 's'}`);
+      if (localStorage.getItem('vb-upload-alerts') !== 'off') {
+        toast.success(`VoidBox received ${successCount} file${successCount === 1 ? '' : 's'}`);
+      }
       setNotes('');
       setShowNoteInput(false);
-      setShowExpiryInput(false);
       setSelectedPreset('none');
       setCustomExpiryDate('');
-      setTimeout(() => onPageChange('library'), 600);
     }
   };
 
-  const handleSecureToggle = async () => {
-    if (!user || !onSetSecureUpload) return;
-    if (isUploading) return; // disabled during upload
-    const next = !secureEnabled;
-    if (next && !user.telegram_linked) {
-      onRequestLinkTelegram?.();
-      return;
-    }
-    const { error } = await onSetSecureUpload(next);
-    if (error?.code === 'telegram_link_required') {
-      onRequestLinkTelegram?.();
-    } else if (error) {
-      alert(error.message);
+  const chooseStorage = async (secure: boolean) => {
+    if (secure === secureEnabled || isUploading || changingStorage) return;
+    if (!user) { triggerLoginModal?.(); return; }
+    if (secure && !user.telegram_linked) { onRequestLinkTelegram?.(); return; }
+    if (!onSetSecureUpload) return;
+    setChangingStorage(true);
+    try {
+      const { error } = await onSetSecureUpload(secure);
+      if (error?.code === 'telegram_link_required') onRequestLinkTelegram?.();
+      else if (error) toast.error(error.message);
+    } catch {
+      toast.error('Could not change storage mode. Try again.');
+    } finally {
+      setChangingStorage(false);
     }
   };
 
   const pendingCount = queue.filter((it) => it.status === 'pending' || it.status === 'error').length;
   const doneCount = queue.filter((it) => it.status === 'done').length;
   const queueEmpty = queue.length === 0;
+  const processingSlugs = queue.filter(item => item.status === 'processing' && item.slug).map(item => item.slug).join(',');
+  useEffect(() => {
+    if (!processingSlugs) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await Promise.all(processingSlugs.split(',').map(async slug => {
+        try {
+          const response = await fetch(BASE_URL + '/file/' + encodeURIComponent(slug), { signal: controller.signal });
+          if (!response.ok || controller.signal.aborted) return;
+          const { tg_upload_status: stage } = await response.json();
+          if (!stage || controller.signal.aborted) return;
+          setQueue(items => items.map(item => {
+            if (item.slug !== slug || item.status !== 'processing') return item;
+            const trace = ['File received', 'Metadata saved'];
+            if (stage !== 'pending') trace.push('Sending to Telegram storage');
+            else trace.push('Waiting for Telegram storage');
+            if (stage === 'done') trace.push('Storage confirmed');
+            if (stage === 'failed') trace.push('Telegram storage failed');
+            return { ...item, backendTrace: trace, status: stage === 'done' ? 'done' : stage === 'failed' ? 'error' : 'processing',
+              error: stage === 'failed' ? 'Telegram storage failed. The server kept its local copy.' : undefined };
+          }));
+        } catch { /* Retry observation on the next poll. */ }
+      }));
+      if (!controller.signal.aborted) timer = setTimeout(poll, 1200);
+    };
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [processingSlugs]);
+
+  // Tags chosen before upload are applied to each drop once the server has accepted it.
+  useEffect(() => {
+    if (!uploadTags.length) return;
+    const token = localStorage.getItem('voidbox_token');
+    queue.forEach((it) => {
+      if (it.status !== 'done' || !it.slug || taggedSlugs.current.has(it.slug)) return;
+      taggedSlugs.current.add(it.slug);
+      fetch(`${BASE_URL}/mydrops/${encodeURIComponent(it.slug)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ tags: uploadTags }),
+      }).catch(() => toast.error(`Could not tag ${it.file.name}`));
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue, uploadTags]);
+  useEffect(() => {
+    if (queue.length > prevQueueLen.current) {
+      const added = queue[queue.length - 1];
+      setDropName(added?.file?.name || 'Your file');
+      setDropKey((k) => k + 1);
+      setFolderDrag(false);
+    }
+    prevQueueLen.current = queue.length;
+  }, [queue]);
 
   // Ticker to force re-render every second for live speed/ETA updates
-  const [tick, setTick] = useState(0);
+  const [, setTick] = useState(0);
   useEffect(() => {
     if (!isUploading) return;
     const id = setInterval(() => setTick(t => t + 1), 1000);
     return () => clearInterval(id);
   }, [isUploading]);
 
+  const panel = 'rounded-[22px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]';
+  const hour = new Date().getHours();
+  const greet = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const activeItems = queue.filter((it) => it.status === 'uploading' || it.status === 'processing');
+  const totalSpeed = activeItems.reduce((sum, it) => {
+    const t = it.uploadId === currentUploadId && uploadStartTime ? (Date.now() - uploadStartTime) / 1000 : 0;
+    return sum + (t > 0 ? it.uploadedBytes / t : 0);
+  }, 0);
+  const pickWithAccept = (accept: string) => {
+    const el = fileInputRef.current;
+    if (!el) return;
+    el.accept = accept;
+    el.click();
+    setTimeout(() => { el.accept = ''; }, 0);
+  };
+  const typeChips: { label: string; accept: string; Icon: React.ComponentType<any> }[] = [
+    { label: 'PDF', accept: 'application/pdf', Icon: FileIcon },
+    { label: 'Video', accept: 'video/*', Icon: Film },
+    { label: 'Image', accept: 'image/*', Icon: ImageIcon },
+    { label: 'Text', accept: 'text/*,.md,.txt,.json,.csv', Icon: FileText },
+    { label: 'Archive', accept: '.zip,.rar,.7z,.tar,.gz', Icon: Archive },
+  ];
+
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="min-h-screen p-6 md:p-12 bg-white dark:bg-black"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.4 }}
+      className="min-h-screen px-5 sm:px-8 xl:px-12 py-8 xl:py-10 text-black dark:text-white"
     >
-      <div className="max-w-2xl mx-auto">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-        >
-          <h1 className="text-4xl font-light text-gray-900 dark:text-white mb-2" style={{ fontFamily: 'Playfair Display, serif' }}>
-            Upload Files
-          </h1>
-          <p className="text-gray-600 dark:text-gray-400 mb-12">
-            Drag and drop files or browse to upload.
-          </p>
-        </motion.div>
+      <div className="max-w-[1180px] mx-auto flex flex-col gap-6">
+        <header className="flex flex-col gap-2">
+          <span className="text-[16px] text-black/70 dark:text-white/75">{greet}{user?.first_name ? `, ${user.first_name}` : ''}</span>
+          <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Upload to your vault.</h1>
+          <p className="text-[16px] text-black/55 dark:text-white/55">Pick where it lives and how long it stays. Then drop your files.</p>
+        </header>
 
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ delay: 0.2 }}
-          className="mb-8"
-        >
-          {queueEmpty ? (
-            <div className="border-2 border-dashed rounded-2xl p-12 text-center transition-all border-gray-300 dark:border-gray-700 hover:border-gray-400 dark:hover:border-gray-600">
-              <motion.div
-                animate={{ y: [0, -10, 0] }}
-                transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-              >
-                <Upload className="mx-auto text-gray-400 dark:text-gray-500" size={48} />
-              </motion.div>
-              <p className="text-gray-900 dark:text-white text-lg mb-2 mt-4">Drop files here</p>
-              <p className="text-gray-500 dark:text-gray-400 text-sm mb-4">or</p>
-              <motion.button
-                onClick={() => fileInputRef.current?.click()}
-                className="bg-gray-900 dark:bg-white text-white dark:text-black px-6 py-3 rounded-xl font-semibold transition-colors"
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-              >
-                Browse Files
-              </motion.button>
-              <p className="text-gray-400 dark:text-gray-500 text-xs mt-4" style={{ fontFamily: 'system-ui, sans-serif' }}>
-                Tip: paste with <kbd className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 font-mono text-[10px]">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 font-mono text-[10px]">V</kbd>
+        <section className="grid gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">
+          <TiltCard bare maxTilt={4} className="[--tc-radius:28px]">
+            <div
+              className={`${panel} rounded-[28px] relative overflow-hidden flex flex-col items-center gap-1 px-6 pt-6 pb-7 text-center`}
+              onPointerEnter={() => setFolderOpen(true)}
+              onPointerLeave={() => setFolderOpen(false)}
+              onDragEnter={() => setFolderDrag(true)}
+              onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setFolderDrag(false); }}
+              onDrop={() => setFolderDrag(false)}
+            >
+              <div aria-hidden="true" className="absolute inset-0 pointer-events-none bg-[radial-gradient(60%_55%_at_50%_30%,rgba(207,201,255,0.08),transparent_70%)]" />
+              <UploadFolder
+                className="relative w-[320px] xl:w-[400px] h-auto"
+                mode={folderDrag || pageDragging ? 'carry' : folderOpen ? 'open' : 'rest'}
+                dropKey={dropKey}
+                fileName={pageDragging || folderDrag ? dragLabel : dropName}
+                stack={queue
+                  .filter((it) => it.status !== 'cancelled' && it.status !== 'error')
+                  .map((it) => {
+                    const ext = it.file.name.includes('.') ? it.file.name.split('.').pop()!.toUpperCase() : '';
+                    return ext && ext.length <= 5 ? ext : it.file.type.startsWith('image/') ? 'IMG' : 'FILE';
+                  })}
+              />
+              <h2 className="relative font-serif font-normal text-[30px] leading-tight tracking-[-0.015em]">Drag and drop files here</h2>
+              <p className="relative text-[15px] text-black/55 dark:text-white/55">
+                or <button type="button" className="underline underline-offset-4 text-black dark:text-white" onClick={() => pickWithAccept('')}>choose files</button>, or paste with <kbd className="font-sans text-[12px] px-1.5 rounded-md border border-black/15 dark:border-white/20">Ctrl V</kbd>
               </p>
-            </div>
-          ) : (
-            <div className="rounded-2xl border bg-white dark:bg-black p-4 space-y-2 transition-colors border-gray-200 dark:border-white/10" style={{ fontFamily: 'system-ui, sans-serif' }}>
-              {/* Queue header */}
-              <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400 mb-2 px-1">
-                <span>
-                  {queue.length} file{queue.length === 1 ? '' : 's'} in queue
-                  {doneCount > 0 && ` · ${doneCount} done`}
-                </span>
-                <div className="flex items-center gap-2">
-                  {doneCount > 0 && !isUploading && (
-                    <button
-                      onClick={clearFinished}
-                      className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white underline-offset-2 hover:underline"
-                    >
-                      Clear finished
-                    </button>
-                  )}
-                  {/* Add more files — always enabled, even during upload */}
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-md border border-gray-200 dark:border-white/10 bg-transparent text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors text-xs"
-                    title="Add more files to queue"
-                  >
-                    <Plus size={12} />
-                    Add
+              {(() => {
+                const active = queue.find((it) => it.uploadId === currentUploadId && (it.status === 'uploading' || it.status === 'processing'));
+                const waiting = queue.filter((it) => it.status === 'pending').length;
+                const next = queue.find((it) => it.status === 'pending');
+                if (!active && !next) return null;
+                return (
+                  <p className="relative mt-1 text-[13.5px] text-black/60 dark:text-white/60 tabular max-w-full truncate" aria-live="polite">
+                    {active ? (active.status === 'processing' ? 'Sending ' : 'Uploading ') : 'Ready: '}
+                    <span className="text-black dark:text-white font-medium">{(active || next)!.file.name}</span>
+                    {active?.status === 'uploading' && ` · ${Math.round(active.progress)}%`}
+                    {active ? (waiting > 0 && ` · ${waiting} waiting`) : (waiting > 1 && ` and ${waiting - 1} more`)}
+                  </p>
+                );
+              })()}
+              <div className="relative flex flex-wrap justify-center gap-2 mt-4">
+                {typeChips.map(({ label, accept, Icon }) => (
+                  <button key={label} type="button" onClick={() => pickWithAccept(accept)} className="h-9 px-3.5 rounded-full border border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] text-black/80 dark:text-white/80 inline-flex items-center gap-2 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]">
+                    <Icon size={15} /> {label}
                   </button>
+                ))}
+              </div>
+            </div>
+          </TiltCard>
+
+          <div className="flex flex-col gap-3.5">
+            <fieldset className={`${panel} p-[18px] flex flex-col gap-3`} disabled={isUploading || changingStorage}>
+              <legend className="contents"><span className="flex items-center gap-2.5 font-medium text-[15.5px]"><Shield size={18} /> Upload mode</span></legend>
+              <JellyRadio ariaLabel="Upload mode" className="vb-upload-modes" swell={0.012} shrink={0.008} barge={0} jelly={0.45} bounce={0.12} value={secureEnabled ? 'secure' : 'standard'}
+                disabled={isUploading || changingStorage} onChange={(value) => void chooseStorage(value === 'secure')}
+                items={[
+                  { value: 'secure', label: <><strong>Secure</strong><span>Your private Telegram channel</span></> },
+                  { value: 'standard', label: <><strong>Standard</strong><span>Shared channel, 2 GB</span></> },
+                ]} />
+            </fieldset>
+
+            <label className={`${panel} p-[18px] flex flex-col gap-3`}>
+              <span className="font-medium text-[15.5px]">Add a note</span>
+              <input value={notes} onChange={(e) => setNotes(e.target.value)} disabled={isUploading} placeholder="What are these files for?"
+                className="h-11 rounded-[13px] border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] px-3.5 text-[14px] placeholder-black/40 dark:placeholder-white/40" />
+            </label>
+
+            <div className={`${panel} px-[18px] py-3.5 flex flex-col gap-3`}>
+              <div className="flex items-center gap-3">
+                <Calendar size={18} />
+                <span className="font-medium text-[15.5px]">Delete after</span>
+                <div className="ml-auto relative">
+                  <GlideSelect ariaLabel="Delete after" value={selectedPreset} options={expiryChoices}
+                    onChange={(value) => setSelectedPreset(value as typeof selectedPreset)} disabled={isUploading}
+                    align="right" surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
                 </div>
               </div>
-
-              {/* Queue items */}
-              <AnimatePresence initial={false}>
-                {queue.map((item) => {
-                  const isThis = currentUploadId === item.uploadId;
-                  const warning = isThis ? getUploadWarning(item) : null;
-
-                  const statusBadge =
-                    item.status === 'done' ? { text: 'Done', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30' }
-                    : item.status === 'error' ? { text: 'Failed', cls: 'bg-red-500/15 text-red-300 border-red-400/30' }
-                    : item.status === 'cancelled' ? { text: 'Cancelled', cls: 'bg-gray-500/15 text-gray-400 border-gray-400/30' }
-                    : item.status === 'processing' ? { text: 'Sending', cls: 'bg-sky-500/15 text-sky-300 border-sky-400/30' }
-                    : item.status === 'uploading' ? { text: 'Uploading', cls: 'bg-amber-500/15 text-amber-300 border-amber-400/30' }
-                    : { text: 'Pending', cls: 'bg-gray-500/10 text-gray-400 border-gray-400/20' };
-
-                  return (
-                    <motion.div
-                      key={item.id}
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, x: -10 }}
-                      layout
-                      className="flex items-start gap-3 p-3 rounded-xl bg-gray-50 dark:bg-white/[0.03] border border-gray-200 dark:border-white/10"
-                    >
-                      <div className="shrink-0 w-9 h-9 rounded-lg bg-gray-100 dark:bg-white/5 flex items-center justify-center mt-0.5">
-                        {item.status === 'done'
-                          ? <CheckCircle2 size={16} className="text-emerald-500" />
-                          : <File size={16} className="text-gray-600 dark:text-gray-400" />
-                        }
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-sm text-gray-900 dark:text-white truncate">{item.file.name}</span>
-                          <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded border ${statusBadge.cls}`}>{statusBadge.text}</span>
-                        </div>
-
-                        {/* Size / progress row */}
-                        <div className="flex items-baseline justify-between text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                          <span>
-                            {item.status === 'processing'
-                              ? 'Sending…'
-                              : item.status === 'uploading'
-                                ? `${formatBytes(item.uploadedBytes)} / ${formatBytes(item.totalBytes)}`
-                                : formatBytes(item.totalBytes)}
-                          </span>
-                          {(item.status === 'uploading' || item.status === 'processing') && (
-                            <span>
-                              {item.status === 'processing'
-                                ? '…'
-                                : `${item.progress}%`}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Progress bar */}
-                        {(item.status === 'uploading' || item.status === 'processing') && (
-                          <div className="mt-1.5 h-1 rounded-full bg-gray-200 dark:bg-white/10 overflow-hidden">
-                            <motion.div
-                              className={`h-full rounded-full ${item.status === 'processing' ? 'bg-sky-500' : 'bg-gray-900 dark:bg-white'}`}
-                              initial={{ width: 0 }}
-                              animate={{
-                                width: item.status === 'processing'
-                                  ? '100%'
-                                  : `${item.progress}%`
-                              }}
-                              transition={{ duration: 0.15 }}
-                            />
-                          </div>
-                        )}
-
-                        {/* Error message */}
-                        {item.error && item.status !== 'cancelled' && (
-                          <p className="text-[11px] text-red-400 mt-1 truncate">{item.error}</p>
-                        )}
-
-                        {/* Upload to VoidBox phase */}
-                        {isThis && item.status === 'uploading' && uploadStartTime && (
-                          <div className="text-[11px] text-sky-500/85 dark:text-sky-400/85 mt-1 flex justify-between items-center">
-                            <span>Uploading to VoidBox…</span>
-                            <span className="text-gray-400 dark:text-gray-500 font-mono text-[10px]">
-                              {getUploadSpeedString(item)}
-                              {getUploadEtaString(item) && ` · ${getUploadEtaString(item)}`}
-                            </span>
-                          </div>
-                        )}
-
-
-
-                        {/* ── Smart yellow warning ── */}
-                        <AnimatePresence>
-                          {warning && (
-                            <motion.div
-                              initial={{ opacity: 0, height: 0, marginTop: 0 }}
-                              animate={{ opacity: 1, height: 'auto', marginTop: 4 }}
-                              exit={{ opacity: 0, height: 0, marginTop: 0 }}
-                              className="overflow-hidden"
-                            >
-                              <div className={`flex items-start gap-1.5 text-[11px] rounded-lg px-2 py-1.5 ${
-                                warning.kind === 'throttle'
-                                  ? 'bg-orange-500/10 text-orange-400 border border-orange-400/20'
-                                  : 'bg-yellow-500/10 text-yellow-400 border border-yellow-400/20'
-                              }`}>
-                                <AlertTriangle size={11} className="shrink-0 mt-px" />
-                                <span>{warning.msg}</span>
-                              </div>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-
-                        {/* Done: show total time taken */}
-                        {item.status === 'done' && item.uploadDurationMs && (
-                          <div className="text-[11px] text-emerald-500/80 mt-1 flex items-center gap-1">
-                            <Zap size={10} />
-                            <span>Uploaded in {formatDuration(item.uploadDurationMs)}</span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Remove/cancel button */}
-                      <button
-                        onClick={() => removeItem(item.id)}
-                        disabled={item.status === 'done'}
-                        title={item.status === 'uploading' || item.status === 'processing' ? 'Cancel & remove' : 'Remove'}
-                        className="shrink-0 p-1.5 rounded-md text-gray-400 hover:text-red-500 hover:bg-red-500/10 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-gray-400 transition-colors mt-0.5"
-                      >
-                        <X size={15} />
-                      </button>
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
-            </div>
-          )}
-        </motion.div>
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          onChange={handleFileSelect}
-          className="hidden"
-          multiple
-        />
-
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3 }}
-          className="flex justify-center space-x-8 mb-8"
-        >
-          {fileTypeIcons.map((item, index) => {
-            const Icon = item.icon;
-            return (
-              <motion.div
-                key={item.type}
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.4 + index * 0.1 }}
-                className="text-center"
-              >
-                <motion.div
-                  className="w-12 h-12 bg-gray-100 dark:bg-gray-900 rounded-xl flex items-center justify-center mb-2"
-                  whileHover={{ scale: 1.1, rotate: 5 }}
-                >
-                  <Icon className={item.color} size={20} />
-                </motion.div>
-                <p className="text-xs text-gray-600 dark:text-gray-400 uppercase font-medium">{item.label}</p>
-              </motion.div>
-            );
-          })}
-        </motion.div>
-
-        <SecureUploadGuide secureEnabled={secureEnabled} />
-
-        {/* Secure upload toggle — disabled during active upload */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className={`flex items-center justify-between mb-8 p-4 rounded-xl border transition-all ${
-            isUploading
-              ? 'border-gray-100 dark:border-gray-800/50 opacity-60 cursor-not-allowed'
-              : 'border-gray-200 dark:border-gray-800'
-          } bg-transparent`}
-        >
-          <div className="flex items-center gap-3">
-            <Shield
-              size={22}
-              className={secureEnabled ? 'text-emerald-500' : 'text-gray-400'}
-            />
-            <div>
-              <p className="font-medium text-gray-900 dark:text-white">Secure Upload</p>
-              <p className="text-xs text-gray-500 dark:text-gray-400">
-                {isUploading
-                  ? 'Cannot change during upload'
-                  : secureEnabled ? 'Your Telegram channel' : 'Standard storage'}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={secureEnabled}
-            onClick={handleSecureToggle}
-            disabled={isUploading}
-            title={isUploading ? 'Cannot change storage mode during upload' : undefined}
-            className={`relative w-12 h-7 rounded-full transition-colors disabled:cursor-not-allowed ${
-              secureEnabled ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-gray-600'
-            }`}
-          >
-            <span
-              className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                secureEnabled ? 'translate-x-5' : ''
-              }`}
-            />
-          </button>
-        </motion.div>
-
-        <div className="space-y-4 mb-8">
-          {/* Notes Section */}
-          <div className="border border-gray-200 dark:border-gray-800 rounded-2xl p-5 bg-transparent transition-all">
-            <AnimatePresence initial={false} mode="wait">
-              {!showNoteInput ? (
-                <motion.button
-                  key="note-button"
-                  type="button"
-                  onClick={() => setShowNoteInput(true)}
-                  className="flex items-center gap-2 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-all bg-transparent text-sm font-semibold w-full text-left"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                >
-                  <Plus size={16} />
-                  <span>Add Note</span>
-                </motion.button>
-              ) : (
-                <motion.div
-                  key="note-input"
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="space-y-3 overflow-hidden"
-                >
-                  <div className="flex justify-between items-center">
-                    <label className="text-gray-900 dark:text-white text-sm font-semibold">
-                      Notes
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowNoteInput(false);
-                        setNotes('');
-                      }}
-                      className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                  <textarea
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Add notes about this file..."
-                    rows={6}
-                    className="w-full bg-transparent border border-gray-200 dark:border-gray-800 rounded-xl px-5 py-4 text-base text-gray-900 dark:text-white placeholder-gray-500 focus:border-gray-400 dark:focus:border-gray-600 focus:outline-none resize-none transition-colors"
-                  />
-                </motion.div>
+              {selectedPreset === 'custom' && (
+                <input aria-label="Custom expiry" type="datetime-local" value={customExpiryDate} min={getMinDateTimeString()}
+                  onChange={(e) => setCustomExpiryDate(e.target.value)} className="vb-field" />
               )}
-            </AnimatePresence>
-          </div>
+            </div>
 
-          {/* Expiry Section */}
-          <div className="border border-gray-200 dark:border-gray-800 rounded-2xl p-5 bg-transparent transition-all">
-            <AnimatePresence initial={false} mode="wait">
-              {!showExpiryInput ? (
-                <motion.button
-                  key="expiry-button"
-                  type="button"
-                  onClick={() => {
-                    setShowExpiryInput(true);
-                    handlePresetClick('7d');
-                  }}
-                  className="flex items-center gap-2 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-all bg-transparent text-sm font-semibold w-full text-left"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                >
-                  <Clock size={16} />
-                  <span>Add Expiry</span>
-                </motion.button>
-              ) : (
-                <motion.div
-                  key="expiry-input"
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="space-y-3 overflow-hidden"
-                >
-                  <div className="flex justify-between items-center">
-                    <label className="text-gray-900 dark:text-white text-sm font-semibold">
-                      Expiry
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowExpiryInput(false);
-                        setSelectedPreset('none');
-                        setCustomExpiryDate('');
-                      }}
-                      className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
-                    >
-                      Remove
-                    </button>
+            <div className={`${panel} p-[18px] flex flex-col gap-3`}>
+              <span className="font-medium text-[15.5px]">Organize</span>
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="relative flex flex-col items-center gap-1.5 px-2 py-3 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-black/[0.02] dark:bg-white/[0.025] text-[13px] text-black/80 dark:text-white/80">
+                  <FolderOpen size={20} />
+                  <GlideSelect ariaLabel="Folder" size="sm" value={selectedFolder} disabled={!user || isUploading}
+                    options={[{ value: '', label: 'No folder' }, ...folders.map((name) => ({ value: name, label: name }))]}
+                    onChange={(value) => setFolder(value)}
+                    surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
+                </div>
+                <button type="button" onClick={() => setShowNoteInput((v) => !v)} aria-expanded={showNoteInput} className="flex flex-col items-center gap-2 px-2 py-3.5 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-black/[0.02] dark:bg-white/[0.025] text-[13px] text-black/80 dark:text-white/80 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]">
+                  <Tag size={20} /> {uploadTags.length ? `${uploadTags.length} tag${uploadTags.length > 1 ? 's' : ''}` : 'Add tags'}
+                </button>
+                {namingFolder && onCreateFolder ? (
+                  <div className="flex flex-col items-center justify-center gap-2 px-2 py-2 rounded-2xl border border-[#cfc9ff]/50 bg-black/[0.02] dark:bg-white/[0.025]">
+                    <InlineFolderName existing={folders} onCreate={onCreateFolder}
+                      onDone={(created) => { setNamingFolder(false); if (created) setFolder(created); }} />
                   </div>
-
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {presets.map((preset) => (
-                      <button
-                        key={preset.value}
-                        type="button"
-                        onClick={() => handlePresetClick(preset.value)}
-                        className={`px-4 py-2 rounded-xl text-sm font-semibold border transition-all ${
-                          selectedPreset === preset.value
-                            ? 'bg-gray-900 dark:bg-white text-white dark:text-black border-transparent'
-                            : 'bg-transparent border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400 hover:border-gray-400 dark:hover:border-gray-600'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {selectedPreset === 'custom' && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className="mt-3"
-                    >
-                      <input
-                        type="datetime-local"
-                        value={customExpiryDate}
-                        min={getMinDateTimeString()}
-                        onChange={(e) => setCustomExpiryDate(e.target.value)}
-                        className="w-full bg-transparent border border-gray-200 dark:border-gray-800 rounded-xl px-5 py-3.5 text-base text-gray-900 dark:text-white placeholder-gray-500 focus:border-gray-400 dark:focus:border-gray-600 focus:outline-none transition-colors"
-                      />
-                    </motion.div>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        </div>
-
-        {/* Upload button + Pause/Resume */}
-        <div className="flex gap-3">
-          <motion.button
-            onClick={handleUpload}
-            disabled={pendingCount === 0 || isUploading}
-            className="flex-1 bg-gray-900 dark:bg-white text-white dark:text-black py-4 rounded-xl font-semibold text-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-            whileHover={pendingCount === 0 || isUploading ? {} : {
-              scale: 1.02,
-              boxShadow: theme === 'dark'
-                ? '0 0 30px rgba(255, 255, 255, 0.3)'
-                : '0 0 30px rgba(0, 0, 0, 0.3)'
-            }}
-            whileTap={{ scale: 0.98 }}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.5 }}
-          >
-            {isUploading ? (
-              <div className="flex items-center justify-center space-x-2">
-                <div className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                <span>
-                  {`Uploading ${queue.filter((it) => it.status !== 'pending').length} / ${queue.length}…`}
-                </span>
+                ) : (
+                  <button type="button" onClick={() => (onCreateFolder ? setNamingFolder(true) : onNewFolder?.())} disabled={!user || isUploading} className="flex flex-col items-center gap-2 px-2 py-3.5 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-black/[0.02] dark:bg-white/[0.025] text-[13px] text-black/80 dark:text-white/80 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] disabled:opacity-50">
+                    <Plus size={20} /> New folder
+                  </button>
+                )}
               </div>
-            ) : pendingCount > 1 ? (
-              `Upload ${pendingCount} files`
-            ) : (
-              'Upload Now'
-            )}
-          </motion.button>
+              {showNoteInput && (
+                <input autoFocus value={tagDraft} onChange={(e) => setTagDraft(e.target.value)} placeholder="Tags, separated by commas"
+                  onBlur={() => setUploadTags(tagDraft.split(',').map((t) => t.trim()).filter(Boolean).slice(0, 12))}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { setUploadTags(tagDraft.split(',').map((t) => t.trim()).filter(Boolean).slice(0, 12)); setShowNoteInput(false); } }}
+                  className="h-10 rounded-[12px] border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] px-3 text-[13.5px]" />
+              )}
+            </div>
+          </div>
+        </section>
 
-          {/* Cancel remaining — only visible while uploading and there are pending items */}
-          <AnimatePresence>
-            {isUploading && queue.some((it) => it.status === 'pending') && (
-              <motion.button
-                initial={{ opacity: 0, scale: 0.8, width: 0 }}
-                animate={{ opacity: 1, scale: 1, width: 'auto' }}
-                exit={{ opacity: 0, scale: 0.8, width: 0 }}
-                onClick={handleCancelRemaining}
-                className="px-4 rounded-xl font-semibold transition-all border text-sm flex items-center gap-2 bg-transparent text-red-500 border-red-500/30 hover:bg-red-500/10 whitespace-nowrap"
-                title="Cancel all remaining queued files (current upload continues)"
-              >
-                <X size={16} />
-                <span>Cancel rest</span>
-              </motion.button>
+        {!queueEmpty && (
+          <section aria-label="Upload queue" className={`${panel} rounded-[24px] px-2 pt-2 pb-1`}>
+            <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
+              <strong className="font-medium text-[16px]">{isUploading ? `Uploading (${queue.filter((it) => it.status !== 'done' && it.status !== 'cancelled').length})` : `Ready to upload (${pendingCount})`}</strong>
+              {isUploading && totalSpeed > 0 && <span className="text-[13px] text-black/50 dark:text-white/50 tabular">{formatBytes(totalSpeed)}/s</span>}
+              <div className="ml-auto flex items-center gap-3">
+                {doneCount > 0 && !isUploading && <button type="button" onClick={clearFinished} className="text-[13.5px] text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white">Clear finished</button>}
+                {isUploading && queue.some((it) => it.status === 'pending') && <button type="button" onClick={handleCancelRemaining} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Cancel rest</button>}
+                {!isUploading && pendingCount > 0 && (
+                  <PrimaryAction type="button" onClick={handleUpload} disabled={changingStorage || invalidExpiry}
+                    className="h-10 px-4 rounded-[13px] text-[14px] font-semibold text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105 disabled:opacity-50">
+                    {pendingCount > 1 ? `Upload ${pendingCount} files` : 'Upload file'}
+                  </PrimaryAction>
+                )}
+              </div>
+            </div>
+            <VaultRows items={queue} rowKey={item => item.id} render={item => {
+                const isThis = currentUploadId === item.uploadId;
+                const warning = isThis ? getUploadWarning(item) : null;
+                const t = (item.file.type || '');
+                const pct = item.status === 'done' ? 100 : item.progress;
+                const RowIcon = t.startsWith('video/') ? Film : t.startsWith('image/') ? ImageIcon : t.startsWith('text/') ? FileText : FileIcon;
+                return (
+                  <div
+                    className="grid grid-cols-[72px_minmax(0,1.2fr)_minmax(0,1.3fr)_auto_36px] items-center gap-4 px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.06]">
+                    {/* Real preview at a readable size; a quiet shimmer while it is generated. */}
+                    <div className={`w-[72px] h-[54px] overflow-hidden rounded-[12px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] ${item.thumbnailPending && !reduce ? 'animate-pulse' : ''}`}>
+                      {item.thumbnail ? <img src={item.thumbnail} alt="" className="size-full object-cover" /> : <RowIcon size={20} className="opacity-70" />}
+                    </div>
+                    <span className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[14.5px] truncate">{item.file.name}</span>
+                      <span className="text-[12.5px] text-black/50 dark:text-white/50">{formatBytes(item.totalBytes)} · {secureEnabled ? 'Secure' : 'Standard'}</span>
+                    </span>
+                    <div className="h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${item.file.name} progress`}>
+                      <motion.div className={`h-full rounded-full ${item.status === 'error' ? 'bg-danger' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
+                        initial={false} animate={{ width: `${item.status === 'pending' ? 0 : pct}%` }} transition={{ duration: 0.2 }} />
+                    </div>
+                    <span className="text-[13px] text-black/55 dark:text-white/55 tabular whitespace-nowrap min-w-[220px]">
+                      {item.status === 'done' ? (
+                        <span className="inline-flex items-center gap-2 text-black dark:text-white">
+                          <StatusMark size={18} status="done"
+                      color="#a095cc" doneColor="#82b495" /> {item.uploadDurationMs ? `Uploaded in ${formatDuration(item.uploadDurationMs)}` : 'Uploaded'}
+                          {item.slug && <>
+                            <span className="text-black/40 dark:text-white/40">·</span>
+                            <button type="button" className="underline underline-offset-2 text-[#8f86e6] dark:text-[#cfc9ff]" onClick={async () => {
+                              const result = await shareOrCopy({ url: new URL('/file/' + item.slug, location.origin).href });
+                              if (result === 'copied') toast.success('Link copied');
+                              if (result === 'failed') toast.error('Could not copy the link');
+                            }}>Copy link</button>
+                          </>}
+                        </span>
+                      ) : item.status === 'error' ? (
+                        <span className="text-danger truncate inline-block max-w-[260px] align-bottom">{item.error || 'Upload failed'}</span>
+                      ) : item.status === 'cancelled' ? 'Cancelled'
+                        : item.status === 'processing' ? <CallChip name={item.backendTrace?.at(-1) || 'Waiting for server'} icon="file" status="running" progressOpacity={0} showTimer size={26} />
+                        : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.totalBytes)}{isThis && uploadStartTime ? ` · ${getUploadSpeedString(item)}${getUploadEtaString(item) ? ` · ${getUploadEtaString(item)}` : ''}` : ''}</>
+                        : 'Waiting'}
+                      {warning && <span className="block text-[11.5px] text-black/45 dark:text-white/45 whitespace-normal">{warning.msg}</span>}
+                    </span>
+                    {item.status !== 'done' ? (
+                      <IconAction type="button" onClick={() => removeItem(item.id)} aria-label={item.status === 'uploading' || item.status === 'processing' ? `Cancel ${item.file.name}` : `Remove ${item.file.name}`}
+                        className="w-9 h-9 rounded-[11px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.1]"><X size={15} /></IconAction>
+                    ) : <span />}
+                    {item.backendTrace && item.backendTrace.length > 1 && <div className="col-start-2 col-end-[-1] min-w-0">
+                      <ThoughtLine label="Transfer details" doneLabel="Transfer details" steps={item.backendTrace}
+                        working={item.status === 'processing'} showTimer={false} settleAfter={0} fontSize={12} />
+                    </div>}
+                  </div>
+                );
+              }} />
+            {doneCount > 0 && !isUploading && (
+              <div className="px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.06]">
+                <button type="button" className="text-[13.5px] underline underline-offset-4" onClick={() => onPageChange('library')}>View in My Drops</button>
+              </div>
             )}
-          </AnimatePresence>
-        </div>
+          </section>
+        )}
+
+        <input ref={fileInputRef} type="file" onChange={handleFileSelect} className="hidden" multiple />
       </div>
     </motion.div>
   );

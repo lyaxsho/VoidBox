@@ -5,7 +5,7 @@ export type Theme = 'dark' | 'light';
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(() => {
     const stored = localStorage.getItem('voidbox-theme');
-    return (stored as Theme) || 'dark';
+    return stored === 'light' ? 'light' : 'dark';
   });
 
   useEffect(() => {

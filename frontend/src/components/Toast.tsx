@@ -1,6 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, X, AlertTriangle, Info } from 'lucide-react';
+import { Check, X, AlertTriangle, Info } from './icons';
+import Glass from './Glass';
 
 export type ToastKind = 'success' | 'error' | 'info' | 'warn';
 interface Toast {
@@ -25,11 +26,12 @@ export function useToast(): ToastCtx {
   return v;
 }
 
-const kindStyles: Record<ToastKind, { icon: React.ReactNode; ring: string; bg: string }> = {
-  success: { icon: <Check size={16} />, ring: 'ring-emerald-400/30', bg: 'bg-emerald-500/15 text-emerald-200' },
-  error: { icon: <X size={16} />, ring: 'ring-red-400/30', bg: 'bg-red-500/15 text-red-200' },
-  warn: { icon: <AlertTriangle size={16} />, ring: 'ring-amber-400/30', bg: 'bg-amber-500/15 text-amber-200' },
-  info: { icon: <Info size={16} />, ring: 'ring-sky-400/30', bg: 'bg-sky-500/15 text-sky-200' },
+// Monochrome; only errors carry the danger colour (on the icon, not the whole toast).
+const kindStyles: Record<ToastKind, { icon: React.ReactNode; tone: string }> = {
+  success: { icon: <Check size={15} strokeWidth={2} />, tone: 'bg-black text-white dark:bg-white dark:text-black' },
+  error: { icon: <X size={15} strokeWidth={2} />, tone: 'bg-danger text-white' },
+  warn: { icon: <AlertTriangle size={15} />, tone: 'bg-black/[0.07] text-black dark:bg-white/[0.12] dark:text-white' },
+  info: { icon: <Info size={15} />, tone: 'bg-black/[0.07] text-black dark:bg-white/[0.12] dark:text-white' },
 };
 
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -56,8 +58,9 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     <Ctx.Provider value={value}>
       {children}
       <div
-        className="fixed bottom-6 right-6 z-[100000] flex flex-col gap-2 pointer-events-none"
-        style={{ fontFamily: 'system-ui, sans-serif' }}
+        role="status"
+        aria-live="polite"
+        className="fixed bottom-24 lg:bottom-6 left-1/2 -translate-x-1/2 lg:left-auto lg:translate-x-0 lg:right-6 z-[100000] flex flex-col items-center lg:items-end gap-2 pointer-events-none"
       >
         <AnimatePresence initial={false}>
           {toasts.map((t) => {
@@ -65,21 +68,26 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             return (
               <motion.div
                 key={t.id}
-                initial={{ opacity: 0, y: 20, scale: 0.95 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.95 }}
-                transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-                className={`pointer-events-auto flex items-center gap-3 pl-3 pr-4 py-2.5 rounded-xl bg-[#0c0d0f]/95 backdrop-blur-md border border-white/10 shadow-xl text-sm text-white max-w-sm ring-1 ${s.ring}`}
+                layout
+                initial={{ opacity: 0, y: 14, filter: 'blur(6px)' }}
+                animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+                exit={{ opacity: 0, y: 6, filter: 'blur(4px)' }}
+                transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-auto max-w-[min(92vw,26rem)]"
               >
-                <span className={`flex items-center justify-center w-6 h-6 rounded-md ${s.bg}`}>{s.icon}</span>
+                <Glass radius={999} bezel={16} strength={30} className="flex items-center gap-3 pl-2 pr-2 py-2 text-sm text-black dark:text-white">
+                <div className="flex items-center gap-3">
+                <span className={`flex items-center justify-center w-7 h-7 rounded-full shrink-0 ${s.tone}`}>{s.icon}</span>
                 <span className="flex-1 leading-snug">{t.message}</span>
                 <button
                   onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
-                  className="p-1 rounded-md text-white/40 hover:text-white hover:bg-white/10 transition-colors"
-                  title="Dismiss"
+                  className="p-1.5 rounded-full text-black/40 hover:text-black hover:bg-black/[0.06] dark:text-white/40 dark:hover:text-white dark:hover:bg-white/10"
+                  aria-label="Dismiss"
                 >
                   <X size={13} />
                 </button>
+                </div>
+                </Glass>
               </motion.div>
             );
           })}

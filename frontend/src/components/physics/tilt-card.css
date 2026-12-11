@@ -1,0 +1,71 @@
+/* src/components/tilt-card.css */
+.tc {
+  --tc-rx: 0deg;
+  --tc-ry: 0deg;
+  --tc-glow: 0;
+  --tc-gx: 50%;
+  --tc-gy: 50%;
+  display: block;
+  perspective: 900px;
+}
+
+.tc__face {
+  position: relative;
+  overflow: hidden;
+  padding: 28px;
+  border-radius: 28px;
+  background: var(--tc-surface, #15171c);
+  color: var(--tc-ink, #f3f5f8);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 30px 60px -30px rgb(0 0 0 / 0.6);
+  transform: rotateX(var(--tc-rx)) rotateY(var(--tc-ry));
+  transition: scale 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Touch screens get a press instead of a tilt. */
+.tc:active .tc__face {
+  scale: 0.985;
+}
+
+.tc__glare {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--tc-glow);
+  background: radial-gradient(420px circle at var(--tc-gx) var(--tc-gy), rgb(255 255 255 / 0.14), transparent 60%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tc__face {
+    transform: none;
+    transition: none;
+  }
+}
+
+/* VoidBox: bare variant. The host page draws the surface; the card only tilts and lights. */
+.tc--bare,
+.tc--bare > .tc__face {
+  height: 100%;
+}
+.tc--bare > .tc__face {
+  padding: 0;
+  border-radius: var(--tc-radius, 20px);
+  background: none;
+  color: inherit;
+  box-shadow: none;
+}
+.tc--bare .tc__glare {
+  background: radial-gradient(360px circle at var(--tc-gx) var(--tc-gy), rgb(236 233 255 / 0.13), transparent 60%);
+}
+:where(html:not(.dark)) .tc--bare .tc__glare {
+  background: radial-gradient(360px circle at var(--tc-gx) var(--tc-gy), rgb(255 255 255 / 0.55), transparent 60%);
+}
+
+/* VoidBox: the face clips its content, so draw keyboard focus on the face itself. */
+.tc--bare > .tc__face:has(:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.tc--bare :focus-visible {
+  outline: none;
+}

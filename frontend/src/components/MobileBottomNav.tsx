@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Home, Upload, FileText, FolderOpen, LogIn, Settings } from 'lucide-react';
+import Glass from './Glass';
+import { Home, Upload, FileText, FolderOpen, LogIn, Settings } from './icons';
 import { PageType } from '../types';
 
 interface Props {
@@ -20,11 +21,16 @@ const TABS: Array<{ id: PageType; icon: React.ComponentType<any>; label: string 
 
 const MobileBottomNav: React.FC<Props> = ({ currentPage, onPageChange, isSignedIn, onSignIn }) => {
   return (
-    <nav
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-black/95 backdrop-blur-md border-t border-gray-200 dark:border-white/10"
-      style={{ fontFamily: 'system-ui, sans-serif', paddingBottom: 'env(safe-area-inset-bottom)' }}
+    <Glass
+      as="nav"
+      aria-label="Main"
+      radius={30}
+      bezel={26}
+      strength={60}
+      className="lg:hidden fixed left-3 right-3 z-40"
+      style={{ bottom: 'calc(env(safe-area-inset-bottom) + 10px)' }}
     >
-      <div className="flex items-stretch justify-around">
+      <div className="flex items-stretch justify-around px-1.5 py-1.5">
         {TABS.map((tab) => {
           const isAuthSlot = tab.id === 'policies';
           const Icon = isAuthSlot ? (isSignedIn ? Settings : LogIn) : tab.icon;
@@ -40,21 +46,25 @@ const MobileBottomNav: React.FC<Props> = ({ currentPage, onPageChange, isSignedI
                 }
                 onPageChange(tab.id);
               }}
-              whileTap={{ scale: 0.92 }}
-              className="relative flex flex-col items-center justify-center flex-1 py-2 transition-colors"
+              whileTap={{ scale: 0.94 }}
+              aria-current={active ? 'page' : undefined}
+              className="relative flex flex-col items-center justify-center flex-1 h-14 rounded-[22px]"
             >
-              <div
-                className={`relative flex items-center justify-center w-11 h-7 rounded-2xl transition-colors ${
-                  active
-                    ? 'bg-gray-900 dark:bg-white text-white dark:text-black'
-                    : 'text-gray-500 dark:text-gray-500'
-                }`}
-              >
-                <Icon size={18} strokeWidth={active ? 2.2 : 2} />
-              </div>
+              {active && (
+                <motion.span
+                  layoutId="vb-nav-lens"
+                  className="absolute inset-0 rounded-[22px] bg-black/[0.06] dark:bg-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.7),inset_0_-1px_0_rgba(0,0,0,0.04)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                  transition={{ type: 'spring', stiffness: 520, damping: 40, mass: 0.8 }}
+                />
+              )}
+              <Icon
+                size={21}
+                strokeWidth={active ? 1.9 : 1.6}
+                className={`relative ${active ? 'text-black dark:text-white' : 'text-black/45 dark:text-white/45'}`}
+              />
               <span
-                className={`text-[10px] mt-1 font-medium transition-colors ${
-                  active ? 'text-gray-900 dark:text-white' : 'text-gray-500 dark:text-gray-500'
+                className={`relative text-[10.5px] mt-0.5 font-medium tracking-[0.01em] ${
+                  active ? 'text-black dark:text-white' : 'text-black/45 dark:text-white/45'
                 }`}
               >
                 {label}
@@ -63,7 +73,7 @@ const MobileBottomNav: React.FC<Props> = ({ currentPage, onPageChange, isSignedI
           );
         })}
       </div>
-    </nav>
+    </Glass>
   );
 };
 

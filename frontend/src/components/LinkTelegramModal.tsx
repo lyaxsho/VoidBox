@@ -1,6 +1,8 @@
-import { useState, useRef, useEffect } from 'react';
+import Stepper, { Step as GuideStep } from './approved/Stepper/Stepper';
+import CodeSlots from './approved/CodeSlots/CodeSlots';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Phone, KeyRound, Lock, Pencil } from 'lucide-react';
+import { Phone, Lock } from './icons';
 
 interface LinkTelegramModalProps {
   onSendCode: (phone: string) => Promise<{
@@ -24,7 +26,7 @@ interface LinkTelegramModalProps {
 type Step = 'phone' | 'otp' | '2fa';
 
 const inputClass =
-  'w-full py-3.5 px-4 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white font-medium placeholder-gray-400 dark:placeholder-gray-600 focus:outline-none focus:border-gray-500 dark:focus:border-gray-500 transition-colors text-base';
+  'w-full py-3.5 px-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black text-neutral-900 dark:text-white font-medium placeholder-neutral-400 dark:placeholder-neutral-600 focus:outline-none focus:border-neutral-500 dark:focus:border-neutral-500 transition-colors text-base';
 
 export default function LinkTelegramModal({
   onSendCode,
@@ -43,7 +45,6 @@ export default function LinkTelegramModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [countdown, setCountdown] = useState(0);
-  const otpRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -52,7 +53,6 @@ export default function LinkTelegramModal({
   }, [countdown]);
 
   useEffect(() => {
-    if (step === 'otp') otpRef.current?.focus();
   }, [step]);
 
   const visibleSteps: Step[] = show2FATab ? ['phone', 'otp', '2fa'] : ['phone', 'otp'];
@@ -118,67 +118,36 @@ export default function LinkTelegramModal({
       animate={{ scale: 1, opacity: 1, y: 0 }}
       exit={{ scale: 0.96, opacity: 0, y: 8 }}
       transition={{ type: 'spring', stiffness: 320, damping: 30 }}
-      className="relative bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
+      className="relative bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
       style={{ fontFamily: 'Inter, sans-serif' }}
     >
       <button
         type="button"
         onClick={onClose}
-        className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-900 transition-colors text-xl leading-none z-10"
+        className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 transition-colors text-xl leading-none z-10"
       >
         ×
       </button>
 
-      <div className="px-8 pt-8 pb-6 border-b border-gray-100 dark:border-gray-900">
+      <div className="px-8 pt-8 pb-6 border-b border-neutral-100 dark:border-neutral-900">
         <h2
-          className="text-3xl font-normal text-gray-900 dark:text-white mb-1"
-          style={{ fontFamily: 'Playfair Display, serif' }}
+          className="text-3xl font-normal text-neutral-900 dark:text-white mb-1"
+         
         >
           Link Telegram
         </h2>
-        <p className="text-sm font-medium text-gray-400 dark:text-gray-600">
+        <p className="text-sm font-medium text-neutral-400 dark:text-neutral-600">
           Enables Secure Upload — files stored in your private channel
         </p>
       </div>
 
-      <div className="flex border-b border-gray-100 dark:border-gray-900">
-        {visibleSteps.map((s, i) => {
-          const isCompleted = i < stepIndex;
-          const isClickable = s === 'phone' && step === 'otp';
-          return (
-            <div
-              key={s}
-              className={`flex-1 relative ${isClickable ? 'cursor-pointer group/phonetab' : ''}`}
-              onClick={isClickable ? handleChangeNumber : undefined}
-            >
-              <div className={`py-3 text-center text-sm font-semibold transition-colors flex items-center justify-center gap-1 ${
-                i === stepIndex
-                  ? 'text-gray-900 dark:text-white'
-                  : isCompleted
-                    ? 'text-gray-400 dark:text-gray-600'
-                    : 'text-gray-300 dark:text-gray-700'
-              }`}>
-                <span className={isClickable ? 'group-hover/phonetab:text-blue-500 dark:group-hover/phonetab:text-blue-400 transition-colors' : ''}>
-                  {STEP_LABELS[s]}
-                </span>
-                {isClickable && (
-                  <Pencil
-                    size={11}
-                    className="opacity-0 group-hover/phonetab:opacity-100 text-blue-500 dark:text-blue-400 transition-opacity"
-                  />
-                )}
-              </div>
-              {i === stepIndex && (
-                <motion.div
-                  layoutId="tg-step-underline"
-                  className="absolute bottom-0 left-0 right-0 h-px bg-gray-900 dark:bg-white"
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
-
+      <Stepper step={stepIndex + 1} showFooter={false} frame={false} width="100%" linear
+        transition="none" disableStepIndicators className="vb-telegram-stepper">
+        {visibleSteps.map(value => <GuideStep key={value} title={STEP_LABELS[value]} />)}
+      </Stepper>
+      {step === 'otp' && <button type="button" className="px-8 text-sm underline" onClick={handleChangeNumber}>
+        Change phone number
+      </button>}
       <div className="px-8 py-6 space-y-4">
         <AnimatePresence>
           {error && (
@@ -186,7 +155,7 @@ export default function LinkTelegramModal({
               initial={{ opacity: 0, y: -4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
-              className="text-sm font-medium text-red-500 text-center"
+              className="text-sm font-medium text-neutral-500 text-center"
             >
               {error}
             </motion.p>
@@ -203,11 +172,11 @@ export default function LinkTelegramModal({
               transition={{ duration: 0.18 }}
               className="space-y-3"
             >
-              <p className="text-sm text-gray-500 dark:text-gray-500">
+              <p className="text-sm text-neutral-500 dark:text-neutral-500">
                 Enter your Telegram phone number with country code.
               </p>
               <div className="relative">
-                <Phone className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700" size={16} />
+                <Phone className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-300 dark:text-neutral-700" size={16} />
                 <input
                   type="tel"
                   value={phoneNumber}
@@ -221,7 +190,7 @@ export default function LinkTelegramModal({
               <motion.button
                 onClick={handleSend}
                 disabled={loading}
-                className="w-full py-3.5 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
+                className="w-full py-3.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
                 whileTap={{ scale: 0.98 }}
                 whileHover={{ scale: 1.01 }}
               >
@@ -239,27 +208,18 @@ export default function LinkTelegramModal({
               transition={{ duration: 0.18 }}
               className="space-y-3"
             >
-              <p className="text-sm text-gray-500 dark:text-gray-500">
+              <p className="text-sm text-neutral-500 dark:text-neutral-500">
                 Enter the code Telegram sent to{' '}
-                <span className="font-semibold text-gray-700 dark:text-gray-300">{phoneNumber}</span>.
+                <span className="font-semibold text-neutral-700 dark:text-neutral-300">{phoneNumber}</span>.
               </p>
-              <div className="relative">
-                <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700" size={16} />
-                <input
-                  ref={otpRef}
-                  type="text"
-                  inputMode="numeric"
-                  value={phoneCode}
-                  onChange={(e) => setPhoneCode(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleVerify()}
-                  placeholder="12345"
-                  className={`${inputClass} pl-9 tracking-[0.3em]`}
-                />
+              <div onKeyDown={(event) => { if (event.key === 'Enter' && phoneCode.length === 5 && !loading) void handleVerify(); }}>
+                <CodeSlots length={5} value={phoneCode} autoFocus ariaLabel="Telegram verification code"
+                  status={error ? 'error' : 'idle'} onChange={(code) => { setPhoneCode(code); setError(''); }} />
               </div>
               <motion.button
                 onClick={handleVerify}
                 disabled={loading}
-                className="w-full py-3.5 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
+                className="w-full py-3.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
                 whileTap={{ scale: 0.98 }}
                 whileHover={{ scale: 1.01 }}
               >
@@ -269,7 +229,7 @@ export default function LinkTelegramModal({
                 type="button"
                 disabled={countdown > 0 || loading}
                 onClick={handleSend}
-                className="w-full text-sm font-medium text-gray-400 dark:text-gray-600 hover:text-gray-600 dark:hover:text-gray-400 disabled:opacity-40 transition-colors py-1"
+                className="w-full text-sm font-medium text-neutral-400 dark:text-neutral-600 hover:text-neutral-600 dark:hover:text-neutral-400 disabled:opacity-40 transition-colors py-1"
               >
                 {countdown > 0 ? `Resend in ${countdown}s` : 'Resend code'}
               </button>
@@ -285,11 +245,11 @@ export default function LinkTelegramModal({
               transition={{ duration: 0.18 }}
               className="space-y-3"
             >
-              <p className="text-sm text-gray-500 dark:text-gray-500">
+              <p className="text-sm text-neutral-500 dark:text-neutral-500">
                 Your account has Two-Step Verification enabled. Enter your Telegram password.
               </p>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700" size={16} />
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-300 dark:text-neutral-700" size={16} />
                 <input
                   type="password"
                   value={password}
@@ -303,7 +263,7 @@ export default function LinkTelegramModal({
               <motion.button
                 onClick={handle2FA}
                 disabled={loading}
-                className="w-full py-3.5 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
+                className="w-full py-3.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
                 whileTap={{ scale: 0.98 }}
                 whileHover={{ scale: 1.01 }}
               >
@@ -316,3 +276,4 @@ export default function LinkTelegramModal({
     </motion.div>
   );
 }
+

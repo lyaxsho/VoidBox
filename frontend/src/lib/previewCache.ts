@@ -61,6 +61,7 @@ export async function getCachedNoteContent(slug: string): Promise<string> {
   const hit = getEntry(noteContentCache, slug);
   if (hit !== null) return hit;
   const res = await fetch(`${BASE_URL}/note-content/${slug}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Could not load note');
   const text = await res.text();
   setEntry(noteContentCache, slug, text);
   return text;
@@ -80,7 +81,7 @@ export async function getCachedPreviewUrl(slug: string): Promise<string> {
   const hit = getEntry(previewUrlCache, slug, true);
   if (hit) return hit;
 
-  const url = getDownloadUrl(slug);
+  const url = getDownloadUrl(slug, { preview: true });
   const res = await fetch(url);
   if (!res.ok) throw new Error('Failed to fetch preview data');
   const blob = await res.blob();
@@ -89,8 +90,37 @@ export async function getCachedPreviewUrl(slug: string): Promise<string> {
   return objectUrl;
 }
 
-export function invalidatePreviewCache(slug: string): void {
+export async function getQuickPreviewText(slug: string, signal: AbortSignal): Promise<string> {
+  const maxBytes = 16 * 1024;
+  const res = await fetch(getDownloadUrl(slug, { preview: true }), {
+    headers: { ...authHeaders(), Range: 'bytes=0-' + (maxBytes - 1) },
+    signal,
+  });
+  if (!res.ok || !res.body) throw new Error('Could not load text preview');
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let remaining = maxBytes;
+  let text = '';
+  try {
+    while (remaining > 0) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const bytes = value.subarray(0, remaining);
+      text += decoder.decode(bytes, { stream: true });
+      remaining -= bytes.length;
+    }
+    return text + decoder.decode() + (remaining === 0 ? '\n…' : '');
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
+export function invalidateFileInfo(slug: string): void {
   fileInfoCache.delete(slug);
+}
+
+export function invalidatePreviewCache(slug: string): void {
+  invalidateFileInfo(slug);
   noteContentCache.delete(slug);
   zipListCache.delete(slug);
   
@@ -114,4 +144,55 @@ export function clearAllPreviewCache(): void {
     } catch {}
   }
   previewUrlCache.clear();
+}
+
+const videoPosters = new Map<string, Promise<string | undefined>>();
+let posterQueue: Promise<unknown> = Promise.resolve();
+
+export function getVideoPoster(slug: string): Promise<string | undefined> {
+  const existing = videoPosters.get(slug);
+  if (existing) return existing;
+  // Use media range requests and decode one visible tile at a time.
+  const poster = posterQueue.then(() => new Promise<string | undefined>((resolve) => {
+    const video = document.createElement('video');
+    const timer = window.setTimeout(() => finish(), 8000);
+    function finish(value?: string) {
+      clearTimeout(timer);
+      video.onloadedmetadata = null;
+      video.onloadeddata = null;
+      video.onseeked = null;
+      video.onerror = null;
+      video.removeAttribute('src');
+      video.load();
+      resolve(value);
+    }
+    function draw() {
+      if (!video.videoWidth || !video.videoHeight) return;
+      try {
+        const scale = Math.min(480 / video.videoWidth, 480 / video.videoHeight, 1);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        const context = canvas.getContext('2d');
+        if (!context) return finish();
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        finish(canvas.toDataURL('image/jpeg', .76));
+      } catch { finish(); }
+    }
+    video.crossOrigin = 'anonymous';
+    video.preload = 'auto';
+    video.muted = true;
+    video.onloadedmetadata = () => {
+      if (Number.isFinite(video.duration) && video.duration > .1) video.currentTime = Math.min(1, video.duration / 5);
+    };
+    video.onloadeddata = () => { if (!video.seeking) draw(); };
+    video.onseeked = draw;
+    video.onerror = () => finish();
+    video.src = getDownloadUrl(slug, { preview: true });
+  }));
+  posterQueue = poster;
+  if (videoPosters.size >= 60) videoPosters.delete(videoPosters.keys().next().value!);
+  videoPosters.set(slug, poster);
+  void poster.then(value => { if (!value && videoPosters.get(slug) === poster) videoPosters.delete(slug); });
+  return poster;
 }

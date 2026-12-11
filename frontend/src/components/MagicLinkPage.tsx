@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { CheckCircle, XCircle, Loader } from 'lucide-react';
+import { CheckCircle, XCircle, Loader } from './icons';
 import { BASE_URL } from '../lib/api';
 
 export default function MagicLinkPage() {
@@ -56,32 +56,32 @@ export default function MagicLinkPage() {
         initial={{ scale: 0.96, opacity: 0, y: 8 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 320, damping: 30 }}
-        className="bg-white dark:bg-[#0c0d0f] border border-gray-200 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-sm p-10 text-center"
+        className="vb-glass-strong rounded-2xl w-full max-w-sm p-10 text-center"
         style={{ fontFamily: 'Inter, sans-serif' }}
       >
         {status === 'loading' && (
           <>
-            <Loader size={36} className="mx-auto mb-5 text-gray-400 animate-spin" />
-            <p className="text-sm text-gray-500 dark:text-gray-500">Signing you in…</p>
+            <Loader size={36} className="mx-auto mb-5 text-neutral-400 animate-spin" />
+            <p className="text-sm text-neutral-500 dark:text-neutral-500">Signing you in…</p>
           </>
         )}
 
         {status === 'success' && (
           <>
-            <CheckCircle size={36} className="mx-auto mb-5 text-emerald-500" />
+            <CheckCircle size={36} className="mx-auto mb-5 text-neutral-500" />
             <h2
-              className="text-2xl font-normal text-gray-900 dark:text-white mb-2"
-              style={{ fontFamily: 'Playfair Display, serif' }}
+              className="text-2xl font-normal text-neutral-900 dark:text-white mb-2"
+             
             >
               Signed in
             </h2>
-            <p className="text-sm text-gray-500 dark:text-gray-500 mb-1">{message}</p>
-            <p className="text-xs text-gray-400 dark:text-gray-600 mb-6">
+            <p className="text-sm text-neutral-500 dark:text-neutral-500 mb-1">{message}</p>
+            <p className="text-xs text-neutral-400 dark:text-neutral-600 mb-6">
               Redirecting in {countdown}s…
             </p>
             <motion.button
               onClick={() => { window.location.href = '/'; }}
-              className="w-full py-3 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-black text-sm font-bold"
+              className="w-full py-3 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-sm font-bold"
               whileTap={{ scale: 0.98 }}
               whileHover={{ scale: 1.01 }}
             >
@@ -92,17 +92,17 @@ export default function MagicLinkPage() {
 
         {status === 'error' && (
           <>
-            <XCircle size={36} className="mx-auto mb-5 text-red-500" />
+            <XCircle size={36} className="mx-auto mb-5 text-neutral-500" />
             <h2
-              className="text-2xl font-normal text-gray-900 dark:text-white mb-2"
-              style={{ fontFamily: 'Playfair Display, serif' }}
+              className="text-2xl font-normal text-neutral-900 dark:text-white mb-2"
+             
             >
               Sign-in failed
             </h2>
-            <p className="text-sm text-gray-500 dark:text-gray-500 mb-6">{message}</p>
+            <p className="text-sm text-neutral-500 dark:text-neutral-500 mb-6">{message}</p>
             <motion.button
               onClick={() => { window.location.href = '/'; }}
-              className="w-full py-3 rounded-xl border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-300 text-sm font-medium"
+              className="w-full py-3 rounded-xl border border-neutral-200 dark:border-white/10 text-neutral-700 dark:text-neutral-300 text-sm font-medium"
               whileTap={{ scale: 0.98 }}
               whileHover={{ scale: 1.01 }}
             >

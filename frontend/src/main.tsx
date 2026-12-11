@@ -1,4 +1,6 @@
+import { TooltipScope } from './components/approved/controls';
 import { StrictMode } from 'react';
+import { MotionConfig } from 'framer-motion';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
@@ -8,9 +10,11 @@ import { ToastProvider } from './components/Toast';
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
+      <MotionConfig reducedMotion="user">
       <ToastProvider>
-        <App />
+        <TooltipScope><App /></TooltipScope>
       </ToastProvider>
+      </MotionConfig>
     </BrowserRouter>
   </StrictMode>
 );

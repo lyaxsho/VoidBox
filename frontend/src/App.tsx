@@ -1,12 +1,13 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { Atmosphere } from './components/approved/atmosphere';
+import { useState, useCallback, useRef, useEffect, lazy, Suspense } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import Sidebar from './components/Sidebar';
+import Glass from './components/Glass';
 import HomePage from './components/HomePage';
+import DashboardPage from './components/DashboardPage';
 import UploadPage from './components/UploadPage';
 import TextDropPage from './components/TextDropPage';
 import LibraryPage from './components/LibraryPage';
-import FilePreviewPage from './components/FilePreviewPage';
-import PoliciesPage from './components/PoliciesPage';
 import LoginPage from './components/LoginPage';
 import LinkTelegramModal from './components/LinkTelegramModal';
 import ThemeToggle from './components/ThemeToggle';
@@ -15,33 +16,55 @@ import { useAuth } from './hooks/useAuth';
 import { useTheme } from './hooks/useTheme';
 import { PageType, FileItem } from './types';
 import ProfileMenu from './components/ProfileMenu';
-import VerifyEmailPage from './components/VerifyEmailPage';
-import MagicLinkPage from './components/MagicLinkPage';
-import ChangePasswordPage from './components/ChangePasswordPage';
-import AdminPage from './components/AdminPage';
 import GlobalDropOverlay from './components/GlobalDropOverlay';
 import MobileBottomNav from './components/MobileBottomNav';
-import { Routes, Route, useNavigate, useParams, useLocation } from 'react-router-dom';
+import { Link, Routes, Route, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { useToast } from './components/Toast';
 import NotificationPanel from './components/NotificationPanel';
-import { Bell } from 'lucide-react';
+import NewFolderDialog from './components/NewFolderDialog';
+import { Bell } from './components/icons';
 import { BASE_URL } from './lib/api';
+import RouteMetadata from './components/RouteMetadata';
+import Modal from './components/Modal';
 
-function PublicFilePreview({ theme, user }: { theme: 'dark' | 'light'; user: any }) {
+const PoliciesPage = lazy(() => import('./components/PoliciesPage'));
+const IntoTheVoid = lazy(() => import('./landing/IntoTheVoid'));
+const AdminPage = lazy(() => import('./components/AdminPage'));
+const VerifyEmailPage = lazy(() => import('./components/VerifyEmailPage'));
+const MagicLinkPage = lazy(() => import('./components/MagicLinkPage'));
+const ChangePasswordPage = lazy(() => import('./components/ChangePasswordPage'));
+const FilePreviewPage = lazy(() => import('./components/FilePreviewPage'));
+
+function PublicFilePreview({ theme, user, files, folders, updateFile, refresh }: {
+  theme: 'dark' | 'light';
+  user: ReturnType<typeof useAuth>['user'];
+  files: FileItem[];
+  folders: string[];
+  updateFile: ReturnType<typeof useUserFiles>['updateFile'];
+  refresh: () => void;
+}) {
   const { slug } = useParams();
   const navigate = useNavigate();
+  const ownedFile = user ? files.find((file) => (file.slug || file.id) === slug) : undefined;
   return (
+    <Suspense fallback={<p role="status" className="p-8 text-center text-neutral-500">Loading preview…</p>}>
     <FilePreviewPage
-      file={{ id: slug!, name: '', type: 'file', uploadedAt: new Date(), slug }}
+      key={slug}
+      file={ownedFile ?? { id: slug!, name: '', type: 'file', uploadedAt: new Date(), slug }}
       onPageChange={() => navigate(user ? '/library' : '/')}
+      onOpenFolder={ownedFile ? (folder) => navigate(`/library?folder=${encodeURIComponent(folder)}`) : undefined}
+      onUpdateFile={ownedFile ? updateFile : undefined}
+      folders={folders}
+      onRefresh={refresh}
       theme={theme}
       user={user}
     />
+    </Suspense>
   );
 }
 
 const PAGE_PATHS: Record<PageType, string> = {
-  home: '/',
+  home: '/dashboard',
   upload: '/upload',
   text: '/text',
   library: '/library',
@@ -59,14 +82,48 @@ function pathToPage(pathname: string): PageType {
   return 'home';
 }
 
+function NotFound() {
+  return (
+    <section className="relative isolate overflow-hidden max-w-[1180px] mx-auto px-6 py-20 lg:px-12 lg:py-28">
+      <Atmosphere kind="missing" />
+      <p className="font-mono text-sm text-neutral-600 dark:text-neutral-400">404</p>
+      <h1 className="mt-4 font-serif text-5xl lg:text-7xl tracking-tight">Page not found</h1>
+      <p className="mt-5 max-w-md text-neutral-600 dark:text-neutral-400">Check the address or return to your vault.</p>
+      <Link to="/" className="vb-primary mt-8">Return to Home</Link>
+    </section>
+  );
+}
+
 function App() {
   const navigate = useNavigate();
   const location = useLocation();
-  const currentPage: PageType = pathToPage(location.pathname);
+  const pathname = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  const currentPage: PageType = pathToPage(pathname);
+  const knownPage = Object.values(PAGE_PATHS).includes(pathname);
+  const reducedMotion = useReducedMotion();
   const [selectedFile, setSelectedFile] = useState<FileItem | undefined>();
   const [showLoginModal, setShowLoginModal] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const { files, setUserFiles, fetchUserFiles, loading: filesLoading, hasFetched: filesFetched } = useUserFiles();
+  const { files, setUserFiles, fetchUserFiles, loading: filesLoading, hasFetched: filesFetched, updateFile, createFolder, renameFolder, deleteFolder } = useUserFiles();
+  // Folder being viewed in My Drops (?folder=Name), and folders created this session
+  const activeFolder = new URLSearchParams(location.search).get('folder');
+  const [extraFolders, setExtraFolders] = useState<string[]>([]);
+  // A file is being dragged over the window (Upload page folder reacts to it).
+  const [pageDragging, setPageDragging] = useState(false);
+  const [dragLabel, setDragLabel] = useState('Drop to upload');
+  // Desktop sidebar: full (248px) or icon rail (76px). Remembered; '[' toggles.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('voidbox-sidebar-collapsed') !== '0');
+  const toggleSidebar = () => setSidebarCollapsed((c) => { localStorage.setItem('voidbox-sidebar-collapsed', c ? '0' : '1'); return !c; });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key !== '[' || e.ctrlKey || e.metaKey || e.altKey || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      toggleSidebar();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
   const {
     user,
     loading,
@@ -81,17 +138,16 @@ function App() {
     verifyLinkCode,
     verifyLink2FA,
     changeName,
+    syncFolders,
     requestPasswordChange,
     signOut,
   } = useAuth();
+  const folderNames = [...new Set([...(user?.folders ?? []), ...extraFolders, ...files.flatMap((file) => file.folder ? [file.folder] : [])])].sort((a, b) => a.localeCompare(b));
   const [showLinkTelegram, setShowLinkTelegram] = useState(false);
   const { theme, toggleTheme: baseToggleTheme } = useTheme();
   // Add profileOpen state to App
   const [profileOpen, setProfileOpen] = useState(false);
-  const [showWelcomeOverlay, setShowWelcomeOverlay] = useState(false);
-  const welcomeShownRef = useRef(false);
-  const [justLoggedIn, setJustLoggedIn] = useState(false);
-  const [pendingDropFile, setPendingDropFile] = useState<File | null>(null);
+  const [pendingDropFiles, setPendingDropFiles] = useState<File[] | null>(null);
 
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -191,7 +247,7 @@ function App() {
 
   const handleGlobalDrop = useCallback((files: File[]) => {
     if (files.length === 0) return;
-    setPendingDropFile(files[0]);
+    setPendingDropFiles(files);
     if (location.pathname !== '/upload') navigate('/upload');
   }, [location.pathname, navigate]);
 
@@ -217,52 +273,31 @@ function App() {
     navigate(`/file/${slug}`);
   };
 
-  const handleFileAdd = async (file: any) => {
-
-    if (!user) {
-      if (triggerLoginModal) triggerLoginModal();
-      return;
-    }
-    // Upload file with user_id
-    await fetchUserFiles(user.id); // Refetch after upload
+  const handleFileAdd = async () => {
+    if (!user) { triggerLoginModal(); return; }
+    await fetchUserFiles(user.id);
   };
 
   const handleSignOut = async () => {
-
-    const { error } = await signOut();
-    if (error) {
-      console.error('Sign out failed:', error.message);
-    } else {
-      setUserFiles([]); // Clear mydrops on logout
-      setProfileOpen(false); // Close profile modal on sign out
-      navigate('/');
-      welcomeShownRef.current = false; // Reset welcome overlay for next login
-    }
+    await signOut();
+    setUserFiles([]);
+    setProfileOpen(false);
+    navigate('/');
   };
 
-  const handleLoginSuccess = () => {
-    setShowLoginModal(false);
-    setJustLoggedIn(true); // Set flag on successful login
-    // If user was trying to access a protected page, navigate there
-    if (["upload", "text", "library"].includes(currentPage)) {
-      // Page will be accessible now that user is logged in
-    }
-  };
+  const handleLoginSuccess = () => setShowLoginModal(false);
+
+  // Signing in from the landing page opens the vault.
+  // (Not when a returning user's session finishes loading: they may want the landing.)
+  const hadUser = useRef(!!user);
+  const authSettled = useRef(false);
   useEffect(() => {
-    if (
-      justLoggedIn &&
-      user?.first_name &&
-      showLoginModal === false
-    ) {
-      setShowWelcomeOverlay(true);
-      welcomeShownRef.current = true;
-      const timeout = setTimeout(() => {
-        setShowWelcomeOverlay(false);
-        setJustLoggedIn(false); // Reset flag after overlay
-      }, 2500);
-      return () => clearTimeout(timeout);
-    }
-  }, [justLoggedIn, user, showLoginModal]);
+    if (loading) return;
+    if (!authSettled.current) { authSettled.current = true; hadUser.current = !!user; return; }
+    if (user && !hadUser.current && location.pathname === '/') navigate('/dashboard');
+    hadUser.current = !!user;
+  }, [user, loading, location.pathname, navigate]);
+
   useEffect(() => {
     if (user && user.id) {
       fetchUserFiles(user.id);
@@ -324,8 +359,7 @@ function App() {
     const handler = (e: KeyboardEvent) => {
       // Esc: close any open modal
       if (e.key === 'Escape') {
-        if (showLoginModal) { setShowLoginModal(false); return; }
-        if (showLinkTelegram) { setShowLinkTelegram(false); return; }
+        if (showLoginModal || showLinkTelegram) return;
         if (profileOpen) { setProfileOpen(false); return; }
         return;
       }
@@ -355,15 +389,35 @@ function App() {
         <motion.div
           animate={{ rotate: 360 }}
           transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
-          className="w-8 h-8 border-2 border-gray-300 dark:border-gray-700 border-t-gray-900 dark:border-t-white rounded-full"
+          className="w-8 h-8 border-2 border-neutral-300 dark:border-neutral-700 border-t-gray-900 dark:border-t-white rounded-full"
         />
       </div>
     );
   }
 
+  // Signed-out visitors at / get the cinematic landing (full-bleed, no app chrome).
+  // Folders are created inline (Windows-style), no dialog.
+  const createFolderInline = async (name: string) => { const updated = await createFolder(name); setExtraFolders(updated); return updated; };
+
+  const showLanding = location.pathname === '/' || (!user && location.pathname === '/dashboard');
+
   const renderPage = () => {
     switch (currentPage) {
       case 'home':
+        if (user) {
+          return (
+            <DashboardPage
+              userId={user.id}
+              files={files}
+              folders={[...(user.folders || []), ...extraFolders]}
+              firstName={user.first_name}
+              onPageChange={handlePageChange}
+              onOpenFile={handleFileSelect}
+              onOpenFolder={(name) => navigate(`/library?folder=${encodeURIComponent(name)}`)}
+              onNewFolder={() => navigate('/library?new=1')}
+            />
+          );
+        }
         return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
       case 'upload':
         return null;
@@ -377,23 +431,37 @@ function App() {
             files={files}
             onPageChange={handlePageChange}
             onFileSelect={handleFileSelect}
-            onFileDelete={() => { }} // No deleteFile from useUserFiles
-            theme={theme}
             user={user}
-            triggerLoginModal={triggerLoginModal}
             fetchUserFiles={fetchUserFiles}
+            activeFolder={activeFolder}
+            folders={folderNames}
+            onOpenFolder={name => navigate('/library?folder=' + encodeURIComponent(name))}
+            onRenameFolder={async (from, name) => {
+              const updated = await renameFolder(from, name);
+              setExtraFolders(updated);
+              syncFolders(updated);
+            }}
+            onDeleteFolder={async name => {
+              const updated = await deleteFolder(name);
+              setExtraFolders(updated);
+              syncFolders(updated);
+            }}
+            onClearFolder={() => navigate('/library')}
+            onNewFolder={() => navigate('/library?new=1')}
+            onCreateFolder={createFolderInline}
+            onUpdateFile={updateFile}
             filesLoading={filesLoading}
             filesFetched={filesFetched}
           />
         );
       case 'preview':
         if (!selectedFile) {
-          return <div className="p-8 text-center text-red-500">No file selected for preview.</div>;
+          return <div className="p-8 text-center text-neutral-500">No file selected for preview.</div>;
         }
         if (!user) {
-          return <div className="p-8 text-center text-red-500">You must be logged in to preview files.</div>;
+          return <div className="p-8 text-center text-neutral-500">You must be logged in to preview files.</div>;
         }
-        return <FilePreviewPage file={selectedFile} onPageChange={handlePageChange} theme={theme} user={user} />;
+        return <Suspense fallback={<p role="status" className="p-8 text-center text-neutral-500">Loading preview…</p>}><FilePreviewPage file={selectedFile} onPageChange={handlePageChange} theme={theme} user={user} /></Suspense>;
       case 'policies':
         return <PoliciesPage />;
       default:
@@ -402,83 +470,51 @@ function App() {
   };
 
   return (
-    <div className="bg-white dark:bg-black min-h-screen transition-colors flex flex-col min-h-screen">
-      <GlobalDropOverlay onFiles={handleGlobalDrop} />
+    <div className={`bg-white dark:bg-black min-h-screen transition-colors flex flex-col${showLanding ? '' : ' vb-app-zoom'}`}>
+      <RouteMetadata pathname={pathname} />
+      <a href="#main-content" className="vb-skip-link">Skip to main content</a>
+      <GlobalDropOverlay onFiles={handleGlobalDrop} hideVisual={currentPage === 'upload'} onDragActive={(a, label) => { setPageDragging(a); if (a && label) setDragLabel(label); }} />
       <Routes>
-        <Route path="/verify-email" element={<VerifyEmailPage />} />
-        <Route path="/magic-link" element={<MagicLinkPage />} />
-        <Route path="/change-password" element={<ChangePasswordPage />} />
-        <Route path="/admin" element={<AdminPage currentUser={user} />} />
+        <Route path="/verify-email" element={<main id="main-content" tabIndex={-1}><Suspense fallback={<p role="status" className="p-8">Loading…</p>}> <VerifyEmailPage /> </Suspense></main>} />
+        <Route path="/magic-link" element={<main id="main-content" tabIndex={-1}><Suspense fallback={<p role="status" className="p-8">Loading…</p>}> <MagicLinkPage /> </Suspense></main>} />
+        <Route path="/change-password" element={<main id="main-content" tabIndex={-1}><Suspense fallback={<p role="status" className="p-8">Loading…</p>}> <ChangePasswordPage /> </Suspense></main>} />
+        <Route path="/admin" element={<main id="main-content" tabIndex={-1}><Suspense fallback={<p role="status" className="p-8">Loading…</p>}> <AdminPage currentUser={user} /> </Suspense></main>} />
         <Route path="*" element={
           <>
-            <AnimatePresence>
-              {showWelcomeOverlay && user?.first_name && (
-                <motion.div
-                  key="welcome-overlay"
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 1.2 }}
-                  transition={{ duration: 1.5, ease: [0.77, 0, 0.175, 1] }}
-                  className="fixed inset-0 z-[99999] flex items-center justify-center bg-black pointer-events-auto select-none"
-                >
-                  <span
-                    className="pointer-events-auto select-none text-4xl md:text-6xl font-normal text-white"
-                    style={{ fontFamily: 'Playfair Display, serif' }}
-                  >
-                    Welcome, {user.first_name}
-                  </span>
-                </motion.div>
-              )}
-            </AnimatePresence>
-            <AnimatePresence>
-              {showLoginModal && (
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  className="fixed inset-0 z-50 flex items-center justify-center p-6"
-                  style={{ background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(4px)' }}
-                  onClick={() => setShowLoginModal(false)}
-                >
-                  <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md">
-                    <LoginPage
-                      onSignIn={signIn}
-                      onSignUp={signUp}
-                      onCheckEmail={checkEmail}
-                      onResendVerification={resendVerification}
-                      onRequestMagicLink={requestMagicLink}
-                      onClose={handleLoginSuccess}
-                    />
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
+            {showLoginModal && (
+              <Modal label="Sign in to VoidBox" onClose={handleLoginSuccess}>
+                <LoginPage
+                  onSignIn={signIn}
+                  onSignUp={signUp}
+                  onCheckEmail={checkEmail}
+                  onResendVerification={resendVerification}
+                  onRequestMagicLink={requestMagicLink}
+                  onClose={handleLoginSuccess}
+                />
+              </Modal>
+            )}
 
-            <AnimatePresence>
-              {showLinkTelegram && user && (
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  className="fixed inset-0 bg-black bg-opacity-50 z-[60] flex items-center justify-center p-6"
-                  onClick={() => setShowLinkTelegram(false)}
-                >
-                  <motion.div onClick={(e) => e.stopPropagation()}>
-                    <LinkTelegramModal
-                      onSendCode={sendLinkCode}
-                      onVerifyCode={verifyLinkCode}
-                      onVerify2FA={verifyLink2FA}
-                      onSuccess={async () => {
-                        await setSecureUpload(true);
-                      }}
-                      onClose={() => setShowLinkTelegram(false)}
-                    />
-                  </motion.div>
-                </motion.div>
-              )}
-            </AnimatePresence>
+            {showLinkTelegram && user && (
+              <Modal label="Link Telegram" onClose={() => setShowLinkTelegram(false)}>
+                <LinkTelegramModal
+                  onSendCode={sendLinkCode}
+                  onVerifyCode={verifyLinkCode}
+                  onVerify2FA={verifyLink2FA}
+                  onSuccess={() => setShowLinkTelegram(false)}
+                  onClose={() => setShowLinkTelegram(false)}
+                />
+              </Modal>
+            )}
 
-            <div className="lg:hidden fixed top-0 left-0 right-0 bg-white/95 dark:bg-black/95 backdrop-blur-md border-b border-gray-200 dark:border-white/10 p-4 z-30">
+            {showLanding ? (
+              <main id="main-content" tabIndex={-1}>
+                <Suspense fallback={<div className="min-h-screen bg-[#050506]" />}>
+                  <IntoTheVoid signedIn={!!user} onStart={user ? () => navigate('/dashboard') : triggerLoginModal} onSignIn={triggerLoginModal} />
+                </Suspense>
+              </main>
+            ) : (<>
+            <Glass radius={24} bezel={24} strength={56} className="lg:hidden fixed top-2 left-3 right-3 z-30">
+              <div className="px-3 py-2">
               <div className="flex items-center justify-between">
                 <div className="flex items-center">
                   {theme === 'dark' ? (
@@ -491,12 +527,12 @@ function App() {
                   <ThemeToggle theme={theme} onToggle={toggleTheme} />
                   <button
                     onClick={() => setShowNotifications(true)}
-                    className="w-9 h-9 rounded-xl flex items-center justify-center bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-500 dark:text-gray-400 hover:text-gray-950 dark:hover:text-white transition-colors relative focus:outline-none"
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] relative" aria-label="Notifications"
                     title="Notifications"
                   >
                     <Bell size={18} />
                     {unreadNotificationsCount > 0 && (
-                      <span className="absolute -top-1 -right-1 min-w-[14px] h-3.5 bg-red-500 text-white text-[8px] font-bold rounded-full flex items-center justify-center px-0.5">
+                      <span className="absolute top-0.5 right-0.5 min-w-[15px] h-[15px] bg-black text-white dark:bg-white dark:text-black text-[9px] font-semibold tabular rounded-full flex items-center justify-center px-1 ring-2 ring-white dark:ring-black">
                         {unreadNotificationsCount}
                       </span>
                     )}
@@ -504,13 +540,13 @@ function App() {
                   {user ? (
                     <button
                       onClick={() => setProfileOpen(true)}
-                      className="w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-white/10"
+                      className="w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center bg-neutral-100 dark:bg-white/5 border border-neutral-200 dark:border-white/10"
                       title="Profile"
                     >
                       {user.photo_url ? (
                         <img src={user.photo_url} alt={user.first_name} className="w-full h-full object-cover" />
                       ) : (
-                        <span className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+                        <span className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">
                           {(user.first_name?.[0] || '').toUpperCase()}
                         </span>
                       )}
@@ -518,7 +554,7 @@ function App() {
                   ) : (
                     <button
                       onClick={triggerLoginModal}
-                      className="px-3 h-9 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-black text-sm font-semibold"
+                      className="px-3 h-9 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-sm font-semibold"
                     >
                       Sign in
                     </button>
@@ -526,6 +562,7 @@ function App() {
                 </div>
               </div>
             </div>
+            </Glass>
 
             <div className="hidden lg:block">
               <Sidebar
@@ -539,10 +576,16 @@ function App() {
                 toggleRef={toggleRef}
                 setProfileOpen={setProfileOpen}
                 profileOpen={profileOpen}
-                onUnlinkTelegram={user ? async () => { await unlinkTelegram(); } : undefined}
                 onLinkTelegram={user ? () => setShowLinkTelegram(true) : undefined}
                 unreadNotificationsCount={unreadNotificationsCount}
                 onNotificationClick={() => setShowNotifications(true)}
+                files={files}
+                folders={extraFolders}
+                collapsed={sidebarCollapsed}
+                onToggleCollapse={toggleSidebar}
+                activeFolder={currentPage === 'library' ? activeFolder : null}
+                onOpenFolder={(name) => navigate(`/library?folder=${encodeURIComponent(name)}`)}
+                onNewFolder={() => (user ? navigate('/library?new=1') : triggerLoginModal())}
               />
             </div>
 
@@ -553,13 +596,17 @@ function App() {
               onSignIn={triggerLoginModal}
             />
 
-            <div className="lg:ml-20 pt-16 lg:pt-0 pb-20 lg:pb-0 flex-1">
+            <main id="main-content" tabIndex={-1} className={`vb-sidebar-main ${sidebarCollapsed ? 'lg:ml-[100px]' : 'lg:ml-[272px]'} pt-[76px] lg:pt-0 pb-28 lg:pb-0 flex-1 min-w-0`}>
               <Routes>
-                <Route path="/file/:slug" element={<PublicFilePreview theme={theme} user={user} />} />
+                <Route path="/file/:slug" element={<PublicFilePreview theme={theme} user={user} files={files} folders={folderNames} updateFile={updateFile} refresh={() => { if (user) void fetchUserFiles(user.id).catch(() => {}); }} />} />
                 <Route path="*" element={
                   <>
-                    <div style={{ display: currentPage === 'upload' ? 'block' : 'none' }}>
+                    <div style={{ display: knownPage && currentPage === 'upload' ? 'block' : 'none' }}>
                       <UploadPage
+                        pageDragging={pageDragging}
+                        onNewFolder={() => navigate('/library?new=1')}
+                        onCreateFolder={user ? createFolderInline : undefined}
+                        dragLabel={dragLabel}
                         onPageChange={handlePageChange}
                         onFileAdd={handleFileAdd}
                         theme={theme}
@@ -567,32 +614,36 @@ function App() {
                         triggerLoginModal={triggerLoginModal}
                         onSetSecureUpload={setSecureUpload}
                         onRequestLinkTelegram={() => setShowLinkTelegram(true)}
-                        pendingDropFile={pendingDropFile}
-                        onConsumePendingDrop={() => setPendingDropFile(null)}
+                        folders={folderNames}
+                        pendingDropFiles={pendingDropFiles}
+                        onConsumePendingDrop={() => setPendingDropFiles(null)}
                       />
                     </div>
-                    {currentPage !== 'upload' && (
-                      <AnimatePresence mode="wait">
+                    {(!knownPage || currentPage !== 'upload') && (
+                      <AnimatePresence initial={false}>
                         <motion.div
-                          key={currentPage}
-                          initial={{ opacity: 0, y: 20 }}
+                          key={knownPage ? currentPage : 'missing'}
+                          initial={reducedMotion ? false : { opacity: 0, y: 9 }}
                           animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -20 }}
-                          transition={{ duration: 0.3 }}
+                          transition={{ duration: reducedMotion ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
                         >
-                          {renderPage()}
+                          {knownPage ? (
+                            <Suspense fallback={<p role="status" className="p-8">Loading…</p>}>{renderPage()}</Suspense>
+                          ) : <NotFound /> }
                         </motion.div>
                       </AnimatePresence>
                     )}
                   </>
                 } />
               </Routes>
-            </div>
+            </main>
 
             {profileOpen && (
               <div className="fixed inset-0 z-[99999] flex items-center justify-center">
                 <ProfileMenu
                   open={profileOpen}
+                  theme={theme}
+                  onToggleTheme={toggleTheme}
                   onClose={() => setProfileOpen(false)}
                   user={user ? {
                     firstName: user.first_name || '',
@@ -608,12 +659,31 @@ function App() {
                   onLinkTelegram={user ? () => setShowLinkTelegram(true) : undefined}
                   onChangeName={user ? changeName : undefined}
                   onRequestPasswordChange={user ? requestPasswordChange : undefined}
+                  stats={user ? (() => {
+                    const used = files.reduce((n, f) => n + (f.size || 0), 0);
+                    const secure = files.filter((f) => f.storage_mode === 'secure').reduce((n, f) => n + (f.size || 0), 0);
+                    return { usedBytes: used, securePct: used ? (secure / used) * 100 : 0, drops: files.length };
+                  })() : undefined}
                 />
               </div>
             )}
+            </>)}
           </>
         } />
       </Routes>
+      <NewFolderDialog
+        open={newFolderOpen}
+        onClose={() => setNewFolderOpen(false)}
+        onCreate={async (name) => {
+          try {
+            const folders = await createFolder(name);
+            setExtraFolders(folders);
+            navigate(`/library?folder=${encodeURIComponent(name)}`);
+          } catch (e: any) {
+            toast.error(e?.message || 'Could not create the folder');
+          }
+        }}
+      />
       <NotificationPanel
         open={showNotifications}
         onClose={() => setShowNotifications(false)}

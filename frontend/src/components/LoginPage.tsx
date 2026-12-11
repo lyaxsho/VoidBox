@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Mail, Lock, Eye, EyeOff, User as UserIcon, ArrowLeft } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, User as UserIcon, ArrowLeft } from './icons';
 
 interface LoginPageProps {
   onSignIn: (email: string, password: string) => Promise<{ error: { message: string } | null }>;
@@ -19,7 +19,7 @@ interface LoginPageProps {
 type Step = 'email' | 'signin' | 'signup' | 'verify';
 
 const inputClass =
-  'w-full py-3.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black text-gray-900 dark:text-white font-medium placeholder-gray-400 dark:placeholder-gray-600 focus:outline-none focus:border-gray-500 dark:focus:border-gray-500 transition-colors text-base';
+  'w-full py-3.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black text-neutral-900 dark:text-white font-medium placeholder-neutral-400 dark:placeholder-neutral-600 focus:outline-none focus:border-neutral-500 dark:focus:border-neutral-500 transition-colors text-base';
 
 function scorePassword(pw: string): { score: 0 | 1 | 2 | 3 | 4; label: string; color: string; hint: string } {
   if (!pw) return { score: 0, label: '', color: '', hint: '' };
@@ -39,11 +39,11 @@ function scorePassword(pw: string): { score: 0 | 1 | 2 | 3 | 4; label: string; c
   if (/^[a-zA-Z]+$/.test(pw) && length < 12) score = Math.min(score, 1);
   if (/^(password|qwerty|12345|admin|letmein)/i.test(pw)) score = 0;
   const presets: Array<{ label: string; color: string; hint: string }> = [
-    { label: 'Too weak', color: 'bg-red-500', hint: 'Add length and variety.' },
-    { label: 'Weak', color: 'bg-orange-500', hint: 'Mix letters, numbers, symbols.' },
-    { label: 'Fair', color: 'bg-amber-500', hint: 'Make it 12+ chars or add symbols.' },
-    { label: 'Strong', color: 'bg-emerald-500', hint: 'Looks good.' },
-    { label: 'Excellent', color: 'bg-emerald-500', hint: '' },
+    { label: 'Too weak', color: 'bg-neutral-500', hint: 'Add length and variety.' },
+    { label: 'Weak', color: 'bg-neutral-500', hint: 'Mix letters, numbers, symbols.' },
+    { label: 'Fair', color: 'bg-neutral-500', hint: 'Make it 12+ chars or add symbols.' },
+    { label: 'Strong', color: 'bg-neutral-500', hint: 'Looks good.' },
+    { label: 'Excellent', color: 'bg-neutral-500', hint: '' },
   ];
   const s = Math.min(4, score) as 0 | 1 | 2 | 3 | 4;
   return { score: s, ...presets[s] };
@@ -178,20 +178,20 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
       animate={{ scale: 1, opacity: 1, y: 0 }}
       exit={{ scale: 0.96, opacity: 0, y: 8 }}
       transition={{ type: 'spring', stiffness: 320, damping: 30 }}
-      className="relative bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
+      className="relative bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
       style={{ fontFamily: 'Inter, sans-serif' }}
     >
       {onClose && step !== 'verify' && (
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-900 transition-colors text-xl leading-none z-10"
+          className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 transition-colors text-xl leading-none z-10"
         >
           ×
         </button>
       )}
 
-      <div className="px-8 pt-8 pb-6 border-b border-gray-100 dark:border-gray-900 text-center">
+      <div className="px-8 pt-8 pb-6 border-b border-neutral-100 dark:border-neutral-900 text-center">
         <AnimatePresence mode="wait">
           <motion.h1
             key={heading}
@@ -199,8 +199,8 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.18 }}
-            className="text-3xl font-normal text-gray-900 dark:text-white mb-1"
-            style={{ fontFamily: 'Playfair Display, serif' }}
+            className="text-3xl font-normal text-neutral-900 dark:text-white mb-1"
+           
           >
             {heading}
           </motion.h1>
@@ -212,7 +212,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.15 }}
-            className="text-sm text-gray-400 dark:text-gray-600 font-medium"
+            className="text-sm text-neutral-400 dark:text-neutral-600 font-medium"
           >
             {subheading}
           </motion.p>
@@ -235,11 +235,11 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
                     type="button"
                     onClick={handleResend}
                     disabled={resendCooldown > 0 || resendLoading}
-                    className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 underline underline-offset-2 transition-colors disabled:opacity-40"
+                    className="text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 underline underline-offset-2 transition-colors disabled:opacity-40"
                   >
                     {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : resendLoading ? 'Sending…' : 'Resend verification email'}
                   </button>
-                  {resendInfo && <p className="text-xs text-emerald-500">{resendInfo}</p>}
+                  {resendInfo && <p className="text-xs text-neutral-500">{resendInfo}</p>}
                   {resendError && <p className="text-xs text-red-400">{resendError}</p>}
                 </>
               )}
@@ -259,7 +259,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
               className="space-y-3"
             >
               <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700" size={15} />
+                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-300 dark:text-neutral-700" size={15} />
                 <input
                   type="email"
                   name="email"
@@ -275,7 +275,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
               <motion.button
                 type="submit"
                 disabled={loading || !email.trim()}
-                className="w-full py-3.5 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
+                className="w-full py-3.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
                 whileTap={{ scale: 0.98 }}
                 whileHover={{ scale: 1.01 }}
               >
@@ -294,16 +294,16 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
               onSubmit={handleSignIn}
               className="space-y-3"
             >
-              <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800">
-                <Mail size={13} className="text-gray-400 dark:text-gray-600 flex-shrink-0" />
-                <span className="text-sm text-gray-700 dark:text-gray-300 truncate flex-1">{email}</span>
-                <button type="button" onClick={goBack} className="flex items-center gap-1 text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors flex-shrink-0">
+              <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800">
+                <Mail size={13} className="text-neutral-400 dark:text-neutral-600 flex-shrink-0" />
+                <span className="text-sm text-neutral-700 dark:text-neutral-300 truncate flex-1">{email}</span>
+                <button type="button" onClick={goBack} className="flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors flex-shrink-0">
                   <ArrowLeft size={11} /> change
                 </button>
               </div>
               <input type="hidden" name="email" value={email} autoComplete="username" />
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700" size={15} />
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-300 dark:text-neutral-700" size={15} />
                 <input
                   ref={passwordRef}
                   type={showPassword ? 'text' : 'password'}
@@ -318,7 +318,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700 hover:text-gray-500 dark:hover:text-gray-400 transition-colors"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-300 dark:text-neutral-700 hover:text-neutral-500 dark:hover:text-neutral-400 transition-colors"
                 >
                   {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
                 </button>
@@ -326,7 +326,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
               <motion.button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3.5 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
+                className="w-full py-3.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
                 whileTap={{ scale: 0.98 }}
                 whileHover={{ scale: 1.01 }}
               >
@@ -336,15 +336,15 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
               {onRequestMagicLink && (
                 <>
                   <div className="flex items-center gap-3 my-1">
-                    <div className="flex-1 h-px bg-gray-200 dark:bg-white/10" />
-                    <span className="text-[11px] uppercase tracking-wider text-gray-400 dark:text-gray-600 font-medium">or</span>
-                    <div className="flex-1 h-px bg-gray-200 dark:bg-white/10" />
+                    <div className="flex-1 h-px bg-neutral-200 dark:bg-white/10" />
+                    <span className="text-[11px] uppercase tracking-wider text-neutral-400 dark:text-neutral-600 font-medium">or</span>
+                    <div className="flex-1 h-px bg-neutral-200 dark:bg-white/10" />
                   </div>
                   <button
                     type="button"
                     onClick={handleSendMagic}
                     disabled={magicLoading || magicCooldown > 0}
-                    className="w-full py-3.5 rounded-xl bg-transparent border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white text-sm font-semibold hover:bg-gray-100 dark:hover:bg-white/5 disabled:opacity-50 transition-colors"
+                    className="w-full py-3.5 rounded-xl bg-transparent border border-neutral-200 dark:border-white/10 text-neutral-900 dark:text-white text-sm font-semibold hover:bg-neutral-100 dark:hover:bg-white/5 disabled:opacity-50 transition-colors"
                   >
                     {magicLoading
                       ? 'Sending…'
@@ -353,7 +353,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
                         : 'Email me a sign-in link'}
                   </button>
                   {magicInfo && (
-                    <p className="text-xs text-gray-500 dark:text-gray-500 text-center -mt-1" style={{ fontFamily: 'system-ui, sans-serif' }}>
+                    <p className="text-xs text-neutral-500 dark:text-neutral-500 text-center -mt-1">
                       {magicInfo}
                     </p>
                   )}
@@ -372,17 +372,17 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
               onSubmit={handleSignUp}
               className="space-y-3"
             >
-              <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800">
-                <Mail size={13} className="text-gray-400 dark:text-gray-600 flex-shrink-0" />
-                <span className="text-sm text-gray-700 dark:text-gray-300 truncate flex-1">{email}</span>
-                <button type="button" onClick={goBack} className="flex items-center gap-1 text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors flex-shrink-0">
+              <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800">
+                <Mail size={13} className="text-neutral-400 dark:text-neutral-600 flex-shrink-0" />
+                <span className="text-sm text-neutral-700 dark:text-neutral-300 truncate flex-1">{email}</span>
+                <button type="button" onClick={goBack} className="flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors flex-shrink-0">
                   <ArrowLeft size={11} /> change
                 </button>
               </div>
               <input type="hidden" name="email" value={email} autoComplete="username" />
               <div className="grid grid-cols-2 gap-2">
                 <div className="relative">
-                  <UserIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700" size={15} />
+                  <UserIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-300 dark:text-neutral-700" size={15} />
                   <input
                     ref={firstNameRef}
                     type="text"
@@ -406,7 +406,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
                 />
               </div>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700" size={15} />
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-300 dark:text-neutral-700" size={15} />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   name="password"
@@ -421,7 +421,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-700 hover:text-gray-500 dark:hover:text-gray-400 transition-colors"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-300 dark:text-neutral-700 hover:text-neutral-500 dark:hover:text-neutral-400 transition-colors"
                 >
                   {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
                 </button>
@@ -429,24 +429,24 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
               {password && (() => {
                 const s = scorePassword(password);
                 return (
-                  <div className="-mt-2 px-1 space-y-1.5" style={{ fontFamily: 'system-ui, sans-serif' }}>
+                  <div className="-mt-2 px-1 space-y-1.5">
                     <div className="flex gap-1">
                       {[0, 1, 2, 3].map((i) => (
                         <div
                           key={i}
                           className={`flex-1 h-1 rounded-full transition-colors ${
-                            i < s.score ? s.color : 'bg-gray-200 dark:bg-white/10'
+                            i < s.score ? s.color : 'bg-neutral-200 dark:bg-white/10'
                           }`}
                         />
                       ))}
                     </div>
                     <div className="flex items-center justify-between text-[11px]">
                       <span className={`font-semibold ${
-                        s.score >= 3 ? 'text-emerald-600 dark:text-emerald-400'
-                        : s.score === 2 ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-red-600 dark:text-red-400'
+                        s.score >= 3 ? 'text-neutral-600 dark:text-neutral-400'
+                        : s.score === 2 ? 'text-neutral-600 dark:text-neutral-400'
+                        : 'text-neutral-600 dark:text-neutral-400'
                       }`}>{s.label}</span>
-                      <span className="text-gray-500 dark:text-gray-500">{s.hint}</span>
+                      <span className="text-neutral-500 dark:text-neutral-500">{s.hint}</span>
                     </div>
                   </div>
                 );
@@ -454,7 +454,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
               <motion.button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3.5 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
+                className="w-full py-3.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-black text-base font-bold disabled:opacity-40 transition-opacity"
                 whileTap={{ scale: 0.98 }}
                 whileHover={{ scale: 1.01 }}
               >
@@ -472,15 +472,15 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
               transition={{ duration: 0.2 }}
               className="text-center space-y-5"
             >
-              <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">
+              <p className="text-sm text-neutral-500 dark:text-neutral-400 leading-relaxed">
                 We've sent a verification link to{' '}
-                <span className="font-semibold text-gray-800 dark:text-gray-200">{email}</span>.{' '}
+                <span className="font-semibold text-neutral-800 dark:text-neutral-200">{email}</span>.{' '}
                 Please check your inbox and click the link to activate your account.
               </p>
 
               <div className="space-y-2">
                 {resendInfo && (
-                  <p className="text-xs text-emerald-500">{resendInfo}</p>
+                  <p className="text-xs text-neutral-500">{resendInfo}</p>
                 )}
                 {resendError && (
                   <p className="text-xs text-red-500">{resendError}</p>
@@ -489,7 +489,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
                   type="button"
                   onClick={handleResend}
                   disabled={resendCooldown > 0 || resendLoading}
-                  className="text-sm text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors disabled:opacity-40"
+                  className="text-sm text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors disabled:opacity-40"
                 >
                   {resendCooldown > 0
                     ? `Resend in ${resendCooldown}s`
@@ -502,7 +502,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
               <button
                 type="button"
                 onClick={goBack}
-                className="block mx-auto text-sm text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
+                className="block mx-auto text-sm text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
               >
                 Back
               </button>
@@ -513,13 +513,13 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onSignUp, onCheckEmail,
 
       {step === 'verify' && (
         <div className="px-8 pb-6 text-center">
-          <p className="text-xs text-gray-400 dark:text-gray-600">
+          <p className="text-xs text-neutral-400 dark:text-neutral-600">
             By continuing, you agree to our{' '}
-            <a href="/policies" className="underline underline-offset-2 hover:text-gray-600 dark:hover:text-gray-400 transition-colors">
+            <a href="/policies" className="underline underline-offset-2 hover:text-neutral-600 dark:hover:text-neutral-400 transition-colors">
               Terms of Service
             </a>{' '}
             and{' '}
-            <a href="/policies" className="underline underline-offset-2 hover:text-gray-600 dark:hover:text-gray-400 transition-colors">
+            <a href="/policies" className="underline underline-offset-2 hover:text-neutral-600 dark:hover:text-neutral-400 transition-colors">
               Privacy Policy
             </a>
             .
