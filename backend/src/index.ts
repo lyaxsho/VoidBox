@@ -1,4 +1,5 @@
 import './env.js'; // Must be first — loads .env before other modules
+import './logRedact.js'; // Scrub tokens from every log line (axios errors print the bot token)
 import { startFleetTelemetry } from './fleetTelemetry.js';
 import { patchGramJsCrypto } from './wasmIge.js';
 patchGramJsCrypto();
