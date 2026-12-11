@@ -31,7 +31,8 @@ import {
   MessageSquare,
   Compass,
   Link,
-  QrCode
+  QrCode,
+  FileText
 } from './icons';
 
 type Tab = 'privacy' | 'terms' | 'info' | 'contact';
@@ -504,64 +505,46 @@ const PoliciesPage: React.FC = () => {
   const currentTopic = topicData[activeTopic];
 
   return (
-    <div className="min-h-screen p-6 md:p-12">
-      <div className="max-w-5xl mx-auto">
-        <h1 className="text-4xl font-light text-neutral-900 dark:text-white mb-2" style={{ fontFamily: 'Georgia, serif' }}>
-          Legal & System Information
-        </h1>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-8">
-          Explore legal terms, interactive technical diagrams, and developer contact details.
-        </p>
+    <div className="min-h-screen px-5 sm:px-8 xl:px-12 py-8 xl:py-10 text-black dark:text-white">
+      <div className="max-w-[1180px] mx-auto">
+        <header className="flex flex-col gap-2 mb-7">
+          <span className="text-[16px] text-black/70 dark:text-white/75">About VoidBox</span>
+          <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">How it works, in plain words.</h1>
+          <p className="text-[16px] text-black/55 dark:text-white/55 max-w-[560px]">Privacy, terms, how your files travel, and how to reach us.</p>
+        </header>
 
-        <div className="flex flex-wrap gap-2 mb-8 border-b border-neutral-200 dark:border-neutral-800 pb-4">
-          <button
-            onClick={() => setActiveTab('privacy')}
-            className={`px-5 h-11 rounded-lg text-sm font-semibold transition-colors border ${
-              activeTab === 'privacy'
-                ? 'bg-neutral-900 dark:bg-white text-white dark:text-black border-neutral-900 dark:border-white'
-                : 'bg-transparent text-neutral-700 dark:text-neutral-300 border-transparent hover:bg-neutral-100 dark:hover:bg-white/5'
-            }`}
-          >
-            Privacy Policy
-          </button>
-          <button
-            onClick={() => setActiveTab('terms')}
-            className={`px-5 h-11 rounded-lg text-sm font-semibold transition-colors border ${
-              activeTab === 'terms'
-                ? 'bg-neutral-900 dark:bg-white text-white dark:text-black border-neutral-900 dark:border-white'
-                : 'bg-transparent text-neutral-700 dark:text-neutral-300 border-transparent hover:bg-neutral-100 dark:hover:bg-white/5'
-            }`}
-          >
-            Terms of Use
-          </button>
-          <button
-            onClick={() => setActiveTab('info')}
-            className={`px-5 h-11 rounded-lg text-sm font-semibold transition-colors border flex items-center gap-2 ${
-              activeTab === 'info'
-                ? 'bg-neutral-900 dark:bg-white text-white dark:text-black border-neutral-900 dark:border-white'
-                : 'bg-transparent text-neutral-600 dark:text-neutral-400 border-transparent hover:bg-neutral-100 dark:hover:bg-white/5'
-            }`}
-          >
-            <Zap size={15} />
-            How It Works
-          </button>
-          <button
-            onClick={() => setActiveTab('contact')}
-            className={`px-5 h-11 rounded-lg text-sm font-semibold transition-colors border flex items-center gap-2 ${
-              activeTab === 'contact'
-                ? 'bg-neutral-900 dark:bg-white text-white dark:text-black border-neutral-900 dark:border-white'
-                : 'bg-transparent text-neutral-700 dark:text-neutral-300 border-transparent hover:bg-neutral-100 dark:hover:bg-white/5'
-            }`}
-          >
-            <Mail size={15} />
-            Contact Us
-          </button>
+        <div role="tablist" aria-label="About sections" className="flex flex-wrap gap-2 mb-9 pb-5 border-b border-black/[0.07] dark:border-white/[0.08]"
+          onKeyDown={(e) => {
+            const order: Tab[] = ['privacy', 'terms', 'info', 'contact'];
+            const i = order.indexOf(activeTab);
+            const next = e.key === 'ArrowRight' ? order[(i + 1) % order.length] : e.key === 'ArrowLeft' ? order[(i + order.length - 1) % order.length] : e.key === 'Home' ? order[0] : e.key === 'End' ? order[order.length - 1] : null;
+            if (!next) return;
+            e.preventDefault();
+            setActiveTab(next);
+            (e.currentTarget.querySelector(`[data-tab="${next}"]`) as HTMLElement | null)?.focus();
+          }}>
+          {([
+            { id: 'privacy', label: 'Privacy', Icon: Shield },
+            { id: 'terms', label: 'Terms', Icon: FileText },
+            { id: 'info', label: 'How it works', Icon: Zap },
+            { id: 'contact', label: 'Contact', Icon: Mail },
+          ] as const).map(({ id, label, Icon }) => {
+            const on = activeTab === id;
+            return (
+              <button key={id} type="button" role="tab" data-tab={id} aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => setActiveTab(id)}
+                className={`h-[38px] px-[15px] rounded-full border text-[13.5px] whitespace-nowrap inline-flex items-center gap-2 transition-colors ${on
+                  ? 'border-[#cfc9ff]/50 bg-gradient-to-b from-[#cfc9ff]/[0.22] to-[#cfc9ff]/[0.06] text-black dark:text-white'
+                  : 'border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-black/75 dark:text-white/75 hover:text-black dark:hover:text-white'}`}>
+                <Icon size={14} />{label}
+              </button>
+            );
+          })}
         </div>
 
         {activeTab === 'privacy' && (
           <div className="text-neutral-700 dark:text-neutral-300 space-y-6 max-w-4xl">
             <section className="space-y-4">
-              <h2 className="text-2xl font-semibold text-neutral-900 dark:text-white">Privacy Policy</h2>
+              <h2 className="font-serif font-normal text-[32px] leading-[1.1] tracking-[-0.02em] text-neutral-900 dark:text-white">Privacy Policy</h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-500">Last updated: May 2026</p>
               
               <h3 className="text-lg font-semibold text-neutral-900 dark:text-white pt-2">1. Information Collection & Storage Mechanisms</h3>
@@ -623,7 +606,7 @@ const PoliciesPage: React.FC = () => {
         {activeTab === 'terms' && (
           <div className="text-neutral-700 dark:text-neutral-300 space-y-6 max-w-4xl">
             <section className="space-y-4">
-              <h2 className="text-2xl font-semibold text-neutral-900 dark:text-white">Terms of Use</h2>
+              <h2 className="font-serif font-normal text-[32px] leading-[1.1] tracking-[-0.02em] text-neutral-900 dark:text-white">Terms of Use</h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-500">Last updated: May 2026</p>
 
               <h3 className="text-lg font-semibold text-neutral-900 dark:text-white pt-2">1. Gateway Usage & System Limits</h3>

@@ -426,7 +426,7 @@ export const MOBILE_HTML = `<main style="width: 390px; background: #050506; colo
   </section>
 
   <section aria-label="Drop" style="padding: 48px 24px; display: flex; flex-direction: column; gap: 18px; border-top: 1px solid rgba(255,255,255,.06);">
-    <h2 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 36px; line-height: 1.06;">Whatever matters. Drop it here.</h2>
+    <h2 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 36px; line-height: 1.06;">Whatever matters. <span style="font-style: italic;">Drop it here.</span></h2>
     <p style="margin: 0; font-size: 16px; line-height: 1.5; color: rgba(255,255,255,.6);">PDFs, photos, video, code and notes. Share from any app, paste, or pick.</p>
     <div style="align-self: center;"><svg viewBox="0 0 440 330" width="300" height="225" style="display: block; overflow: visible;" aria-hidden="true">
   <defs>
@@ -454,14 +454,14 @@ export const MOBILE_HTML = `<main style="width: 390px; background: #050506; colo
   </section>
 
   <section aria-label="Storage" style="padding: 48px 24px; display: flex; flex-direction: column; gap: 16px; border-top: 1px solid rgba(255,255,255,.06);">
-    <h2 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 36px; line-height: 1.06;">Powered by Telegram. Designed for you.</h2>
+    <h2 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 36px; line-height: 1.06;">Powered by Telegram. <span style="font-style: italic;">Designed for you.</span></h2>
     <p style="margin: 0; font-size: 16px; line-height: 1.5; color: rgba(255,255,255,.6);">VoidBox keeps your files on Telegram. You choose which channel holds them.</p>
     <div style="display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border-radius: 18px; border: 1px solid rgba(207,201,255,.45);"><span style="font-size: 12.5px; color: #cfc9ff;">Secure</span><strong style="font-weight: 500; font-size: 16px;">A private channel on your Telegram</strong><span style="font-size: 13px; color: rgba(255,255,255,.55);">Linked once with your account. Only you can open it.</span></div>
     <div style="display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border-radius: 18px; border: 1px dashed rgba(255,255,255,.2);"><span style="font-size: 12.5px; color: rgba(255,255,255,.6);">Standard</span><strong style="font-weight: 500; font-size: 16px;">VoidBox’s shared channel</strong><span style="font-size: 13px; color: rgba(255,255,255,.55);">No setup. Anyone with the link can open it.</span></div>
   </section>
 
   <section aria-label="The vault" style="padding: 48px 24px; display: flex; flex-direction: column; gap: 18px; border-top: 1px solid rgba(255,255,255,.06);">
-    <h2 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 36px; line-height: 1.06;">Order, out of chaos.</h2>
+    <h2 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 36px; line-height: 1.06;">Order, <span style="font-style: italic;">out of chaos.</span></h2>
     <div style="border-radius: 22px; border: 1px solid rgba(255,255,255,.12); background: #0b0b0d; padding: 18px; display: flex; flex-direction: column; gap: 14px;">
       <span style="font-size: 12.5px; color: rgba(255,255,255,.6);">Good evening, Ada</span>
       <span style="font-family: 'Playfair Display', serif; font-size: 26px; line-height: 1.05;">Your vault, organized.</span>
@@ -477,15 +477,15 @@ export const MOBILE_HTML = `<main style="width: 390px; background: #050506; colo
   </section>
 
   <section aria-label="Your rules" style="padding: 48px 24px; display: flex; flex-direction: column; gap: 14px; border-top: 1px solid rgba(255,255,255,.06);">
-    <h2 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 36px; line-height: 1.06;">Your files. Your rules.</h2>
+    <h2 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 36px; line-height: 1.06;">Your files. <span style="font-style: italic;">Your rules.</span></h2>
     <div style="border-radius: 20px; border: 1px solid rgba(207,201,255,.4); background: #0b0b0d; padding: 20px; display: flex; flex-direction: column; gap: 10px;">
       <span style="font-family: 'Playfair Display', serif; font-size: 28px;">Secure</span>
-      <span style="display: flex; justify-content: space-between; gap: 12px; font-size: 14px;"><span style="color: rgba(255,255,255,.55);">Stored in</span><span style="text-align: right;">A private channel on your Telegram</span></span>
+      <span style="display: flex; justify-content: space-between; gap: 12px; font-size: 14px;"><span style="color: rgba(255,255,255,.55); white-space: nowrap;">Stored in</span><span style="text-align: right;">A private channel on your Telegram</span></span>
       <span style="display: flex; justify-content: space-between; font-size: 14px;"><span style="color: rgba(255,255,255,.55);">Per upload</span>Up to 8 GB</span>
     </div>
     <div style="border-radius: 20px; border: 1px solid rgba(255,255,255,.12); background: #0b0b0d; padding: 20px; display: flex; flex-direction: column; gap: 10px;">
       <span style="font-family: 'Playfair Display', serif; font-size: 28px;">Standard</span>
-      <span style="display: flex; justify-content: space-between; gap: 12px; font-size: 14px;"><span style="color: rgba(255,255,255,.55);">Stored in</span><span style="text-align: right;">VoidBox’s shared channel</span></span>
+      <span style="display: flex; justify-content: space-between; gap: 12px; font-size: 14px;"><span style="color: rgba(255,255,255,.55); white-space: nowrap;">Stored in</span><span style="text-align: right;">VoidBox’s shared channel</span></span>
       <span style="display: flex; justify-content: space-between; font-size: 14px;"><span style="color: rgba(255,255,255,.55);">Per upload</span>Up to 8 GB</span>
     </div>
   </section>

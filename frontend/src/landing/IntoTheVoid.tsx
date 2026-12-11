@@ -168,32 +168,78 @@ function Film() {
 }
 
 /**
- * Phones and tablets: the approved single-column markup. The desktop film does not fit a phone,
- * so each chapter plays its own short entrance as it scrolls into view (CSS in landing.css;
- * nothing moves under reduced motion), and the top bar stays reachable.
+ * Phones and tablets: the approved single-column markup, played as a scroll-scrubbed film like
+ * desktop. Each chapter gets its scroll progress as CSS variables (--p entering, --x leaving), and
+ * the Drop chapter pins while its sheets fall into the folder. Styles live in landing.css; under
+ * reduced motion no variables are written and every chapter shows its finished state.
  */
 function Phone() {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
+    const main = root.querySelector<HTMLElement>('main');
     const sections = Array.from(root.querySelectorAll<HTMLElement>('main > section'));
     const nav = root.querySelector<HTMLElement>('main > nav');
     if (nav) nav.classList.add('vb-phone-nav');
-    sections.forEach((section, index) => { section.dataset.reveal = index === 0 ? 'in' : ''; });
-    if (!('IntersectionObserver' in window)) { sections.forEach((section) => { section.dataset.reveal = 'in'; }); return; }
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
-        (entry.target as HTMLElement).dataset.reveal = 'in';
-        observer.unobserve(entry.target);
-      });
-    }, { rootMargin: '0px 0px -12% 0px', threshold: 0.12 });
-    sections.slice(1).forEach((section) => observer.observe(section));
-    const onScroll = () => nav?.classList.toggle('is-scrolled', window.scrollY > 8);
-    onScroll();
+    const bar = document.createElement('span');
+    bar.className = 'vb-phone-progress';
+    bar.setAttribute('aria-hidden', 'true');
+    nav?.appendChild(bar);
+
+    // Drop pins: its content moves into a sticky stage inside a taller section.
+    const drop = sections.find((s) => s.getAttribute('aria-label') === 'Drop');
+    if (drop && !drop.querySelector('.vb-phone-stage')) {
+      const stage = document.createElement('div');
+      stage.className = 'vb-phone-stage';
+      while (drop.firstChild) stage.appendChild(drop.firstChild);
+      drop.appendChild(stage);
+      drop.classList.add('vb-phone-pin');
+    }
+
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const clamp = (v: number) => Math.min(1, Math.max(0, v));
+    const ease = (t: number) => 1 - Math.pow(1 - t, 3);
+    let frame = 0;
+    const draw = () => {
+      frame = 0;
+      const vh = window.innerHeight;
+      nav?.classList.toggle('is-scrolled', window.scrollY > 8);
+      if (main) {
+        const total = clamp(window.scrollY / Math.max(1, main.offsetHeight - vh));
+        bar.style.transform = `scaleX(${total})`;
+      }
+      if (reduce.matches) return;
+      for (const s of sections) {
+        const r = s.getBoundingClientRect();
+        const enter = clamp((vh - r.top) / (vh * 0.7));
+        const leave = clamp(-r.top / Math.max(1, r.height * 0.8));
+        s.style.setProperty('--p', ease(enter).toFixed(4));
+        s.style.setProperty('--x', leave.toFixed(4));
+        if (s === drop) {
+          // 0 when the stage pins, 1 when it lets go.
+          const pin = clamp(-r.top / Math.max(1, r.height - vh));
+          s.style.setProperty('--pin', pin.toFixed(4));
+          for (let i = 0; i < 4; i++) s.style.setProperty(`--s${i}`, ease(clamp((pin - 0.08 - i * 0.13) / 0.3)).toFixed(4));
+        }
+      }
+    };
+    const onScroll = () => { if (!frame) frame = requestAnimationFrame(draw); };
+    const onMotion = () => {
+      if (reduce.matches) sections.forEach((s) => ['--p', '--x', '--pin', '--s0', '--s1', '--s2', '--s3'].forEach((k) => s.style.removeProperty(k)));
+      root.classList.toggle('is-film', !reduce.matches);
+      draw();
+    };
+    onMotion();
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => { observer.disconnect(); window.removeEventListener('scroll', onScroll); };
+    window.addEventListener('resize', onScroll);
+    reduce.addEventListener('change', onMotion);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      reduce.removeEventListener('change', onMotion);
+    };
   }, []);
   return <div ref={ref} className="vb-landing-phone" dangerouslySetInnerHTML={{ __html: MOBILE_HTML }} />;
 }
