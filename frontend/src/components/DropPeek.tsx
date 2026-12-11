@@ -8,7 +8,7 @@ import { motion } from 'framer-motion';
 import type { FileItem } from '../types';
 import { X, Download, Link as LinkIcon, Star, ArrowRight } from './icons';
 
-import { fileKind, formatSize, relativeTime, expiryLabel } from './DropsList';
+import { dropSize, fileKind, relativeTime, expiryLabel } from './DropsList';
 
 const PdfPreview = lazy(() => import('./PdfPreview'));
 
@@ -69,7 +69,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
   }, [file.content, file.size, file.type, isText, kindWord, slug, thumbnail]);
   const rows: [string, string][] = [
     ['Type', file.type === 'note' ? 'Note' : `${label.toUpperCase()} ${kindWord}`],
-    ['Size', formatSize(file.size)],
+    ['Size', dropSize(file)],
     ['Uploaded', relativeTime(file.created_at || file.uploadedAt)],
     ['Stored', file.storage_mode === 'secure' ? 'Secure' : 'Standard'],
     ['Expires', exp.text],
@@ -123,7 +123,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
       <div className="flex items-center gap-2.5">
         <span className="flex-1 min-w-0 flex flex-col gap-0.5">
           <strong className="font-medium text-[15.5px] truncate">{file.name}</strong>
-          <span className="text-[12.5px] text-black/52 dark:text-white/52">{formatSize(file.size)}</span>
+          <span className="text-[12.5px] text-black/52 dark:text-white/52">{dropSize(file)}</span>
         </span>
         <IconAction type="button" autoFocus onClick={onClose} aria-label="Close Quick Look" className="w-[30px] h-[30px] rounded-[9px] flex items-center justify-center bg-black/[0.05] dark:bg-white/[0.06] hover:bg-black/[0.1] dark:hover:bg-white/[0.12]"><X size={14} /></IconAction>
       </div>
@@ -158,7 +158,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
       </div>
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        <span className="mr-auto text-[14px] text-black/55 dark:text-white/55 tabular">{formatSize(file.size)} · {rows[0]?.[1] ?? label}</span>
+        <span className="mr-auto text-[14px] text-black/55 dark:text-white/55 tabular">{dropSize(file)} · {rows[0]?.[1] ?? label}</span>
         <IconAction type="button" onClick={() => onCopyLink(file)} aria-label="Copy share link" title="Copy share link" className={`${action} !w-11`}><LinkIcon size={17} /></IconAction>
         <IconAction type="button" onClick={() => onDownload(file)} aria-label="Download" title="Download" disabled={file.type === 'note'} className={`${action} !w-11 disabled:opacity-40`}><Download size={17} /></IconAction>
         <IconAction type="button" onClick={() => onStar(file)} aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred} title={file.starred ? 'Remove star' : 'Star'} className={`${action} !w-11`}>

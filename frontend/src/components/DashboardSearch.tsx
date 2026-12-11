@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileItem } from '../types';
 import { Search, FolderOpen, X } from './icons';
-import { fileKind, formatSize } from './DropsList';
+import { dropSize, fileKind } from './DropsList';
 
 interface Props {
   files: FileItem[];
@@ -70,7 +70,7 @@ export default function DashboardSearch({ files, folders, onOpenFile, onOpenFold
             <p className="px-3 py-3 text-[13.5px] text-black/55 dark:text-white/55">No drops match “{q.trim()}”.</p>
           ) : hits.map((h, i) => {
             const label = h.kind === 'folder' ? h.name : h.file.name || 'Untitled note';
-            const meta = h.kind === 'folder' ? `${files.filter((f) => f.folder === h.name).length} drops` : `${formatSize(h.file.size)}${h.file.folder ? ` · ${h.file.folder}` : ''}`;
+            const meta = h.kind === 'folder' ? `${files.filter((f) => f.folder === h.name).length} drops` : `${dropSize(h.file)}${h.file.folder ? ` · ${h.file.folder}` : ''}`;
             const Icon = h.kind === 'folder' ? FolderOpen : fileKind(h.file).Icon;
             return (
               <button key={h.kind + label + i} type="button" role="option" aria-selected={i === active}

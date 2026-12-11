@@ -69,6 +69,32 @@ export function useAuth() {
       .finally(() => setLoading(false));
   }, []);
 
+  // The download token in <img>/<video>/PDF URLs lives 12 h. Phones keep tabs alive for days, so
+  // previews and thumbnails silently 401 after that. Fetch a fresh one when it is close to expiry.
+  const downloadToken = user?.download_token;
+  useEffect(() => {
+    if (!downloadToken) return;
+    let expiresAt = 0;
+    try { expiresAt = JSON.parse(atob(downloadToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp * 1000; } catch { return; }
+    const refresh = () => {
+      const token = localStorage.getItem(TOKEN_KEY);
+      if (!token || document.visibilityState === 'hidden' || expiresAt - Date.now() > 30 * 60 * 1000) return;
+      fetch(`${BASE_URL}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!data?.user) return;
+          localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+          if (data.token) localStorage.setItem(TOKEN_KEY, data.token);
+          setUser(data.user);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [downloadToken]);
+
   const signUp = useCallback(
     async (email: string, password: string, firstName?: string, lastName?: string) => {
       try {

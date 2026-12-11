@@ -446,6 +446,9 @@ button, a, [role='button'], input, textarea, select {
 .vb-animated-rows .animated-list__track.grid { display: grid; }
 .vb-animated-rows .animated-list__track.gap-3 { gap: .75rem; }
 .vb-animated-rows .animated-list__track.gap-4 { gap: 1rem; }
+/* My Drops grid on phones: two-column masonry (tiles keep their thumbnail's shape). */
+@media (max-width: 639.98px) { .vb-animated-rows .animated-list__track.columns-2 { display: block; column-gap: .625rem; } }
+@media (min-width: 640px) { .vb-animated-rows .animated-list__track.sm\:grid { display: grid; gap: .75rem; } }
 .vb-liquid-host { isolation: isolate; }
 :root { --vb-pinned-edge: #555; }
 .dark { --vb-pinned-edge: #a0a0a0; }

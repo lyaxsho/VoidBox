@@ -2,7 +2,7 @@ import { trashRequest } from '../lib/trash';
 import { Atmosphere } from './approved/atmosphere';
 import { IconAction, DeleteHold } from './approved/controls';
 import CopyChip from './CopyChip';
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Download, Clock, Code, Eye, QrCode, X, AlertTriangle, Plus, File as FileIcon, Link as LinkIcon, Star, Database, Calendar, Lock, Globe } from './icons';
@@ -137,6 +137,20 @@ function renderMarkdown(md: string): string {
 }
 
 
+/** Phones often upload with an empty or generic type (HEIC, MKV, files from other apps). Guess from the name so they still preview. */
+const MIME_BY_EXT: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
+  bmp: 'image/bmp', svg: 'image/svg+xml', heic: 'image/heic', heif: 'image/heif', ico: 'image/x-icon',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', '3gp': 'video/3gpp', ogv: 'video/ogg',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
+  pdf: 'application/pdf', zip: 'application/zip', txt: 'text/plain',
+};
+function withMime<T extends { name?: string; mimetype?: string } | null | undefined>(info: T): T {
+  if (!info || (info.mimetype && info.mimetype !== 'application/octet-stream')) return info;
+  const guess = MIME_BY_EXT[getFileExt(info.name)];
+  return guess ? { ...info, mimetype: guess } : info;
+}
+
 /** Files up to this size are fetched whole into a blob (cached, instant re-open). */
 const BLOB_PREVIEW_MAX = 20 * 1024 * 1024;
 
@@ -184,7 +198,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const cachedNote = peekNoteContent(initialSlug);
   const cachedZip = peekZipList(initialSlug);
 
-  const [fileInfo, setFileInfo] = useState<any>(cachedInfo);
+  const [fileInfo, setFileInfoRaw] = useState<any>(() => withMime(cachedInfo));
+  const setFileInfo = useCallback((next: any) => {
+    setFileInfoRaw((prev: any) => withMime(typeof next === 'function' ? next(prev) : next));
+  }, []);
   const [loading, setLoading] = useState(!cachedInfo);
   const [error, setError] = useState<string | null>(null);
   const [noteContent, setNoteContent] = useState<string | null>(cachedNote);
@@ -204,6 +221,13 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const [codeContent, setCodeContent] = useState<string | null>(cachedNote);
   const [codeLoading, setCodeLoading] = useState(false);
   const [viewMode, setViewMode] = useState<'source' | 'rendered'>('source');
+  // Phones wrap long code lines instead of scrolling sideways.
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
+  useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth < 640);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // ── Background upload progress ────────────────────────────────────────────────────────────
   type TgStatus = 'pending' | 'uploading' | 'done' | 'failed';
@@ -490,6 +514,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       setNoteLoading(true);
       getCachedNoteContent(slug)
         .then((text) => { if (!cancelled) setNoteContent(text); })
+        .catch(() => { if (!cancelled) setPreviewFailed(true); })
         .finally(() => { if (!cancelled) setNoteLoading(false); });
       return () => { cancelled = true; };
     } else {
@@ -517,6 +542,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     setCodeLoading(true);
     getCachedNoteContent(slug)
       .then((text) => { if (!cancelled) setCodeContent(text); })
+      .catch(() => {})
       .finally(() => { if (!cancelled) setCodeLoading(false); });
     return () => { cancelled = true; };
   }, [fileInfo, file]);
@@ -694,16 +720,19 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   } else if (tooLargeToPreview) {
     preview = <div className="mx-auto max-w-lg text-center text-neutral-400 italic mb-6">File is too large to preview (over {Math.round(previewLimit(fileInfo?.mimetype) / 1024 / 1024)} MB). Use the Download button.</div>;
   } else if (previewFailed) {
-    preview = <div className="mx-auto px-5 text-center text-neutral-600 dark:text-neutral-400" role="status">Preview unavailable. Use Download to try opening the file separately.</div>;
+    preview = <div className="mx-auto px-5 text-center text-neutral-600 dark:text-neutral-400" role="status">This file can't be shown in your browser. Download it to open it in another app.</div>;
   } else if (previewLoading) {
     preview = <div className="mx-auto text-center text-neutral-600 dark:text-neutral-400" role="status">Loading preview…</div>;
   } else if (fileInfo?.mimetype?.startsWith('image/')) {
-    preview = <img src={previewUrl || getDownloadUrl(slug)} alt={fileInfo.name} className={`mx-auto max-h-96 rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
+    // The cached blob URL can be revoked under us; retry once from the server before giving up.
+    const direct = getDownloadUrl(slug, { preview: true });
+    preview = <img src={previewUrl || direct} alt={fileInfo.name}
+      onError={() => { if (previewUrl && previewUrl !== direct) setPreviewUrl(direct); else setPreviewFailed(true); }} className={`mx-auto max-w-full h-auto max-h-[70vh] object-contain rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
   } else if (fileInfo?.mimetype?.startsWith('video/')) {
     preview = <video src={previewUrl || getDownloadUrl(slug)} controls className={`mx-auto max-h-96 rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
   } else if (fileInfo?.mimetype?.startsWith('audio/')) {
     preview = (
-      <audio controls className={`mx-auto w-full max-w-2xl mb-6${theme === 'dark' ? ' bg-white text-black' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white', color: 'black' } : {}}>
+      <audio controls onError={() => setPreviewFailed(true)} className={`mx-auto w-full max-w-2xl mb-6${theme === 'dark' ? ' bg-white text-black' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white', color: 'black' } : {}}>
         <source src={previewUrl || getDownloadUrl(slug)} type={fileInfo.mimetype} />
         Your browser does not support the audio element.
       </audio>
@@ -816,7 +845,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 language={getPrismLang(ext)}
                 style={theme === 'dark' ? oneDark : oneLight}
                 showLineNumbers
-                wrapLongLines={false}
+                wrapLongLines={narrow}
                 customStyle={{
                   margin: 0,
                   padding: '12px 0',
@@ -824,12 +853,13 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                   fontSize: '13px',
                   lineHeight: '1.55',
                   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                  whiteSpace: 'pre',
+                  whiteSpace: narrow ? 'pre-wrap' : 'pre',
+                  overflowWrap: narrow ? 'anywhere' : undefined,
                 }}
                 codeTagProps={{
                   style: {
                     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                    whiteSpace: 'pre',
+                    whiteSpace: narrow ? 'pre-wrap' : 'pre',
                   },
                 }}
                 lineNumberStyle={{
