@@ -67,7 +67,7 @@ export default function IntoTheVoid({ onStart, onSignIn, signedIn = false }: Pro
     <div ref={rootRef} className="vb-landing" onClick={onAction}>
       {mode === 'cinematic' && <Film />}
       {mode === 'stacked' && <Stacked />}
-      {mode === 'phone' && <div className="vb-landing-phone" dangerouslySetInnerHTML={{ __html: MOBILE_HTML }} />}
+      {mode === 'phone' && <Phone />}
       <LandingFooter onSignIn={onSignIn} signedIn={signedIn} />
     </div>
   );
@@ -165,6 +165,37 @@ function Film() {
       </div>
     </section>
   );
+}
+
+/**
+ * Phones and tablets: the approved single-column markup. The desktop film does not fit a phone,
+ * so each chapter plays its own short entrance as it scrolls into view (CSS in landing.css;
+ * nothing moves under reduced motion), and the top bar stays reachable.
+ */
+function Phone() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const sections = Array.from(root.querySelectorAll<HTMLElement>('main > section'));
+    const nav = root.querySelector<HTMLElement>('main > nav');
+    if (nav) nav.classList.add('vb-phone-nav');
+    sections.forEach((section, index) => { section.dataset.reveal = index === 0 ? 'in' : ''; });
+    if (!('IntersectionObserver' in window)) { sections.forEach((section) => { section.dataset.reveal = 'in'; }); return; }
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        (entry.target as HTMLElement).dataset.reveal = 'in';
+        observer.unobserve(entry.target);
+      });
+    }, { rootMargin: '0px 0px -12% 0px', threshold: 0.12 });
+    sections.slice(1).forEach((section) => observer.observe(section));
+    const onScroll = () => nav?.classList.toggle('is-scrolled', window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => { observer.disconnect(); window.removeEventListener('scroll', onScroll); };
+  }, []);
+  return <div ref={ref} className="vb-landing-phone" dangerouslySetInnerHTML={{ __html: MOBILE_HTML }} />;
 }
 
 /** Reduced motion, tablets and short screens: the same compositions as normal sections. */

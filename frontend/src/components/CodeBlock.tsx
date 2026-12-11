@@ -43,15 +43,16 @@ for (const [name, grammar] of Object.entries(LANGS)) SyntaxHighlighter.registerL
 
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace';
 
-export default function CodeBlock({ code, language, theme }: { code: string; language: string; theme: 'dark' | 'light' }) {
+/** wrap: phones wrap long lines instead of scrolling sideways. */
+export default function CodeBlock({ code, language, theme, wrap = false }: { code: string; language: string; theme: 'dark' | 'light'; wrap?: boolean }) {
   return (
     <SyntaxHighlighter
       language={language}
       style={theme === 'dark' ? oneDark : oneLight}
       showLineNumbers
-      wrapLongLines={false}
-      customStyle={{ margin: 0, padding: '12px 0', background: 'transparent', fontSize: '13px', lineHeight: '1.55', fontFamily: MONO, whiteSpace: 'pre' }}
-      codeTagProps={{ style: { fontFamily: MONO, whiteSpace: 'pre' } }}
+      wrapLongLines={wrap}
+      customStyle={{ margin: 0, padding: '12px 0', background: 'transparent', fontSize: '13px', lineHeight: '1.55', fontFamily: MONO, whiteSpace: wrap ? 'pre-wrap' : 'pre', overflowWrap: wrap ? 'anywhere' : undefined }}
+      codeTagProps={{ style: { fontFamily: MONO, whiteSpace: wrap ? 'pre-wrap' : 'pre' } }}
       lineNumberStyle={{
         minWidth: '3em',
         paddingRight: '1em',

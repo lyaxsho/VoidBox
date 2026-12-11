@@ -9,7 +9,7 @@ import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import type { FileItem, PageType } from '../types';
 import { FolderOpen, FileText, Zap, Upload, Plus } from './icons';
-import { fileKind, formatSize, relativeTime } from './DropsList';
+import { dropSize, fileKind, formatSize, relativeTime } from './DropsList';
 import { TiltCard } from './physics/TiltCard';
 import DashboardSearch from './DashboardSearch';
 
@@ -116,7 +116,7 @@ const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onP
       <Atmosphere kind="veil" />
       <div className="max-w-[1180px] mx-auto flex flex-col gap-7">
         <header className="flex flex-wrap items-start gap-4">
-          <div className="flex-1 min-w-[300px] flex flex-col gap-2">
+          <div className="flex-1 min-w-[min(300px,100%)] flex flex-col gap-2">
             <span className="text-[16px] text-black/70 dark:text-white/75">{greeting()}{firstName ? `, ${firstName}` : ''}</span>
             <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Your vault, organized.</h1>
             <p className="text-[16px] text-black/55 dark:text-white/55">Files, notes and links, stored in Telegram and nowhere else.</p>
@@ -128,15 +128,16 @@ const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onP
         </header>
 
         <AnimatedContent trigger="mount" once duration={reduce ? 0 : 0.28} distance={reduce ? 0 : 6} initialOpacity={reduce ? 1 : .85}>
-        <section className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+        <section className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           {statCards.map((s, i) => (
-            <motion.div key={s.label} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, delay: i * 0.04, ease: EASE }} className={`${panel} p-5 flex items-center gap-4`}>
-              <span className="w-11 h-11 rounded-[13px] flex items-center justify-center bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08]"><s.icon size={20} /></span>
-              <span className="flex flex-col">
-                <strong className="text-[26px] font-medium leading-tight tabular">{/^\d+$/.test(s.value) ? <CountUp to={Number(s.value)} duration={0.62} /> : s.value}</strong>
-                <span className="text-[14px] text-black/55 dark:text-white/55">{s.label}</span>
+            <motion.div key={s.label} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, delay: i * 0.04, ease: EASE }} className={`${panel} min-w-0 px-3.5 py-3.5 sm:p-5 flex items-center gap-3 sm:gap-4`}>
+              <span className="shrink-0 w-9 h-9 sm:w-11 sm:h-11 rounded-[11px] sm:rounded-[13px] flex items-center justify-center bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08]"><s.icon size={18} /></span>
+              <span className="flex min-w-0 flex-col">
+                <strong className="text-[20px] sm:text-[26px] font-medium leading-tight tabular truncate">{/^\d+$/.test(s.value) ? <CountUp to={Number(s.value)} duration={0.62} /> : s.value}</strong>
+                <span className="text-[13px] sm:text-[14px] text-black/55 dark:text-white/55 truncate">{s.label}</span>
+                {s.note && <span className="sm:hidden text-[11.5px] text-black/45 dark:text-white/45 truncate">{s.note}</span>}
               </span>
-              {s.note && <span className="ml-auto text-xs px-2.5 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.07] text-black/70 dark:text-white/75">{s.note}</span>}
+              {s.note && <span className="hidden sm:inline ml-auto whitespace-nowrap text-xs px-2.5 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.07] text-black/70 dark:text-white/75">{s.note}</span>}
             </motion.div>
           ))}
         </section>
@@ -190,7 +191,7 @@ const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onP
           </div>
         </section>
 
-        <section className="flex flex-col gap-3.5">
+        {stats.topFolders.length > 0 && <section className="flex flex-col gap-3.5">
           <div className="flex items-baseline"><h2 className="font-serif font-normal text-[26px]">Folders</h2><button type="button" onClick={() => onPageChange('library')} className="ml-auto text-[14px] text-black/55 dark:text-white/55 hover:text-black dark:hover:text-white">Open My Drops</button></div>
           <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
             {stats.topFolders.map((f) => (
@@ -215,7 +216,7 @@ const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onP
               <Plus size={18} /> New folder
             </button>
           </div>
-        </section>
+        </section>}
 
         <section className="flex flex-col gap-3.5 pb-6">
           <h2 className="font-serif font-normal text-[26px]">Recent</h2>
@@ -236,7 +237,7 @@ const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onP
                     </span>
                     <span className="relative flex flex-col gap-0.5 px-4 py-3 min-w-0">
                       <strong className="font-medium text-[14.5px] truncate">{f.name}</strong>
-                      <span className="text-[12.5px] text-black/55 dark:text-white/55 truncate">{formatSize(f.size)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
+                      <span className="text-[12.5px] text-black/55 dark:text-white/55 truncate">{dropSize(f)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
                     </span>
                   </button>
                   </TiltCard>

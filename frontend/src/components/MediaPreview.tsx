@@ -59,6 +59,8 @@ function useFrames(src: string, times: number[]) {
     const v = document.createElement('video');
     v.crossOrigin = 'anonymous';
     v.muted = true;
+    v.playsInline = true;
+    v.setAttribute('playsinline', '');
     v.preload = 'auto';
     v.src = src;
     const canvas = document.createElement('canvas');
@@ -170,7 +172,6 @@ const MediaPreview: React.FC<Props> = (p) => {
             src={p.src}
             preload="metadata"
             playsInline
-            crossOrigin="anonymous"
             onClick={toggle}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}

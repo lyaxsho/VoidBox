@@ -2,7 +2,7 @@ import { trashRequest } from '../lib/trash';
 import { Atmosphere } from './approved/atmosphere';
 import { IconAction, DeleteHold } from './approved/controls';
 import CopyChip from './CopyChip';
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Download, Clock, Code, Eye, QrCode, X, AlertTriangle, Plus, File as FileIcon, Link as LinkIcon, Star, Database, Calendar, Lock, Globe } from './icons';
@@ -90,7 +90,7 @@ const EXT_TO_PRISM_LANG: Record<string, string> = {
 
 function getPrismLang(ext: string): string {
   const lang = EXT_TO_PRISM_LANG[ext.toLowerCase()] || 'text';
-  // Prism's markdown grammar breaks table rendering (pipes display block). Use plain text in source view —
+  // Prism's markdown grammar breaks table rendering (pipes display block). Use plain text in source view â€”
   // the Preview toggle still renders markdown properly.
   if (lang === 'markdown') return 'text';
   return lang;
@@ -100,7 +100,7 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// Minimal markdown → HTML (headings, bold, italic, code, lists, links, code blocks).
+// Minimal markdown â†’ HTML (headings, bold, italic, code, lists, links, code blocks).
 function renderMarkdown(md: string): string {
   let html = escapeHtml(md);
   // Fenced code blocks
@@ -123,9 +123,9 @@ function renderMarkdown(md: string): string {
   // Blockquotes
   html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
   // Lists
-  html = html.replace(/^[\-\*] (.+)$/gm, '§li§$1§/li§');
-  html = html.replace(/(?:§li§[^§]+§\/li§\n?)+/g, (m) =>
-    '<ul>' + m.replace(/§li§/g, '<li>').replace(/§\/li§/g, '</li>') + '</ul>');
+  html = html.replace(/^[\-\*] (.+)$/gm, 'Â§liÂ§$1Â§/liÂ§');
+  html = html.replace(/(?:Â§liÂ§[^Â§]+Â§\/liÂ§\n?)+/g, (m) =>
+    '<ul>' + m.replace(/Â§liÂ§/g, '<li>').replace(/Â§\/liÂ§/g, '</li>') + '</ul>');
   // Paragraphs
   return html.split(/\n{2,}/).map((block) => {
     const t = block.trim();
@@ -135,6 +135,20 @@ function renderMarkdown(md: string): string {
   }).join('\n');
 }
 
+
+/** Phones often upload with an empty or generic type (HEIC, MKV, files from other apps). Guess from the name so they still preview. */
+const MIME_BY_EXT: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
+  bmp: 'image/bmp', svg: 'image/svg+xml', heic: 'image/heic', heif: 'image/heif', ico: 'image/x-icon',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', '3gp': 'video/3gpp', ogv: 'video/ogg',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
+  pdf: 'application/pdf', zip: 'application/zip', txt: 'text/plain',
+};
+function withMime<T extends { name?: string; mimetype?: string } | null | undefined>(info: T): T {
+  if (!info || (info.mimetype && info.mimetype !== 'application/octet-stream')) return info;
+  const guess = MIME_BY_EXT[getFileExt(info.name)];
+  return guess ? { ...info, mimetype: guess } : info;
+}
 
 /** Files up to this size are fetched whole into a blob (cached, instant re-open). */
 const BLOB_PREVIEW_MAX = 20 * 1024 * 1024;
@@ -183,7 +197,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const cachedNote = peekNoteContent(initialSlug);
   const cachedZip = peekZipList(initialSlug);
 
-  const [fileInfo, setFileInfo] = useState<any>(cachedInfo);
+  const [fileInfo, setFileInfoRaw] = useState<any>(() => withMime(cachedInfo));
+  const setFileInfo = useCallback((next: any) => {
+    setFileInfoRaw((prev: any) => withMime(typeof next === 'function' ? next(prev) : next));
+  }, []);
   const [loading, setLoading] = useState(!cachedInfo);
   const [error, setError] = useState<string | null>(null);
   const [noteContent, setNoteContent] = useState<string | null>(cachedNote);
@@ -203,8 +220,15 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const [codeContent, setCodeContent] = useState<string | null>(cachedNote);
   const [codeLoading, setCodeLoading] = useState(false);
   const [viewMode, setViewMode] = useState<'source' | 'rendered'>('source');
+  // Phones wrap long code lines instead of scrolling sideways.
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
+  useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth < 640);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
-  // ── Background upload progress ────────────────────────────────────────────────────────────
+  // â”€â”€ Background upload progress â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   type TgStatus = 'pending' | 'uploading' | 'done' | 'failed';
   const [tgStatus, setTgStatus] = useState<TgStatus>(
     (fileInfo?.tg_upload_status as TgStatus) ?? 'done'
@@ -295,7 +319,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   function formatBgEta(): string {
     if (!bgProgress || !bgStartTime || bgProgress.done || bgProgress.processedBytes <= 0) return '';
     const elapsedS = (Date.now() - bgStartTime) / 1000;
-    if (elapsedS < 5) return 'calculating…';
+    if (elapsedS < 5) return 'calculatingâ€¦';
     const bps = bgProgress.processedBytes / elapsedS;
     const remaining = (bgProgress.totalBytes - bgProgress.processedBytes) / bps;
     if (remaining <= 0) return '';
@@ -333,7 +357,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       };
     }
 
-    // Long time remaining warning — only show when ETA > 12 min
+    // Long time remaining warning â€” only show when ETA > 12 min
     if (etaMins > 12) {
       return {
         msg: `This Telegram upload will take about ${etaMins} minutes. You can safely close this page.`,
@@ -361,7 +385,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     return () => { cancelled = true; };
   }, [file]);
 
-  // ── Sync with active download progress on mount / file change ─────────────────────────────
+  // â”€â”€ Sync with active download progress on mount / file change â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
     const slug = (file as any).slug || file.id;
     const active = getActiveDownload(slug);
@@ -489,6 +513,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       setNoteLoading(true);
       getCachedNoteContent(slug)
         .then((text) => { if (!cancelled) setNoteContent(text); })
+        .catch(() => { if (!cancelled) setPreviewFailed(true); })
         .finally(() => { if (!cancelled) setNoteLoading(false); });
       return () => { cancelled = true; };
     } else {
@@ -516,6 +541,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     setCodeLoading(true);
     getCachedNoteContent(slug)
       .then((text) => { if (!cancelled) setCodeContent(text); })
+      .catch(() => {})
       .finally(() => { if (!cancelled) setCodeLoading(false); });
     return () => { cancelled = true; };
   }, [fileInfo, file]);
@@ -693,22 +719,25 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   } else if (tooLargeToPreview) {
     preview = <div className="mx-auto max-w-lg text-center text-neutral-400 italic mb-6">File is too large to preview (over {Math.round(previewLimit(fileInfo?.mimetype) / 1024 / 1024)} MB). Use the Download button.</div>;
   } else if (previewFailed) {
-    preview = <div className="mx-auto px-5 text-center text-neutral-600 dark:text-neutral-400" role="status">Preview unavailable. Use Download to try opening the file separately.</div>;
+    preview = <div className="mx-auto px-5 text-center text-neutral-600 dark:text-neutral-400" role="status">This file can't be shown in your browser. Download it to open it in another app.</div>;
   } else if (previewLoading) {
-    preview = <div className="mx-auto text-center text-neutral-600 dark:text-neutral-400" role="status">Loading preview…</div>;
+    preview = <div className="mx-auto text-center text-neutral-600 dark:text-neutral-400" role="status">Loading previewâ€¦</div>;
   } else if (fileInfo?.mimetype?.startsWith('image/')) {
-    preview = <img src={previewUrl || getDownloadUrl(slug)} alt={fileInfo.name} className={`mx-auto max-h-96 rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
+    // The cached blob URL can be revoked under us; retry once from the server before giving up.
+    const direct = getDownloadUrl(slug, { preview: true });
+    preview = <img src={previewUrl || direct} alt={fileInfo.name}
+      onError={() => { if (previewUrl && previewUrl !== direct) setPreviewUrl(direct); else setPreviewFailed(true); }} className={`mx-auto max-w-full h-auto max-h-[70vh] object-contain rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
   } else if (fileInfo?.mimetype?.startsWith('video/')) {
     preview = <video src={previewUrl || getDownloadUrl(slug)} controls className={`mx-auto max-h-96 rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
   } else if (fileInfo?.mimetype?.startsWith('audio/')) {
     preview = (
-      <audio controls className={`mx-auto w-full max-w-2xl mb-6${theme === 'dark' ? ' bg-white text-black' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white', color: 'black' } : {}}>
+      <audio controls onError={() => setPreviewFailed(true)} className={`mx-auto w-full max-w-2xl mb-6${theme === 'dark' ? ' bg-white text-black' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white', color: 'black' } : {}}>
         <source src={previewUrl || getDownloadUrl(slug)} type={fileInfo.mimetype} />
         Your browser does not support the audio element.
       </audio>
     );
   } else if (fileInfo?.mimetype === 'application/pdf') {
-    const status = <p className="py-12 text-center text-sm" role="status">Loading PDF…</p>;
+    const status = <p className="py-12 text-center text-sm" role="status">Loading PDFâ€¦</p>;
     preview = previewUrl ? <Suspense fallback={status}><PdfPreview key={previewUrl} url={previewUrl} /></Suspense> : status;
   } else if (isZipMimetype(fileInfo?.mimetype)) {
     if (zipLoading) {
@@ -757,7 +786,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     const lang = ext.toUpperCase();
     const canRender = ext === 'md' || ext === 'markdown' || ext === 'html' || ext === 'htm';
     if (codeLoading && !codeContent) {
-      preview = <div className="mx-auto text-center text-neutral-400 mb-6">Loading source…</div>;
+      preview = <div className="mx-auto text-center text-neutral-400 mb-6">Loading sourceâ€¦</div>;
     } else if (codeContent !== null) {
       const lines = codeContent.split('\n');
       const showRendered = canRender && viewMode === 'rendered';
@@ -767,7 +796,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
             <div className="flex items-center gap-2 text-neutral-600 dark:text-neutral-400">
               <Code size={13} />
               <span className="uppercase tracking-wider font-semibold">{lang || 'TEXT'}</span>
-              <span className="text-neutral-400 dark:text-neutral-600">·</span>
+              <span className="text-neutral-400 dark:text-neutral-600">Â·</span>
               <span>{lines.length} lines</span>
             </div>
             {canRender && (
@@ -811,8 +840,8 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
             )
           ) : (
             <div className="max-h-[60vh] overflow-auto">
-              <Suspense fallback={<pre className="m-0 px-4 py-3 text-[13px] leading-[1.55] font-mono whitespace-pre">{codeContent}</pre>}>
-                <CodeBlock code={codeContent} language={getPrismLang(ext)} theme={theme} />
+              <Suspense fallback={<pre className="m-0 px-4 py-3 text-[13px] leading-[1.55] font-mono whitespace-pre-wrap [overflow-wrap:anywhere] sm:whitespace-pre">{codeContent}</pre>}>
+                <CodeBlock code={codeContent} language={getPrismLang(ext)} theme={theme} wrap={narrow} />
               </Suspense>
             </div>
           )}
@@ -917,7 +946,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 <>
                   <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
                   <span className="hidden sm:inline whitespace-nowrap">
-                    {downloadProgress > 0 ? `Downloading… ${downloadProgress}%` : 'Downloading…'}
+                    {downloadProgress > 0 ? `Downloadingâ€¦ ${downloadProgress}%` : 'Downloadingâ€¦'}
                   </span>
                 </>
               ) : (
@@ -1026,15 +1055,15 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                                     transition={{ duration: 0.15 }}
                                     className="text-sm font-semibold truncate text-neutral-900 dark:text-white"
                                   >
-                                    Uploading to Telegram…
+                                    Uploading to Telegramâ€¦
                                   </motion.div>
                                 )}
                               </AnimatePresence>
                               
                               <div className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono mt-0.5 flex gap-1.5 items-center flex-wrap">
                                 <span>{percent}%</span>
-                                {formatBgSpeed() && <span>• {formatBgSpeed()}</span>}
-                                {formatBgEta() && <span>• {formatBgEta()}</span>}
+                                {formatBgSpeed() && <span>â€¢ {formatBgSpeed()}</span>}
+                                {formatBgEta() && <span>â€¢ {formatBgEta()}</span>}
                               </div>
                             </div>
 
@@ -1085,7 +1114,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
             src={previewUrl || getDownloadUrl(slug, { preview: true })}
             fileName={fileName}
             sizeText={formatSize(fileInfo?.size ?? file.size)}
-            addedText={fileInfo?.created_at ? formatDate(fileInfo.created_at) : '—'}
+            addedText={fileInfo?.created_at ? formatDate(fileInfo.created_at) : 'â€”'}
             expiresText={fileInfo?.expiry_at ? formatDate(fileInfo.expiry_at) : 'Never'}
             shareUrl={shareUrl}
             isSecure={isSecure}
@@ -1134,7 +1163,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
               <span className="flex flex-col min-w-0">
                 <strong className="font-medium text-[16px] truncate">{fileName}</strong>
                 <span className="text-[13px] text-black/55 dark:text-white/55 truncate tabular">
-                  {(fileName.split('.').pop() || 'file').toUpperCase()} · {formatSize(fileInfo?.size ?? file.size)}{fileInfo?.created_at ? ` · added ${formatDate(fileInfo.created_at)}` : ''}
+                  {(fileName.split('.').pop() || 'file').toUpperCase()} Â· {formatSize(fileInfo?.size ?? file.size)}{fileInfo?.created_at ? ` Â· added ${formatDate(fileInfo.created_at)}` : ''}
                 </span>
               </span>
               <span className="ml-auto flex items-center gap-1">
@@ -1182,7 +1211,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
               {([
                 [FileIcon, 'Type', fileInfo?.mimetype || file.mimetype || 'Unknown'],
                 [Database, 'Size', formatSize(fileInfo?.size ?? file.size)],
-                [Calendar, 'Added', fileInfo?.created_at ? formatDate(fileInfo.created_at) : '—'],
+                [Calendar, 'Added', fileInfo?.created_at ? formatDate(fileInfo.created_at) : 'â€”'],
                 [isSecure ? Lock : Globe, 'Stored', isSecure ? 'Secure, your Telegram' : 'Standard, shared channel'],
                 [Clock, 'Expires', fileInfo?.expiry_at ? formatDate(fileInfo.expiry_at) : 'Never'],
                 [Download, 'Downloads', String(fileInfo?.download_count ?? 0)],
@@ -1333,7 +1362,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 onClick={() => setShowLinkToast(false)}
                 className="absolute right-3 top-2.5 text-neutral-300 dark:text-neutral-600 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors text-lg leading-none"
               >
-                ×
+                Ã—
               </button>
               <div className="mb-0.5">
                 <span className="text-sm font-semibold">Link expires in 24 hours</span>

@@ -28,53 +28,143 @@ export async function shareOrCopy(opts: { title?: string; text?: string; url: st
   }
 }
 
-export async function generateThumbnail(file: File): Promise<string | undefined> {
-  const MAX = 480;
-  try {
-    if (file.type.startsWith('image/')) {
-      return await new Promise((resolve) => {
-        const img = new Image();
-        const url = URL.createObjectURL(file);
-        img.onload = () => {
-          const ratio = Math.min(MAX / img.width, MAX / img.height, 1);
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.round(img.width * ratio);
-          canvas.height = Math.round(img.height * ratio);
-          canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
-          URL.revokeObjectURL(url);
-          resolve(canvas.toDataURL('image/jpeg', 0.72));
-        };
-        img.onerror = () => { URL.revokeObjectURL(url); resolve(undefined); };
-        img.src = url;
-      });
-    }
-    if (file.type.startsWith('video/')) {
-      return await new Promise((resolve) => {
-        const video = document.createElement('video');
-        video.muted = true;
-        video.playsInline = true;
-        video.preload = 'metadata';
-        const url = URL.createObjectURL(file);
-        video.onloadedmetadata = () => {
-          video.currentTime = Math.min(1, video.duration * 0.1);
-        };
-        video.onseeked = () => {
-          const ratio = Math.min(MAX / video.videoWidth, MAX / video.videoHeight, 1);
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.round(video.videoWidth * ratio);
-          canvas.height = Math.round(video.videoHeight * ratio);
-          canvas.getContext('2d')!.drawImage(video, 0, 0, canvas.width, canvas.height);
-          URL.revokeObjectURL(url);
-          resolve(canvas.toDataURL('image/jpeg', 0.72));
-        };
-        video.onerror = () => { URL.revokeObjectURL(url); resolve(undefined); };
-        video.src = url;
-      });
-    }
-  } catch {
-    // thumbnail generation is best-effort
+const THUMB_MAX = 560;
+const THUMB_QUALITY = 0.8;
+
+function canvasToThumb(source: CanvasImageSource, width: number, height: number): string | undefined {
+  if (!width || !height) return undefined;
+  const ratio = Math.min(THUMB_MAX / width, THUMB_MAX / height, 1);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * ratio));
+  canvas.height = Math.max(1, Math.round(height * ratio));
+  const context = canvas.getContext('2d');
+  if (!context) return undefined;
+  context.imageSmoothingQuality = 'high';
+  context.fillStyle = '#fff'; // transparent PNGs and PDFs get a white page instead of black
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', THUMB_QUALITY);
+}
+
+function imageThumb(file: File): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      try { resolve(canvasToThumb(img, img.naturalWidth, img.naturalHeight)); } catch { resolve(undefined); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(undefined); };
+    img.src = url;
+  });
+}
+
+function videoThumb(file: File): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    let done = false;
+    const finish = (value?: string) => {
+      if (done) return;
+      done = true;
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
+      resolve(value);
+    };
+    const draw = () => {
+      try { finish(canvasToThumb(video, video.videoWidth, video.videoHeight)); } catch { finish(); }
+    };
+    // iOS Safari only decodes frames for muted, inline video and ignores preload="metadata".
+    video.muted = true;
+    video.playsInline = true;
+    video.setAttribute('playsinline', '');
+    video.preload = 'auto';
+    video.onloadedmetadata = () => {
+      const target = Number.isFinite(video.duration) && video.duration > 0.2 ? Math.min(1, video.duration * 0.1) : 0;
+      if (target > 0) video.currentTime = target;
+    };
+    video.onseeked = draw;
+    video.onloadeddata = () => { if (!video.seeking && video.currentTime === 0 && !(video.duration > 0.2)) draw(); };
+    video.onerror = () => finish();
+    video.src = url;
+    video.load();
+  });
+}
+
+async function pdfThumb(file: File): Promise<string | undefined> {
+  return pdfThumbFromData(new Uint8Array(await file.arrayBuffer()));
+}
+
+/** First page of a PDF as a small JPEG data URL. */
+export async function pdfThumbFromData(data: Uint8Array): Promise<string | undefined> {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  if (!pdfjs.GlobalWorkerOptions.workerSrc) {
+    pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).default;
   }
-  return undefined;
+  const loading = pdfjs.getDocument({ data });
+  try {
+    const pdf = await loading.promise;
+    const page = await pdf.getPage(1);
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: Math.min(THUMB_MAX / base.width, THUMB_MAX / base.height) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    await page.render({ canvas, viewport }).promise;
+    return canvasToThumb(canvas, canvas.width, canvas.height);
+  } finally {
+    void loading.destroy().catch(() => {});
+  }
+}
+
+export const TEXT_THUMB = /\.(txt|md|csv|tsv|log|json|xml|ya?ml|js|jsx|ts|tsx|py|css|html?|sh|sql|ini|toml|go|rs|java|c|cpp|h|rb|php)$/i;
+
+async function textThumb(file: File): Promise<string | undefined> {
+  return textThumbFromString(await file.slice(0, 4096).text());
+}
+
+/** The first lines of a text file drawn as a small page. */
+export function textThumbFromString(raw: string): string | undefined {
+  const text = raw.replace(/\t/g, '  ');
+  const lines = text.split(/\r?\n/).slice(0, 22);
+  const canvas = document.createElement('canvas');
+  canvas.width = 420;
+  canvas.height = 320;
+  const context = canvas.getContext('2d');
+  if (!context) return undefined;
+  context.fillStyle = '#f4f3f8';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = '#26242e';
+  context.font = '13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  lines.forEach((line, index) => context.fillText(line.slice(0, 56), 20, 30 + index * 13.5));
+  return canvas.toDataURL('image/jpeg', THUMB_QUALITY);
+}
+
+/**
+ * Best-effort preview image made in the browser at upload time (stored with the drop, so the
+ * library never has to download the file to draw a tile). Never throws and never hangs: mobile
+ * browsers can stall on unsupported video codecs or HEIC, and the upload waits for this.
+ */
+export async function generateThumbnail(file: File): Promise<string | undefined> {
+  const name = file.name.toLowerCase();
+  let work: Promise<string | undefined> | undefined;
+  try {
+    if (file.type.startsWith('image/') && file.size <= 40 * 1024 * 1024) work = imageThumb(file);
+    else if (file.type.startsWith('video/')) work = videoThumb(file);
+    else if ((file.type === 'application/pdf' || name.endsWith('.pdf')) && file.size <= 60 * 1024 * 1024) work = pdfThumb(file);
+    else if ((file.type.startsWith('text/') || TEXT_THUMB.test(name)) && file.size > 0) work = textThumb(file);
+  } catch {
+    work = undefined;
+  }
+  if (!work) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), 8000); });
+  try {
+    return await Promise.race([work.catch(() => undefined), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface UploadResponse {
