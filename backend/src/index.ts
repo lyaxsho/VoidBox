@@ -117,6 +117,24 @@ app.use('/api/auth/login', rateLimit({
   message: { error: 'Too many login attempts. Please wait 15 minutes.' },
 }));
 
+app.use('/api/auth/email-code/verify', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isDev ? 10_000 : 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many code attempts. Please wait 15 minutes.' },
+}));
+// Each call emails a new code: cap it so nobody can spam an inbox.
+const emailCodeSendLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isDev ? 10_000 : 8,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many codes requested. Please wait 15 minutes.' },
+});
+app.use('/api/auth/magic-link/request', emailCodeSendLimiter);
+app.use('/api/auth/resend-verification', emailCodeSendLimiter);
+
 app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api', router);

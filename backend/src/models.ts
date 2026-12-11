@@ -62,6 +62,10 @@ export interface IUser {
     email_verify_token?: string;
     magic_link_token?: string;
     magic_link_expires_at?: Date;
+    /** One-time 6-digit email code (verify address or sign in), stored hashed. */
+    email_code_hash?: string;
+    email_code_expires_at?: Date;
+    email_code_attempts?: number;
     secure_upload_enabled: boolean;
     is_admin?: boolean;
     telegram_id?: number;
@@ -87,6 +91,9 @@ const userSchema = new Schema<IUser>({
     email_verify_token: { type: String },
     magic_link_token: { type: String, index: true, sparse: true },
     magic_link_expires_at: { type: Date },
+    email_code_hash: { type: String },
+    email_code_expires_at: { type: Date },
+    email_code_attempts: { type: Number, default: 0 },
     secure_upload_enabled: { type: Boolean, default: false },
     is_admin: { type: Boolean, default: false },
     telegram_id: { type: Number, unique: true, sparse: true },
