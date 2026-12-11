@@ -39,3 +39,5 @@ voidbox.png
 voidbox_dark.png
 voidbox_light.png
 
+local/TEST_LOGIN.txt
+local/node_modules/
