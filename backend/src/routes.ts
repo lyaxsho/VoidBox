@@ -840,7 +840,7 @@ async function videoPreviewAccess(req: Request): Promise<{ ok: true; file: any; 
   const file = await File.findOne({ slug: req.params.slug }).lean() as any;
   if (!file) return { ok: false, status: 404, error: 'File not found.' };
   if (file.expiry_at && new Date(file.expiry_at) < new Date()) return { ok: false, status: 410, error: 'File expired.' };
-  if (!String(file.mimetype || '').startsWith('video/') && !/\.(mp4|mov|m4v|mkv|webm|3gp)$/i.test(file.name || '')) {
+  if (!String(file.mimetype || '').startsWith('video/') && !/\.(mp4|mov|m4v|mkv|webm|3gp|avi|wmv|flv|mpe?g|mts|m2ts|ogv)$/i.test(file.name || '')) {
     return { ok: false, status: 400, error: 'Not a video.' };
   }
   const auth = extractAuth(req);

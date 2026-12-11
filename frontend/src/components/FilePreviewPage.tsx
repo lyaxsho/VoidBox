@@ -10,13 +10,15 @@ import { QRCodeSVG } from 'qrcode.react';
 import MediaPreview from './MediaPreview';
 import { FileItem, PageType } from '../types';
 import { getDownloadUrl, triggerNativeDownload, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress } from '../lib/api';
-import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, peekZipList, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl } from '../lib/previewCache';
+import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl } from '../lib/previewCache';
 import { useToast } from './Toast';
 import type { User } from '../hooks/useAuth';
 import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import { formatSize } from './DropsList';
 
 const PdfPreview = lazy(() => import('./PdfPreview'));
+import { ArchiveView, CsvView, DocxView, FontView, HeicView, Note, SheetView, SniffView } from './FileViewers';
+import { ZIP_LIKE } from '../lib/zipList';
 const CodeBlock = lazy(() => import('./CodeBlock'));
 
 function DeleteButton({ slug, onDeleted }: { slug: string; fileName?: string; onDeleted: () => void; theme: 'dark' | 'light' }) {
@@ -90,7 +92,7 @@ const EXT_TO_PRISM_LANG: Record<string, string> = {
 
 function getPrismLang(ext: string): string {
   const lang = EXT_TO_PRISM_LANG[ext.toLowerCase()] || 'text';
-  // Prism's markdown grammar breaks table rendering (pipes display block). Use plain text in source view â€”
+  // Prism's markdown grammar breaks table rendering (pipes display block). Use plain text in source view —
   // the Preview toggle still renders markdown properly.
   if (lang === 'markdown') return 'text';
   return lang;
@@ -100,7 +102,7 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// Minimal markdown â†’ HTML (headings, bold, italic, code, lists, links, code blocks).
+// Minimal markdown → HTML (headings, bold, italic, code, lists, links, code blocks).
 function renderMarkdown(md: string): string {
   let html = escapeHtml(md);
   // Fenced code blocks
@@ -123,9 +125,9 @@ function renderMarkdown(md: string): string {
   // Blockquotes
   html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
   // Lists
-  html = html.replace(/^[\-\*] (.+)$/gm, 'Â§liÂ§$1Â§/liÂ§');
-  html = html.replace(/(?:Â§liÂ§[^Â§]+Â§\/liÂ§\n?)+/g, (m) =>
-    '<ul>' + m.replace(/Â§liÂ§/g, '<li>').replace(/Â§\/liÂ§/g, '</li>') + '</ul>');
+  html = html.replace(/^[\-\*] (.+)$/gm, '§li§$1§/li§');
+  html = html.replace(/(?:§li§[^§]+§\/li§\n?)+/g, (m) =>
+    '<ul>' + m.replace(/§li§/g, '<li>').replace(/§\/li§/g, '</li>') + '</ul>');
   // Paragraphs
   return html.split(/\n{2,}/).map((block) => {
     const t = block.trim();
@@ -141,6 +143,7 @@ const MIME_BY_EXT: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
   bmp: 'image/bmp', svg: 'image/svg+xml', heic: 'image/heic', heif: 'image/heif', ico: 'image/x-icon',
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', '3gp': 'video/3gpp', ogv: 'video/ogg',
+  avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', flv: 'video/x-flv', mpg: 'video/mpeg', mpeg: 'video/mpeg', mts: 'video/mp2t', m2ts: 'video/mp2t',
   mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
   pdf: 'application/pdf', zip: 'application/zip', txt: 'text/plain',
 };
@@ -150,15 +153,35 @@ function withMime<T extends { name?: string; mimetype?: string } | null | undefi
   return guess ? { ...info, mimetype: guess } : info;
 }
 
+/** Notes made in VoidBox (and small extension-less text) get the note layout; other text files
+ *  use the text card, which reads only the first 2 MB. */
+function isNoteLike(info: any, file: any): boolean {
+  if (info?.mimetype !== 'text/plain') return false;
+  if (file?.type === 'note') return true;
+  return !/\.[a-z0-9]{1,8}$/i.test(info.name || "") && (info.size || 0) <= 2 * 1024 * 1024;
+}
+
 /** Files up to this size are fetched whole into a blob (cached, instant re-open). */
 const BLOB_PREVIEW_MAX = 20 * 1024 * 1024;
 
-/** Largest file we try to preview inline, by type. Audio and video stream, so no cap. */
-function previewLimit(mimetype?: string): number {
-  if (mimetype?.startsWith('video/') || mimetype?.startsWith('audio/')) return Infinity;
-  if (mimetype === 'application/pdf') return 100 * 1024 * 1024;
-  if (mimetype?.startsWith('image/')) return 50 * 1024 * 1024;
-  return BLOB_PREVIEW_MAX;
+/** Largest file previewed inline, by type. Video, audio, images and PDFs stream from the server
+ *  (PDF.js reads ranges), archives read only their index, text shows its first 2 MB: no cap.
+ *  Only formats parsed whole in the browser have one. */
+const WHOLE_FILE_MAX: Record<string, number> = { docx: 30 * 1024 * 1024, xlsx: 30 * 1024 * 1024, font: 20 * 1024 * 1024, heic: 60 * 1024 * 1024 };
+function previewKind(info: { name?: string; mimetype?: string } | null | undefined): string {
+  if (!info) return 'none';
+  const ext = getFileExt(info.name);
+  const mime = info.mimetype || '';
+  if (/^(heic|heif)$/.test(ext) || /image\/hei[cf]/.test(mime)) return 'heic';
+  if (ext === 'docx') return 'docx';
+  if (ext === 'xlsx' || ext === 'xlsm') return 'xlsx';
+  if (/^(csv|tsv)$/.test(ext) || mime === 'text/csv') return 'csv';
+  if (/^(ttf|otf|woff2?)$/.test(ext) || mime.startsWith('font/')) return 'font';
+  if (mime === 'application/zip' || mime === 'application/x-zip-compressed' || ZIP_LIKE.test(info.name || '')) return 'archive';
+  return 'other';
+}
+function previewLimit(mimetype?: string, name?: string): number {
+  return WHOLE_FILE_MAX[previewKind({ mimetype, name })] ?? Infinity;
 }
 function normalizeChannelId(id: number | string | null | undefined): number | null {
   if (id == null) return null;
@@ -195,7 +218,6 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const initialSlug = (file as any).slug || file.id;
   const cachedInfo = peekFileInfo(initialSlug);
   const cachedNote = peekNoteContent(initialSlug);
-  const cachedZip = peekZipList(initialSlug);
 
   const [fileInfo, setFileInfoRaw] = useState<any>(() => withMime(cachedInfo));
   const setFileInfo = useCallback((next: any) => {
@@ -205,9 +227,6 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const [error, setError] = useState<string | null>(null);
   const [noteContent, setNoteContent] = useState<string | null>(cachedNote);
   const [noteLoading, setNoteLoading] = useState(false);
-  const [zipList, setZipList] = useState<string[] | null>(cachedZip);
-  const [zipLoading, setZipLoading] = useState(false);
-  const [zipError, setZipError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const cachedPreviewUrl = peekPreviewUrl(initialSlug);
@@ -228,7 +247,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // â”€â”€ Background upload progress â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Background upload progress ────────────────────────────────────────────────────────────
   type TgStatus = 'pending' | 'uploading' | 'done' | 'failed';
   const [tgStatus, setTgStatus] = useState<TgStatus>(
     (fileInfo?.tg_upload_status as TgStatus) ?? 'done'
@@ -319,7 +338,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   function formatBgEta(): string {
     if (!bgProgress || !bgStartTime || bgProgress.done || bgProgress.processedBytes <= 0) return '';
     const elapsedS = (Date.now() - bgStartTime) / 1000;
-    if (elapsedS < 5) return 'calculatingâ€¦';
+    if (elapsedS < 5) return 'calculating…';
     const bps = bgProgress.processedBytes / elapsedS;
     const remaining = (bgProgress.totalBytes - bgProgress.processedBytes) / bps;
     if (remaining <= 0) return '';
@@ -357,7 +376,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       };
     }
 
-    // Long time remaining warning â€” only show when ETA > 12 min
+    // Long time remaining warning — only show when ETA > 12 min
     if (etaMins > 12) {
       return {
         msg: `This Telegram upload will take about ${etaMins} minutes. You can safely close this page.`,
@@ -385,7 +404,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     return () => { cancelled = true; };
   }, [file]);
 
-  // â”€â”€ Sync with active download progress on mount / file change â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Sync with active download progress on mount / file change ─────────────────────────────
   useEffect(() => {
     const slug = (file as any).slug || file.id;
     const active = getActiveDownload(slug);
@@ -430,7 +449,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       setPreviewUrl(null);
       return;
     }
-    if (!fileInfo || fileInfo.size > previewLimit(fileInfo.mimetype)) {
+    if (!fileInfo || fileInfo.size > previewLimit(fileInfo.mimetype, fileInfo.name)) {
       setPreviewUrl(null);
       return;
     }
@@ -502,7 +521,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       setNoteContent(null);
       return;
     }
-    if (fileInfo?.mimetype === 'text/plain' && fileInfo.download_url) {
+    if (isNoteLike(fileInfo, file) && fileInfo.download_url) {
       const slug = (file as any).slug || file.id;
       const cached = peekNoteContent(slug);
       if (cached !== null) {
@@ -564,43 +583,9 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     return () => clearTimeout(id);
   }, [fileInfo, onPageChange]);
 
-  function isZipMimetype(mimetype: string | undefined) {
-    return mimetype === 'application/zip' || mimetype === 'application/x-zip-compressed';
-  }
-
-  useEffect(() => {
-    if (isChannelMismatch) {
-      setZipList(null);
-      setZipError(null);
-      return;
-    }
-    if (isZipMimetype(fileInfo?.mimetype) && fileInfo?.download_url) {
-      const slug = (file as any).slug || file.id;
-      const cached = peekZipList(slug);
-      if (cached) {
-        setZipList(cached);
-        setZipError(null);
-        return;
-      }
-      let cancelled = false;
-      setZipLoading(true);
-      setZipError(null);
-      getCachedZipList(slug)
-        .then((files) => { if (!cancelled) setZipList(files); })
-        .catch((err) => {
-          if (cancelled) return;
-          console.error('ZIP list fetch error:', err);
-          setZipList(null);
-          setZipError('Failed to load ZIP file list.');
-        })
-        .finally(() => { if (!cancelled) setZipLoading(false); });
-      return () => { cancelled = true; };
-    } else {
-      setZipList(null);
-      setZipError(null);
-      setZipLoading(false);
-    }
-  }, [fileInfo, file]);
+  // ZIP contents are read from the archive's index by ArchiveView (Range requests); the server
+  // listing (whole ZIP, 20 MB cap) is only a fallback for archives the browser can't parse.
+  const zipFallback = React.useCallback(() => getCachedZipList((file as any).slug || file.id), [file]);
 
   const formatDate = (date: string | Date) => {
     return new Intl.DateTimeFormat('en-US', {
@@ -702,7 +687,9 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   };
 
   // Preview rendering
-  const tooLargeToPreview = fileInfo ? fileInfo.size > previewLimit(fileInfo.mimetype) : false;
+  const tooLargeToPreview = fileInfo ? fileInfo.size > previewLimit(fileInfo.mimetype, fileInfo.name) : false;
+  const kind = previewKind(fileInfo);
+  const streamUrl = getDownloadUrl((file as any).slug || file.id, { preview: true });
   let preview: React.ReactNode = null;
   const slug = (file as any).slug || file.id;
   if (isChannelMismatch) {
@@ -717,11 +704,23 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       </div>
     );
   } else if (tooLargeToPreview) {
-    preview = <div className="mx-auto max-w-lg text-center text-neutral-400 italic mb-6">File is too large to preview (over {Math.round(previewLimit(fileInfo?.mimetype) / 1024 / 1024)} MB). Use the Download button.</div>;
+    preview = <Note>This file is too large to open in the browser (over {Math.round(previewLimit(fileInfo?.mimetype, fileInfo?.name) / 1024 / 1024)} MB). Download it to open it.</Note>;
   } else if (previewFailed) {
     preview = <div className="mx-auto px-5 text-center text-neutral-600 dark:text-neutral-400" role="status">This file can't be shown in your browser. Download it to open it in another app.</div>;
   } else if (previewLoading) {
-    preview = <div className="mx-auto text-center text-neutral-600 dark:text-neutral-400" role="status">Loading previewâ€¦</div>;
+    preview = <div className="mx-auto text-center text-neutral-600 dark:text-neutral-400" role="status">Loading preview…</div>;
+  } else if (kind === 'heic') {
+    preview = <HeicView url={streamUrl} alt={fileInfo.name} />;
+  } else if (kind === 'docx') {
+    preview = <DocxView url={streamUrl} />;
+  } else if (kind === 'xlsx') {
+    preview = <SheetView url={streamUrl} />;
+  } else if (kind === 'csv') {
+    preview = <CsvView url={streamUrl} name={fileInfo.name} />;
+  } else if (kind === 'font') {
+    preview = <FontView url={streamUrl} name={fileInfo.name} />;
+  } else if (kind === 'archive') {
+    preview = <ArchiveView url={streamUrl} size={fileInfo.size} fallback={zipFallback} />;
   } else if (fileInfo?.mimetype?.startsWith('image/')) {
     // The cached blob URL can be revoked under us; retry once from the server before giving up.
     const direct = getDownloadUrl(slug, { preview: true });
@@ -737,26 +736,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       </audio>
     );
   } else if (fileInfo?.mimetype === 'application/pdf') {
-    const status = <p className="py-12 text-center text-sm" role="status">Loading PDFâ€¦</p>;
+    const status = <p className="py-12 text-center text-sm" role="status">Loading PDF…</p>;
     preview = previewUrl ? <Suspense fallback={status}><PdfPreview key={previewUrl} url={previewUrl} /></Suspense> : status;
-  } else if (isZipMimetype(fileInfo?.mimetype)) {
-    if (zipLoading) {
-      preview = <div className="mx-auto text-center text-neutral-400 mb-6">Loading ZIP contents...</div>;
-    } else if (zipError) {
-      preview = <div className="mx-auto text-center text-red-400 mb-6">{zipError}</div>;
-    } else if (zipList) {
-      preview = (
-        <div className={`mx-auto w-full max-w-2xl rounded-xl mb-6 p-6${theme === 'dark' ? ' bg-white text-black' : ' bg-neutral-900 text-white'}`}
-        >
-          <h3 className="font-bold mb-2">ZIP Contents:</h3>
-          <ul className="list-disc pl-6">
-            {zipList.length > 0 ? zipList.map((f, i) => <li key={i}>{f}</li>) : <li>No files found in ZIP.</li>}
-          </ul>
-        </div>
-      );
-    } else {
-      preview = <div className="mx-auto text-center text-neutral-400 mb-6">No preview available for this ZIP file.</div>;
-    }
+  } else if (fileInfo?.mimetype === 'text/plain' && !isNoteLike(fileInfo, file)) {
+    preview = <SniffView url={streamUrl} size={fileInfo.size} />;
   } else if (fileInfo?.mimetype === 'text/plain') {
     preview = noteLoading ? (
       <div className="mx-auto text-center text-neutral-400 mb-6">Loading note...</div>
@@ -769,8 +752,8 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
         const rest = underline ? lines.slice(2).join('\n') : lines.slice(1).join('\n');
         return (
           <pre
-            className={`mx-auto w-full max-w-2xl rounded-xl mb-6 p-6 overflow-x-auto whitespace-pre-wrap text-left text-base${theme === 'dark' ? ' bg-white text-black' : ' bg-black text-white border border-neutral-200'}`}
-            style={theme === 'dark' ? { fontFamily: 'Inter, sans-serif', backgroundColor: 'white', color: 'black', border: 'none' } : { fontFamily: 'Inter, sans-serif' }}
+            className="mx-auto w-full max-w-2xl rounded-2xl mb-6 p-6 overflow-x-auto whitespace-pre-wrap break-words text-left text-base border border-black/10 dark:border-white/10 bg-white text-black dark:bg-[#0b0b0d] dark:text-white"
+            style={{ fontFamily: 'Inter, sans-serif' }}
           >
             <div className="text-center">
               <div className="font-semibold text-lg mb-1">{title}</div>
@@ -781,12 +764,14 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
         );
       })()
     );
+  } else if (isCodeFile(fileInfo) && (fileInfo?.size || 0) > BLOB_PREVIEW_MAX) {
+    preview = <SniffView url={streamUrl} size={fileInfo.size} />;
   } else if (isCodeFile(fileInfo)) {
     const ext = getFileExt(fileInfo?.name);
     const lang = ext.toUpperCase();
     const canRender = ext === 'md' || ext === 'markdown' || ext === 'html' || ext === 'htm';
     if (codeLoading && !codeContent) {
-      preview = <div className="mx-auto text-center text-neutral-400 mb-6">Loading sourceâ€¦</div>;
+      preview = <div className="mx-auto text-center text-neutral-400 mb-6">Loading source…</div>;
     } else if (codeContent !== null) {
       const lines = codeContent.split('\n');
       const showRendered = canRender && viewMode === 'rendered';
@@ -796,7 +781,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
             <div className="flex items-center gap-2 text-neutral-600 dark:text-neutral-400">
               <Code size={13} />
               <span className="uppercase tracking-wider font-semibold">{lang || 'TEXT'}</span>
-              <span className="text-neutral-400 dark:text-neutral-600">Â·</span>
+              <span className="text-neutral-400 dark:text-neutral-600">·</span>
               <span>{lines.length} lines</span>
             </div>
             {canRender && (
@@ -851,7 +836,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       preview = <div className="mx-auto text-center text-neutral-400 mb-6">Failed to load source.</div>;
     }
   } else {
-    preview = <div className="mx-auto max-w-lg text-center text-neutral-400 italic mb-6">No preview available for this file type.</div>;
+    preview = <SniffView url={streamUrl} size={fileInfo?.size || 0} />;
   }
 
   const formatLinkExpiry = (dateStr: string) => {
@@ -946,7 +931,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 <>
                   <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
                   <span className="hidden sm:inline whitespace-nowrap">
-                    {downloadProgress > 0 ? `Downloadingâ€¦ ${downloadProgress}%` : 'Downloadingâ€¦'}
+                    {downloadProgress > 0 ? `Downloading… ${downloadProgress}%` : 'Downloading…'}
                   </span>
                 </>
               ) : (
@@ -1055,15 +1040,15 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                                     transition={{ duration: 0.15 }}
                                     className="text-sm font-semibold truncate text-neutral-900 dark:text-white"
                                   >
-                                    Uploading to Telegramâ€¦
+                                    Uploading to Telegram…
                                   </motion.div>
                                 )}
                               </AnimatePresence>
                               
                               <div className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono mt-0.5 flex gap-1.5 items-center flex-wrap">
                                 <span>{percent}%</span>
-                                {formatBgSpeed() && <span>â€¢ {formatBgSpeed()}</span>}
-                                {formatBgEta() && <span>â€¢ {formatBgEta()}</span>}
+                                {formatBgSpeed() && <span>• {formatBgSpeed()}</span>}
+                                {formatBgEta() && <span>• {formatBgEta()}</span>}
                               </div>
                             </div>
 
@@ -1114,7 +1099,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
             src={previewUrl || getDownloadUrl(slug, { preview: true })}
             fileName={fileName}
             sizeText={formatSize(fileInfo?.size ?? file.size)}
-            addedText={fileInfo?.created_at ? formatDate(fileInfo.created_at) : 'â€”'}
+            addedText={fileInfo?.created_at ? formatDate(fileInfo.created_at) : '—'}
             expiresText={fileInfo?.expiry_at ? formatDate(fileInfo.expiry_at) : 'Never'}
             shareUrl={shareUrl}
             isSecure={isSecure}
@@ -1163,7 +1148,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
               <span className="flex flex-col min-w-0">
                 <strong className="font-medium text-[16px] truncate">{fileName}</strong>
                 <span className="text-[13px] text-black/55 dark:text-white/55 truncate tabular">
-                  {(fileName.split('.').pop() || 'file').toUpperCase()} Â· {formatSize(fileInfo?.size ?? file.size)}{fileInfo?.created_at ? ` Â· added ${formatDate(fileInfo.created_at)}` : ''}
+                  {(fileName.split('.').pop() || 'file').toUpperCase()} · {formatSize(fileInfo?.size ?? file.size)}{fileInfo?.created_at ? ` · added ${formatDate(fileInfo.created_at)}` : ''}
                 </span>
               </span>
               <span className="ml-auto flex items-center gap-1">
@@ -1211,7 +1196,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
               {([
                 [FileIcon, 'Type', fileInfo?.mimetype || file.mimetype || 'Unknown'],
                 [Database, 'Size', formatSize(fileInfo?.size ?? file.size)],
-                [Calendar, 'Added', fileInfo?.created_at ? formatDate(fileInfo.created_at) : 'â€”'],
+                [Calendar, 'Added', fileInfo?.created_at ? formatDate(fileInfo.created_at) : '—'],
                 [isSecure ? Lock : Globe, 'Stored', isSecure ? 'Secure, your Telegram' : 'Standard, shared channel'],
                 [Clock, 'Expires', fileInfo?.expiry_at ? formatDate(fileInfo.expiry_at) : 'Never'],
                 [Download, 'Downloads', String(fileInfo?.download_count ?? 0)],
@@ -1362,7 +1347,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 onClick={() => setShowLinkToast(false)}
                 className="absolute right-3 top-2.5 text-neutral-300 dark:text-neutral-600 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors text-lg leading-none"
               >
-                Ã—
+                ×
               </button>
               <div className="mb-0.5">
                 <span className="text-sm font-semibold">Link expires in 24 hours</span>

@@ -247,7 +247,8 @@ const MediaPreview: React.FC<Props> = (p) => {
               if (!v.videoWidth) setCodecIssue((c) => c ?? 'video');
               else setDims({ w: v.videoWidth, h: v.videoHeight });
             }}
-            onError={() => setFailed(true)}
+            // Containers/codecs the browser can't open at all (AVI, WMV, some MKV) go to the converter too.
+            onError={() => { if (activeSrc === p.src) setCodecIssue((c) => c ?? 'video'); else setFailed(true); }}
             className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-300 ${dims ? 'opacity-100 bg-black' : 'opacity-0'}`}
           />
           {(quality || ext) && (
