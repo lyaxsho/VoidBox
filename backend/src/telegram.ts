@@ -532,7 +532,11 @@ export async function streamFileToResponse(
       ? 2
       : envConcurrency;
 
-  const CHUNK_SIZE = 512 * 1024; // 512 KB
+  // 1 MB per request (Telegram's max for upload.getFile; offsets stay 1 MB aligned) halves the
+  // round trips of the old 512 KB blocks.
+  // SECURE_DOWNLOAD_CHUNK_KB may lower it (must divide 1024: 512, 256, ...), e.g. to compare.
+  const chunkKb = parseInt(process.env.SECURE_DOWNLOAD_CHUNK_KB || '1024', 10);
+  const CHUNK_SIZE = (chunkKb >= 4 && 1024 % chunkKb === 0 && chunkKb % 4 === 0 ? chunkKb : 1024) * 1024;
   const firstBlock = Math.floor(start / CHUNK_SIZE);
   const lastBlock = Math.floor(end / CHUNK_SIZE);
 
@@ -555,6 +559,7 @@ export async function streamFileToResponse(
 
   const onClose = () => {
     aborted = true;
+    wakeWindow();
   };
   res.on('close', onClose);
 
@@ -588,6 +593,7 @@ export async function streamFileToResponse(
 
         completedChunks.delete(nextBlockToWrite);
         nextBlockToWrite++;
+        wakeWindow();
       }
 
       if (nextBlockToWrite > lastBlock && !aborted && !options.partial) {
@@ -606,7 +612,13 @@ export async function streamFileToResponse(
     blockIndices.push(i);
   }
   let nextIndexToDownload = 0;
-  const maxWindowSize = concurrency * 2;
+  // Each connection carries several requests at once (MTProto pipelines them), so the link is never
+  // idle waiting for a reply. SECURE_DOWNLOAD_INFLIGHT requests per connection, default 2.
+  const inflightPerSender = Math.max(1, parseInt(process.env.SECURE_DOWNLOAD_INFLIGHT || '2', 10) || 2);
+  const maxWindowSize = concurrency * inflightPerSender * 2;
+  // Workers that ran ahead wait here until the writer catches up (no 50 ms polling).
+  let windowWaiters: (() => void)[] = [];
+  const wakeWindow = () => { const w = windowWaiters; windowWaiters = []; w.forEach((fn) => fn()); };
 
   async function worker(sender: any) {
     while (nextIndexToDownload < blockIndices.length && !aborted) {
@@ -615,7 +627,7 @@ export async function streamFileToResponse(
 
       // Limit memory buffer sliding window
       while (blockIdx > nextBlockToWrite + maxWindowSize && !aborted) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await new Promise<void>((resolve) => { windowWaiters.push(resolve); setTimeout(resolve, 500); });
       }
 
       if (aborted) break;
@@ -644,7 +656,7 @@ export async function streamFileToResponse(
               info = utils.getFileInfo(fresh.media! as any);
               continue;
             }
-            await new Promise((r) => setTimeout(r, 1000));
+            await new Promise((r) => setTimeout(r, floodWaitMs(err) ?? 1000));
           }
         }
 
@@ -658,6 +670,7 @@ export async function streamFileToResponse(
       } catch (err: any) {
         downloadError = err;
         aborted = true;
+        wakeWindow();
         break;
       }
     }
@@ -674,8 +687,9 @@ export async function streamFileToResponse(
       throw new Error('Download aborted by client');
     }
 
-    // 2. Start workers
-    const workerPromises = senders.map((sender) => worker(sender));
+    // 2. Start workers: inflightPerSender per connection
+    const workerPromises = senders.flatMap((sender) =>
+      Array.from({ length: inflightPerSender }, () => worker(sender)));
     await Promise.all(workerPromises);
 
     if (downloadError) {
@@ -778,6 +792,12 @@ export async function deleteMessage(
   );
 
   return true;
+}
+
+/** Milliseconds Telegram asked us to wait (FLOOD_WAIT_X), or undefined. Capped at 60 s. */
+export function floodWaitMs(err: any): number | undefined {
+  const secs = typeof err?.seconds === 'number' ? err.seconds : Number(/FLOOD_WAIT_(\d+)/.exec(err?.message || '')?.[1]);
+  return Number.isFinite(secs) && secs > 0 ? Math.min(secs, 60) * 1000 : undefined;
 }
 
 export function isSessionAuthError(message: string): boolean {

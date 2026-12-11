@@ -46,7 +46,7 @@ export default function FolderPeek({ name, files, onClose, onOpenFolder, onPeekF
                 <button type="button" onClick={() => onPeekFile(f)} title={f.name}
                   className="w-full flex flex-col overflow-hidden rounded-[14px] border border-black/[0.08] dark:border-white/[0.09] text-left hover:border-black/25 dark:hover:border-white/25">
                   <span className="h-[72px] flex items-center justify-center bg-black/[0.04] dark:bg-[#0c0c0f] overflow-hidden">
-                    {f.thumbnail ? <img src={f.thumbnail} alt="" className="h-full w-full object-cover" /> : <Icon size={22} className="opacity-70" />}
+                    {f.thumbnail ? <img src={f.thumbnail} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <Icon size={22} className="opacity-70" />}
                   </span>
                   <span className="px-2.5 py-2 text-[12.5px] truncate">{f.name || 'Untitled note'}</span>
                 </button>

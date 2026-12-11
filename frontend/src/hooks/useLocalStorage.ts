@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { FileItem } from '../types';
-import { BASE_URL } from '../lib/api';
+import { BASE_URL, getDownloadToken } from '../lib/api';
 
 export function useUserFiles() {
   const [files, setFiles] = useState<FileItem[]>([]);
@@ -11,17 +11,24 @@ export function useUserFiles() {
     setFiles(newFiles);
   };
 
-  const fetchUserFiles = async (_user_id: string) => {
+  const fetchUserFiles = async (_user_id: string): Promise<void> => {
     const token = localStorage.getItem('voidbox_token');
     setLoading(true);
     try {
-      const res = await fetch(`${BASE_URL}/mydrops`, {
+      // lite=1: thumbnails come as small cached image URLs instead of inline data, which kept the
+      // list response at tens of KB per drop.
+      const res = await fetch(`${BASE_URL}/mydrops?lite=1`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) throw new Error('Failed to fetch user files');
       const data = await res.json();
-      setFiles(data.files || []);
-      return data.files || [];
+      const dl = getDownloadToken();
+      const list: FileItem[] = (data.files || []).map((f: FileItem & { has_thumbnail?: boolean }) => {
+        if (!f.has_thumbnail || f.thumbnail) return f;
+        const q = f.storage_mode === 'secure' && dl ? `?token=${encodeURIComponent(dl)}` : '';
+        return { ...f, thumbnail: `${BASE_URL}/thumb/${encodeURIComponent(f.slug || f.id)}${q}` };
+      });
+      setFiles(list);
     } finally {
       setLoading(false);
       setHasFetched(true);

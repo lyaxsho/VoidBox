@@ -48,10 +48,10 @@ export async function secureUploadInWorker(opts: SecureUploadOptions): Promise<T
 }
 
 function runWorker(opts: SecureUploadOptions): Promise<StoredPartInfo[]> {
-  // Default to 2 staggered connections — enough to saturate a Telegram DC link
-  // over ~180ms RTT without triggering simultaneous CPU bursts on shared vCPUs.
+  // 4 connections x SECURE_UPLOAD_INFLIGHT (2) parts each = 8 parts of 512 KB in flight.
+  // The old 2 x 1 left the link idle for most of every round trip to Telegram.
   const concurrency = opts.concurrency
-    ?? parseInt(process.env.SECURE_UPLOAD_CONCURRENCY || '2', 10);
+    ?? Math.max(1, parseInt(process.env.SECURE_UPLOAD_CONCURRENCY || '4', 10) || 4);
 
   return new Promise<StoredPartInfo[]>((resolve, reject) => {
     const workerPath = path.join(__dirname, 'uploadWorker.js');

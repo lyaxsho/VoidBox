@@ -232,7 +232,7 @@ const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onP
                     {/* Preview area on top, caption below: text never sits on the image. */}
                     <span className="relative h-[104px] flex-none flex items-center justify-center overflow-hidden bg-black/[0.04] dark:bg-[#0c0c0f] border-b border-black/[0.06] dark:border-white/[0.06]">
                       {f.thumbnail
-                        ? <img src={f.thumbnail} alt="" className="absolute inset-0 w-full h-full object-cover" />
+                        ? <img src={f.thumbnail} alt="" loading="lazy" decoding="async" className="absolute inset-0 w-full h-full object-cover" />
                         : <Icon size={26} className="text-black/55 dark:text-white/60" />}
                     </span>
                     <span className="relative flex flex-col gap-0.5 px-4 py-3 min-w-0">
