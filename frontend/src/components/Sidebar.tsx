@@ -260,7 +260,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           {navRow('upload', '/upload', Upload, 'Upload', 'U')}
           {navRow('text', '/text', FileText, 'Notes', 'N')}
           {navRow('library', '/library', FolderOpen, 'My Drops')}
-          {!user && navRow('policies', '/policies', Info, 'About')}
+          {navRow('policies', '/policies', Info, 'About')}
         </nav>
 
         {user && (

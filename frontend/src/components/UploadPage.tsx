@@ -636,7 +636,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 disabled={isUploading || changingStorage} onChange={(value) => void chooseStorage(value === 'secure')}
                 items={[
                   { value: 'secure', label: <><strong>Secure</strong><span>Your private Telegram channel</span></> },
-                  { value: 'standard', label: <><strong>Standard</strong><span>Shared channel, 2 GB</span></> },
+                  { value: 'standard', label: <><strong>Standard</strong><span>{`Shared channel, up to ${Math.round(maxUploadBytes / 1024 ** 3)} GB`}</span></> },
                 ]} />
             </fieldset>
 

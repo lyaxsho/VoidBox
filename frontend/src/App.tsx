@@ -82,14 +82,19 @@ function pathToPage(pathname: string): PageType {
   return 'home';
 }
 
-function NotFound() {
+function NotFound({ signedIn }: { signedIn: boolean }) {
   return (
-    <section className="relative isolate overflow-hidden max-w-[1180px] mx-auto px-6 py-20 lg:px-12 lg:py-28">
+    <section className="relative isolate overflow-hidden min-h-[70vh] px-5 sm:px-8 xl:px-12 py-8 xl:py-10">
       <Atmosphere kind="missing" />
-      <p className="font-mono text-sm text-neutral-600 dark:text-neutral-400">404</p>
-      <h1 className="mt-4 font-serif text-5xl lg:text-7xl tracking-tight">Page not found</h1>
-      <p className="mt-5 max-w-md text-neutral-600 dark:text-neutral-400">Check the address or return to your vault.</p>
-      <Link to="/" className="vb-primary mt-8">Return to Home</Link>
+      <div className="max-w-[1180px] mx-auto flex flex-col gap-2">
+        <span className="text-[16px] text-black/70 dark:text-white/75 tabular">Error 404</span>
+        <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Lost in the void.</h1>
+        <p className="text-[16px] text-black/55 dark:text-white/55 max-w-[460px]">This page does not exist, or the link has expired. Check the address, or head back.</p>
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <Link to={signedIn ? '/dashboard' : '/'} className="vb-primary">{signedIn ? 'Back to dashboard' : 'Back to home'}</Link>
+          <Link to={signedIn ? '/library' : '/policies'} className="vb-glass-pill inline-flex min-h-11 items-center px-5 text-sm font-semibold">{signedIn ? 'Open My Drops' : 'About VoidBox'}</Link>
+        </div>
+      </div>
     </section>
   );
 }
@@ -629,7 +634,7 @@ function App() {
                         >
                           {knownPage ? (
                             <Suspense fallback={<p role="status" className="p-8">Loading…</p>}>{renderPage()}</Suspense>
-                          ) : <NotFound /> }
+                          ) : <NotFound signedIn={!!user} /> }
                         </motion.div>
                       </AnimatePresence>
                     )}
