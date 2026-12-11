@@ -8,8 +8,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Download, Clock, Code, Eye, QrCode, X, AlertTriangle, Plus, File as FileIcon, Link as LinkIcon, Star, Database, Calendar, Lock, Globe } from './icons';
 import { QRCodeSVG } from 'qrcode.react';
 import MediaPreview from './MediaPreview';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { FileItem, PageType } from '../types';
 import { getDownloadUrl, triggerNativeDownload, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress } from '../lib/api';
 import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, peekZipList, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl } from '../lib/previewCache';
@@ -19,6 +17,7 @@ import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPrese
 import { formatSize } from './DropsList';
 
 const PdfPreview = lazy(() => import('./PdfPreview'));
+const CodeBlock = lazy(() => import('./CodeBlock'));
 
 function DeleteButton({ slug, onDeleted }: { slug: string; fileName?: string; onDeleted: () => void; theme: 'dark' | 'light' }) {
   const toast = useToast();
@@ -812,38 +811,9 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
             )
           ) : (
             <div className="max-h-[60vh] overflow-auto">
-              <SyntaxHighlighter
-                language={getPrismLang(ext)}
-                style={theme === 'dark' ? oneDark : oneLight}
-                showLineNumbers
-                wrapLongLines={false}
-                customStyle={{
-                  margin: 0,
-                  padding: '12px 0',
-                  background: 'transparent',
-                  fontSize: '13px',
-                  lineHeight: '1.55',
-                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                  whiteSpace: 'pre',
-                }}
-                codeTagProps={{
-                  style: {
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                    whiteSpace: 'pre',
-                  },
-                }}
-                lineNumberStyle={{
-                  minWidth: '3em',
-                  paddingRight: '1em',
-                  textAlign: 'right',
-                  color: theme === 'dark' ? '#525252' : '#a3a3a3',
-                  userSelect: 'none',
-                  borderRight: theme === 'dark' ? '1px solid rgba(255,255,255,0.08)' : '1px solid #e5e5e5',
-                  marginRight: '0.75em',
-                }}
-              >
-                {codeContent}
-              </SyntaxHighlighter>
+              <Suspense fallback={<pre className="m-0 px-4 py-3 text-[13px] leading-[1.55] font-mono whitespace-pre">{codeContent}</pre>}>
+                <CodeBlock code={codeContent} language={getPrismLang(ext)} theme={theme} />
+              </Suspense>
             </div>
           )}
         </div>

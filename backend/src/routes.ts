@@ -103,6 +103,18 @@ const mydropsLimiter = rateLimit({
 
 router.use(limiter);
 
+/** Thumbnails come from the browser as small JPEG data URLs. Anything else, or anything big, is dropped. */
+const MAX_THUMBNAIL_CHARS = 256 * 1024;
+function cleanThumbnail(v: unknown): string | undefined {
+  return typeof v === 'string' && v.length <= MAX_THUMBNAIL_CHARS && /^data:image\/(jpeg|png|webp);base64,/.test(v) ? v : undefined;
+}
+
+/** In lite mode (?lite=1) lists carry has_thumbnail instead of the image itself; the app loads
+ *  each one from /thumb/:slug, so the list stays a few KB instead of tens of KB per drop. */
+function liteRows<T extends { thumbnail?: string | null }>(rows: T[]) {
+  return rows.map(({ thumbnail, ...rest }) => ({ ...rest, has_thumbnail: Boolean(thumbnail) }));
+}
+
 function isValidDate(d: any) {
   return !isNaN(new Date(d).getTime());
 }
@@ -227,7 +239,7 @@ router.post('/upload', async (req: Request, res: Response) => {
       await File.create({ name, size, mimetype, slug, uploader_ip, storage_mode, expiry_at,
         telegram_file_id: '', telegram_message_id: '', tg_upload_status: 'done', temp_file_path: storedPath });
       await UserFile.create({ user_id: auth.id, name, size, mimetype, slug, storage_mode, expiry_at,
-        notes: req.body.notes || undefined, folder, thumbnail: req.body.thumbnail || undefined, type: isNote ? 'note' : 'file' });
+        notes: req.body.notes || undefined, folder, thumbnail: cleanThumbnail(req.body.thumbnail), type: isNote ? 'note' : 'file' });
       return res.status(201).json({ slug, storage_mode, bg_upload: false, backend: 'local',
         file: { name, size, mimetype, created_at: new Date().toISOString(), download_count: 0, expiry_at: expiry_at ?? null } });
     } catch (error) {
@@ -276,7 +288,7 @@ router.post('/upload', async (req: Request, res: Response) => {
         notes: req.body.notes || null,
         folder,
         type: isNote ? 'note' : 'file',
-        thumbnail: req.body.thumbnail || undefined,
+        thumbnail: cleanThumbnail(req.body.thumbnail),
         ...(expiry_at && { expiry_at }),
       });
     } catch (err) {
@@ -376,7 +388,7 @@ router.post('/upload', async (req: Request, res: Response) => {
         await UserFile.create({
           user_id: auth.id, name, slug, mimetype, size, storage_mode,
           notes: req.body.notes || null, folder, type: 'note',
-          thumbnail: req.body.thumbnail || undefined,
+          thumbnail: cleanThumbnail(req.body.thumbnail),
           ...(expiry_at && { expiry_at }),
         });
         if (tempPath) fs.unlink(tempPath).catch(() => {});
@@ -399,7 +411,7 @@ router.post('/upload', async (req: Request, res: Response) => {
       await UserFile.create({
         user_id: auth.id, name, slug, mimetype, size, storage_mode,
         notes: req.body.notes || null, folder, type: 'note',
-        thumbnail: req.body.thumbnail || undefined,
+        thumbnail: cleanThumbnail(req.body.thumbnail),
         ...(expiry_at && { expiry_at }),
       });
       if (tempPath) fs.unlink(tempPath).catch(() => {});
@@ -450,7 +462,7 @@ router.post('/upload', async (req: Request, res: Response) => {
       notes: req.body.notes || null,
       folder,
       type: 'file',
-      thumbnail: req.body.thumbnail || undefined,
+      thumbnail: cleanThumbnail(req.body.thumbnail),
       ...(expiry_at && { expiry_at }),
     });
   } catch (err) {
@@ -936,13 +948,39 @@ router.get('/zip-list/:slug', async (req, res) => {
   }
 });
 
+// GET /thumb/:slug — one drop's thumbnail as an image, cached by the browser.
+// Same access rule as the file: Standard drops are public by link, Secure drops need the owner.
+router.get('/thumb/:slug', mydropsLimiter, async (req, res) => {
+  try {
+    const row = await UserFile.findOne({ slug: req.params.slug }, { thumbnail: 1, user_id: 1, storage_mode: 1 }).lean();
+    const m = row?.thumbnail && /^data:(image\/(?:jpeg|png|webp));base64,(.*)$/s.exec(row.thumbnail);
+    if (!row || !m) return res.status(404).end();
+    if (row.storage_mode === 'secure') {
+      const auth = extractAuth(req);
+      if (!auth || String(auth.id) !== String(row.user_id)) return res.status(404).end();
+    }
+    res.setHeader('Content-Type', m[1]);
+    // A slug's thumbnail never changes.
+    res.setHeader('Cache-Control', `${row.storage_mode === 'secure' ? 'private' : 'public'}, max-age=604800, immutable`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.end(Buffer.from(m[2], 'base64'));
+  } catch {
+    res.status(500).end();
+  }
+});
+
 router.get('/mydrops', mydropsLimiter, async (req, res) => {
   try {
     const auth = extractAuth(req);
     if (!auth) return res.status(401).json({ error: 'Authentication required' });
+    const lite = req.query.lite === '1';
     const files = await UserFile.aggregate([
       { $match: { user_id: auth.id, trashed_at: null } },
       { $lookup: { from: File.collection.name, localField: 'slug', foreignField: 'slug', as: 'fileMeta' } },
+      ...(lite ? [
+        { $set: { has_thumbnail: { $gt: [{ $strLenBytes: { $ifNull: ['$thumbnail', ''] } }, 0] } } },
+        { $unset: 'thumbnail' },
+      ] : []),
       { $set: { expiry_at: { $cond: [
         { $gt: [{ $size: '$fileMeta' }, 0] },
         { $ifNull: [{ $arrayElemAt: ['$fileMeta.expiry_at', 0] }, null] },
@@ -965,7 +1003,7 @@ router.get('/mydrops/trash', mydropsLimiter, async (req, res) => {
   if (!owner) return res.status(401).json({ error: 'Authentication required' });
   try {
     const files = await UserFile.find({ user_id: owner.id, trashed_at: { $ne: null } }).sort({ trashed_at: -1 }).lean();
-    res.json({ files });
+    res.json({ files: req.query.lite === '1' ? liteRows(files) : files });
   } catch {
     res.status(500).json({ error: 'Could not load Trash' });
   }

@@ -33,6 +33,7 @@ process.on('uncaughtException', (err: any) => {
 import express from 'express';
 import fileUpload from 'express-fileupload';
 import cors from 'cors';
+import compression from 'compression';
 import rateLimit from 'express-rate-limit';
 import pkg from 'body-parser';
 import os from 'os';
@@ -65,6 +66,15 @@ app.use(cors({
     cb(new Error(`CORS: origin ${origin} not allowed`));
   },
   credentials: true,
+}));
+// Gzip JSON and text answers (file lists, file info). File bytes and the SSE stream are left alone:
+// files are mostly already compressed and are streamed, and SSE must flush every event.
+app.use(compression({
+  threshold: 1024,
+  filter: (req, res) => {
+    const type = String(res.getHeader('Content-Type') || '');
+    return /^(application\/json|text\/(plain|html|css))/.test(type) && !req.path.includes('/download') && compression.filter(req, res);
+  },
 }));
 app.use(json());
 app.use(fileUpload({

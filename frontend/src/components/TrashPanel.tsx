@@ -16,7 +16,7 @@ export default function TrashPanel({ close, restore }: {
   const [confirm, setConfirm] = useState('');
   useEffect(() => {
     let live = true;
-    trashRequest<{ files: Entry[] }>().then(data => { if (live) setEntries(data.files); })
+    trashRequest<{ files: Entry[] }>('?lite=1').then(data => { if (live) setEntries(data.files); })
       .catch(err => { if (live) setError(err.message); });
     return () => { live = false; };
   }, []);

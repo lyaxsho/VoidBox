@@ -52,6 +52,9 @@ interface WorkerInput {
 const { sessionStr, channelId, fileOrPath, filename, fileSize, concurrency, parts: partList } =
   workerData as WorkerInput;
 
+/** Parts in flight on each connection (SECURE_UPLOAD_INFLIGHT, default 2). */
+const inflight = Math.max(1, parseInt(process.env.SECURE_UPLOAD_INFLIGHT || '2', 10) || 2);
+
 const TG_API_ID = parseInt(process.env.TG_API_ID || '0', 10);
 const TG_API_HASH = process.env.TG_API_HASH || '';
 
@@ -110,12 +113,12 @@ async function run() {
     inputPeer = new Api.InputPeerChannel({ channelId: got.chats[0].id, accessHash: got.chats[0].accessHash });
   }
 
-  const senders: any[] = [];
-  for (let i = 0; i < concurrency; i++) {
+  // Open the connections in parallel (each is a full handshake, ~0.3-1 s).
+  const senders: any[] = await Promise.all(Array.from({ length: concurrency }, async () => {
     const sender = (client as any)._createExportedSender(dcId);
     await (client as any)._connectSender(sender, dcId);
-    senders.push(sender);
-  }
+    return sender;
+  }));
 
   const ranges = partList?.length ? partList : [{ offset: 0, size: fileSize }];
   const fileHandle = await fs.open(fileOrPath, 'r');
@@ -130,15 +133,17 @@ async function run() {
     const fileId = bigInt(crypto.randomBytes(8).readBigInt64BE().toString());
     let activeUploads = 0;
     let partIndex = 0;
+    let failed = false;
 
     await new Promise<void>((resolve, reject) => {
       async function next() {
+        if (failed) return;
         if (partIndex >= partCount) {
           if (activeUploads === 0) resolve();
           return;
         }
         const currentPart = partIndex++;
-        const sender = senders[currentPart % concurrency];
+        const sender = senders[currentPart % senders.length];
         const offset = currentPart * partSize;
         const chunkSize = Math.min(partSize, rangeSize - offset);
         activeUploads++;
@@ -159,7 +164,9 @@ async function run() {
             } catch (err: any) {
               retries--;
               if (retries === 0) throw err;
-              await new Promise(r => setTimeout(r, 1500));
+              // Honour FLOOD_WAIT_X instead of retrying blindly.
+              const secs = typeof err?.seconds === 'number' ? err.seconds : Number(/FLOOD_WAIT_(\d+)/.exec(err?.message || '')?.[1]);
+              await new Promise(r => setTimeout(r, Number.isFinite(secs) && secs > 0 ? Math.min(secs, 60) * 1000 : 1500));
             }
           }
           uploadedBytes += actualChunk.length;
@@ -168,12 +175,15 @@ async function run() {
           next();
         } catch (err) {
           activeUploads--;
+          failed = true;
           reject(err);
         }
       }
-      // Stagger worker starts (350ms apart) so workers don't encrypt simultaneously
-      const slots = Math.min(concurrency, partCount);
-      for (let w = 0; w < slots; w++) setTimeout(() => next(), w * 350);
+      // inflight parts per connection: MTProto pipelines requests on one TCP connection, so a
+      // connection keeps sending while earlier parts wait for their ack. Starts are staggered a
+      // little so the first encryptions don't all land at once.
+      const slots = Math.min(concurrency * inflight, partCount);
+      for (let w = 0; w < slots; w++) setTimeout(() => next(), w * 50);
     });
 
     const inputFile = isLarge
