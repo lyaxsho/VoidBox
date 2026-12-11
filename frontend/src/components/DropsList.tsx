@@ -36,6 +36,11 @@ export function fileKind(f: FileItem): { label: string; Icon: React.ComponentTyp
   return { label, Icon: FileIcon };
 }
 
+/** Size for a drop; notes saved without a byte count read "Note" instead of "0 B". */
+export function dropSize(f: { type?: string; size?: number }): string {
+  return f.type === 'note' && !f.size ? 'Note' : formatSize(f.size);
+}
+
 export function formatSize(bytes = 0): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ['KB', 'MB', 'GB', 'TB'];
@@ -146,7 +151,7 @@ const DropsList: React.FC<Props> = (p) => {
                   </span>
                   <span className="text-xs text-neutral-600 dark:text-neutral-400 truncate">
                     {f.folder || (f.type === 'note' ? 'Note' : 'No folder')}
-                    <span className="md:hidden"> · {formatSize(f.size)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
+                    <span className="md:hidden"> · {dropSize(f)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
                   </span>
                 </span>
               </span>
@@ -162,7 +167,7 @@ const DropsList: React.FC<Props> = (p) => {
                   <span className="text-neutral-600 dark:text-neutral-400 tabular">{exp.text}</span>
                 )}
               </span>
-              <span className="hidden md:block text-black/70 dark:text-white/70 tabular">{formatSize(f.size)}</span>
+              <span className="hidden md:block text-black/70 dark:text-white/70 tabular">{dropSize(f)}</span>
               <span className="hidden md:block text-neutral-600 dark:text-neutral-400">{relativeTime(f.created_at || f.uploadedAt)}</span>
               <span className="relative flex justify-end">
                 <IconAction
