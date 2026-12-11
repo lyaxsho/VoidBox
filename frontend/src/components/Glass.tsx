@@ -21,6 +21,11 @@ const supportsSvgBackdrop =
   /Chrome|Chromium|Edg\//.test(navigator.userAgent) &&
   !/Firefox/.test(navigator.userAgent);
 
+/** Phones: the SVG refraction re-renders on every scroll frame and smears what passes under it. Plain blur there. */
+const isTouchScreen =
+  typeof window !== 'undefined' &&
+  window.matchMedia?.('(pointer: coarse)').matches;
+
 const prefersReducedTransparency =
   typeof window !== 'undefined' &&
   window.matchMedia?.('(prefers-reduced-transparency: reduce)').matches;
@@ -103,7 +108,7 @@ export function Glass<T extends keyof JSX.IntrinsicElements = 'div'>({
   const id = 'vb-lg-' + useId().replace(/[^a-zA-Z0-9]/g, '');
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [map, setMap] = useState('');
-  const refract = supportsSvgBackdrop && !prefersReducedTransparency;
+  const refract = supportsSvgBackdrop && !prefersReducedTransparency && !isTouchScreen;
 
   useLayoutEffect(() => {
     const el = ref.current;

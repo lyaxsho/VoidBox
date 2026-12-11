@@ -2,8 +2,10 @@ import { LiquidGlass } from './VaultSurfaces';
 import GradualBlur from './approved/GradualBlur/GradualBlur';
 import { IconAction } from './approved/controls';
 import { useEffect, useRef, useState } from 'react';
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+// Legacy build: the modern pdf.js 6 build calls Map.prototype.getOrInsertComputed, Math.sumPrecise and
+// Promise.try without polyfills, so PDFs never render on iOS Safari and older Chrome/Android.
+import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { ChevronLeft, ChevronRight, Plus } from './icons';
 
 GlobalWorkerOptions.workerSrc = workerUrl;

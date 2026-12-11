@@ -170,7 +170,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       });
     }
     for (const item of items) {
-      if (!/^(image|video)\//.test(item.file.type)) continue;
+      if (!/^(image|video|text)\//.test(item.file.type) && !/\.(pdf|txt|md|csv|json|log|ya?ml|js|jsx|ts|tsx|py|css|html?|sh|sql)$/i.test(item.file.name)) continue;
       item.thumbnailPending = true;
       let preview = thumbnails.current.get(item.file);
       if (!preview) {
@@ -578,10 +578,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
           <p className="text-[16px] text-black/55 dark:text-white/55">Pick where it lives and how long it stays. Then drop your files.</p>
         </header>
 
-        <section className="grid gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">
-          <TiltCard bare maxTilt={4} className="[--tc-radius:28px]">
+        <section className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">
+          <TiltCard bare maxTilt={4} className="min-w-0 [--tc-radius:28px]">
             <div
-              className={`${panel} rounded-[28px] relative overflow-hidden flex flex-col items-center gap-1 px-6 pt-6 pb-7 text-center`}
+              className={`${panel} rounded-[28px] relative overflow-hidden flex flex-col items-center gap-1 px-4 sm:px-6 pt-6 pb-7 text-center min-w-0`}
               onPointerEnter={() => setFolderOpen(true)}
               onPointerLeave={() => setFolderOpen(false)}
               onDragEnter={() => setFolderDrag(true)}
@@ -590,7 +590,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
             >
               <div aria-hidden="true" className="absolute inset-0 pointer-events-none bg-[radial-gradient(60%_55%_at_50%_30%,rgba(207,201,255,0.08),transparent_70%)]" />
               <UploadFolder
-                className="relative w-[320px] xl:w-[400px] h-auto"
+                className="relative w-full max-w-[320px] xl:max-w-[400px] h-auto"
                 mode={folderDrag || pageDragging ? 'carry' : folderOpen ? 'open' : 'rest'}
                 dropKey={dropKey}
                 fileName={pageDragging || folderDrag ? dragLabel : dropName}
@@ -601,9 +601,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
                     return ext && ext.length <= 5 ? ext : it.file.type.startsWith('image/') ? 'IMG' : 'FILE';
                   })}
               />
-              <h2 className="relative font-serif font-normal text-[30px] leading-tight tracking-[-0.015em]">Drag and drop files here</h2>
+              <h2 className="relative font-serif font-normal text-[26px] sm:text-[30px] leading-tight tracking-[-0.015em]"><span className="[@media(pointer:coarse)]:hidden">Drag and drop files here</span><span className="hidden [@media(pointer:coarse)]:inline">Add files to your vault</span></h2>
               <p className="relative text-[15px] text-black/55 dark:text-white/55">
-                or <button type="button" className="underline underline-offset-4 text-black dark:text-white" onClick={() => pickWithAccept('')}>choose files</button>, or paste with <kbd className="font-sans text-[12px] px-1.5 rounded-md border border-black/15 dark:border-white/20">Ctrl V</kbd>
+                <span className="[@media(pointer:coarse)]:hidden">or </span><button type="button" className="underline underline-offset-4 text-black dark:text-white" onClick={() => pickWithAccept('')}>choose files</button><span className="[@media(pointer:coarse)]:hidden">, or paste with <kbd className="font-sans text-[12px] px-1.5 rounded-md border border-black/15 dark:border-white/20">Ctrl V</kbd></span>
               </p>
               {(() => {
                 const active = queue.find((it) => it.uploadId === currentUploadId && (it.status === 'uploading' || it.status === 'processing'));
@@ -611,7 +611,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 const next = queue.find((it) => it.status === 'pending');
                 if (!active && !next) return null;
                 return (
-                  <p className="relative mt-1 text-[13.5px] text-black/60 dark:text-white/60 tabular max-w-full truncate" aria-live="polite">
+                  <p className="relative mt-1 w-full min-w-0 text-[13.5px] text-black/60 dark:text-white/60 tabular truncate" aria-live="polite">
                     {active ? (active.status === 'processing' ? 'Sending ' : 'Uploading ') : 'Ready: '}
                     <span className="text-black dark:text-white font-medium">{(active || next)!.file.name}</span>
                     {active?.status === 'uploading' && ` · ${Math.round(active.progress)}%`}
@@ -720,20 +720,20 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 const RowIcon = t.startsWith('video/') ? Film : t.startsWith('image/') ? ImageIcon : t.startsWith('text/') ? FileText : FileIcon;
                 return (
                   <div
-                    className="grid grid-cols-[72px_minmax(0,1.2fr)_minmax(0,1.3fr)_auto_36px] items-center gap-4 px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.06]">
+                    className="grid grid-cols-[56px_minmax(0,1fr)_36px] sm:grid-cols-[72px_minmax(0,1.2fr)_minmax(0,1.3fr)_auto_36px] items-center gap-x-3 gap-y-1.5 sm:gap-4 px-3 sm:px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.06]">
                     {/* Real preview at a readable size; a quiet shimmer while it is generated. */}
-                    <div className={`w-[72px] h-[54px] overflow-hidden rounded-[12px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] ${item.thumbnailPending && !reduce ? 'animate-pulse' : ''}`}>
+                    <div className={`row-span-3 self-start sm:row-span-1 sm:self-auto w-[56px] h-[44px] sm:w-[72px] sm:h-[54px] overflow-hidden rounded-[12px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] ${item.thumbnailPending && !reduce ? 'animate-pulse' : ''}`}>
                       {item.thumbnail ? <img src={item.thumbnail} alt="" className="size-full object-cover" /> : <RowIcon size={20} className="opacity-70" />}
                     </div>
                     <span className="flex flex-col gap-0.5 min-w-0">
-                      <span className="text-[14.5px] truncate">{item.file.name}</span>
+                      <span className="text-[14px] sm:text-[14.5px] leading-snug line-clamp-2 [overflow-wrap:anywhere] sm:line-clamp-none sm:truncate" title={item.file.name}>{item.file.name}</span>
                       <span className="text-[12.5px] text-black/50 dark:text-white/50">{formatBytes(item.totalBytes)} · {secureEnabled ? 'Secure' : 'Standard'}</span>
                     </span>
-                    <div className="h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${item.file.name} progress`}>
+                    <div className="col-start-2 col-end-4 sm:col-auto h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${item.file.name} progress`}>
                       <motion.div className={`h-full rounded-full ${item.status === 'error' ? 'bg-danger' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
                         initial={false} animate={{ width: `${item.status === 'pending' ? 0 : pct}%` }} transition={{ duration: 0.2 }} />
                     </div>
-                    <span className="text-[13px] text-black/55 dark:text-white/55 tabular whitespace-nowrap min-w-[220px]">
+                    <span className="col-start-2 col-end-4 sm:col-auto min-w-0 text-[12.5px] sm:text-[13px] text-black/55 dark:text-white/55 tabular sm:whitespace-nowrap sm:min-w-[220px]">
                       {item.status === 'done' ? (
                         <span className="inline-flex items-center gap-2 text-black dark:text-white">
                           <StatusMark size={18} status="done"
@@ -748,17 +748,17 @@ const UploadPage: React.FC<UploadPageProps> = ({
                           </>}
                         </span>
                       ) : item.status === 'error' ? (
-                        <span className="text-danger truncate inline-block max-w-[260px] align-bottom">{item.error || 'Upload failed'}</span>
+                        <span className="text-danger truncate inline-block max-w-full sm:max-w-[260px] align-bottom">{item.error || 'Upload failed'}</span>
                       ) : item.status === 'cancelled' ? 'Cancelled'
                         : item.status === 'processing' ? <CallChip name={item.backendTrace?.at(-1) || 'Waiting for server'} icon="file" status="running" progressOpacity={0} showTimer size={26} />
                         : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.totalBytes)}{isThis && uploadStartTime ? ` · ${getUploadSpeedString(item)}${getUploadEtaString(item) ? ` · ${getUploadEtaString(item)}` : ''}` : ''}</>
                         : 'Waiting'}
                       {warning && <span className="block text-[11.5px] text-black/45 dark:text-white/45 whitespace-normal">{warning.msg}</span>}
                     </span>
-                    {item.status !== 'done' ? (
+                    <div className="col-start-3 row-start-1 sm:col-start-auto sm:row-start-auto">{item.status !== 'done' && (
                       <IconAction type="button" onClick={() => removeItem(item.id)} aria-label={item.status === 'uploading' || item.status === 'processing' ? `Cancel ${item.file.name}` : `Remove ${item.file.name}`}
                         className="w-9 h-9 rounded-[11px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.1]"><X size={15} /></IconAction>
-                    ) : <span />}
+                    )}</div>
                     {item.backendTrace && item.backendTrace.length > 1 && <div className="col-start-2 col-end-[-1] min-w-0">
                       <ThoughtLine label="Transfer details" doneLabel="Transfer details" steps={item.backendTrace}
                         working={item.status === 'processing'} showTimer={false} settleAfter={0} fontSize={12} />

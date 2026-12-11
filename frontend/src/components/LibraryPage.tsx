@@ -22,8 +22,8 @@ import FolderPeek from './FolderPeek';
 import InlineFolderName from './InlineFolderName';
 import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal } from './icons';
 import { FileItem, PageType } from '../types';
-import { shareOrCopy, getDownloadUrl } from '../lib/api';
-import { getCachedPreviewUrl, getVideoPoster } from '../lib/previewCache';
+import { shareOrCopy, getDownloadUrl, TEXT_THUMB } from '../lib/api';
+import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
 
 function formatBytes(n: number): string {
@@ -91,14 +91,20 @@ export function useImageSrc(file: FileItem, kind: string): string | undefined {
   return src;
 }
 
-const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean }> = ({ file, kind, tilt }) => {
+const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean; onAspect?: (ratio: number) => void }> = ({ file, kind, tilt, onAspect }) => {
   const imgSrc = useImageSrc(file, kind);
   const posterAnchor = useRef<HTMLDivElement>(null);
   const [poster, setPoster] = useState<{ slug: string; url: string }>();
   const [failed, setFailed] = useState<string>();
   const slug = file.slug || file.id;
   const rememberImageError = useCallback((url: string) => setFailed(url), []);
-  const candidate = imgSrc && imgSrc !== failed ? imgSrc : poster?.slug === slug ? poster.url : undefined;
+  const [docThumb, setDocThumb] = useState<{ slug: string; url: string }>();
+  const ext = (file.name || '').split('.').pop()?.toLowerCase() || '';
+  const docKind: 'pdf' | 'text' | undefined = file.thumbnail || file.type === 'note' ? undefined
+    : file.mimetype === 'application/pdf' || ext === 'pdf' ? 'pdf'
+    : (kind === 'doc' || kind === 'code') && (file.mimetype?.startsWith('text/') || TEXT_THUMB.test(file.name || '')) ? 'text' : undefined;
+  const docUrl = docThumb?.slug === slug ? docThumb.url : undefined;
+  const candidate = imgSrc && imgSrc !== failed ? imgSrc : poster?.slug === slug ? poster.url : docUrl;
   const visibleImage = candidate === failed ? undefined : candidate;
 
   useEffect(() => {
@@ -113,9 +119,25 @@ const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean }> = ({ 
     return () => { active = false; observer.disconnect(); };
   }, [kind, slug, visibleImage]);
 
-  const paper = <FilePaper file={file} compact={!!visibleImage && (kind === 'image' || kind === 'video')} />;
-  if (visibleImage && (kind === 'image' || kind === 'video')) {
+  // Older PDFs and text files have no stored thumbnail: draw one when the tile comes into view.
+  useEffect(() => {
+    if (!docKind || visibleImage || !posterAnchor.current) return;
+    let active = true;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      void getDocThumb(slug, docKind, file.size).then(url => { if (active && url) setDocThumb({ slug, url }); });
+    }, { rootMargin: '200px' });
+    observer.observe(posterAnchor.current);
+    return () => { active = false; observer.disconnect(); };
+  }, [docKind, slug, visibleImage, file.size]);
+
+  // Stored thumbnails exist for PDFs, text and other kinds too (made at upload time), so any kind may show one.
+  const showsImage = !!visibleImage && (kind === 'image' || kind === 'video' || visibleImage === file.thumbnail || visibleImage === docUrl);
+  const paper = <FilePaper file={file} compact={showsImage} />;
+  if (showsImage && visibleImage) {
     const thumbnail = <img draggable={false} src={visibleImage} alt="" loading="lazy" decoding="async"
+      onLoad={event => { const image = event.currentTarget; if (image.naturalWidth && image.naturalHeight) onAspect?.(image.naturalWidth / image.naturalHeight); }}
       onError={() => rememberImageError(visibleImage)} className="absolute inset-0 size-full object-cover" />;
     return (
       <>
@@ -133,7 +155,7 @@ const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean }> = ({ 
     );
   }
   return (
-    <div ref={kind === 'video' ? posterAnchor : undefined} className="absolute inset-0 flex items-center justify-center gap-3 px-3">
+    <div ref={kind === 'video' || docKind ? posterAnchor : undefined} className="absolute inset-0 flex items-center justify-center gap-3 px-3">
       {paper}
       {kind === 'note' && <span className="min-w-0 max-w-[65%] line-clamp-2 text-left text-xs text-black/60 dark:text-white/60">
         {file.content || file.notes || 'Open to read this note.'}
@@ -218,6 +240,12 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const toast = useToast();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [isTouch, setIsTouch] = useState(false);
+  // Thumbnail aspect ratio per drop: phone grid tiles take the shape of their thumbnail (masonry).
+  const [tileAspects, setTileAspects] = useState<Record<string, number>>({});
+  const rememberAspect = useCallback((slug: string, ratio: number) => {
+    const clamped = Math.min(1.9, Math.max(0.62, ratio));
+    setTileAspects(previous => Math.abs((previous[slug] ?? 0) - clamped) < 0.01 ? previous : { ...previous, [slug]: clamped });
+  }, []);
 
   // Keep a stable ref to fetchUserFiles so effects don't need it in their
   // dependency arrays. Adding an unstable function to deps causes infinite loops:
@@ -802,7 +830,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
 
         <div className="flex gap-5 items-start">
         <div className="flex-1 min-w-0">
-        {((!activeFolder && !searchInput.trim() && filter === 'all') || draftFolder) && (
+        {((!activeFolder && !searchInput.trim() && filter === 'all' && folders.length > 0) || draftFolder) && (
           <section aria-labelledby="my-drops-folders" className="mb-6">
             <div className="mb-3 flex items-center justify-between gap-3">
               <h2 id="my-drops-folders" className="font-serif text-2xl">Folders</h2>
@@ -1018,7 +1046,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
             >
             <div className="flex-1 min-w-0">
               <VaultRows items={filteredFiles} rowKey={file => file.slug || file.id}
-                grid="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 xl:grid-cols-4 2xl:grid-cols-5"
+                grid="columns-2 gap-2.5 [&>*]:mb-2.5 [&>*]:break-inside-avoid sm:columns-auto sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:gap-3 sm:[&>*]:mb-0 xl:grid-cols-4 2xl:grid-cols-5"
                 render={(file, index) => {
                 const slug = file.slug || file.id;
                 const expiry = getExpiryInfo(file.expiry_at);
@@ -1041,9 +1069,10 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                   }}
 
                 >
-                  <div className="relative h-[78px] flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]">
+                  <div style={tileAspects[slug] ? { aspectRatio: String(tileAspects[slug]) } : undefined}
+                    className={`relative ${tileAspects[slug] ? '' : 'h-[112px]'} sm:!aspect-auto sm:h-[78px] flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]`}>
                     <CardPixels />
-                    <TileArt file={file} kind={kind} tilt={!isTouch && !reducedMotion} />
+                    <TileArt file={file} kind={kind} tilt={!isTouch && !reducedMotion} onAspect={ratio => rememberAspect(slug, ratio)} />
                     {expiry && (
                       <span className={`absolute left-2.5 top-2.5 z-[3] text-[11.5px] px-2 py-0.5 rounded-full tabular ${expiry.tone === 'danger' || expiry.tone === 'expired' ? 'bg-white text-black dark:bg-white dark:text-black shadow' : 'bg-black/55 text-white border border-white/15 backdrop-blur'}`}>
                         {expiry.label.replace('expires ', '')}
@@ -1057,9 +1086,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                   </div>
                   <div className="relative z-[3] flex items-center gap-1.5 px-3 py-1.5">
                     <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                      <button type="button" data-drop-handle="" aria-keyshortcuts="Space" className="truncate text-left text-[14.5px] text-black dark:text-white">{file.type === 'note' ? (file.name || 'Untitled note') : file.name}</button>
-                      <span className="text-[12.5px] text-black/52 dark:text-white/52 tabular truncate">
-                        {file.type === 'note' ? `Note · ${formatBytes(file.size || 0)}` : `${formatBytes(file.size || 0)} · ${when}`}
+                      <button type="button" data-drop-handle="" aria-keyshortcuts="Space" className="line-clamp-2 break-words [overflow-wrap:anywhere] text-left text-[13.5px] leading-snug text-black dark:text-white sm:line-clamp-none sm:truncate sm:text-[14.5px]">{file.type === 'note' ? (file.name || 'Untitled note') : file.name}</button>
+                      <span className="text-[12px] sm:text-[12.5px] text-black/52 dark:text-white/52 tabular truncate">
+                        {file.type === 'note' ? (file.size ? `Note · ${formatBytes(file.size)}` : 'Note') : `${formatBytes(file.size || 0)} · ${when}`}
                       </span>
                     </span>
                     {onUpdateFile && <button type="button" aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred}

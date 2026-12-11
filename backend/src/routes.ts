@@ -107,6 +107,20 @@ function isValidDate(d: any) {
   return !isNaN(new Date(d).getTime());
 }
 
+/** Phones often send an empty or generic type. Serve a real one by extension so iOS plays video and shows images. */
+const MIME_BY_EXT: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
+  heic: 'image/heic', heif: 'image/heif', svg: 'image/svg+xml', bmp: 'image/bmp',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', '3gp': 'video/3gpp',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac',
+  pdf: 'application/pdf', txt: 'text/plain', zip: 'application/zip',
+};
+function serveMime(file: { name?: string; mimetype?: string | null }): string {
+  if (file.mimetype && file.mimetype !== 'application/octet-stream') return file.mimetype;
+  const ext = (file.name || '').split('.').pop()?.toLowerCase() || '';
+  return MIME_BY_EXT[ext] || 'application/octet-stream';
+}
+
 function safeFilename(name: string): string {
   return path.basename(name).replace(/[^a-zA-Z0-9_\-.]/g, '_');
 }
@@ -593,7 +607,8 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
     }
 
     const safeName = safeFilename(file.name);
-    const inline = file.mimetype === 'application/pdf';
+    // In-app previews are shown inline, so phones that open the URL view it instead of saving it.
+    const inline = serveMime(file) === 'application/pdf' || req.query.preview === '1';
     const tgStatus = (file as any).tg_upload_status ?? 'done';
 
     // ── Temp-file fallback: serve from ephemeral disk while bg upload is in-flight ──
@@ -618,7 +633,7 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
             });
           });
 
-          res.setHeader('Content-Type', file.mimetype || 'application/octet-stream');
+          res.setHeader('Content-Type', serveMime(file));
           res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${safeName}"`);
           res.setHeader('Accept-Ranges', 'bytes');
           if (range) {
@@ -672,7 +687,7 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
           if (parts.length !== file.total_chunks) return res.status(500).json({ error: 'File parts missing.' });
           await streamPartsToResponse(client, file.channel_id || candidateChannels[0],
             parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })), res,
-            { fileSize: file.size, mimetype: file.mimetype || 'application/octet-stream', filename: safeName, inline, range });
+            { fileSize: file.size, mimetype: serveMime(file), filename: safeName, inline, range });
           return;
         }
         for (const channelId of candidateChannels) {
@@ -684,7 +699,7 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
               res,
               {
                 fileSize: file.size,
-                mimetype: file.mimetype || 'application/octet-stream',
+                mimetype: serveMime(file),
                 filename: safeName,
                 inline,
                 range,
@@ -726,7 +741,7 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
       const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, file.size);
       await streamPartsToResponse(await getBotClient(), botChannelId(),
         parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })), res,
-        { fileSize: file.size, mimetype: file.mimetype || 'application/octet-stream', filename: safeName, inline, range });
+        { fileSize: file.size, mimetype: serveMime(file), filename: safeName, inline, range });
       return;
     }
 
@@ -738,13 +753,13 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
         return res.status(500).json({ error: 'File chunks not found.' });
       }
       await streamChunkedBotFileToResponse(chunks, res, file.size, {
-        mimetype: file.mimetype || 'application/octet-stream',
+        mimetype: serveMime(file),
         filename: safeName,
         inline,
       });
     } else {
       await streamBotFileToResponse(file.telegram_file_id, res, {
-        mimetype: file.mimetype || 'application/octet-stream',
+        mimetype: serveMime(file),
         filename: safeName,
         inline,
       });
