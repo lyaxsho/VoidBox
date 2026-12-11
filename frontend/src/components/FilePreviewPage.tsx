@@ -724,7 +724,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   } else if (previewLoading) {
     preview = <div className="mx-auto text-center text-neutral-600 dark:text-neutral-400" role="status">Loading preview…</div>;
   } else if (fileInfo?.mimetype?.startsWith('image/')) {
-    preview = <img src={previewUrl || getDownloadUrl(slug)} alt={fileInfo.name} onError={() => setPreviewFailed(true)} className={`mx-auto max-w-full h-auto max-h-[70vh] object-contain rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
+    // The cached blob URL can be revoked under us; retry once from the server before giving up.
+    const direct = getDownloadUrl(slug, { preview: true });
+    preview = <img src={previewUrl || direct} alt={fileInfo.name}
+      onError={() => { if (previewUrl && previewUrl !== direct) setPreviewUrl(direct); else setPreviewFailed(true); }} className={`mx-auto max-w-full h-auto max-h-[70vh] object-contain rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
   } else if (fileInfo?.mimetype?.startsWith('video/')) {
     preview = <video src={previewUrl || getDownloadUrl(slug)} controls className={`mx-auto max-h-96 rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
   } else if (fileInfo?.mimetype?.startsWith('audio/')) {
