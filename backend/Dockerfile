@@ -3,6 +3,9 @@ FROM node:20-alpine
 
 WORKDIR /app
 
+# ffmpeg makes playable H.264 copies of HEVC phone videos (videoPreview.ts)
+RUN apk add --no-cache ffmpeg
+
 # Install all dependencies (including devDependencies for build)
 COPY package.json package-lock.json ./
 RUN npm ci

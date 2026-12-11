@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { FileItem } from '../types';
 import { ArrowLeft, Link as LinkIcon, Download, QrCode, X, Plus, Copy, Lock, Globe, FileText } from './icons';
+import { BASE_URL, getDownloadToken } from '../lib/api';
 
 /** V2-PreviewMedia board: big player, details column, tabs, media info and jump-to frames. */
 
@@ -127,6 +128,40 @@ const MediaPreview: React.FC<Props> = (p) => {
       if (!v.paused && v.currentTime > 0.8 && q && q.totalVideoFrames === 0) { v.pause(); setCodecIssue((c) => c ?? 'video'); }
     }, 1500);
   };
+  // Workaround: the server converts the video to H.264 once (cached), and the player switches to it.
+  const [activeSrc, setActiveSrc] = useState(p.src);
+  const [copy, setCopy] = useState<{ status: string; progress: number } | null>(null);
+  useEffect(() => { setActiveSrc(p.src); setCopy(null); }, [p.src]);
+  const slug = file.slug || file.id;
+  useEffect(() => {
+    if (!codecIssue || activeSrc !== p.src) return;
+    let stop = false;
+    let timer = 0;
+    const token = localStorage.getItem('voidbox_token');
+    const poll = async () => {
+      try {
+        const res = await fetch(`${BASE_URL}/video-preview/${encodeURIComponent(slug)}/status`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+        const job = res.ok ? await res.json() : { status: 'failed', progress: 0 };
+        if (stop) return;
+        setCopy({ status: job.status, progress: job.progress || 0 });
+        if (job.status === 'ready') {
+          const dl = getDownloadToken();
+          setFailed(false);
+          setDims(null);
+          setActiveSrc(`${BASE_URL}/video-preview/${encodeURIComponent(slug)}${dl ? `?token=${encodeURIComponent(dl)}` : ''}`);
+          setCodecIssue(null);
+          return;
+        }
+        if (job.status === 'working') timer = window.setTimeout(poll, 1500);
+      } catch {
+        if (!stop) setCopy({ status: 'failed', progress: 0 });
+      }
+    };
+    void poll();
+    return () => { stop = true; clearTimeout(timer); };
+  }, [codecIssue, activeSrc, p.src, slug]);
+  const usingCopy = activeSrc !== p.src;
+  const converting = codecIssue !== null && (copy === null || copy.status === 'working' || copy.status === 'none');
   const unplayable = failed || codecIssue !== null;
   const [tab, setTab] = useState<'details' | 'notes' | 'sharing'>('details');
   const [moreOpen, setMoreOpen] = useState(false);
@@ -135,7 +170,7 @@ const MediaPreview: React.FC<Props> = (p) => {
   const ext = (p.fileName.split('.').pop() || 'video').toUpperCase();
   const tags = file.tags ?? [];
   const jumpTimes = dur > 0 ? [0, 0.25, 0.5, 0.75].map((f) => f * dur) : [];
-  const frames = useFrames(p.src, jumpTimes);
+  const frames = useFrames(activeSrc, jumpTimes);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -198,7 +233,7 @@ const MediaPreview: React.FC<Props> = (p) => {
         >
           <video
             ref={vRef}
-            src={p.src}
+            src={activeSrc}
             preload="metadata"
             playsInline
             onClick={toggle}
@@ -217,20 +252,30 @@ const MediaPreview: React.FC<Props> = (p) => {
           />
           {(quality || ext) && (
             <span className="absolute right-4 top-4 flex gap-1.5 text-[12px] text-white pointer-events-none">
+              {usingCopy && <span title="Converted to H.264 so this browser can play it. Download keeps the original." className="px-2 py-1 rounded-lg bg-black/50 border border-white/20">Converted</span>}
               {quality && <span className="px-2 py-1 rounded-lg bg-black/50 border border-white/20">{quality}</span>}
               <span className="px-2 py-1 rounded-lg bg-black/50 border border-white/20">{ext}</span>
             </span>
           )}
           {unplayable && (
             <div role="status" className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-3 bg-black/55 px-6 text-center text-white">
+              {converting ? (<>
+                <span className="size-7 animate-spin rounded-full border-2 border-white/25 border-t-white" aria-hidden="true" />
+                <p className="max-w-[440px] text-[15px] leading-relaxed text-white/85">
+                  {codecIssue === 'hevc' ? 'This is an HEVC (H.265) phone video. ' : ''}Making a version this browser can play{copy && copy.progress > 0 ? ` · ${Math.round(copy.progress * 100)}%` : '…'}
+                </p>
+                <span className="text-[12.5px] text-white/55">Only the first time. Download keeps the original.</span>
+              </>) : (<>
               <p className="max-w-[440px] text-[15px] leading-relaxed text-white/85">
-                {codecIssue === 'hevc'
+                {copy?.status === 'too-big' ? 'This video is too large to convert for the browser. Download it to watch.'
+                  : codecIssue === 'hevc'
                   ? 'This video is HEVC (H.265), the format phones record in. This browser can’t play it. Download it to watch, or open the link on your phone.'
                   : codecIssue === 'video'
                     ? 'This browser can’t decode this video’s picture. Download it to watch, or open the link on your phone.'
                     : 'This video can’t play in the browser. Download it to open it.'}
               </p>
               <button type="button" onClick={p.onDownload} className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-[14px] font-semibold text-black"><Download size={16} /> Download</button>
+              </>)}
             </div>
           )}
           <AnimatePresence>

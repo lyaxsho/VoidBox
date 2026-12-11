@@ -27,7 +27,8 @@ import {
   STANDARD_MAX_BYTES,
   STANDARD_CHUNK_SIZE,
 } from './standardStorage.js';
-import { extractAuth, usesSecureStorage } from './jwtAuth.js';
+import { extractAuth, usesSecureStorage, signDownloadToken } from './jwtAuth.js';
+import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MAX_SOURCE } from './videoPreview.js';
 import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, type IUser } from './models.js';
 import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
 import { registerBgUpload, completeBgUpload, failBgUpload, getBgUpload } from './bgUploadStore.js';
@@ -77,7 +78,7 @@ const isDev = process.env.NODE_ENV !== 'production';
  * or one video seek makes dozens of these, so they get their own generous per-IP budget instead of
  * sharing the general one (which used to 429 previews and thumbnails during normal browsing).
  */
-const MEDIA_READ = /^\/(download|thumb|file|note-content|zip-list)\//;
+const MEDIA_READ = /^\/(download|thumb|file|note-content|zip-list|video-preview)\//;
 export function isMediaRead(method: string, path: string): boolean {
   return (method === 'GET' || method === 'HEAD') && MEDIA_READ.test(path);
 }
@@ -833,6 +834,56 @@ async function readTempCopy(file: any): Promise<Buffer | null> {
   try { return await fs.readFile(file.temp_file_path); } catch { return null; }
 }
 
+// ── Playable copies of videos the browser can't decode (HEVC from phones) ──────────────────
+// Standard drops: anyone with the link, like the file itself. Secure drops: only the owner.
+async function videoPreviewAccess(req: Request): Promise<{ ok: true; file: any; auth: any } | { ok: false; status: number; error: string }> {
+  const file = await File.findOne({ slug: req.params.slug }).lean() as any;
+  if (!file) return { ok: false, status: 404, error: 'File not found.' };
+  if (file.expiry_at && new Date(file.expiry_at) < new Date()) return { ok: false, status: 410, error: 'File expired.' };
+  if (!String(file.mimetype || '').startsWith('video/') && !/\.(mp4|mov|m4v|mkv|webm|3gp)$/i.test(file.name || '')) {
+    return { ok: false, status: 400, error: 'Not a video.' };
+  }
+  const auth = extractAuth(req);
+  if (file.storage_mode === 'secure') {
+    if (!auth) return { ok: false, status: 401, error: 'Authentication required.' };
+    const owned = await UserFile.exists({ slug: file.slug, user_id: auth.id });
+    if (!owned) return { ok: false, status: 404, error: 'File not found.' };
+  }
+  return { ok: true, file, auth };
+}
+
+// GET /video-preview/:slug/status — starts the conversion if needed and reports progress.
+router.get('/video-preview/:slug/status', async (req, res) => {
+  try {
+    const access = await videoPreviewAccess(req);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const current = previewStatus(access.file.slug);
+    if (current.status === 'ready' || current.status === 'working') return res.json(current);
+    if ((access.file.size || 0) > VIDEO_PREVIEW_MAX_SOURCE) return res.json({ status: 'too-big', progress: 0 });
+    const job = startPreview(access.file.slug, access.auth ? signDownloadToken(String(access.auth.id)) : undefined);
+    res.json(job);
+  } catch (err: any) {
+    console.error('[video-preview] status error:', err?.message || err);
+    res.status(500).json({ error: 'Could not prepare the video.' });
+  }
+});
+
+// GET /video-preview/:slug — the converted H.264 copy (Range supported by sendFile).
+router.get('/video-preview/:slug', async (req, res) => {
+  try {
+    const access = await videoPreviewAccess(req);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const file = previewFile(access.file.slug);
+    if (!file) return res.status(404).json({ error: 'Not ready yet.' });
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', access.file.storage_mode === 'secure' ? 'private, max-age=3600' : 'public, max-age=3600');
+    res.sendFile(file, { headers: { 'Content-Type': 'video/mp4' } });
+  } catch (err: any) {
+    console.error('[video-preview] serve error:', err?.message || err);
+    if (!res.headersSent) res.status(500).json({ error: 'Could not send the video.' });
+  }
+});
+
 router.get('/note-content/:slug', async (req, res) => {
   const auth = extractAuth(req);
   const { slug } = req.params;
@@ -1084,6 +1135,7 @@ router.post('/mydrops/trash/restore', async (req, res) => {
 });
 
 async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promise<{ ok: boolean; reason?: string }> {
+  dropPreview(slug);
   const userFile = await UserFile.findOne({ slug, user_id: auth.id, ...(fromTrash ? { trash_purging: true } : { trash_purging: { $ne: true } }) });
   if (!userFile) return { ok: false, reason: 'not_found' };
 
