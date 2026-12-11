@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { useLibraryDrag } from '../hooks/useLibraryDrag';
 import { useReducedMotion } from 'framer-motion';
 import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
-import { CardLighting, VaultRows } from './VaultSurfaces';
+import { CardLighting, VaultRows, WhileHovered } from './VaultSurfaces';
 import StarBorder from './approved/StarBorder/StarBorder';
 import TrashPanel from './TrashPanel';
 import Shredder from './approved/Shredder/Shredder';
@@ -190,8 +190,8 @@ function FilePaper({ file, compact }: { file: FileItem; compact: boolean }) {
 }
 
 function CardPixels() {
-  return <PixelCard className="vb-library-pixels" noFocus hoverFromParent trigger="hover" opacity={0.34}
-      gap={9} intro={false} clickPulse={false} colors={['#9b8abc', '#d4c7f4', '#746388']} />;
+  return <WhileHovered><PixelCard className="vb-library-pixels" noFocus hoverFromParent trigger="hover" opacity={0.34}
+      gap={9} intro={false} clickPulse={false} colors={['#9b8abc', '#d4c7f4', '#746388']} /></WhileHovered>;
 }
 
 const PlayBadge: React.FC = () => (

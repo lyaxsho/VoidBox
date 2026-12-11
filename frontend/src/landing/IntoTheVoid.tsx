@@ -114,6 +114,8 @@ function Film() {
       const [{ gsap }, { ScrollTrigger }] = await Promise.all([import('gsap'), import('gsap/ScrollTrigger')]);
       if (dead) return;
       gsap.registerPlugin(ScrollTrigger);
+      // App pages switch ScrollTrigger off when they have no triggers (lib/gsapIdle): turn it on for the film.
+      (await import('../lib/gsapIdle')).scrollTriggerOn();
       const ctx = gsap.context(() => {
         const state = { p: 0 };
         // One master timeline owns the whole film; its time is scroll progress (0-100).

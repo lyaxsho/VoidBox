@@ -2,6 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
 import { gsap } from 'gsap';
+import { installGsapIdle, scrollTriggerOn } from '../../../lib/gsapIdle';
+installGsapIdle();
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -186,6 +188,7 @@ const AnimatedContent = ({
       const start = `top ${(1 - threshold) * 100}%`;
 
       if (scrub) {
+        scrollTriggerOn();
         ScrollTrigger.create({
           trigger: el,
           scroller,
@@ -197,6 +200,7 @@ const AnimatedContent = ({
         return;
       }
 
+      scrollTriggerOn();
       ScrollTrigger.create({
         trigger: el,
         scroller,

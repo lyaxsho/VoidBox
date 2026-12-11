@@ -78,6 +78,8 @@ const Sidebar: React.FC<SidebarProps> = ({
   // Rail mode (not pinned): hover or keyboard focus slides the full sidebar over the page.
   // The page keeps its rail margin, so nothing reflows while it is open.
   const [hoverOpen, setHoverOpen] = useState(false);
+  // The liquid logo is a WebGL shader: it only moves while the logo is hovered or focused.
+  const [logoLive, setLogoLive] = useState(false);
   const hoverTimer = useRef<number>();
   const openSoon = (delay: number) => { window.clearTimeout(hoverTimer.current); hoverTimer.current = window.setTimeout(() => setHoverOpen(true), delay); };
   const closeSoon = (delay: number) => { window.clearTimeout(hoverTimer.current); hoverTimer.current = window.setTimeout(() => setHoverOpen(false), delay); };
@@ -222,12 +224,12 @@ const Sidebar: React.FC<SidebarProps> = ({
       <span aria-hidden="true" className={`pointer-events-none absolute inset-0 rounded-[28px] bg-white dark:bg-[#0b0b0d] transition-opacity duration-200 ${overlay ? 'opacity-100' : 'opacity-0'}`} />
       <div className="relative h-full flex flex-col py-6 px-2.5">
         <div className="relative h-[112px] shrink-0 mb-4">
-          <Link to={user ? '/dashboard' : '/'} aria-label="VoidBox home" className={`absolute top-0 ${collapsed ? 'left-2 w-10 h-10' : 'left-[42px] w-36 h-28'}`}>
+          <Link to={user ? '/dashboard' : '/'} aria-label="VoidBox home" onPointerEnter={() => setLogoLive(true)} onPointerLeave={() => setLogoLive(false)} onFocus={() => setLogoLive(true)} onBlur={() => setLogoLive(false)} className={`absolute top-0 ${collapsed ? 'left-2 w-10 h-10' : 'left-[42px] w-36 h-28'}`}>
             <span aria-hidden={!collapsed} className={`absolute left-0 top-0 vb-sidebar-label ${collapsed ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
             {(
-              metal ? (
+              metal && collapsed ? (
                 <span role="img" aria-label="VoidBox" className="vb-sidebar-metal block w-10 h-10">
-                  <MetallicPaint {...liquidLogo} text="vb" scale={1} intro={false} paused={!collapsed} fontFamily="'Playfair Display', serif" fontWeight={500} lightMode={theme !== 'dark'} speed={0.25} dpr={1} />
+                  <MetallicPaint {...liquidLogo} text="vb" scale={1} intro={false} paused={!logoLive} fontFamily="'Playfair Display', serif" fontWeight={500} lightMode={theme !== 'dark'} speed={0.25} dpr={1} />
                 </span>
               ) : <span className="block font-serif italic text-[26px] leading-none text-black dark:text-white">vb</span>
             )}
@@ -235,8 +237,8 @@ const Sidebar: React.FC<SidebarProps> = ({
               <span aria-hidden={collapsed} className={`absolute left-0 -top-5 block w-36 h-36 vb-sidebar-label ${collapsed ? 'opacity-0 -translate-x-2 pointer-events-none' : 'opacity-100 translate-x-0'}`}>
                 <img src={theme === 'dark' ? '/voidbox-wordmark-dark.png' : '/voidbox-wordmark-light.png'} alt="VoidBox" width={384} height={384}
                   className={`h-auto w-full object-contain ${metal ? 'opacity-30' : ''}`} />
-                {metal && <span className="vb-sidebar-metal pointer-events-none absolute inset-0" aria-hidden="true">
-                  <MetallicPaint {...liquidLogo} paused={collapsed} scale={1} intro={false} imageSrc="/voidbox-wordmark-dark.png" lightMode={theme !== 'dark'} speed={0.25} dpr={1} />
+                {metal && !collapsed && <span className="vb-sidebar-metal pointer-events-none absolute inset-0" aria-hidden="true">
+                  <MetallicPaint {...liquidLogo} paused={!logoLive} scale={1} intro={false} imageSrc="/voidbox-wordmark-dark.png" lightMode={theme !== 'dark'} speed={0.25} dpr={1} />
                 </span>}
               </span>
           </Link>

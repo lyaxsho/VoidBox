@@ -3,19 +3,20 @@ import { useState, useCallback, useRef, useEffect, lazy, Suspense } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import Sidebar from './components/Sidebar';
 import Glass from './components/Glass';
-import HomePage from './components/HomePage';
-import DashboardPage from './components/DashboardPage';
+// Loaded on demand: only the page or dialog in view is downloaded and kept in memory.
+const HomePage = lazy(() => import('./components/HomePage'));
+const DashboardPage = lazy(() => import('./components/DashboardPage'));
 import UploadPage from './components/UploadPage';
-import TextDropPage from './components/TextDropPage';
-import LibraryPage from './components/LibraryPage';
-import LoginPage from './components/LoginPage';
-import LinkTelegramModal from './components/LinkTelegramModal';
+const TextDropPage = lazy(() => import('./components/TextDropPage'));
+const LibraryPage = lazy(() => import('./components/LibraryPage'));
+const LoginPage = lazy(() => import('./components/LoginPage'));
+const LinkTelegramModal = lazy(() => import('./components/LinkTelegramModal'));
 import ThemeToggle from './components/ThemeToggle';
 import { useUserFiles } from './hooks/useLocalStorage';
 import { useAuth } from './hooks/useAuth';
 import { useTheme } from './hooks/useTheme';
 import { PageType, FileItem } from './types';
-import ProfileMenu from './components/ProfileMenu';
+const ProfileMenu = lazy(() => import('./components/ProfileMenu'));
 import GlobalDropOverlay from './components/GlobalDropOverlay';
 import MobileBottomNav from './components/MobileBottomNav';
 import { Link, Routes, Route, useNavigate, useParams, useLocation } from 'react-router-dom';
@@ -489,7 +490,7 @@ function App() {
           <>
             {showLoginModal && (
               <Modal label="Sign in to VoidBox" onClose={handleLoginSuccess} className="vbm-dialog vbm-narrow">
-                <LoginPage
+                <Suspense fallback={null}><LoginPage
                   onSignIn={signIn}
                   onSignUp={signUp}
                   onCheckEmail={checkEmail}
@@ -497,18 +498,18 @@ function App() {
                   onRequestMagicLink={requestMagicLink}
                   onVerifyEmailCode={verifyEmailCode}
                   onClose={handleLoginSuccess}
-                />
+                /></Suspense>
               </Modal>
             )}
 
             {showLinkTelegram && user && (
               <Modal label="Link Telegram" onClose={() => setShowLinkTelegram(false)} className="vbm-dialog">
-                <LinkTelegramModal
+                <Suspense fallback={null}><LinkTelegramModal
                   onSendCode={sendLinkCode}
                   onVerifyCode={verifyLinkCode}
                   onVerify2FA={verifyLink2FA}
                   onClose={() => setShowLinkTelegram(false)}
-                />
+                /></Suspense>
               </Modal>
             )}
 
@@ -647,7 +648,7 @@ function App() {
             </main>
 
             {profileOpen && (
-                <ProfileMenu
+                <Suspense fallback={null}><ProfileMenu
                   open={profileOpen}
                   theme={theme}
                   onToggleTheme={toggleTheme}
@@ -671,7 +672,7 @@ function App() {
                     const secure = files.filter((f) => f.storage_mode === 'secure').reduce((n, f) => n + (f.size || 0), 0);
                     return { usedBytes: used, secureBytes: secure, drops: files.length };
                   })() : undefined}
-                />
+                /></Suspense>
             )}
             </>)}
           </>

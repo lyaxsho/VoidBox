@@ -2,6 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
 import { gsap } from 'gsap';
+import { installGsapIdle, scrollTriggerOn } from '../../../lib/gsapIdle';
+installGsapIdle();
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -351,6 +353,7 @@ const FadeContent = ({
             tl.progress(visible);
           }
         };
+        scrollTriggerOn();
         ScrollTrigger.create({
           trigger: el,
           scroller,
@@ -363,6 +366,7 @@ const FadeContent = ({
         return;
       }
 
+      scrollTriggerOn();
       ScrollTrigger.create({
         trigger: el,
         scroller,

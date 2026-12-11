@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import type { CSSProperties } from 'react';
 import { Renderer, Triangle, Program, Mesh, Texture } from 'ogl';
 import { gsap } from 'gsap';
+import { installGsapIdle } from '../../../lib/gsapIdle';
+installGsapIdle();
 
 import './MorphSlider.css';
 

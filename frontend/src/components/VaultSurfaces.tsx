@@ -1,4 +1,39 @@
-import type { Key, ReactNode } from 'react';
+import { useEffect, useRef, useState, type Key, type ReactNode } from 'react';
+
+/**
+ * Renders hover-only effects (lighting, pixel shimmer) only while the parent card is hovered.
+ * Each effect adds window listeners and canvases; mounted on every card they cost CPU on every
+ * mouse move and scroll. Touch screens never hover, so they never pay for them.
+ */
+export function WhileHovered({ children, linger = 700 }: { children: ReactNode; linger?: number }) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const parent = anchor.current?.parentElement;
+    if (!parent || !matchMedia('(hover: hover)').matches) return;
+    let timer = 0;
+    const enter = () => { clearTimeout(timer); setOn(true); };
+    const leave = () => { clearTimeout(timer); timer = window.setTimeout(() => setOn(false), linger); };
+    parent.addEventListener('pointerenter', enter);
+    parent.addEventListener('pointerleave', leave);
+    parent.addEventListener('focusin', enter);
+    parent.addEventListener('focusout', leave);
+    return () => {
+      clearTimeout(timer);
+      parent.removeEventListener('pointerenter', enter);
+      parent.removeEventListener('pointerleave', leave);
+      parent.removeEventListener('focusin', enter);
+      parent.removeEventListener('focusout', leave);
+    };
+  }, [linger]);
+  // Effects that start on the parent's pointerenter mounted after it fired: replay it once.
+  useEffect(() => {
+    if (!on) return;
+    const id = requestAnimationFrame(() => anchor.current?.parentElement?.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' })));
+    return () => cancelAnimationFrame(id);
+  }, [on]);
+  return <><span ref={anchor} hidden />{on && children}</>;
+}
 import AnimatedList from './approved/AnimatedList/AnimatedList';
 import GlassSurface from './approved/GlassSurface/GlassSurface';
 import MagicBento from './approved/MagicBento/MagicBento';
@@ -29,9 +64,9 @@ export function LiquidGlass({ radius = 24, strong = false }: { radius?: number; 
 const lightTile = [{ id: 'light', content: null }];
 
 export function CardLighting({ radius = 20 }: { radius?: number }) {
-  return <div className="vb-card-light" aria-hidden="true">
+  return <WhileHovered><div className="vb-card-light" aria-hidden="true">
     <MagicBento items={lightTile} className="vb-bento-light" columns={1} rowHeight={100} gap={0} radius={radius}
       glowColor="#a6a6a6" enableBorderGlow enableSpotlight spotlightRadius={150}
       enableStars={false} enableTilt={false} enableMagnetism={false} clickEffect={false} intro={false} />
-  </div>;
+  </div></WhileHovered>;
 }

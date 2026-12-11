@@ -11,6 +11,8 @@ import React, {
   type RefObject
 } from 'react';
 import { gsap } from 'gsap';
+import { installGsapIdle, scrollTriggerOn } from '../../../lib/gsapIdle';
+installGsapIdle();
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
 import './ScrollReveal.css';
@@ -243,6 +245,7 @@ const ScrollReveal: React.FC<ScrollRevealProps> = ({
           return Math.min(raw, ScrollTrigger.maxScroll(scroller) - 1);
         };
         if (baseRotation) gsap.set(el, { transformOrigin: '0% 50%', rotate: baseRotation });
+        scrollTriggerOn();
         ScrollTrigger.create({
           trigger: el,
           scroller,
