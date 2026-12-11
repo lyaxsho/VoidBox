@@ -67,7 +67,9 @@ html:not(.dark) .vb-modal.vbm-dialog::backdrop { background: rgba(10,10,12,.32);
 .vbm-err { display: flex; gap: 6px; align-items: flex-start; color: var(--vbm-danger); font-size: 12.5px; margin-top: 7px; line-height: 1.45; }
 .vbm-err svg { flex: none; margin-top: 2px; }
 .vbm-hint { font-size: 12.5px; color: var(--vbm-faint); margin-top: 7px; }
-.vbm-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vbm-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.vbm-two > * { min-width: 0; }
+.vbm-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Email chip */
 .vbm-chip { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 6px 0 12px; border-radius: 12px; background: var(--vbm-chip); font-size: 13.5px; }
