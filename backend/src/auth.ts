@@ -16,7 +16,7 @@ import {
   userResponse,
 } from './jwtAuth.js';
 import { createDriveChannel, findDriveChannel } from './telegram.js';
-import { sendVerificationEmail, sendMagicLinkEmail, sendPasswordResetEmail } from './email.js';
+import { sendEmailCode, sendPasswordResetEmail } from './email.js';
 
 const router = Router();
 
@@ -85,6 +85,38 @@ async function issueTokenForUser(user: IUser, session?: string) {
 
 // ——— Email auth (local MongoDB, no Supabase) ———
 
+const EMAIL_CODE_TTL_MS = 10 * 60 * 1000;
+/** Wrong guesses allowed per account per window. Sending a new code does not reset the count,
+ *  so requesting fresh codes every 30 s cannot buy more guesses. */
+const EMAIL_CODE_MAX_ATTEMPTS = 5;
+const EMAIL_CODE_WINDOW_MS = 60 * 60 * 1000;
+const hashEmailCode = (email: string, code: string) =>
+  crypto.createHmac('sha256', JWT_SECRET).update(`${email}:${code}`).digest('hex');
+
+/** Issue a fresh 6-digit code (replaces any earlier one) and email it. */
+const EMAIL_CODE_RESEND_MS = 30 * 1000;
+
+async function issueEmailCode(user: IUser, purpose: 'verify' | 'signin') {
+  // Matches the client's 30 s resend timer: a second request inside it keeps the code already sent.
+  const issuedAt = user.email_code_expires_at ? user.email_code_expires_at.getTime() - EMAIL_CODE_TTL_MS : 0;
+  if (Date.now() - issuedAt < EMAIL_CODE_RESEND_MS) return;
+  const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+  const windowOpen = user.email_code_window_at && Date.now() - user.email_code_window_at.getTime() < EMAIL_CODE_WINDOW_MS;
+  await User.updateOne({ _id: user._id }, {
+    $set: {
+      email_code_hash: hashEmailCode(user.email!, code),
+      email_code_expires_at: new Date(Date.now() + EMAIL_CODE_TTL_MS),
+      // Only a new window resets the wrong-guess count.
+      ...(windowOpen ? {} : { email_code_attempts: 0, email_code_window_at: new Date() }),
+    },
+  });
+  try {
+    await sendEmailCode(user.email!, code, purpose);
+  } catch (emailErr) {
+    console.error(`[email-code:${purpose}] send failed:`, emailErr);
+  }
+}
+
 router.post('/check-email', async (req, res) => {
   try {
     const { email } = req.body;
@@ -105,16 +137,10 @@ router.post('/resend-verification', async (req, res) => {
     const user = await User.findOne({ email: normalizedEmail });
     // Don't leak whether email exists; silently succeed for unknown emails
     if (!user || user.email_verified) {
-      return res.json({ message: 'If that email is pending verification, a new link has been sent.' });
+      return res.json({ message: 'If that email is pending verification, a new code has been sent.' });
     }
-    const verifyToken = crypto.randomBytes(32).toString('hex');
-    await User.updateOne({ _id: user._id }, { email_verify_token: verifyToken });
-    try {
-      await sendVerificationEmail(normalizedEmail, verifyToken);
-    } catch (emailErr) {
-      console.error('[resend-verification] send failed:', emailErr);
-    }
-    res.json({ message: 'Verification email sent. Check your inbox.' });
+    await issueEmailCode(user, 'verify');
+    res.json({ message: 'We sent a new code. Check your inbox.' });
   } catch (err) {
     console.error('resend-verification error:', err);
     res.status(500).json({ error: 'Failed to resend' });
@@ -138,7 +164,6 @@ router.post('/signup', async (req, res) => {
     }
 
     const password_hash = await bcrypt.hash(String(password), 12);
-    const verifyToken = crypto.randomBytes(32).toString('hex');
     const userId = `usr_${crypto.randomUUID()}`;
 
     const user = await User.create({
@@ -146,22 +171,16 @@ router.post('/signup', async (req, res) => {
       email: normalizedEmail,
       password_hash,
       email_verified: !REQUIRE_EMAIL_VERIFICATION,
-      email_verify_token: REQUIRE_EMAIL_VERIFICATION ? verifyToken : undefined,
       secure_upload_enabled: false,
       first_name: firstName || normalizedEmail.split('@')[0],
       last_name: lastName || undefined,
     });
 
     if (REQUIRE_EMAIL_VERIFICATION) {
-      try {
-        await sendVerificationEmail(normalizedEmail, verifyToken);
-      } catch (emailErr) {
-        console.error('[email-verify] send failed:', emailErr);
-        // Don't block signup — user can request resend later
-      }
+      await issueEmailCode(user, 'verify');
       return res.status(201).json({
-        message: 'Account created. Check your email to verify your address.',
-        verifyToken: process.env.NODE_ENV === 'development' ? verifyToken : undefined,
+        message: 'Account created. Enter the code we emailed you.',
+        verify: 'code',
       });
     }
 
@@ -204,9 +223,8 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// Magic link sign-in: email-only login flow.
-// 1) Client calls POST /magic-link/request with { email } — backend mails a one-time link.
-// 2) User clicks link → frontend /magic-link?token=X → calls GET /magic-link/verify → JWT returned.
+// Email code sign-in (route name kept for older clients): mails a 6-digit code,
+// which POST /email-code/verify exchanges for a JWT.
 router.post('/magic-link/request', async (req, res) => {
   try {
     const { email } = req.body;
@@ -214,24 +232,54 @@ router.post('/magic-link/request', async (req, res) => {
     const normalizedEmail = String(email).toLowerCase().trim();
     const user = await User.findOne({ email: normalizedEmail });
     // Always return generic success to not leak whether email exists.
-    if (!user) {
-      return res.json({ message: 'If that email is registered, a sign-in link is on its way.' });
-    }
-    const token = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 min TTL
-    await User.updateOne(
-      { _id: user._id },
-      { $set: { magic_link_token: token, magic_link_expires_at: expiresAt } }
-    );
-    try {
-      await sendMagicLinkEmail(normalizedEmail, token);
-    } catch (emailErr) {
-      console.error('[magic-link] send failed:', emailErr);
-    }
-    res.json({ message: 'If that email is registered, a sign-in link is on its way.' });
+    if (user) await issueEmailCode(user, 'signin');
+    res.json({ message: 'If that email is registered, a sign-in code is on its way.' });
   } catch (err) {
     console.error('magic-link/request error:', err);
-    res.status(500).json({ error: 'Failed to send magic link' });
+    res.status(500).json({ error: 'Failed to send sign-in code' });
+  }
+});
+
+// Exchange an emailed code (verify or sign-in) for a session. Proves email ownership.
+router.post('/email-code/verify', async (req, res) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    if (!email || !/^\d{6}$/.test(code)) return res.status(400).json({ error: 'Enter the 6-digit code from the email.' });
+    const user = await User.findOne({ email });
+    const invalid = () => res.status(400).json({ error: "That code didn't match. Check the email and try again." });
+    if (!user?.email_code_hash || !user.email_code_expires_at) return invalid();
+    if (user.email_code_expires_at.getTime() < Date.now()) {
+      return res.status(400).json({ error: 'This code has expired. Send a new one.' });
+    }
+    // A window older than an hour starts over (compare-and-set, so parallel requests reset it once).
+    if (!user.email_code_window_at || Date.now() - user.email_code_window_at.getTime() >= EMAIL_CODE_WINDOW_MS) {
+      await User.updateOne({ _id: user._id, email_code_window_at: user.email_code_window_at ?? null },
+        { $set: { email_code_attempts: 0, email_code_window_at: new Date() } });
+    }
+    // Take a guess slot before checking, atomically: parallel requests cannot exceed the cap.
+    const slot = await User.findOneAndUpdate(
+      { _id: user._id, email_code_attempts: { $not: { $gte: EMAIL_CODE_MAX_ATTEMPTS } } },
+      { $inc: { email_code_attempts: 1 } },
+    );
+    if (!slot) {
+      return res.status(429).json({ error: 'Too many wrong codes. Try again in an hour.' });
+    }
+    const expected = Buffer.from(user.email_code_hash, 'hex');
+    const given = Buffer.from(hashEmailCode(email, code), 'hex');
+    if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) {
+      return invalid();
+    }
+    await User.updateOne({ _id: user._id }, {
+      $set: { email_verified: true },
+      $unset: { email_code_hash: 1, email_code_expires_at: 1, email_code_attempts: 1, email_code_window_at: 1, email_verify_token: 1 },
+    });
+    const fresh = await User.findById(user._id);
+    const { token, user: u } = await issueTokenForUser(fresh!, fresh?.telegram_session);
+    res.json({ token, user: u });
+  } catch (err) {
+    console.error('email-code/verify error:', err);
+    res.status(500).json({ error: 'Code check failed' });
   }
 });
 

@@ -137,6 +137,7 @@ function App() {
     checkEmail,
     resendVerification,
     requestMagicLink,
+    verifyEmailCode,
     setSecureUpload,
     unlinkTelegram,
     sendLinkCode,
@@ -487,25 +488,25 @@ function App() {
         <Route path="*" element={
           <>
             {showLoginModal && (
-              <Modal label="Sign in to VoidBox" onClose={handleLoginSuccess}>
+              <Modal label="Sign in to VoidBox" onClose={handleLoginSuccess} className="vbm-dialog vbm-narrow">
                 <LoginPage
                   onSignIn={signIn}
                   onSignUp={signUp}
                   onCheckEmail={checkEmail}
                   onResendVerification={resendVerification}
                   onRequestMagicLink={requestMagicLink}
+                  onVerifyEmailCode={verifyEmailCode}
                   onClose={handleLoginSuccess}
                 />
               </Modal>
             )}
 
             {showLinkTelegram && user && (
-              <Modal label="Link Telegram" onClose={() => setShowLinkTelegram(false)}>
+              <Modal label="Link Telegram" onClose={() => setShowLinkTelegram(false)} className="vbm-dialog">
                 <LinkTelegramModal
                   onSendCode={sendLinkCode}
                   onVerifyCode={verifyLinkCode}
                   onVerify2FA={verifyLink2FA}
-                  onSuccess={() => setShowLinkTelegram(false)}
                   onClose={() => setShowLinkTelegram(false)}
                 />
               </Modal>
@@ -544,7 +545,9 @@ function App() {
                   </button>
                   {user ? (
                     <button
+                      type="button"
                       onClick={() => setProfileOpen(true)}
+                      aria-label="Account"
                       className="w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center bg-neutral-100 dark:bg-white/5 border border-neutral-200 dark:border-white/10"
                       title="Profile"
                     >
@@ -644,7 +647,6 @@ function App() {
             </main>
 
             {profileOpen && (
-              <div className="fixed inset-0 z-[99999] flex items-center justify-center">
                 <ProfileMenu
                   open={profileOpen}
                   theme={theme}
@@ -667,10 +669,9 @@ function App() {
                   stats={user ? (() => {
                     const used = files.reduce((n, f) => n + (f.size || 0), 0);
                     const secure = files.filter((f) => f.storage_mode === 'secure').reduce((n, f) => n + (f.size || 0), 0);
-                    return { usedBytes: used, securePct: used ? (secure / used) * 100 : 0, drops: files.length };
+                    return { usedBytes: used, secureBytes: secure, drops: files.length };
                   })() : undefined}
                 />
-              </div>
             )}
             </>)}
           </>

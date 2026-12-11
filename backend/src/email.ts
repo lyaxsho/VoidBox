@@ -4,44 +4,34 @@ const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KE
 const FROM = process.env.EMAIL_FROM || 'VoidBox <noreply@voidbox.app>';
 const APP_URL = (process.env.APP_URL || 'http://localhost:5173').replace(/\/$/, '');
 
-export async function sendVerificationEmail(to: string, token: string): Promise<void> {
-  const link = `${APP_URL}/verify-email?token=${token}`;
-
+export async function sendEmailCode(to: string, code: string, purpose: 'verify' | 'signin'): Promise<void> {
   if (!resend) {
-    console.log(`[email] RESEND_API_KEY not set — verification link for ${to}: ${link}`);
+    console.log(`[email] RESEND_API_KEY not set — ${purpose} code for ${to}: ${code}`);
     return;
   }
 
   await resend.emails.send({
     from: FROM,
     to,
-    subject: 'Verify your VoidBox email',
-    html: verifyEmailHtml(link, to),
+    subject: purpose === 'verify' ? `${code} is your VoidBox verification code` : `${code} is your VoidBox sign-in code`,
+    html: codeEmailHtml(code, to, purpose),
   });
 }
 
-export async function sendMagicLinkEmail(to: string, token: string): Promise<void> {
-  const link = `${APP_URL}/magic-link?token=${token}`;
-
-  if (!resend) {
-    console.log(`[email] RESEND_API_KEY not set — magic link for ${to}: ${link}`);
-    return;
-  }
-
-  await resend.emails.send({
-    from: FROM,
-    to,
-    subject: 'Your VoidBox sign-in link',
-    html: magicLinkEmailHtml(link, to),
-  });
-}
-
-function magicLinkEmailHtml(link: string, email: string): string {
-  return verifyEmailHtml(link, email)
-    .replace('Verify your email — VoidBox', 'Sign in to VoidBox')
-    .replace(/Verify email →|Verify your email/g, 'Sign in →')
-    .replace(/Verify your address to start using/g, 'Click the button below to sign in to')
-    .replace(/Verify email/g, 'Sign in');
+function codeEmailHtml(code: string, email: string, purpose: 'verify' | 'signin'): string {
+  const heading = purpose === 'verify' ? 'Confirm your email' : 'Sign in to VoidBox';
+  const lead = purpose === 'verify'
+    ? `Enter this code in VoidBox to verify <strong class="em-email" style="color:#222222;">${email}</strong> and activate your account.`
+    : `Enter this code in VoidBox to sign in as <strong class="em-email" style="color:#222222;">${email}</strong>.`;
+  return verifyEmailHtml('', email)
+    .replace('Verify your email — VoidBox', `${heading} — VoidBox`)
+    .replace('Confirm your email', heading)
+    .replace(/Click the button below to verify[\s\S]*?This link expires in&nbsp;24&nbsp;hours\./, `${lead} It expires in&nbsp;10&nbsp;minutes.`)
+    .replace(/<!-- CTA button -->[\s\S]*?<\/a>\s*<!-- Divider -->[\s\S]*?\/>\s*<!-- Fallback link -->[\s\S]*?<\/a>/,
+      `<p class="code" style="margin:0;font-family:'SFMono-Regular',Consolas,monospace;font-size:34px;font-weight:600;letter-spacing:10px;color:#111111;">${code}</p>`)
+    .replace("If you didn't create a VoidBox account, you can safely ignore this email.",
+      "If you didn't ask for this code, you can safely ignore this email. Never share it.")
+    .replace('.btn        {', '.code       { color: #ffffff !important; }\n      .btn        {');
 }
 
 function verifyEmailHtml(link: string, email: string): string {
