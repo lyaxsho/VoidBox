@@ -66,6 +66,8 @@ export interface IUser {
     email_code_hash?: string;
     email_code_expires_at?: Date;
     email_code_attempts?: number;
+    /** Start of the current wrong-guess window (see EMAIL_CODE_WINDOW_MS in auth.ts). */
+    email_code_window_at?: Date;
     secure_upload_enabled: boolean;
     is_admin?: boolean;
     telegram_id?: number;
@@ -94,6 +96,7 @@ const userSchema = new Schema<IUser>({
     email_code_hash: { type: String },
     email_code_expires_at: { type: Date },
     email_code_attempts: { type: Number, default: 0 },
+    email_code_window_at: { type: Date },
     secure_upload_enabled: { type: Boolean, default: false },
     is_admin: { type: Boolean, default: false },
     telegram_id: { type: Number, unique: true, sparse: true },

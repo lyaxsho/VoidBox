@@ -86,7 +86,10 @@ async function issueTokenForUser(user: IUser, session?: string) {
 // ——— Email auth (local MongoDB, no Supabase) ———
 
 const EMAIL_CODE_TTL_MS = 10 * 60 * 1000;
+/** Wrong guesses allowed per account per window. Sending a new code does not reset the count,
+ *  so requesting fresh codes every 30 s cannot buy more guesses. */
 const EMAIL_CODE_MAX_ATTEMPTS = 5;
+const EMAIL_CODE_WINDOW_MS = 60 * 60 * 1000;
 const hashEmailCode = (email: string, code: string) =>
   crypto.createHmac('sha256', JWT_SECRET).update(`${email}:${code}`).digest('hex');
 
@@ -98,11 +101,13 @@ async function issueEmailCode(user: IUser, purpose: 'verify' | 'signin') {
   const issuedAt = user.email_code_expires_at ? user.email_code_expires_at.getTime() - EMAIL_CODE_TTL_MS : 0;
   if (Date.now() - issuedAt < EMAIL_CODE_RESEND_MS) return;
   const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+  const windowOpen = user.email_code_window_at && Date.now() - user.email_code_window_at.getTime() < EMAIL_CODE_WINDOW_MS;
   await User.updateOne({ _id: user._id }, {
     $set: {
       email_code_hash: hashEmailCode(user.email!, code),
       email_code_expires_at: new Date(Date.now() + EMAIL_CODE_TTL_MS),
-      email_code_attempts: 0,
+      // Only a new window resets the wrong-guess count.
+      ...(windowOpen ? {} : { email_code_attempts: 0, email_code_window_at: new Date() }),
     },
   });
   try {
@@ -247,18 +252,27 @@ router.post('/email-code/verify', async (req, res) => {
     if (user.email_code_expires_at.getTime() < Date.now()) {
       return res.status(400).json({ error: 'This code has expired. Send a new one.' });
     }
-    if ((user.email_code_attempts ?? 0) >= EMAIL_CODE_MAX_ATTEMPTS) {
-      return res.status(429).json({ error: 'Too many wrong codes. Send a new one.' });
+    // A window older than an hour starts over (compare-and-set, so parallel requests reset it once).
+    if (!user.email_code_window_at || Date.now() - user.email_code_window_at.getTime() >= EMAIL_CODE_WINDOW_MS) {
+      await User.updateOne({ _id: user._id, email_code_window_at: user.email_code_window_at ?? null },
+        { $set: { email_code_attempts: 0, email_code_window_at: new Date() } });
+    }
+    // Take a guess slot before checking, atomically: parallel requests cannot exceed the cap.
+    const slot = await User.findOneAndUpdate(
+      { _id: user._id, email_code_attempts: { $not: { $gte: EMAIL_CODE_MAX_ATTEMPTS } } },
+      { $inc: { email_code_attempts: 1 } },
+    );
+    if (!slot) {
+      return res.status(429).json({ error: 'Too many wrong codes. Try again in an hour.' });
     }
     const expected = Buffer.from(user.email_code_hash, 'hex');
     const given = Buffer.from(hashEmailCode(email, code), 'hex');
     if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) {
-      await User.updateOne({ _id: user._id }, { $inc: { email_code_attempts: 1 } });
       return invalid();
     }
     await User.updateOne({ _id: user._id }, {
       $set: { email_verified: true },
-      $unset: { email_code_hash: 1, email_code_expires_at: 1, email_code_attempts: 1, email_verify_token: 1 },
+      $unset: { email_code_hash: 1, email_code_expires_at: 1, email_code_attempts: 1, email_code_window_at: 1, email_verify_token: 1 },
     });
     const fresh = await User.findById(user._id);
     const { token, user: u } = await issueTokenForUser(fresh!, fresh?.telegram_session);
