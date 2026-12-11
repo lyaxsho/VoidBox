@@ -478,8 +478,9 @@ export async function streamFileToResponse(
   const targetDcId = info.dcId ?? client.session.dcId;
 
   const LARGE_FILE_THRESHOLD = 500 * 1024 * 1024;
-  const targetMBps = parseFloat(process.env.SECURE_DOWNLOAD_RATE_MBPS || '3');
-  const rateLimiter = fileSize > LARGE_FILE_THRESHOLD ? new RateLimiter(targetMBps) : null;
+  // Off by default (WASM AES-IGE is cheap); set SECURE_DOWNLOAD_RATE_MBPS > 0 to cap large downloads.
+  const targetMBps = parseFloat(process.env.SECURE_DOWNLOAD_RATE_MBPS || '0');
+  const rateLimiter = targetMBps > 0 && fileSize > LARGE_FILE_THRESHOLD ? new RateLimiter(targetMBps) : null;
 
   const senders: any[] = [];
   const completedChunks = new Map<number, Buffer>();

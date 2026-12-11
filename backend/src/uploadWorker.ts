@@ -12,7 +12,7 @@
  * to 1.5 MB/s for the rest of the file.
  *
  * Instead of bursting then throttling, we pace ourselves at exactly
- * SECURE_UPLOAD_RATE_MBPS (default 2.5 MB/s) from the start:
+ * SECURE_UPLOAD_RATE_MBPS (off unless set > 0) from the start:
  *
  *   - Pure-JS AES-IGE on Fly shared-cpu: ~80 MB/s at full burst
  *   - 2.5 MB/s = ~3% CPU usage → well under 12.5% sustained baseline
@@ -83,8 +83,9 @@ class RateLimiter {
 
 async function run() {
   const LARGE_FILE_THRESHOLD = 500 * 1024 * 1024;
-  const targetMBps = parseFloat(process.env.SECURE_UPLOAD_RATE_MBPS || '3');
-  const rateLimiter = fileSize > LARGE_FILE_THRESHOLD ? new RateLimiter(targetMBps) : null;
+  // Off by default (WASM AES-IGE is cheap); set SECURE_UPLOAD_RATE_MBPS > 0 to cap large uploads.
+  const targetMBps = parseFloat(process.env.SECURE_UPLOAD_RATE_MBPS || '0');
+  const rateLimiter = targetMBps > 0 && fileSize > LARGE_FILE_THRESHOLD ? new RateLimiter(targetMBps) : null;
 
   const session = new StringSession(sessionStr);
   const client = new TelegramClient(session, TG_API_ID, TG_API_HASH, {

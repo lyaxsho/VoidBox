@@ -188,10 +188,18 @@ export async function downloadBotFileBuffer(fileId: string): Promise<Buffer> {
 
 export async function deleteBotMessage(messageId: string): Promise<void> {
   assertBotConfigured();
-  await axios.post(`${API_URL}/deleteMessage`, {
-    chat_id: CHANNEL_ID,
-    message_id: messageId,
-  });
+  // Retry: a transient failure here would leave an orphaned message in the channel.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await axios.post(`${API_URL}/deleteMessage`, { chat_id: CHANNEL_ID, message_id: messageId });
+      return;
+    } catch (err: any) {
+      const desc: string = err?.response?.data?.description || '';
+      if (/message to delete not found/i.test(desc)) return; // already gone
+      if (attempt >= 3) throw err;
+      await new Promise((r) => setTimeout(r, 1000 * attempt));
+    }
+  }
 }
 
 /** Stream all chunks of a chunked file sequentially to the response. */
