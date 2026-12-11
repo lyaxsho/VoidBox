@@ -99,6 +99,35 @@ const MediaPreview: React.FC<Props> = (p) => {
   const [rate, setRate] = useState(1);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [failed, setFailed] = useState(false);
+  /** Why the browser can't show the picture: phones record HEVC (H.265), which most desktop
+   *  Chrome/Brave/Firefox builds can't decode. Without this the player sits black (or plays sound only). */
+  const [codecIssue, setCodecIssue] = useState<'hevc' | 'video' | null>(null);
+  useEffect(() => {
+    setCodecIssue(null);
+    const request = new AbortController();
+    // The first 64 KB hold the MP4/MOV header (ftyp + moov for phone recordings).
+    fetch(p.src, { headers: { Range: 'bytes=0-65535' }, signal: request.signal })
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((buf) => {
+        if (!buf) return;
+        const head = new TextDecoder('latin1').decode(new Uint8Array(buf));
+        if (!/hvc1|hev1/.test(head)) return;
+        const probe = document.createElement('video');
+        const supported = ['hvc1.1.6.L93.B0', 'hev1.1.6.L93.B0'].some((c) =>
+          (typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported?.(`video/mp4; codecs="${c}"`)) || probe.canPlayType(`video/mp4; codecs="${c}"`) !== '');
+        if (!supported) setCodecIssue('hevc');
+      })
+      .catch(() => {});
+    return () => request.abort();
+  }, [p.src]);
+  // A video track the browser can't decode still loads: width stays 0, or frames never arrive while audio plays.
+  const checkFrames = (v: HTMLVideoElement) => {
+    window.setTimeout(() => {
+      const q = (v as HTMLVideoElement & { getVideoPlaybackQuality?: () => VideoPlaybackQuality }).getVideoPlaybackQuality?.();
+      if (!v.paused && v.currentTime > 0.8 && q && q.totalVideoFrames === 0) { v.pause(); setCodecIssue((c) => c ?? 'video'); }
+    }, 1500);
+  };
+  const unplayable = failed || codecIssue !== null;
   const [tab, setTab] = useState<'details' | 'notes' | 'sharing'>('details');
   const [moreOpen, setMoreOpen] = useState(false);
   const [addingTag, setAddingTag] = useState(false);
@@ -173,11 +202,16 @@ const MediaPreview: React.FC<Props> = (p) => {
             preload="metadata"
             playsInline
             onClick={toggle}
-            onPlay={() => setPlaying(true)}
+            onPlay={(e) => { setPlaying(true); checkFrames(e.currentTarget); }}
             onPause={() => setPlaying(false)}
             onTimeUpdate={(e) => setCur(e.currentTarget.currentTime)}
             onProgress={(e) => { const b = e.currentTarget.buffered; if (b.length) setBuffered(b.end(b.length - 1)); }}
-            onLoadedMetadata={(e) => { setDur(e.currentTarget.duration); setDims({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight }); }}
+            onLoadedMetadata={(e) => {
+              const v = e.currentTarget;
+              setDur(v.duration);
+              if (!v.videoWidth) setCodecIssue((c) => c ?? 'video');
+              else setDims({ w: v.videoWidth, h: v.videoHeight });
+            }}
             onError={() => setFailed(true)}
             className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-300 ${dims ? 'opacity-100 bg-black' : 'opacity-0'}`}
           />
@@ -187,11 +221,20 @@ const MediaPreview: React.FC<Props> = (p) => {
               <span className="px-2 py-1 rounded-lg bg-black/50 border border-white/20">{ext}</span>
             </span>
           )}
-          {failed && (
-            <p role="status" className="absolute inset-0 flex items-center justify-center text-white/80 text-[15px] px-6 text-center">This video can’t play in the browser. Use Download to open it.</p>
+          {unplayable && (
+            <div role="status" className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-3 bg-black/55 px-6 text-center text-white">
+              <p className="max-w-[440px] text-[15px] leading-relaxed text-white/85">
+                {codecIssue === 'hevc'
+                  ? 'This video is HEVC (H.265), the format phones record in. This browser can’t play it. Download it to watch, or open the link on your phone.'
+                  : codecIssue === 'video'
+                    ? 'This browser can’t decode this video’s picture. Download it to watch, or open the link on your phone.'
+                    : 'This video can’t play in the browser. Download it to open it.'}
+              </p>
+              <button type="button" onClick={p.onDownload} className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-[14px] font-semibold text-black"><Download size={16} /> Download</button>
+            </div>
           )}
           <AnimatePresence>
-            {!playing && !failed && (
+            {!playing && !unplayable && (
               <motion.button
                 type="button"
                 aria-label="Play"
