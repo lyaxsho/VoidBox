@@ -1,4 +1,4 @@
-import { BASE_URL, getFileInfo, getDownloadUrl } from './api';
+import { BASE_URL, getFileInfo, getDownloadUrl, pdfThumbFromData, textThumbFromString } from './api';
 
 const TTL_MS = 5 * 60 * 1000;
 
@@ -182,6 +182,9 @@ export function getVideoPoster(slug: string): Promise<string | undefined> {
     video.crossOrigin = 'anonymous';
     video.preload = 'auto';
     video.muted = true;
+    // iOS Safari never decodes a frame for a video that is not muted + inline.
+    video.playsInline = true;
+    video.setAttribute('playsinline', '');
     video.onloadedmetadata = () => {
       if (Number.isFinite(video.duration) && video.duration > .1) video.currentTime = Math.min(1, video.duration / 5);
     };
@@ -195,4 +198,38 @@ export function getVideoPoster(slug: string): Promise<string | undefined> {
   videoPosters.set(slug, poster);
   void poster.then(value => { if (!value && videoPosters.get(slug) === poster) videoPosters.delete(slug); });
   return poster;
+}
+
+const docThumbs = new Map<string, Promise<string | undefined>>();
+const DOC_THUMB_PDF_MAX = 8 * 1024 * 1024;
+
+/**
+ * Library tile art for drops uploaded before thumbnails were made for PDFs and text:
+ * draws the first page / first lines once, then keeps it for this session.
+ */
+export function getDocThumb(slug: string, kind: 'pdf' | 'text', size = 0): Promise<string | undefined> {
+  const key = `vb-thumb:${slug}`;
+  const existing = docThumbs.get(slug);
+  if (existing) return existing;
+  const work = (async () => {
+    try {
+      const stored = sessionStorage.getItem(key);
+      if (stored) return stored;
+    } catch { /* storage blocked */ }
+    if (kind === 'pdf' && (!size || size > DOC_THUMB_PDF_MAX)) return undefined;
+    let url: string | undefined;
+    if (kind === 'pdf') {
+      const res = await fetch(getDownloadUrl(slug, { preview: true }));
+      if (!res.ok) return undefined;
+      url = await pdfThumbFromData(new Uint8Array(await res.arrayBuffer()));
+    } else {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try { url = textThumbFromString(await getQuickPreviewText(slug, controller.signal)); } finally { clearTimeout(timer); }
+    }
+    if (url) { try { sessionStorage.setItem(key, url); } catch { /* full */ } }
+    return url;
+  })().catch(() => undefined);
+  docThumbs.set(slug, work);
+  return work;
 }
