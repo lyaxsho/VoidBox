@@ -28,8 +28,11 @@ html:not(.dark) .vb-modal.vbm-dialog::backdrop { background: rgba(10,10,12,.32);
 }
 .vbm-panel::-webkit-scrollbar { display: none; }
 @media (max-width: 639.98px) {
-  .vb-modal.vbm-dialog, .vb-modal.vbm-dialog.vbm-narrow { margin: auto 0 0; width: 100%; max-width: 100%; max-height: 92dvh; }
-  .vbm-panel { border-radius: 24px 24px 0 0; border-bottom: 0; padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); max-height: 92dvh; }
+  /* Bottom sheet. --vb-kb = height of the on-screen keyboard (lib/keyboardInset.ts), so the sheet rides above it;
+     --vb-kb-local is the same height undone for the app root's zoom (index.css). */
+  .vb-modal.vbm-dialog, .vb-modal.vbm-dialog.vbm-narrow { margin: auto 0 var(--vb-kb-local, var(--vb-kb, 0px)); width: 100%; max-width: 100%; max-height: calc(92dvh - var(--vb-kb-local, var(--vb-kb, 0px))); transition: margin-bottom .18s ease-out; }
+  .vbm-panel { border-radius: 24px 24px 0 0; border-bottom: 0; padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); max-height: calc(92dvh - var(--vb-kb-local, var(--vb-kb, 0px))); }
+  html.vb-typing .vbm-panel { padding-bottom: 20px; }
   .vbm-overlay { align-items: flex-end !important; padding: 0 !important; }
   .vbm-h { font-size: 24px !important; }
 }

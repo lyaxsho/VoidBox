@@ -27,7 +27,7 @@ const MobileBottomNav: React.FC<Props> = ({ currentPage, onPageChange, isSignedI
       radius={30}
       bezel={26}
       strength={60}
-      className="lg:hidden fixed left-3 right-3 z-40"
+      className="vb-mobile-nav lg:hidden fixed left-3 right-3 z-40"
       style={{ bottom: 'calc(env(safe-area-inset-bottom) + 10px)' }}
     >
       <div className="flex items-stretch justify-around px-1.5 py-1.5">

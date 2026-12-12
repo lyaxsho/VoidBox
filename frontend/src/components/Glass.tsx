@@ -135,7 +135,8 @@ export function Glass<T extends keyof JSX.IntrinsicElements = 'div'>({
 
   const backdrop =
     refract && map
-      ? `url(#${id}) blur(0.6px) saturate(1.6)`
+      // Frost first, then bend: content behind stays soft and the rim still refracts it.
+      ? `blur(14px) url(#${id}) saturate(1.7)`
       : 'blur(22px) saturate(1.8)';
 
   return (

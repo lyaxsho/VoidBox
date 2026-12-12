@@ -529,7 +529,7 @@ button, a, [role='button'], input, textarea, select {
    Only the app root is zoomed: body-level portals (menus, tooltips, Quick Look, dialogs) stay
    unzoomed, so positions read from getBoundingClientRect still line up with their triggers.
    Full-height utilities are divided by the zoom so they still fill the viewport. */
-.vb-app-zoom { zoom: 0.9; }
+.vb-app-zoom { zoom: 0.9; --vb-kb-local: calc(var(--vb-kb, 0px) / 0.9); }
 .vb-app-zoom.min-h-screen, .vb-app-zoom .min-h-screen { min-height: calc(100vh / 0.9); }
 
 /* Text fields: no bright focus ring while typing, just a slightly clearer border.
@@ -554,3 +554,18 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
 @media (prefers-reduced-motion: reduce) {
   .vb-sidebar, .vb-sidebar-main, .vb-sidebar-label, .vb-sidebar-toggle { transition: none; }
 }
+
+/* Phones: hide the floating tab bar while typing (it would sit on the keyboard over the field)
+   and while a bottom sheet is open (it would cover the sheet). See lib/keyboardInset.ts. */
+html.vb-typing .vb-mobile-nav,
+html.vb-sheet-open .vb-mobile-nav { display: none !important; }
+
+/* Decorative glows (specular buttons, halos) reach past the screen edge; never let them make
+   the page scroll sideways on phones. `clip` (not `hidden`) keeps position: sticky working. */
+html, body { overflow-x: clip; }
+
+/* Video player: "« 10s" bubble after a double tap (MediaPreview). */
+@keyframes vb-skip { 0% { opacity: 0; transform: translateY(-50%) scale(.9); } 20% { opacity: 1; transform: translateY(-50%) scale(1); } 75% { opacity: 1; } 100% { opacity: 0; } }
+
+/* My Drops "New" button: same height as the search pill beside it. */
+.vb-new-btn.specular-button, .vb-new-btn.vb-primary { height: 46px; min-height: 46px; padding-inline: 20px; font-size: 15px; flex-shrink: 0; }
