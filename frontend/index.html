@@ -9,7 +9,8 @@
     </script>
     <link rel="icon" type="image/png" href="/dark.png" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/png" href="/light.png" media="(prefers-color-scheme: light)" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#000000" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&amp;family=Playfair+Display:ital,wght@0,400..700;1,400..700&amp;display=swap" rel="stylesheet" />
@@ -42,7 +43,21 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div id="vb-boot" role="status" aria-label="Loading VoidBox"><img src="/dark.png" alt="" width="44" height="44" /><p id="vb-boot-slow" hidden>Taking longer than usual. <button type="button" onclick="location.reload()">Reload</button></p></div></div>
+    <style>
+      #vb-boot{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;background:#000;color:#fff;font:14px Inter,system-ui,sans-serif}
+      html:not(.dark) #vb-boot{background:#fff;color:#000}
+      html:not(.dark) #vb-boot img{filter:invert(1)}
+      #vb-boot img{animation:vb-boot 1.4s ease-in-out infinite}
+      #vb-boot-slow{margin:0;color:rgba(127,127,127,.95);text-align:center}
+      #vb-boot-slow button{margin-left:6px;height:34px;padding:0 16px;border-radius:20px;border:0;font:600 13.5px Inter,system-ui,sans-serif;color:#0f0c1a;background:linear-gradient(180deg,#d4cdf8,#a89de9)}
+      @keyframes vb-boot{50%{opacity:.35}}
+      @media (prefers-reduced-motion:reduce){#vb-boot img{animation:none}}
+    </style>
+    <script>
+      // Slow mobile data: if the app still hasn't started after 10 s, offer a reload instead of a blank screen.
+      setTimeout(function () { var s = document.getElementById('vb-boot-slow'); if (s) s.hidden = false; }, 10000);
+    </script>
     <noscript><main><h1>A private vault for your files &amp; thoughts.</h1><p>Enable JavaScript to upload files, write notes, and manage your vault.</p></main></noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -6,12 +6,16 @@ import App from './App.tsx';
 import './index.css';
 import { BrowserRouter } from 'react-router-dom';
 import { ToastProvider } from './components/Toast';
-import AppErrorBoundary, { isChunkError, reloadForNewBuild } from './components/AppErrorBoundary';
+import AppErrorBoundary, { isChunkError, reloadIfNewBuild } from './components/AppErrorBoundary';
+import { installKeyboardInset } from './lib/keyboardInset';
+
+installKeyboardInset();
 
 // Stale tab after a deploy: Vite reports failed chunk preloads here; lazy imports that fail outside
-// React rendering surface as unhandled rejections. Either way, reload once onto the new build.
-window.addEventListener('vite:preloadError', (event) => { event.preventDefault(); reloadForNewBuild(); });
-window.addEventListener('unhandledrejection', (event) => { if (isChunkError(event.reason)) reloadForNewBuild(); });
+// React rendering surface as unhandled rejections. Either way, reload once onto the new build, but only
+// after confirming the network works: offline, the error reaches AppErrorBoundary's offline card instead.
+window.addEventListener('vite:preloadError', () => { void reloadIfNewBuild(); });
+window.addEventListener('unhandledrejection', (event) => { if (isChunkError(event.reason)) void reloadIfNewBuild(); });
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

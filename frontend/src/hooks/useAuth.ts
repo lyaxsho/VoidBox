@@ -33,10 +33,18 @@ function authHeaders(): HeadersInit {
 
 export function useAuth() {
   const [user, setUser] = useState<User | null>(() => {
-    const stored = localStorage.getItem(USER_KEY);
-    return stored ? JSON.parse(stored) : null;
+    // A corrupted saved user (e.g. the string "undefined") used to crash the whole app on start.
+    try {
+      const parsed = JSON.parse(localStorage.getItem(USER_KEY) || 'null');
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      localStorage.removeItem(USER_KEY);
+      return null;
+    }
   });
-  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem(TOKEN_KEY)));
+  // With a saved user the app renders at once and /me revalidates in the background. Waiting on
+  // the API round trip before the first paint left phones on a blank screen on slow mobile data.
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem(TOKEN_KEY)) && !user);
 
   const persistSession = useCallback((token: string, u: User) => {
     localStorage.setItem(TOKEN_KEY, token);
@@ -51,9 +59,19 @@ export function useAuth() {
       return;
     }
 
-    fetch(`${BASE_URL}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then((data) => {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 8000);
+    fetch(`${BASE_URL}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal })
+      .then(async (res) => {
+        if (res.status === 401 || res.status === 403) {
+          // The session really is gone: sign out.
+          localStorage.removeItem(TOKEN_KEY);
+          localStorage.removeItem(USER_KEY);
+          setUser(null);
+          return;
+        }
+        if (!res.ok) return; // server hiccup: keep the saved session
+        const data = await res.json();
         setUser(data.user);
         localStorage.setItem(USER_KEY, JSON.stringify(data.user));
         // /me returns a refreshed token when it upgrades a session-less JWT
@@ -61,12 +79,10 @@ export function useAuth() {
           localStorage.setItem(TOKEN_KEY, data.token);
         }
       })
-      .catch(() => {
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(USER_KEY);
-        setUser(null);
-      })
-      .finally(() => setLoading(false));
+      // Offline, timeout or flaky mobile data: keep the saved session instead of signing out.
+      .catch(() => {})
+      .finally(() => { window.clearTimeout(timer); setLoading(false); });
+    return () => { window.clearTimeout(timer); };
   }, []);
 
   // The download token in <img>/<video>/PDF URLs lives 12 h. Phones keep tabs alive for days, so

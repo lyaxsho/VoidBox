@@ -153,7 +153,11 @@ function Film() {
     return () => { dead = true; cleanup(); };
   }, []);
 
+  // ScrollTrigger's pin moves the section into a pin-spacer div React doesn't know about. The plain
+  // wrapper is what React removes on unmount (resize into another mode), so it never has to find the
+  // moved section; removing it directly crashed the app ("removeChild: not a child of this node").
   return (
+    <div className="vb-film-wrap">
     <section ref={pinRef} className="vb-film" aria-label="VoidBox, in five scenes">
       <div ref={boxRef} className="vb-film-box">
         <div ref={sceneRef} dangerouslySetInnerHTML={{ __html: SCENE_HTML }} />
@@ -166,6 +170,7 @@ function Film() {
         </div>
       </div>
     </section>
+    </div>
   );
 }
 
