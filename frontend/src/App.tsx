@@ -24,6 +24,7 @@ import { useToast } from './components/Toast';
 import NotificationPanel from './components/NotificationPanel';
 import NewFolderDialog from './components/NewFolderDialog';
 import { ShareHost } from './components/ShareDialog';
+import PreviewSkeleton from './components/PreviewSkeleton';
 import { Bell } from './components/icons';
 import { BASE_URL } from './lib/api';
 import RouteMetadata from './components/RouteMetadata';
@@ -49,7 +50,7 @@ function PublicFilePreview({ theme, user, files, folders, updateFile, refresh }:
   const navigate = useNavigate();
   const ownedFile = user ? files.find((file) => (file.slug || file.id) === slug) : undefined;
   return (
-    <Suspense fallback={<p role="status" className="p-8 text-center text-neutral-500">Loading preview…</p>}>
+    <Suspense fallback={<PreviewSkeleton />}>
     <FilePreviewPage
       key={`${slug}:${user?.id ?? ''}`}
       file={ownedFile ?? { id: slug!, name: '', type: 'file', uploadedAt: new Date(), slug }}
@@ -479,7 +480,7 @@ function App() {
         if (!user) {
           return <div className="p-8 text-center text-neutral-500">You must be logged in to preview files.</div>;
         }
-        return <Suspense fallback={<p role="status" className="p-8 text-center text-neutral-500">Loading preview…</p>}><FilePreviewPage file={selectedFile} onPageChange={handlePageChange} theme={theme} user={user} /></Suspense>;
+        return <Suspense fallback={<PreviewSkeleton />}><FilePreviewPage file={selectedFile} onPageChange={handlePageChange} theme={theme} user={user} /></Suspense>;
       case 'policies':
         return <PoliciesPage />;
       default:

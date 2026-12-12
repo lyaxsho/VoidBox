@@ -9,6 +9,7 @@ import { ArrowLeft, Download, Clock, Code, Eye, QrCode, X, AlertTriangle, Plus, 
 import { QRCodeSVG } from 'qrcode.react';
 import MediaPreview from './MediaPreview';
 import { FileItem, PageType } from '../types';
+import PreviewSkeleton from './PreviewSkeleton';
 import { AccessLine, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
 import { getDownloadUrl, triggerNativeDownload, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress, authHeader, NoAccessError } from '../lib/api';
 import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl } from '../lib/previewCache';
@@ -908,7 +909,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   }
   const invalidCustomExpiry = expiryChoice === 'custom' && !(new Date(expiryDate).getTime() > Date.now());
 
-  if (loading) return <div className="p-8 text-center text-neutral-500">Loading...</div>;
+  if (loading) return <PreviewSkeleton />;
   if (noAccess) return (
     <section className="min-h-[70vh] flex items-center justify-center px-6">
       <div className="max-w-[380px] text-center flex flex-col items-center gap-3">
