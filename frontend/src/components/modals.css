@@ -175,3 +175,5 @@ button.vbm-link:disabled { opacity: .55; cursor: default; }
 .vbm-primary-sm.vb-primary { min-height: 34px; height: 34px; padding-inline: 16px; font-size: 13px; }
 .vbm .code-slots { max-width: 100%; }
 .vbm-chip .vbm-text { flex: none; }
+/* The dialog itself takes focus on open; only its controls show a ring. */
+.vb-modal.vbm-dialog:focus, .vb-modal.vbm-dialog:focus-visible, .vbm-panel:focus { outline: none; }

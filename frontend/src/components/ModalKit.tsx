@@ -43,6 +43,26 @@ export function FieldError({ id, children, center = false }: { id?: string; chil
   );
 }
 
+/**
+ * Focus an element once it can take focus. The dialog grabs focus when it opens, and FadeContent
+ * keeps content `visibility: hidden` for its first frames, where focus() silently does nothing.
+ * Returns a cancel function.
+ */
+export function focusSoon(get: () => HTMLElement | null | undefined, tries = 30) {
+  let n = 0;
+  let timer: ReturnType<typeof setTimeout>;
+  const run = () => {
+    const el = get();
+    if (el) {
+      el.focus({ preventScroll: true });
+      if (document.activeElement === el) return;
+    }
+    if (n++ < tries) timer = setTimeout(run, 40);
+  };
+  timer = setTimeout(run, 0);
+  return () => clearTimeout(timer);
+}
+
 /** Seconds countdown for resend buttons. */
 export function useCountdown() {
   const [left, setLeft] = useState(0);

@@ -2,6 +2,7 @@ import React from 'react';
 import BellToggle from './approved/BellToggle/BellToggle';
 import JellyRadio from './approved/JellyRadio/JellyRadio';
 import Modal from './Modal';
+import { PrimaryAction } from './approved/controls';
 import { CloseButton, FieldError, ModalPanel } from './ModalKit';
 import { Bell, Calendar, KeyRound, LogOut, Moon, Send, Sun } from './icons';
 import { useToast } from './Toast';
@@ -145,7 +146,7 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
             {nameError && <FieldError>{nameError}</FieldError>}
             <div className="flex gap-2 justify-end">
               <button type="button" className="vbm-btn sm" onClick={cancelEdit} disabled={savingName}>Cancel</button>
-              <button type="submit" className="vb-primary vbm-primary-sm" disabled={savingName || !firstName.trim()}>{savingName ? 'Saving…' : 'Save name'}</button>
+              <PrimaryAction type="submit" className="vbm-primary-sm" disabled={savingName || !firstName.trim()}>{savingName ? 'Saving…' : 'Save name'}</PrimaryAction>
             </div>
           </form>
         ) : (
@@ -190,7 +191,7 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
                   : <span className="vbm-status off"><span className="vbm-dot" />Not connected · needed for Secure uploads</span>}
               </span>
               {!user.telegramLinked && onLinkTelegram && (
-                <button type="button" className="vb-primary vbm-primary-sm" onClick={() => { onClose(); setTimeout(onLinkTelegram, 120); }}>Link</button>
+                <PrimaryAction type="button" className="vbm-primary-sm" onClick={() => { onClose(); setTimeout(onLinkTelegram, 120); }}>Link</PrimaryAction>
               )}
               {user.telegramLinked && onUnlinkTelegram && !confirmUnlink && (
                 <button type="button" className="vbm-btn sm" onClick={() => setConfirmUnlink(true)}>Unlink</button>
@@ -224,7 +225,8 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
                 <span className="vbm-row-t1">Upload alerts</span>
                 <span className="vbm-row-t2">Notify me when a long upload finishes</span>
               </span>
-              <BellToggle badge={false} offLabel="Off" onLabel="On" label="Upload alerts" size="sm" pressed={uploadAlerts} onChange={(pressed) => {
+              <BellToggle badge={false} offLabel="Off" onLabel="On" label="Upload alerts" size="sm" color="var(--vbm-muted)" background="var(--vbm-chip)"
+                onColor="var(--vbm-accent-ink)" onBackground="var(--vbm-accent-tint)" pressed={uploadAlerts} onChange={(pressed) => {
                 setUploadAlerts(pressed);
                 localStorage.setItem('vb-upload-alerts', pressed ? 'on' : 'off');
               }} />

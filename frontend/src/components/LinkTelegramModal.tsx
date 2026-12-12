@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
 import Stepper, { Step as GuideStep } from './approved/Stepper/Stepper';
 import CodeSlots, { type CodeSlotsStatus } from './approved/CodeSlots/CodeSlots';
-import { CloseButton, FieldError, ModalPanel, codeSlotColors, formatCountdown, useCountdown, useIsDark } from './ModalKit';
+import { CloseButton, FieldError, ModalPanel, codeSlotColors, focusSoon, formatCountdown, useCountdown, useIsDark } from './ModalKit';
+import { PrimaryAction } from './approved/controls';
 import { Check, Eye, EyeOff, Lock, Send } from './icons';
 
 interface LinkTelegramModalProps {
@@ -59,7 +60,8 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
   const numRef = useRef<HTMLInputElement>(null);
   const doneTimer = useRef<ReturnType<typeof setTimeout>>();
 
-  useEffect(() => { (cc ? numRef : ccRef).current?.focus(); /* first render only */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // First render only (see focusSoon).
+  useEffect(() => focusSoon(() => (cc ? numRef : ccRef).current), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => clearTimeout(doneTimer.current), []);
 
   const phone = `+${cc}${digits(num)}`;
@@ -143,7 +145,7 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
     setResendLeft(0);
     setError('');
     setNeeds2FA(false);
-    setTimeout(() => numRef.current?.focus(), 0);
+    focusSoon(() => numRef.current);
   };
 
   const spinner = <span className="vbm-spin" aria-hidden="true" />;
@@ -163,7 +165,7 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
           <p className="vbm-sub mt-1.5">Secure uploads are on. Choose Secure when you upload.</p>
         </div>
         {steps}
-        <button type="button" className="vb-primary vbm-primary mt-5" onClick={onClose} autoFocus>Done</button>
+        <PrimaryAction type="button" className="vbm-primary mt-5" onClick={onClose} autoFocus>Done</PrimaryAction>
       </ModalPanel>
     );
   }
@@ -191,16 +193,20 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
                   aria-label="Country code"
                   inputMode="numeric"
                   autoComplete="tel-country-code"
-                  maxLength={4}
                   placeholder="44"
                   value={cc}
                   readOnly={loading}
                   onPaste={onPhonePaste}
                   onChange={(e) => {
-                    const v = digits(e.target.value).slice(0, 4);
-                    setCc(v);
+                    // A space/dash ends the code; past 3 digits the rest belongs to the number.
+                    const raw = e.target.value.replace(/^\+|^00/, '');
+                    const sep = raw.match(/^(\d{1,3})[\s\-.)]+(.*)$/);
+                    const code = sep ? sep[1] : digits(raw).slice(0, 3);
+                    const rest = sep ? sep[2] : digits(raw).slice(3);
+                    setCc(code);
                     setError('');
-                    if (v.length === 3 || (v.length >= 1 && e.target.value.endsWith(' '))) numRef.current?.focus();
+                    if (rest) setNum((n) => rest.replace(/[^\d\s-]/g, '') + n);
+                    if (code && (sep || code.length === 3)) numRef.current?.focus();
                   }}
                 />
               </label>
@@ -222,9 +228,9 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
             </div>
             {error ? <FieldError id="vbm-tg-err">{error}</FieldError> : <p id="vbm-tg-hint" className="vbm-hint">Telegram will send a login code to this number.</p>}
           </div>
-          <button type="submit" className="vb-primary vbm-primary" disabled={loading || !cc || !digits(num)}>
+          <PrimaryAction type="submit" className="vbm-primary" disabled={loading || !cc || !digits(num)}>
             {loading ? <>{spinner}Sending code…</> : 'Send code'}
-          </button>
+          </PrimaryAction>
         </form>
       )}
 
@@ -251,9 +257,9 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
             </div>
             {error && <FieldError center>{error}</FieldError>}
           </div>
-          <button type="submit" className="vb-primary vbm-primary" disabled={phoneCode.length !== CODE_LENGTH || loading}>
+          <PrimaryAction type="submit" className="vbm-primary" disabled={phoneCode.length !== CODE_LENGTH || loading}>
             {loading ? <>{spinner}Verifying…</> : 'Verify and link'}
-          </button>
+          </PrimaryAction>
           <div className="vbm-meta justify-center">
             {resendLeft > 0
               ? <span className="vbm-faint">Resend code in {formatCountdown(resendLeft)}</span>
@@ -287,9 +293,9 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
               ? <FieldError id="vbm-tg-pw-err">{error}</FieldError>
               : <p id="vbm-tg-pw-hint" className="vbm-hint">Your account has Two-Step Verification. This is your Telegram cloud password, not your VoidBox one.</p>}
           </div>
-          <button type="submit" className="vb-primary vbm-primary" disabled={!password || loading}>
+          <PrimaryAction type="submit" className="vbm-primary" disabled={!password || loading}>
             {loading ? <>{spinner}Confirming…</> : 'Confirm'}
-          </button>
+          </PrimaryAction>
         </form>
       )}
     </ModalPanel>

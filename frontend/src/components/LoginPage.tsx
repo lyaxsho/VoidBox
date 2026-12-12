@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import CodeSlots, { type CodeSlotsStatus } from './approved/CodeSlots/CodeSlots';
-import { CloseButton, FieldError, ModalPanel, codeSlotColors, formatCountdown, useCountdown, useIsDark } from './ModalKit';
+import { CloseButton, FieldError, ModalPanel, codeSlotColors, focusSoon, formatCountdown, useCountdown, useIsDark } from './ModalKit';
+import { PrimaryAction } from './approved/controls';
 import { ArrowLeft, Eye, EyeOff, Lock, Mail, AlertTriangle } from './icons';
 
 interface LoginPageProps {
@@ -84,10 +85,10 @@ const LoginPage: React.FC<LoginPageProps> = ({
   const closeTimer = useRef<ReturnType<typeof setTimeout>>();
 
   useEffect(() => () => clearTimeout(closeTimer.current), []);
+  // Focus the step's first field once it has mounted and is visible (see focusSoon).
   useEffect(() => {
-    if (step === 'email') emailRef.current?.focus();
-    if (step === 'signin') passwordRef.current?.focus();
-    if (step === 'signup') firstNameRef.current?.focus();
+    if (step === 'code') return;
+    return focusSoon(() => (step === 'email' ? emailRef.current : step === 'signin' ? passwordRef.current : firstNameRef.current));
   }, [step]);
 
   const trimmedEmail = email.trim();
@@ -256,9 +257,9 @@ const LoginPage: React.FC<LoginPageProps> = ({
               </div>
               {(emailError || error) && <FieldError id="vbm-email-err">{emailError || error}</FieldError>}
             </div>
-            <button type="submit" className="vb-primary vbm-primary" disabled={!emailValid || busy}>
+            <PrimaryAction type="submit" className="vbm-primary" disabled={!trimmedEmail || busy}>
               {loading === 'email' ? <>{spinner}Checking…</> : 'Continue'}
-            </button>
+            </PrimaryAction>
           </div>
           <p className="vbm-legal">By continuing you agree to the <a href="/policies">Terms</a> and <a href="/policies">Privacy Policy</a>.</p>
         </form>
@@ -286,9 +287,9 @@ const LoginPage: React.FC<LoginPageProps> = ({
                 </span>
               </div>
             )}
-            <button type="submit" className="vb-primary vbm-primary" disabled={!password || busy}>
+            <PrimaryAction type="submit" className="vbm-primary" disabled={!password || busy}>
               {loading === 'signin' ? <>{spinner}Signing in…</> : 'Sign in'}
-            </button>
+            </PrimaryAction>
             {onRequestMagicLink && onVerifyEmailCode && (
               <>
                 <div className="vbm-or">or</div>
@@ -338,9 +339,9 @@ const LoginPage: React.FC<LoginPageProps> = ({
               )}
             </div>
             {error && <FieldError>{error}</FieldError>}
-            <button type="submit" className="vb-primary vbm-primary" disabled={password.length < 8 || !firstName.trim() || busy}>
+            <PrimaryAction type="submit" className="vbm-primary" disabled={password.length < 8 || !firstName.trim() || busy}>
               {loading === 'signup' ? <>{spinner}Creating account…</> : 'Create account'}
-            </button>
+            </PrimaryAction>
           </div>
         </form>
       )}
@@ -372,9 +373,9 @@ const LoginPage: React.FC<LoginPageProps> = ({
               </div>
               {error && <FieldError center>{error}</FieldError>}
             </div>
-            <button type="submit" className="vb-primary vbm-primary" disabled={code.length !== CODE_LENGTH || busy || codeStatus === 'success'}>
+            <PrimaryAction type="submit" className="vbm-primary" disabled={code.length !== CODE_LENGTH || busy || codeStatus === 'success'}>
               {loading === 'code' ? <>{spinner}Checking…</> : codeStatus === 'success' ? 'Signed in' : 'Continue'}
-            </button>
+            </PrimaryAction>
             <div className="vbm-meta">
               <button type="button" className="vbm-text" onClick={goToEmail}><ArrowLeft size={14} />Different email</button>
               {resendLeft > 0
