@@ -25,6 +25,7 @@ import NotificationPanel from './components/NotificationPanel';
 import NewFolderDialog from './components/NewFolderDialog';
 import { ShareHost } from './components/ShareDialog';
 import PreviewSkeleton from './components/PreviewSkeleton';
+import BootSplash from './components/BootSplash';
 import { Bell } from './components/icons';
 import { BASE_URL } from './lib/api';
 import RouteMetadata from './components/RouteMetadata';
@@ -112,7 +113,7 @@ function App() {
   const [selectedFile, setSelectedFile] = useState<FileItem | undefined>();
   const [showLoginModal, setShowLoginModal] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const { files, setUserFiles, fetchUserFiles, loading: filesLoading, hasFetched: filesFetched, updateFile, createFolder, renameFolder, deleteFolder } = useUserFiles();
+  const { files, setUserFiles, fetchUserFiles, fetchIfStale, error: filesError, loading: filesLoading, hasFetched: filesFetched, updateFile, createFolder, renameFolder, deleteFolder } = useUserFiles();
   // Folder being viewed in My Drops (?folder=Name), and folders created this session
   const activeFolder = new URLSearchParams(location.search).get('folder');
   const [extraFolders, setExtraFolders] = useState<string[]>([]);
@@ -122,6 +123,28 @@ function App() {
   // Desktop sidebar: full (248px) or icon rail (76px). Remembered; '[' toggles.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('voidbox-sidebar-collapsed') !== '0');
   const toggleSidebar = () => setSidebarCollapsed((c) => { localStorage.setItem('voidbox-sidebar-collapsed', c ? '0' : '1'); return !c; });
+  // Phones: switching tabs waited on a network fetch for each page's code the first time. Once the
+  // app is idle, fetch what the visitor will open next: the vault pages when signed in, the sign-in
+  // sheet on the landing (it took ~1 s to appear on tap). Skipped on Save-Data / 2G connections.
+  const signedIn = !!localStorage.getItem('voidbox_token');
+  useEffect(() => {
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (conn?.saveData || /2g/.test(conn?.effectiveType ?? '')) return;
+    const load = signedIn ? () => {
+      void import('./components/DashboardPage');
+      void import('./components/LibraryPage');
+      void import('./components/TextDropPage');
+      void import('./components/FilePreviewPage');
+      void import('./components/PoliciesPage');
+    } : () => { void import('./components/LoginPage'); };
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(load, { timeout: 4000 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const t = window.setTimeout(load, 2500);
+    return () => window.clearTimeout(t);
+  }, [signedIn]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
@@ -317,13 +340,21 @@ function App() {
     hadUser.current = !!user;
   }, [user, loading, location.pathname, navigate]);
 
+  // Keyed on the id, not the user object: /auth/me replacing the saved user used to refetch the list.
   useEffect(() => {
-    if (user && user.id) {
-      fetchUserFiles(user.id);
-    } else {
-      setUserFiles([]);
-    }
-  }, [user]);
+    if (user?.id) void fetchIfStale(user.id).catch(() => {});
+    else setUserFiles([]);
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Another tab or device may have changed things: refresh when the tab comes back (if > 30 s old).
+  useEffect(() => {
+    if (!user?.id) return;
+    const id = user.id;
+    const onBack = () => { if (document.visibilityState === 'visible') void fetchIfStale(id).catch(() => {}); };
+    document.addEventListener('visibilitychange', onBack);
+    window.addEventListener('focus', onBack);
+    window.addEventListener('online', onBack);
+    return () => { document.removeEventListener('visibilitychange', onBack); window.removeEventListener('focus', onBack); window.removeEventListener('online', onBack); };
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Global file expiration watcher with toast notifications
   const toast = useToast();
@@ -397,22 +428,17 @@ function App() {
           lastG = 0;
           navigate(dest);
         }
+        return;
       }
+      // Single keys, as the sidebar hints show: U upload, N new note. Skipped while a dialog is open.
+      if (!user || document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
+      if (e.key === 'u' || e.key === 'U') { e.preventDefault(); navigate('/upload'); }
+      else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); navigate('/text'); }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [showLoginModal, showLinkTelegram, profileOpen, navigate]);
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-white dark:bg-black">
-        <motion.div
-          animate={{ rotate: 360 }}
-          transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
-          className="w-8 h-8 border-2 border-neutral-300 dark:border-neutral-700 border-t-gray-900 dark:border-t-white rounded-full"
-        />
-      </div>
-    );
-  }
+  }, [showLoginModal, showLinkTelegram, profileOpen, navigate, user]);
+  if (loading) return <BootSplash />;
 
   // Signed-out visitors at / get the cinematic landing (full-bleed, no app chrome).
   // Folders are created inline (Windows-style), no dialog.
@@ -471,6 +497,8 @@ function App() {
             onUpdateFile={updateFile}
             filesLoading={filesLoading}
             filesFetched={filesFetched}
+            fetchIfStale={fetchIfStale}
+            filesError={filesError}
           />
         );
       case 'preview':
@@ -527,7 +555,7 @@ function App() {
 
             {showLanding ? (
               <main id="main-content" tabIndex={-1}>
-                <Suspense fallback={<div className="min-h-screen bg-[#050506]" />}>
+                <Suspense fallback={<BootSplash />}>
                   <IntoTheVoid signedIn={!!user} onStart={user ? () => navigate('/dashboard') : triggerLoginModal} onSignIn={triggerLoginModal} />
                 </Suspense>
               </main>

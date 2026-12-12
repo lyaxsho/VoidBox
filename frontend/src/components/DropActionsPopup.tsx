@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-export const dropActionClass = 'flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-neutral-800 hover:bg-black/5 focus-visible:bg-black/5 dark:text-neutral-100 dark:hover:bg-white/10 dark:focus-visible:bg-white/10';
+export const dropActionClass = 'flex h-11 lg:h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-neutral-800 hover:bg-black/5 focus-visible:bg-black/5 dark:text-neutral-100 dark:hover:bg-white/10 dark:focus-visible:bg-white/10';
 
 export default function DropActionsPopup({ anchor, close, children }: {
   anchor: HTMLButtonElement;

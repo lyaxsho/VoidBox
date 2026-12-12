@@ -7,10 +7,15 @@ interface Props {
   initialName?: string;
   onClose: () => void;
   onCreate: (name: string) => Promise<void> | void;
+  /** Reused for renaming files: own title, button, length limit; selects the name without its extension. */
+  title?: string;
+  submitLabel?: string;
+  maxLength?: number;
+  selectBaseName?: boolean;
 }
 
 /** Small glass dialog for naming a new folder. Enter creates, Escape closes. */
-const NewFolderDialog: React.FC<Props> = ({ open, initialName, onClose, onCreate }) => {
+const NewFolderDialog: React.FC<Props> = ({ open, initialName, onClose, onCreate, title, submitLabel, maxLength = 60, selectBaseName }) => {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -20,9 +25,17 @@ const NewFolderDialog: React.FC<Props> = ({ open, initialName, onClose, onCreate
     if (open) {
       setError('');
       setName(initialName ?? '');
-      setTimeout(() => inputRef.current?.focus(), 30);
+      setTimeout(() => {
+        const input = inputRef.current;
+        if (!input) return;
+        input.focus();
+        if (selectBaseName && initialName) {
+          const dot = initialName.lastIndexOf('.');
+          input.setSelectionRange(0, dot > 0 ? dot : initialName.length);
+        } else input.select();
+      }, 30);
     }
-  }, [open, initialName]);
+  }, [open, initialName, selectBaseName]);
 
   useEffect(() => {
     if (!open) return;
@@ -71,15 +84,15 @@ const NewFolderDialog: React.FC<Props> = ({ open, initialName, onClose, onCreate
           >
             <Glass radius={28} className="text-black dark:text-white">
               <form onSubmit={submit} className="p-7 flex flex-col gap-5">
-                <h2 id="vb-new-folder-title" className="font-serif font-normal text-[28px] leading-none tracking-[-0.02em]">{initialName === undefined ? 'New folder' : 'Rename folder'}</h2>
+                <h2 id="vb-new-folder-title" className="font-serif font-normal text-[28px] leading-none tracking-[-0.02em]">{title ?? (initialName === undefined ? 'New folder' : 'Rename folder')}</h2>
                 <label className="flex flex-col gap-2 text-[13px] text-black/55 dark:text-white/55">
                   Name
                   <input
                     ref={inputRef}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    maxLength={60}
-                    placeholder="Semester 3"
+                    maxLength={maxLength}
+                    placeholder={selectBaseName ? 'File name' : 'Semester 3'}
                     className="h-12 px-4 rounded-2xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10 dark:border-white/12 text-[15px] text-black dark:text-white placeholder-black/30 dark:placeholder-white/30 focus:border-black/30 dark:focus:border-white/35"
                   />
                 </label>
@@ -89,7 +102,7 @@ const NewFolderDialog: React.FC<Props> = ({ open, initialName, onClose, onCreate
                     Cancel
                   </button>
                   <button type="submit" disabled={!name.trim() || busy} className="flex-1 h-11 rounded-full bg-black text-white dark:bg-white dark:text-black text-sm font-semibold disabled:opacity-40">
-                    {busy ? 'Saving…' : initialName === undefined ? 'Create folder' : 'Save name'}
+                    {busy ? 'Saving…' : submitLabel ?? (initialName === undefined ? 'Create folder' : 'Save name')}
                   </button>
                 </div>
               </form>

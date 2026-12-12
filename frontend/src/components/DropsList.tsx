@@ -6,7 +6,7 @@ import { AccessBadge, openShareDialog } from './ShareDialog';
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import type { FileItem } from '../types';
-import { File as FileIcon, FileText, Film, Music, Archive, Code, Lock, Globe, Star, MoreHorizontal, Link as LinkIcon, Download, Trash2, FolderOpen, Check, Image, Eye, ArrowRight, UserPlus } from './icons';
+import { File as FileIcon, FileText, Film, Music, Archive, Code, Lock, Globe, Star, MoreHorizontal, Link as LinkIcon, Download, Trash2, FolderOpen, Check, Image, Eye, ArrowRight, UserPlus, Pencil } from './icons';
 
 interface Props {
   files: FileItem[];
@@ -21,6 +21,7 @@ interface Props {
   onCopyLink: (f: FileItem) => void;
   onDownload: (f: FileItem) => void;
   onDelete: (f: FileItem) => void;
+  onRename?: (f: FileItem) => void;
 }
 
 
@@ -77,7 +78,7 @@ export function expiryLabel(iso?: string | null): { text: string; urgent: boolea
   return { text: `in ${Math.round(h / 24)} days`, urgent: false };
 }
 
-const RowMenu: React.FC<{ file: FileItem; folders: string[]; onClose: () => void; anchor: HTMLButtonElement } & Pick<Props, 'onOpen' | 'onPreview' | 'onStar' | 'onMove' | 'onCopyLink' | 'onDownload' | 'onDelete'>> = ({ file, folders, onClose, anchor, onOpen, onPreview, onStar, onMove, onCopyLink, onDownload, onDelete }) => {
+const RowMenu: React.FC<{ file: FileItem; folders: string[]; onClose: () => void; anchor: HTMLButtonElement } & Pick<Props, 'onOpen' | 'onPreview' | 'onStar' | 'onMove' | 'onCopyLink' | 'onDownload' | 'onDelete' | 'onRename'>> = ({ file, folders, onClose, anchor, onOpen, onPreview, onStar, onMove, onCopyLink, onDownload, onDelete, onRename }) => {
   const [moving, setMoving] = useState(false);
   const item = dropActionClass;
   const run = (fn: () => void) => () => { fn(); onClose(); };
@@ -88,6 +89,7 @@ const RowMenu: React.FC<{ file: FileItem; folders: string[]; onClose: () => void
           <button role="menuitem" className={item} onClick={run(() => onPreview(file))}><Eye size={15} />Quick preview <kbd aria-hidden="true" className="ml-auto text-xs opacity-60">Space</kbd></button>
           <button role="menuitem" className={item} onClick={run(() => onOpen(file))}><ArrowRight size={15} />Open</button>
           {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => onStar(file))}><Star size={16} />{file.starred ? 'Remove star' : 'Star'}</button>}
+          {!file.shared_with_me && onRename && <button role="menuitem" className={item} onClick={run(() => onRename(file))}><Pencil size={16} />Rename</button>}
           {!file.shared_with_me && <button role="menuitem" className={item} onClick={() => setMoving(true)}><FolderOpen size={16} />Move to folder</button>}
           {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => openShareDialog({ slug: file.slug || file.id, name: file.name, storage_mode: file.storage_mode }))}><UserPlus size={16} />Share…</button>}
           <button role="menuitem" className={item} onClick={run(() => onCopyLink(file))}><LinkIcon size={16} />Copy link</button>
@@ -183,7 +185,7 @@ const DropsList: React.FC<Props> = (p) => {
                 </IconAction>
                 {menu?.slug === slug && (
                   <RowMenu file={f} folders={p.folders} anchor={menu.anchor} onClose={() => setMenu(null)} onOpen={p.onOpen}
-                    onPreview={p.onPreview} onStar={p.onStar} onMove={p.onMove} onCopyLink={p.onCopyLink} onDownload={p.onDownload} onDelete={p.onDelete} />
+                    onPreview={p.onPreview} onStar={p.onStar} onMove={p.onMove} onCopyLink={p.onCopyLink} onDownload={p.onDownload} onDelete={p.onDelete} onRename={p.onRename} />
                 )}
               </span>
             </motion.div>
