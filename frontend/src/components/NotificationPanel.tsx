@@ -81,11 +81,38 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
   const [selectedNotif, setSelectedNotif] = useState<Notification | null>(null);
   const unreadCount = notifications.filter((n) => !readIds.includes(n._id)).length;
 
+  const panelRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+
   useEffect(() => {
     if (!open) {
       setSelectedNotif(null);
+      return;
     }
+    // Remember what opened the panel (the bell) so focus goes back there on close.
+    const opener = document.activeElement as HTMLElement | null;
+    const focusTimer = window.setTimeout(() => closeRef.current?.focus({ preventScroll: true }), 30);
+    return () => {
+      clearTimeout(focusTimer);
+      if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus({ preventScroll: true });
+    };
   }, [open]);
+
+  // Esc closes the open announcement first, then the panel.
+  const selectedRef = useRef(selectedNotif);
+  selectedRef.current = selectedNotif;
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (selectedRef.current) setSelectedNotif(null);
+      else onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, onClose]);
 
   const handleNotifClick = (n: Notification) => {
     setSelectedNotif(n);
@@ -114,8 +141,13 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
               transition={{ duration: 0.2, ease: 'easeOut' }}
+              ref={panelRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Notifications"
+              tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg bg-white dark:bg-black rounded-2xl shadow-2xl z-10 flex flex-col max-h-[80vh] overflow-hidden"
+              className="w-full max-w-lg outline-none bg-white dark:bg-black rounded-2xl shadow-2xl z-10 flex flex-col max-h-[80vh] overflow-hidden"
               style={{ fontFamily: 'Inter, sans-serif' }}
             >
               {/* Header - Borderless */}
@@ -141,6 +173,9 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                     </button>
                   )}
                   <button
+                    ref={closeRef}
+                    type="button"
+                    aria-label="Close notifications"
                     onClick={onClose}
                     className="p-2 rounded-lg text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-white/5 transition-colors"
                     title="Close"
@@ -230,6 +265,9 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
               transition={{ type: 'spring', stiffness: 350, damping: 25 }}
+              role="dialog"
+              aria-modal="true"
+              aria-label={selectedNotif.title || 'Announcement'}
               className="bg-white dark:bg-black w-full max-w-md rounded-2xl shadow-2xl p-6 z-10 flex flex-col relative max-h-[80vh]"
             >
               <button

@@ -216,6 +216,24 @@ export function getVideoPoster(slug: string): Promise<string | undefined> {
 const docThumbs = new Map<string, Promise<string | undefined>>();
 const DOC_THUMB_PDF_MAX = 8 * 1024 * 1024;
 
+/** Data saver on, or a 2G-class link: drawing PDF tile art (pdf.js + worker + whole file) is not worth it. */
+function constrainedNetwork(): boolean {
+  const connection = (navigator as any).connection;
+  return !!connection && (connection.saveData === true || /(^|-)2g$/.test(String(connection.effectiveType || '')));
+}
+
+/** Resolves once the browser is idle (or after `timeout`), so tile art never competes with the page itself. */
+function whenIdle(timeout = 3000): Promise<void> {
+  return new Promise((resolve) => {
+    const ric = (window as any).requestIdleCallback as undefined | ((cb: () => void, opts?: { timeout: number }) => number);
+    if (ric) ric(() => resolve(), { timeout });
+    else setTimeout(resolve, 600);
+  });
+}
+
+// One PDF thumbnail at a time: each pulls the whole file and parses it.
+let pdfThumbQueue: Promise<unknown> = Promise.resolve();
+
 /**
  * Library tile art for drops uploaded before thumbnails were made for PDFs and text:
  * draws the first page / first lines once, then keeps it for this session.
@@ -232,9 +250,22 @@ export function getDocThumb(slug: string, kind: 'pdf' | 'text', size = 0): Promi
     if (kind === 'pdf' && (!size || size > DOC_THUMB_PDF_MAX)) return undefined;
     let url: string | undefined;
     if (kind === 'pdf') {
-      const res = await fetch(getDownloadUrl(slug, { preview: true }));
-      if (!res.ok) return undefined;
-      url = await pdfThumbFromData(new Uint8Array(await res.arrayBuffer()));
+      if (constrainedNetwork()) return undefined;
+      // Background work: wait for an idle moment, and drop it if the person has already moved on to
+      // another page (e.g. opened a text file's preview): pdf.js and its worker load only for real need.
+      const askedOn = location.pathname;
+      const run = pdfThumbQueue.then(async () => {
+        await whenIdle();
+        if (location.pathname !== askedOn || document.visibilityState === 'hidden') throw new Error('stale');
+        const res = await fetch(getDownloadUrl(slug, { preview: true }));
+        if (!res.ok) return undefined;
+        return pdfThumbFromData(new Uint8Array(await res.arrayBuffer())); // imports pdf.js lazily
+      });
+      pdfThumbQueue = run.catch(() => undefined);
+      try { url = await run; } catch {
+        docThumbs.delete(slug); // not drawn yet: let the tile ask again next time it is on screen
+        return undefined;
+      }
     } else {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);

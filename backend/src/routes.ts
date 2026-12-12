@@ -33,7 +33,7 @@ import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MA
 import { sendShareInvite } from './email.js';
 import { getTracks, subtitleFile, subtitleStatus, streamConverted, dropMedia } from './media.js';
 import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, type IUser } from './models.js';
-import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
+import { initUploadProgress, updateUploadProgress, markUploadDone, markUploadFailed, getUploadProgress } from './uploadProgressStore.js';
 import { registerBgUpload, completeBgUpload, failBgUpload, getBgUpload } from './bgUploadStore.js';
 import crypto from 'crypto';
 import { registerSseClient, unregisterSseClient } from './sse.js';
@@ -188,6 +188,24 @@ async function resolveSecureMode(req: Request): Promise<{
 router.get('/limits', (_req, res) => {
   res.json({ maxUploadBytes: MAX_UPLOAD_BYTES, telegramPartBytes: TELEGRAM_FILE_MAX });
 });
+
+/**
+ * A new upload whose Telegram step failed must not stay in the owner's vault as a normal drop.
+ * Its vault entry and temp copy go now. The File row stays 'failed' for a while so the uploader's
+ * poll of GET /file/:slug can see what happened, then it goes too. The app retries by sending the
+ * file again, so nothing else needs the temp copy.
+ */
+const FAILED_UPLOAD_KEEP_MS = 10 * 60 * 1000;
+async function discardFailedUpload(slug: string, tempPath: string, uploadId: string, error: string) {
+  markUploadFailed(uploadId, error.slice(0, 300));
+  await File.updateOne({ slug }, { tg_upload_status: 'failed', $unset: { bg_upload_id: '', temp_file_path: '' } }).catch(() => {});
+  await Promise.allSettled([
+    UserFile.deleteOne({ slug }),
+    FileChunk.deleteMany({ file_slug: slug }),
+    fs.unlink(tempPath),
+  ]);
+  setTimeout(() => { File.deleteOne({ slug, tg_upload_status: 'failed' }).catch(() => {}); }, FAILED_UPLOAD_KEEP_MS).unref?.();
+}
 
 router.post('/upload', async (req: Request, res: Response) => {
   const resolved = await resolveSecureMode(req);
@@ -382,9 +400,8 @@ router.post('/upload', async (req: Request, res: Response) => {
       } catch (err: any) {
         const msg = err?.message || String(err);
         console.error(`[bg-upload] secure upload FAILED | slug=${slug} | error=${msg}`);
-        await File.updateOne({ slug }, { tg_upload_status: 'failed', $unset: { bg_upload_id: '' } }).catch(() => {});
         failBgUpload(slug);
-        // Keep temp file on disk — it's the only copy we have
+        await discardFailedUpload(slug, tempPath, uploadId, msg);
       }
     });
 
@@ -578,8 +595,8 @@ router.post('/upload', async (req: Request, res: Response) => {
     } catch (err: any) {
       const msg = err?.message || String(err);
       console.error(`[bg-upload] standard upload FAILED | slug=${slug} | error=${msg}`);
-      await File.updateOne({ slug }, { tg_upload_status: 'failed', $unset: { bg_upload_id: '' } }).catch(() => {});
       failBgUpload(slug);
+      await discardFailedUpload(slug, tempPath, uploadId, msg);
     }
   });
 });
@@ -1479,6 +1496,12 @@ router.patch('/mydrops/:slug', async (req, res) => {
     const set: Record<string, unknown> = {};
     if ('folder' in req.body) set.folder = cleanName(req.body.folder);
     if ('starred' in req.body) set.starred = req.body.starred === true;
+    if ('name' in req.body) {
+      // Rename: keep it a plain single-line name; the extension is the user's call.
+      const name = String(req.body.name ?? '').replace(/[\u0000-\u001f\u007f/\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (!name) return res.status(400).json({ error: 'Name required' });
+      set.name = name;
+    }
     if ('tags' in req.body) {
       if (!Array.isArray(req.body.tags)) return res.status(400).json({ error: 'tags must be an array' });
       set.tags = [...new Set(req.body.tags.map(cleanName).filter(Boolean))].slice(0, 12);
@@ -1486,6 +1509,8 @@ router.patch('/mydrops/:slug', async (req, res) => {
     if (Object.keys(set).length === 0) return res.status(400).json({ error: 'Nothing to update' });
     const file = await UserFile.findOneAndUpdate({ slug: req.params.slug, user_id: auth.id }, { $set: set }, { new: true });
     if (!file) return res.status(404).json({ error: 'File not found' });
+    // Preview pages and downloads read the name from the File record: keep it in step.
+    if (typeof set.name === 'string') await File.updateOne({ slug: req.params.slug }, { $set: { name: set.name } });
     if (typeof set.folder === 'string' && set.folder) {
       await User.updateOne({ _id: auth.id }, { $addToSet: { folders: set.folder } });
     }

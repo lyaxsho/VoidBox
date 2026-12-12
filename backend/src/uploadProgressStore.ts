@@ -4,6 +4,9 @@ export interface UploadProgressEntry {
   totalChunks: number;
   processedChunks: number;
   done: boolean;
+  /** Set when the storage step failed; the drop was discarded and the app should offer Retry. */
+  failed?: boolean;
+  error?: string;
 }
 
 const store = new Map<string, UploadProgressEntry>();
@@ -34,6 +37,11 @@ export function updateUploadProgress(uploadId: string, chunkBytes: number): void
 export function markUploadDone(uploadId: string): void {
   const entry = store.get(uploadId);
   if (entry) entry.done = true;
+}
+
+export function markUploadFailed(uploadId: string, error: string): void {
+  const entry = store.get(uploadId);
+  if (entry) { entry.failed = true; entry.error = error; }
 }
 
 export function setUploadProgressBytes(uploadId: string, processedBytes: number): void {

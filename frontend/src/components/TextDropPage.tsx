@@ -14,13 +14,40 @@ interface TextDropPageProps {
   triggerLoginModal?: () => void;
 }
 
-const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, user, triggerLoginModal }) => {
-  const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
+type Preset = 'none' | '15m' | '1h' | '1d' | '7d' | '30d' | 'custom';
+interface Draft { title: string; content: string; showExpiry: boolean; preset: Preset; custom: string }
+const DRAFT_KEY = 'vb-note-draft';
+
+function readDraft(): Draft | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    return raw ? JSON.parse(raw) as Draft : null;
+  } catch { return null; }
+}
+function clearDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch { /* blocked */ } }
+
+const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, user, triggerLoginModal, theme }) => {
+  // The draft survives leaving the page, a failed save or a reload.
+  const [initial] = useState(readDraft);
+  const [title, setTitle] = useState(initial?.title ?? '');
+  const [content, setContent] = useState(initial?.content ?? '');
   const [saving, setSaving] = useState(false);
-  const [showExpiryInput, setShowExpiryInput] = useState(false);
-  const [selectedPreset, setSelectedPreset] = useState<'none' | '15m' | '1h' | '1d' | '7d' | '30d' | 'custom'>('none');
-  const [customExpiryDate, setCustomExpiryDate] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [showExpiryInput, setShowExpiryInput] = useState(initial?.showExpiry ?? false);
+  const [selectedPreset, setSelectedPreset] = useState<Preset>(initial?.preset ?? 'none');
+  const [customExpiryDate, setCustomExpiryDate] = useState(initial?.custom ?? '');
+  const savedRef = useRef(false);
+
+  useEffect(() => {
+    if (savedRef.current) return;
+    const timer = setTimeout(() => {
+      try {
+        if (!title.trim() && !content.trim()) localStorage.removeItem(DRAFT_KEY);
+        else localStorage.setItem(DRAFT_KEY, JSON.stringify({ title, content, showExpiry: showExpiryInput, preset: selectedPreset, custom: customExpiryDate } satisfies Draft));
+      } catch { /* storage full or blocked */ }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [title, content, showExpiryInput, selectedPreset, customExpiryDate]);
 
   const handlePresetClick = (presetValue: string) => {
     setSelectedPreset(presetValue as any);
@@ -47,6 +74,7 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
     }
     if (content.trim()) {
       setSaving(true);
+      setSaveError('');
       try {
         const options: any = {};
         if (user?.id) options.user_id = user.id;
@@ -65,6 +93,8 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
         if (expiry_at) options.expiry_at = expiry_at;
 
         const response = await uploadNote(title, content, options);
+        savedRef.current = true;
+        clearDraft();
         onFileAdd({
           name: response.file.name,
           type: 'note',
@@ -79,7 +109,10 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
         setSaving(false);
         onPageChange('library');
       } catch (err) {
-        alert('Note upload failed.');
+        const reason = String((err as Error)?.message || '');
+        setSaveError(!navigator.onLine || /failed to fetch|network/i.test(reason)
+          ? 'You’re offline, so the note wasn’t saved. It’s kept on this device: try again when you’re back online.'
+          : 'The server couldn’t save your note right now. Your text is kept on this device: try again in a moment.');
         setSaving(false);
       }
     }
@@ -93,16 +126,16 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.4 }}
-      className="min-h-screen px-5 sm:px-8 xl:px-12 py-8 xl:py-10 text-black dark:text-white"
+      className="min-h-screen px-4 sm:px-8 xl:px-12 py-6 sm:py-8 xl:py-10 text-black dark:text-white"
     >
       <div className="max-w-[1180px] mx-auto flex flex-col gap-6">
         <header className="flex flex-col gap-2">
           <span className="text-[16px] text-black/70 dark:text-white/75">New note</span>
-          <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Write it down.</h1>
+          <h1 className="font-serif font-normal text-[38px] sm:text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Write it down.</h1>
           <p className="text-[16px] text-black/55 dark:text-white/55">Text, links and snippets, kept in your vault like any other drop.</p>
         </header>
 
-        <section className="grid gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">
+        <section className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">
           <div className={`${panel} rounded-[28px] flex flex-col`}>
             <label className="sr-only" htmlFor="vb-note-title">Title (optional)</label>
             <input
@@ -111,7 +144,7 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Untitled note"
-              className="bg-transparent border-0 px-7 pt-7 pb-2 font-serif text-[30px] leading-tight tracking-[-0.015em] placeholder-black/30 dark:placeholder-white/30 focus:outline-none"
+              className="w-full min-w-0 bg-transparent border-0 px-5 sm:px-7 pt-6 sm:pt-7 pb-2 font-serif text-[26px] sm:text-[30px] leading-tight tracking-[-0.015em] placeholder-black/30 dark:placeholder-white/30 focus:outline-none"
             />
             <label className="sr-only" htmlFor="vb-note-body">Content</label>
             <textarea
@@ -121,10 +154,10 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
               onChange={(e) => setContent(e.target.value)}
               placeholder="Start writing…"
               rows={12}
-              className="bg-transparent border-0 px-7 pb-7 text-[16px] leading-[1.65] placeholder-black/35 dark:placeholder-white/35 focus:outline-none resize-none overflow-hidden"
+              className="w-full min-w-0 bg-transparent border-0 px-5 sm:px-7 pb-6 sm:pb-7 text-[16px] leading-[1.65] placeholder-black/35 dark:placeholder-white/35 focus:outline-none resize-none overflow-hidden"
               style={{ minHeight: '360px' }}
             />
-            <div className="flex items-center justify-between px-7 py-3.5 border-t border-black/[0.06] dark:border-white/[0.06] text-[13px] text-black/50 dark:text-white/50 tabular">
+            <div className="flex items-center justify-between px-5 sm:px-7 py-3.5 border-t border-black/[0.06] dark:border-white/[0.06] text-[13px] text-black/50 dark:text-white/50 tabular">
               <span>{words} {words === 1 ? 'word' : 'words'}</span>
               <span>{content.length} characters</span>
             </div>
@@ -164,15 +197,25 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
               )}
             </div>
 
-            <PrimaryAction type="button" onClick={handleSave} disabled={!content.trim() || saving} className="w-full">
-              {saving ? (
-                <span className="flex items-center justify-center gap-2">
-                  <span className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                  Saving…
-                </span>
-              ) : 'Save note'}
-            </PrimaryAction>
+            {/* Phones/tablets: the Save action floats above the fixed bottom nav (or the keyboard while typing). */}
+            <div className="flex flex-col gap-2 max-lg:fixed max-lg:inset-x-4 max-lg:z-30 max-lg:bottom-[calc(env(safe-area-inset-bottom)+84px)] [html.vb-typing_&]:max-lg:bottom-[calc(env(safe-area-inset-bottom)+12px)] max-lg:rounded-[30px] max-lg:p-1.5 max-lg:bg-white/80 max-lg:dark:bg-black/70 max-lg:backdrop-blur-xl max-lg:shadow-[0_10px_30px_-12px_rgba(0,0,0,0.35)]">
+              <PrimaryAction type="button" onClick={handleSave} disabled={!content.trim() || saving} className="w-full"
+                style={theme === 'light' ? (!content.trim() || saving
+                  ? { background: '#ececf0', color: 'rgba(0,0,0,0.42)', boxShadow: 'none', opacity: 1 }
+                  : { background: 'linear-gradient(180deg,#7a6be6 0%,#5646c9 100%)', color: '#fff' }) : undefined}>
+                {saving ? (
+                  <span className="flex items-center justify-center gap-2">
+                    <span className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                    Saving…
+                  </span>
+                ) : saveError ? 'Try again' : 'Save note'}
+              </PrimaryAction>
+              {saveError && (
+                <p role="alert" className="text-[13.5px] leading-snug text-[#b4414f] dark:text-[#ff8a95] px-3 pb-1">{saveError}</p>
+              )}
+            </div>
             <p className="text-[13px] text-black/50 dark:text-white/50 px-1">Notes are stored like files: open them from My Drops, share the link, or move them into a folder.</p>
+            <div aria-hidden className="lg:hidden h-24" />
           </aside>
         </section>
       </div>

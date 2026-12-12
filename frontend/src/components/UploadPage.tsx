@@ -1,6 +1,5 @@
 import { VaultRows } from './VaultSurfaces';
 import { useReducedMotion } from 'framer-motion';
-import ThoughtLine from './approved/ThoughtLine/ThoughtLine';
 import CallChip from './approved/CallChip/CallChip';
 import { IconAction } from './approved/controls';
 import { PrimaryAction } from './approved/controls';
@@ -10,7 +9,7 @@ import JellyRadio from './approved/JellyRadio/JellyRadio';
 import StatusMark from './approved/StatusMark/StatusMark';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { File as FileIcon, X, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users } from './icons';
+import { File as FileIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users } from './icons';
 import UploadFolder from './UploadFolder';
 import { TiltCard } from './physics/TiltCard';
 import { PageType } from '../types';
@@ -62,6 +61,18 @@ function formatDuration(ms: number): string {
   return remMin > 0 ? `${hr}h ${remMin}m` : `${hr}h`;
 }
 
+/** A short, plain reason for a failed row. The full server text stays available on expand. */
+function plainReason(error?: string): string {
+  const e = (error || '').toLowerCase();
+  if (!e) return 'Upload failed';
+  if (e.includes('telegram link') || e.includes('re-link')) return 'Link Telegram to upload';
+  if (e.includes('storage') || e.includes('telegram') || e.includes('unavailable')) return 'Couldn’t save to storage';
+  if (e.includes('too large')) return 'File is too large';
+  if (e.includes('network') || e.includes('timeout') || e.includes('timed out') || e.includes('offline')) return 'Connection lost';
+  if (e.includes('restart')) return 'Server restarted';
+  return error!.length <= 40 ? error! : 'Upload failed';
+}
+
 const UploadPage: React.FC<UploadPageProps> = ({
   onPageChange,
   onFileAdd,
@@ -97,6 +108,14 @@ const UploadPage: React.FC<UploadPageProps> = ({
     uploadDurationMs?: number; // total time taken for a completed upload
   }
   const [queue, setQueue] = useState<QueueItem[]>([]);
+  // Latest queue for the upload loop, which runs across renders.
+  const queueRef = useRef<QueueItem[]>([]);
+  queueRef.current = queue;
+  /** Items sent in the current run; one summary toast fires once they all settle. */
+  const runIds = useRef<Set<string>>(new Set());
+  /** null = upload every waiting item; a set = only these (Retry). */
+  const runOnly = useRef<Set<string> | null>(null);
+  const queueSectionRef = useRef<HTMLElement>(null);
   const [isUploading, setIsUploading] = useState(false);
   const cancelRemainingRef = useRef(false);
   const [currentUploadId, setCurrentUploadId] = useState('');
@@ -195,9 +214,25 @@ const UploadPage: React.FC<UploadPageProps> = ({
     if (item && (item.status === 'uploading' || item.status === 'processing')) {
       updateItem(id, { status: 'cancelled', error: 'Cancelled' });
     } else {
+      // A failed drop is already gone on the server, so removing the row is all that is left.
+      runIds.current.delete(id);
       setQueue((q) => q.filter((it) => it.id !== id));
     }
   };
+
+  // Retry sends the file again under a fresh id: the server discards a failed drop, so nothing duplicates.
+  const retryItem = (id: string) => {
+    setQueue((q) => q.map((it) => it.id === id
+      ? { ...it, status: 'pending', progress: 0, uploadedBytes: 0, error: undefined, slug: undefined, backendTrace: undefined, uploadId: crypto.randomUUID() }
+      : it));
+    if (isUploading) {
+      runOnly.current?.add(id);
+    } else {
+      runOnly.current = new Set([id]);
+      setRetryTick((t) => t + 1);
+    }
+  };
+  const [retryTick, setRetryTick] = useState(0);
 
   const clearFinished = () => {
     setQueue((q) => q.filter((it) => it.status !== 'done' && it.status !== 'cancelled'));
@@ -362,6 +397,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     setUploadStartTime(startMs);
     const ac = new AbortController();
     abortControllersRef.current.set(item.id, ac);
+    runIds.current.add(item.id);
     updateItem(item.id, { status: 'uploading', progress: 0, uploadedBytes: 0, error: undefined });
     try {
       const options: Parameters<typeof uploadFileWithRetry>[1] = {
@@ -372,10 +408,13 @@ const UploadPage: React.FC<UploadPageProps> = ({
           // Only track XHR transfer progress (HTTP upload to server).
           // Once progress hits 100, the server is still processing internally
           // but we don't block the user — we'll mark done when 201 arrives.
+          // The request body also carries the form fields and thumbnail, so report bytes against the
+          // file's own size: the row always shows the real file size.
+          const size = item.file.size;
           updateItem(item.id, {
             progress: Math.min(progress, 99), // hold at 99 until server responds
-            uploadedBytes: loaded,
-            totalBytes: total,
+            uploadedBytes: total > 0 ? Math.min(size, Math.round((loaded / total) * size)) : 0,
+            totalBytes: size,
             status: 'uploading',
           });
         },
@@ -406,7 +445,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         status: response.bg_upload ? 'processing' : 'done',
         progress: 100, slug: response.slug, uploadDurationMs: durationMs,
         backendTrace: response.bg_upload
-          ? ['File received', 'Metadata saved', 'Waiting for Telegram storage']
+          ? ['File received', 'Waiting for Telegram storage']
           : ['File received', response.backend === 'local' ? 'Saved to local storage' : 'Storage confirmed'],
       });
       return true;
@@ -420,8 +459,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
         updateItem(item.id, { status: 'error', error: 'Telegram link required' });
         return false;
       }
+      // The run's summary toast reports it; the row shows the reason and Retry.
       updateItem(item.id, { status: 'error', error: err?.message || 'Upload failed' });
-      toast.error(`${item.file.name}: ${err?.message || 'Upload failed'}`);
       return false;
     } finally {
       abortControllersRef.current.delete(item.id);
@@ -434,32 +473,56 @@ const UploadPage: React.FC<UploadPageProps> = ({
       triggerLoginModal();
       return;
     }
-    const pending = queue.filter((it) => it.status === 'pending' || it.status === 'error');
-    if (pending.length === 0 || invalidExpiry || changingStorage) return;
+    const wanted = (it: QueueItem) => it.status === 'pending' && (!runOnly.current || runOnly.current.has(it.id));
+    if (!queueRef.current.some(wanted) || invalidExpiry || changingStorage) { runOnly.current = null; return; }
     setIsUploading(true);
     cancelRemainingRef.current = false;
 
+    // Pick the next waiting item each time, so a Retry pressed mid-run joins this run.
+    const tried = new Set<string>();
     let successCount = 0;
-    for (const item of pending) {
+    for (;;) {
       if (cancelRemainingRef.current) break;
-      const fresh = queue.find((it) => it.id === item.id);
-      if (!fresh) continue;
-      const ok = await uploadOne(item);
-      if (ok) successCount++;
+      const next = queueRef.current.find((it) => wanted(it) && !tried.has(it.id));
+      if (!next) break;
+      tried.add(next.id);
+      if (await uploadOne(next)) successCount++;
     }
+    runOnly.current = null;
     setIsUploading(false);
     cancelRemainingRef.current = false;
     setCurrentUploadId('');
     if (successCount > 0) {
-      if (localStorage.getItem('vb-upload-alerts') !== 'off') {
-        toast.success(`VoidBox received ${successCount} file${successCount === 1 ? '' : 's'}`);
-      }
       setNotes('');
       setShowNoteInput(false);
       setSelectedPreset('none');
       setCustomExpiryDate('');
     }
   };
+
+  useEffect(() => {
+    if (retryTick) void handleUpload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retryTick]);
+
+  // One toast per run, once every item in it has settled: success only if nothing failed.
+  useEffect(() => {
+    const ids = runIds.current;
+    if (!ids.size || isUploading) return;
+    const items = queue.filter((it) => ids.has(it.id));
+    if (items.some((it) => it.status === 'pending' || it.status === 'uploading' || it.status === 'processing')) return;
+    ids.clear();
+    const failed = items.filter((it) => it.status === 'error');
+    const done = items.filter((it) => it.status === 'done').length;
+    if (failed.length) {
+      toast.error(items.length === 1 || failed.length === 1 && done === 0
+        ? `Couldn’t upload ${failed[0].file.name}. ${plainReason(failed[0].error)}.`
+        : `${failed.length} of ${items.length} files failed. Retry them from the list.`);
+    } else if (done && localStorage.getItem('vb-upload-alerts') !== 'off') {
+      toast.success(done === 1 ? `${items.find((it) => it.status === 'done')!.file.name} uploaded` : `${done} files uploaded`);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue, isUploading]);
 
   const chooseStorage = async (secure: boolean) => {
     if (secure === secureEnabled || isUploading || changingStorage) return;
@@ -478,38 +541,71 @@ const UploadPage: React.FC<UploadPageProps> = ({
     }
   };
 
-  const pendingCount = queue.filter((it) => it.status === 'pending' || it.status === 'error').length;
+  const pendingCount = queue.filter((it) => it.status === 'pending').length;
   const doneCount = queue.filter((it) => it.status === 'done').length;
+  const failedCount = queue.filter((it) => it.status === 'error').length;
+  const activeCount = queue.filter((it) => it.status === 'uploading' || it.status === 'processing').length;
   const queueEmpty = queue.length === 0;
-  const processingSlugs = queue.filter(item => item.status === 'processing' && item.slug).map(item => item.slug).join(',');
+  // The queue header says what really happened: "2 of 3 uploaded", "1 failed".
+  const queueTitle = (() => {
+    const failed = failedCount ? ` · ${failedCount} failed` : '';
+    if (activeCount || isUploading) {
+      const total = doneCount + failedCount + activeCount + pendingCount;
+      return `Uploading · ${doneCount} of ${total} uploaded${failed}`;
+    }
+    if (pendingCount) return `Ready to upload (${pendingCount})${failed}`;
+    if (failedCount && doneCount) return `${doneCount} of ${doneCount + failedCount} uploaded${failed}`;
+    if (failedCount) return `${failedCount} failed`;
+    if (doneCount) return `${doneCount} uploaded`;
+    return 'Upload queue';
+  })();
+  const processingKey = queue.filter(item => item.status === 'processing' && item.slug).map(item => `${item.slug}:${item.uploadId}`).join(',');
   useEffect(() => {
-    if (!processingSlugs) return;
+    if (!processingKey) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    const settle = (slug: string, patch: Partial<QueueItem>) =>
+      setQueue(items => items.map(item => (item.slug === slug && item.status === 'processing' ? { ...item, ...patch } : item)));
+    const failedTrace = ['File received', 'Sending to Telegram storage', 'Telegram storage failed'];
     const poll = async () => {
-      await Promise.all(processingSlugs.split(',').map(async slug => {
+      let removed = false;
+      await Promise.all(processingKey.split(',').map(async key => {
+        const [slug, uploadId] = key.split(':');
         try {
+          // The progress entry says when storage failed: the server has then dropped the drop.
+          const progress = await fetch(BASE_URL + '/upload-progress/' + encodeURIComponent(uploadId), { signal: controller.signal })
+            .then(r => (r.ok ? r.json() : null)).catch(() => null);
+          if (controller.signal.aborted) return;
+          if (progress?.failed) {
+            removed = true;
+            settle(slug, { status: 'error', backendTrace: failedTrace, error: `Telegram storage failed: ${progress.error || 'unknown error'}` });
+            return;
+          }
           const response = await fetch(BASE_URL + '/file/' + encodeURIComponent(slug), { signal: controller.signal, headers: authHeader() });
-          if (!response.ok || controller.signal.aborted) return;
+          if (controller.signal.aborted) return;
+          if (response.status === 404 || response.status === 403) {
+            removed = true;
+            settle(slug, { status: 'error', backendTrace: failedTrace, error: 'Telegram storage failed. The drop was not saved.' });
+            return;
+          }
+          if (!response.ok) return;
           const { tg_upload_status: stage } = await response.json();
           if (!stage || controller.signal.aborted) return;
-          setQueue(items => items.map(item => {
-            if (item.slug !== slug || item.status !== 'processing') return item;
-            const trace = ['File received', 'Metadata saved'];
-            if (stage !== 'pending') trace.push('Sending to Telegram storage');
-            else trace.push('Waiting for Telegram storage');
-            if (stage === 'done') trace.push('Storage confirmed');
-            if (stage === 'failed') trace.push('Telegram storage failed');
-            return { ...item, backendTrace: trace, status: stage === 'done' ? 'done' : stage === 'failed' ? 'error' : 'processing',
-              error: stage === 'failed' ? 'Telegram storage failed. The server kept its local copy.' : undefined };
-          }));
+          const trace = ['File received', stage === 'pending' ? 'Waiting for Telegram storage' : 'Sending to Telegram storage'];
+          if (stage === 'done') trace.push('Storage confirmed');
+          if (stage === 'failed') { removed = true; trace.push('Telegram storage failed'); }
+          settle(slug, { backendTrace: trace, status: stage === 'done' ? 'done' : stage === 'failed' ? 'error' : 'processing',
+            error: stage === 'failed' ? 'Telegram storage failed. The drop was not saved.' : undefined });
         } catch { /* Retry observation on the next poll. */ }
       }));
+      // Refresh My Drops so a failed drop disappears there too.
+      if (removed) onFileAdd({ name: '', type: 'file', fileType: 'file' });
       if (!controller.signal.aborted) timer = setTimeout(poll, 1200);
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [processingSlugs]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [processingKey]);
 
   // Tags chosen before upload are applied to each drop once the server has accepted it.
   useEffect(() => {
@@ -532,6 +628,14 @@ const UploadPage: React.FC<UploadPageProps> = ({
       setDropName(added?.file?.name || 'Your file');
       setDropKey((k) => k + 1);
       setFolderDrag(false);
+      // On desktop the queue sits below the fold: bring it into view so the new files are seen.
+      if (window.matchMedia('(min-width: 1024px)').matches) {
+        const section = queueSectionRef.current;
+        const rect = section?.getBoundingClientRect();
+        if (section && rect && rect.bottom > window.innerHeight) {
+          requestAnimationFrame(() => section.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' }));
+        }
+      }
     }
     prevQueueLen.current = queue.length;
   }, [queue]);
@@ -711,12 +815,12 @@ const UploadPage: React.FC<UploadPageProps> = ({
         </section>
 
         {!queueEmpty && (
-          <section aria-label="Upload queue" className={`${panel} rounded-[24px] px-2 pt-2 pb-1`}>
+          <section ref={queueSectionRef} aria-label="Upload queue" className={`${panel} rounded-[24px] px-2 pt-2 pb-1`}>
             <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
-              <strong className="font-medium text-[16px]">{isUploading ? `Uploading (${queue.filter((it) => it.status !== 'done' && it.status !== 'cancelled').length})` : `Ready to upload (${pendingCount})`}</strong>
+              <strong className="font-medium text-[16px] tabular" aria-live="polite">{queueTitle}</strong>
               {isUploading && totalSpeed > 0 && <span className="text-[13px] text-black/50 dark:text-white/50 tabular">{formatBytes(totalSpeed)}/s</span>}
               <div className="ml-auto flex items-center gap-3">
-                {doneCount > 0 && !isUploading && <button type="button" onClick={clearFinished} className="text-[13.5px] text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white">Clear finished</button>}
+                {(doneCount > 0 || queue.some((it) => it.status === 'cancelled')) && !isUploading && <button type="button" onClick={clearFinished} className="text-[13.5px] text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white">Clear finished</button>}
                 {isUploading && queue.some((it) => it.status === 'pending') && <button type="button" onClick={handleCancelRemaining} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Cancel rest</button>}
                 {!isUploading && pendingCount > 0 && (
                   <PrimaryAction type="button" onClick={handleUpload} disabled={changingStorage || invalidExpiry}
@@ -731,17 +835,18 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 const warning = isThis ? getUploadWarning(item) : null;
                 const t = (item.file.type || '');
                 const pct = item.status === 'done' ? 100 : item.progress;
+                const failed = item.status === 'error';
                 const RowIcon = t.startsWith('video/') ? Film : t.startsWith('image/') ? ImageIcon : t.startsWith('text/') ? FileText : FileIcon;
                 return (
                   <div
-                    className="grid grid-cols-[56px_minmax(0,1fr)_36px] sm:grid-cols-[72px_minmax(0,1.2fr)_minmax(0,1.3fr)_auto_36px] items-center gap-x-3 gap-y-1.5 sm:gap-4 px-3 sm:px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.06]">
+                    className="grid grid-cols-[56px_minmax(0,1fr)_40px] sm:grid-cols-[72px_minmax(0,1.2fr)_minmax(0,1.3fr)_auto_40px] items-center gap-x-3 gap-y-1.5 sm:gap-4 px-3 sm:px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.06]">
                     {/* Real preview at a readable size; a quiet shimmer while it is generated. */}
-                    <div className={`row-span-3 self-start sm:row-span-1 sm:self-auto w-[56px] h-[44px] sm:w-[72px] sm:h-[54px] overflow-hidden rounded-[12px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] ${item.thumbnailPending && !reduce ? 'animate-pulse' : ''}`}>
+                    <div className={`row-span-3 self-start sm:row-span-1 sm:self-auto w-[56px] h-[44px] sm:w-[72px] sm:h-[54px] overflow-hidden rounded-[12px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] border ${failed ? 'border-danger' : 'border-black/[0.06] dark:border-white/[0.08]'} ${item.thumbnailPending && !reduce ? 'animate-pulse' : ''}`}>
                       {item.thumbnail ? <img src={item.thumbnail} alt="" className="size-full object-cover" /> : <RowIcon size={20} className="opacity-70" />}
                     </div>
                     <span className="flex flex-col gap-0.5 min-w-0">
                       <span className="text-[14px] sm:text-[14.5px] leading-snug line-clamp-2 [overflow-wrap:anywhere] sm:line-clamp-none sm:truncate" title={item.file.name}>{item.file.name}</span>
-                      <span className="text-[12.5px] text-black/50 dark:text-white/50">{formatBytes(item.totalBytes)} · {secureEnabled ? 'Secure' : 'Standard'}</span>
+                      <span className="text-[12.5px] text-black/50 dark:text-white/50">{formatBytes(item.file.size)} · {secureEnabled ? 'Secure' : 'Standard'}</span>
                     </span>
                     <div className="col-start-2 col-end-4 sm:col-auto h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${item.file.name} progress`}>
                       <motion.div className={`h-full rounded-full ${item.status === 'error' ? 'bg-danger' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
@@ -761,22 +866,43 @@ const UploadPage: React.FC<UploadPageProps> = ({
                             }}>Copy link</button>
                           </>}
                         </span>
-                      ) : item.status === 'error' ? (
-                        <span className="text-danger truncate inline-block max-w-full sm:max-w-[260px] align-bottom">{item.error || 'Upload failed'}</span>
+                      ) : failed ? (
+                        <span className="flex flex-wrap items-center gap-x-3 gap-y-2 whitespace-normal">
+                          <span className="inline-flex items-center gap-1.5 text-danger font-medium" title={item.error || 'Upload failed'}>
+                            <AlertTriangle size={16} aria-hidden="true" /> Failed · {plainReason(item.error)}
+                          </span>
+                          <span className="inline-flex items-center gap-2">
+                            <button type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Retry ${item.file.name}`}
+                              className="!min-h-10 sm:!min-h-9 h-10 sm:h-9 px-3.5 rounded-[11px] inline-flex items-center gap-1.5 text-[13px] font-medium text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105 disabled:opacity-50">
+                              <RefreshCw size={14} aria-hidden="true" /> Retry
+                            </button>
+                            <button type="button" onClick={() => removeItem(item.id)} aria-label={`Remove ${item.file.name}`}
+                              className="!min-h-10 sm:!min-h-9 h-10 sm:h-9 px-3.5 rounded-[11px] text-[13px] text-black/75 dark:text-white/75 border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] hover:bg-black/[0.07] dark:hover:bg-white/[0.08]">
+                              Remove
+                            </button>
+                          </span>
+                        </span>
                       ) : item.status === 'cancelled' ? 'Cancelled'
                         : item.status === 'processing' ? <CallChip name={item.backendTrace?.at(-1) || 'Waiting for server'} icon="file" status="running" progressOpacity={0} showTimer size={26} />
-                        : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.totalBytes)}{isThis && uploadStartTime ? ` · ${getUploadSpeedString(item)}${getUploadEtaString(item) ? ` · ${getUploadEtaString(item)}` : ''}` : ''}</>
+                        : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{isThis && uploadStartTime ? ` · ${getUploadSpeedString(item)}${getUploadEtaString(item) ? ` · ${getUploadEtaString(item)}` : ''}` : ''}</>
                         : 'Waiting'}
                       {warning && <span className="block text-[11.5px] text-black/45 dark:text-white/45 whitespace-normal">{warning.msg}</span>}
                     </span>
-                    <div className="col-start-3 row-start-1 sm:col-start-auto sm:row-start-auto">{item.status !== 'done' && (
+                    <div className="col-start-3 row-start-1 sm:col-start-auto sm:row-start-auto">{item.status !== 'done' && !failed && (
                       <IconAction type="button" onClick={() => removeItem(item.id)} aria-label={item.status === 'uploading' || item.status === 'processing' ? `Cancel ${item.file.name}` : `Remove ${item.file.name}`}
-                        className="w-9 h-9 rounded-[11px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.1]"><X size={15} /></IconAction>
+                        className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.1]"><X size={15} /></IconAction>
                     )}</div>
-                    {item.backendTrace && item.backendTrace.length > 1 && <div className="col-start-2 col-end-[-1] min-w-0">
-                      <ThoughtLine label="Transfer details" doneLabel="Transfer details" steps={item.backendTrace}
-                        working={item.status === 'processing'} showTimer={false} settleAfter={0} fontSize={12} />
-                    </div>}
+                    {(failed || (item.backendTrace && item.backendTrace.length > 1)) && (
+                      <details className="col-start-2 col-end-[-1] min-w-0 text-[12px] text-black/55 dark:text-white/55 group">
+                        <summary className="cursor-pointer select-none w-fit min-h-10 sm:min-h-0 inline-flex items-center gap-1 hover:text-black dark:hover:text-white">
+                          Transfer details <span aria-hidden="true" className="transition-transform group-open:rotate-90">›</span>
+                        </summary>
+                        <ol className="mt-1.5 flex flex-col gap-1 pl-3 border-l border-black/10 dark:border-white/10">
+                          {(item.backendTrace ?? []).map((step, i) => <li key={i}>{step}</li>)}
+                          {failed && item.error && <li className="text-danger [overflow-wrap:anywhere]">{item.error}</li>}
+                        </ol>
+                      </details>
+                    )}
                   </div>
                 );
               }} />
