@@ -191,6 +191,8 @@ export async function uploadFile(
     thumbnail?: string;
     folder?: string;
     notes?: string;
+    /** Who can open it: 'restricted' (default) or 'link'. */
+    access?: 'restricted' | 'link';
     onProgress?: (progress: number, loaded: number, total: number) => void;
     signal?: AbortSignal;
   }
@@ -205,6 +207,7 @@ export async function uploadFile(
     if (options?.thumbnail) formData.append('thumbnail', options.thumbnail);
     if (options?.folder) formData.append('folder', options.folder);
     if (options?.notes) formData.append('notes', options.notes);
+    if (options?.access) formData.append('access', options.access);
 
     const xhr = new XMLHttpRequest();
 
@@ -298,8 +301,23 @@ export async function uploadFileWithRetry(
   throw lastErr;
 }
 
+/** Auth header for reads: drops can be restricted to their owner and the people it is shared with. */
+export function authHeader(): Record<string, string> {
+  const token = localStorage.getItem('voidbox_token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+/** Thrown when the drop exists but this visitor may not open it (signedIn tells which screen to show). */
+export class NoAccessError extends Error {
+  constructor(public signedIn: boolean) { super(signedIn ? 'You need access' : 'Sign in to open'); }
+}
+
 export async function getFileInfo(slug: string) {
-  const res = await fetch(`${BASE_URL}/file/${slug}`);
+  const res = await fetch(`${BASE_URL}/file/${slug}`, { headers: authHeader() });
+  if (res.status === 401 || res.status === 403) {
+    const body = await res.json().catch(() => ({}));
+    if (body.code === 'no_access') throw new NoAccessError(Boolean(body.signed_in));
+  }
   if (!res.ok) throw new Error('File not found');
   return res.json();
 }
@@ -483,3 +501,29 @@ export async function uploadNote(title: string, content: string, options?: { exp
   if (!res.ok) throw new Error('Note upload failed');
   return res.json() as Promise<UploadResponse>;
 } 
+// ── Sharing (Drive-style) ───────────────────────────────────────────────────────────────────
+export type ShareAccess = 'restricted' | 'link';
+export interface SharePerson { email: string; name: string | null; has_account: boolean }
+export interface ShareState { access: ShareAccess; people: SharePerson[] }
+
+function jsonAuthHeaders(): HeadersInit {
+  const token = localStorage.getItem('voidbox_token');
+  return { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+}
+
+async function shareRequest(slug: string, init?: RequestInit): Promise<ShareState> {
+  const res = await fetch(`${BASE_URL}/mydrops/${encodeURIComponent(slug)}/share`, { headers: jsonAuthHeaders(), ...init });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Could not update sharing.');
+  return data as ShareState;
+}
+
+export const getShare = (slug: string) => shareRequest(slug);
+export const updateShare = (slug: string, patch: { access?: ShareAccess; people?: string[] }) =>
+  shareRequest(slug, { method: 'PATCH', body: JSON.stringify(patch) });
+
+export async function fetchSharedWithMe(): Promise<any[]> {
+  const res = await fetch(`${BASE_URL}/shared-with-me`, { headers: jsonAuthHeaders() });
+  if (!res.ok) throw new Error('Could not load drops shared with you.');
+  return (await res.json()).files || [];
+}

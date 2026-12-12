@@ -446,9 +446,10 @@ button, a, [role='button'], input, textarea, select {
 .vb-animated-rows .animated-list__track.grid { display: grid; }
 .vb-animated-rows .animated-list__track.gap-3 { gap: .75rem; }
 .vb-animated-rows .animated-list__track.gap-4 { gap: 1rem; }
-/* My Drops grid: masonry on every screen (tiles keep their thumbnail's shape); column count follows width. */
-.vb-animated-rows .animated-list__track.vb-masonry { display: block; column-gap: .625rem; }
-@media (min-width: 640px) { .vb-animated-rows .animated-list__track.vb-masonry { column-gap: .75rem; } }
+/* My Drops grid: masonry that reads left to right, then the next row. Tiles keep their thumbnail's
+   shape: each spans as many 4 px rows as it is tall (LibraryPage sets grid-row-end). At most 5 columns. */
+.vb-animated-rows .animated-list__track.vb-masonry { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 4px; column-gap: .625rem; row-gap: 0; align-items: start; }
+@media (min-width: 640px) { .vb-animated-rows .animated-list__track.vb-masonry { grid-template-columns: repeat(auto-fill, minmax(max(13rem, calc((100% - 3rem) / 5)), 1fr)); column-gap: .75rem; } }
 .vb-liquid-host { isolation: isolate; }
 :root { --vb-pinned-edge: #555; }
 .dark { --vb-pinned-edge: #a0a0a0; }

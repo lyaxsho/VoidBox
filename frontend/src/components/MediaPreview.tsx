@@ -19,6 +19,10 @@ interface Props {
   expiresText: string;
   shareUrl: string;
   isSecure: boolean;
+  /** Who can open it (AccessLine). */
+  accessLine: React.ReactNode;
+  /** Owner only: opens the Share dialog. Others get Copy link. */
+  onShare?: () => void;
   canEdit: boolean;
   saving: boolean;
   downloading: boolean;
@@ -220,7 +224,7 @@ const MediaPreview: React.FC<Props> = (p) => {
           <PulseHeart icon="star" liked={!!file.starred} showCount={false} size={18}
             likedColor="#bba9e5" disabled={p.saving} onChange={p.onStar} label={file.starred ? 'Remove star' : 'Star file'} />
         )}
-        <button type="button" onClick={p.onCopyLink} className={`${ib} !w-auto px-[18px] gap-2.5 text-[14px]`}><LinkIcon size={16} /> Share</button>
+        <button type="button" onClick={p.onShare ?? p.onCopyLink} className={`${ib} !w-auto px-[18px] gap-2.5 text-[14px]`}><LinkIcon size={16} /> {p.onShare ? 'Share' : 'Copy link'}</button>
       </header>
 
       <section className="flex flex-col lg:flex-row gap-8 items-start">
@@ -390,7 +394,7 @@ const MediaPreview: React.FC<Props> = (p) => {
                 ['Size', p.sizeText],
                 ['Resolution', dims ? `${dims.w} × ${dims.h}` : '—'],
                 ['Duration', dur ? fmt(dur) : '—'],
-                ['Stored', p.isSecure ? 'Secure, your Telegram' : 'Standard, shared channel'],
+                ['Stored', p.isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel'],
                 ['Expires', p.expiresText],
               ] as [string, string][]).map(([k, v]) => (
                 <div key={k} className="grid grid-cols-[110px_1fr] py-2 text-[14.5px]">
@@ -442,11 +446,11 @@ const MediaPreview: React.FC<Props> = (p) => {
             <span className="flex-1 min-w-0 truncate" title={p.shareUrl}>{p.shareUrl.replace(/^https?:\/\//, '')}</span>
             <button type="button" onClick={p.onCopyLink} className="h-9 px-3.5 rounded-[11px] bg-black text-white dark:bg-white dark:text-black text-[13px] font-semibold">Copy</button>
           </div>
-          <p className="flex items-center gap-2 text-[13.5px] text-black/55 dark:text-white/55">
-            {p.isSecure ? <Lock size={15} /> : <Globe size={15} />}
-            {p.isSecure ? 'Only accounts linked to this Telegram channel can open it' : 'Anyone with the link can view and download'}
-          </p>
-          <button type="button" onClick={p.onShowQR} className={`${ib} !w-auto px-4 gap-2 text-[14px] self-start`}><QrCode size={16} /> Show QR code</button>
+          {p.accessLine}
+          <span className="flex flex-wrap gap-2">
+            {p.onShare && <button type="button" onClick={p.onShare} className={`${ib} !w-auto px-4 gap-2 text-[14px]`}><LinkIcon size={16} /> Manage access</button>}
+            <button type="button" onClick={p.onShowQR} className={`${ib} !w-auto px-4 gap-2 text-[14px]`}><QrCode size={16} /> Show QR code</button>
+          </span>
         </section>
       )}
     </div>

@@ -23,6 +23,7 @@ import { Link, Routes, Route, useNavigate, useParams, useLocation } from 'react-
 import { useToast } from './components/Toast';
 import NotificationPanel from './components/NotificationPanel';
 import NewFolderDialog from './components/NewFolderDialog';
+import { ShareHost } from './components/ShareDialog';
 import { Bell } from './components/icons';
 import { BASE_URL } from './lib/api';
 import RouteMetadata from './components/RouteMetadata';
@@ -50,7 +51,7 @@ function PublicFilePreview({ theme, user, files, folders, updateFile, refresh }:
   return (
     <Suspense fallback={<p role="status" className="p-8 text-center text-neutral-500">Loading preview…</p>}>
     <FilePreviewPage
-      key={slug}
+      key={`${slug}:${user?.id ?? ''}`}
       file={ownedFile ?? { id: slug!, name: '', type: 'file', uploadedAt: new Date(), slug }}
       onPageChange={() => navigate(user ? '/library' : '/')}
       onOpenFolder={ownedFile ? (folder) => navigate(`/library?folder=${encodeURIComponent(folder)}`) : undefined}
@@ -293,6 +294,16 @@ function App() {
   };
 
   const handleLoginSuccess = () => setShowLoginModal(false);
+
+  // A restricted drop's "Sign in" / "Switch account" (FilePreviewPage) opens the sign-in modal in place.
+  useEffect(() => {
+    const open = async (e: Event) => {
+      if ((e as CustomEvent<{ switchAccount?: boolean }>).detail?.switchAccount) { await signOut(); setUserFiles([]); }
+      setShowLoginModal(true);
+    };
+    window.addEventListener('vb-open-login', open);
+    return () => window.removeEventListener('vb-open-login', open);
+  }, [signOut]);
 
   // Signing in from the landing page opens the vault.
   // (Not when a returning user's session finishes loading: they may want the landing.)
@@ -678,6 +689,8 @@ function App() {
           </>
         } />
       </Routes>
+      {user && <ShareHost onChanged={(slug, state) => setUserFiles(files.map((f) => (f.slug || f.id) === slug
+        ? { ...f, access: state.access, shared_count: state.people.length } : f))} />}
       <NewFolderDialog
         open={newFolderOpen}
         onClose={() => setNewFolderOpen(false)}

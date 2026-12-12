@@ -177,3 +177,37 @@ button.vbm-link:disabled { opacity: .55; cursor: default; }
 .vbm-chip .vbm-text { flex: none; }
 /* The dialog itself takes focus on open; only its controls show a ring. */
 .vb-modal.vbm-dialog:focus, .vb-modal.vbm-dialog:focus-visible, .vbm-panel:focus { outline: none; }
+
+/* Share dialog (docs/sharing-mockups) */
+.vb-modal.vbm-dialog.vbm-share-dialog { max-width: min(100% - 2rem, 460px); }
+@media (max-width: 639.98px) { .vb-modal.vbm-dialog.vbm-share-dialog { max-width: 100%; } }
+.vbm-share-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 6px 8px 6px 12px; border-radius: 12px; border: 1px solid var(--vbm-field-edge); background: var(--vbm-field); cursor: text; transition: border-color var(--vb-fast) var(--vb-ease), box-shadow var(--vb-fast) var(--vb-ease); }
+.vbm-share-add:focus-within { border-color: #a89de9; box-shadow: 0 0 0 3px rgba(168,157,233,.28); }
+.vbm-share-add[data-invalid='true'] { border-color: var(--vbm-danger); }
+.vbm-share-add input { flex: 1; min-width: 140px; height: 30px; border: 0; outline: 0; background: transparent; color: var(--vbm-ink); font-size: 14px; }
+.vbm-share-add input::placeholder { color: var(--vbm-faint); }
+.vbm-pchip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; border-radius: 9px; background: var(--vbm-chip); font-size: 13px; }
+.vbm-pchip button { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; }
+.vbm-pchip.bad { background: color-mix(in srgb, var(--vbm-danger) 12%, transparent); color: var(--vbm-danger); }
+.vbm-people { display: flex; flex-direction: column; }
+.vbm-person { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.vbm-pav { width: 34px; height: 34px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 500; color: #fff; background: linear-gradient(180deg,#2c2c33,#141418); border: 1px solid rgba(255,255,255,.1); }
+.vbm-pav.g { background: linear-gradient(180deg,#3a3550,#1c1a29); }
+.vbm-ga { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--vbm-line); border-radius: 16px; }
+.vbm-ga-ic { width: 36px; height: 36px; flex: none; border-radius: 11px; display: grid; place-items: center; background: var(--vbm-chip); color: var(--vbm-ink); }
+.vbm-ga-ic.on { background: var(--vbm-accent-tint); color: var(--vbm-accent-ink); }
+.vbm-ga-sel { display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-left: -10px; padding: 0 10px; border-radius: 9px; font-size: 14px; font-weight: 500; color: var(--vbm-ink); }
+.vbm-ga-sel:hover { background: var(--vbm-chip); }
+.vbm-menu { position: absolute; z-index: 5; left: -10px; top: 34px; width: min(290px, 78vw); padding: 6px; border-radius: 14px; border: 1px solid var(--vbm-edge); background: var(--vbm-surface); box-shadow: 0 20px 50px -20px rgba(0,0,0,.6); display: flex; flex-direction: column; }
+.vbm-menu button { display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px; border-radius: 10px; text-align: left; font-size: 13.5px; color: var(--vbm-ink); }
+.vbm-menu button svg { margin-top: 2px; flex: none; }
+.vbm-menu button:hover, .vbm-menu button.on { background: var(--vbm-chip); }
+.vbm-menu small { display: block; font-size: 12px; color: var(--vbm-muted); }
+.vbm-btn-ok { color: var(--vbm-accent-ink); border-color: var(--vbm-accent-edge); background: var(--vbm-accent-tint); }
+.vbm-primary-auto.specular-button, .vbm-primary-auto.vb-primary { min-width: 104px; }
+/* Access badge used in lists and tiles */
+.vb-access { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 99px; font-size: 12px; font-weight: 500; white-space: nowrap; border: 1px solid rgba(0,0,0,.1); color: rgba(0,0,0,.6); }
+.dark .vb-access { border-color: rgba(255,255,255,.1); color: rgba(255,255,255,.6); }
+.vb-access.link { color: #5d52c4; border-color: rgba(111,100,214,.45); background: rgba(111,100,214,.12); }
+.dark .vb-access.link { color: #cfc9ff; border-color: rgba(207,201,255,.45); background: rgba(207,201,255,.14); }
+.vb-share-btn.specular-button { min-height: 38px; height: 38px; padding-inline: 16px; font-size: 13.5px; }

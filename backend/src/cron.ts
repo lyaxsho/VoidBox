@@ -2,6 +2,10 @@ import { File, UserFile, User, FileChunk } from './models.js';
 import { deleteBotMessage } from './telegramBot.js';
 import { acquireClient, releaseClient } from './telegramPool.js';
 import { deleteMessage } from './telegram.js';
+import fs from 'fs/promises';
+
+/** Telegram deletes that fail are retried each run for this long before the rows are dropped anyway. */
+const DELETE_RETRY_MS = 24 * 60 * 60 * 1000;
 
 export async function cleanupExpiredFiles() {
   const expiredFiles = await File.find({
@@ -11,6 +15,8 @@ export async function cleanupExpiredFiles() {
   for (const file of expiredFiles) {
     try {
       console.log(`[cron] cleaning up expired file: slug=${file.slug}, storage_mode=${file.storage_mode}`);
+      // Set when a Telegram delete fails, so the rows stay and the next run tries again.
+      let telegramLeft = false;
 
       // 1. Delete standard/secure messages from Telegram
       if (file.storage_mode === 'standard') {
@@ -18,12 +24,14 @@ export async function cleanupExpiredFiles() {
           const chunks = await FileChunk.find({ file_slug: file.slug });
           for (const chunk of chunks) {
             await deleteBotMessage(chunk.telegram_message_id).catch((e) => {
+              telegramLeft = true;
               console.error(`[cron] failed standard chunk deletion:`, e?.message);
             });
           }
-          await FileChunk.deleteMany({ file_slug: file.slug }).catch(() => {});
+          if (!telegramLeft) await FileChunk.deleteMany({ file_slug: file.slug }).catch(() => {});
         } else if (file.telegram_message_id) {
           await deleteBotMessage(file.telegram_message_id).catch((e) => {
+            telegramLeft = true;
             console.error(`[cron] failed standard file deletion:`, e?.message);
           });
         }
@@ -54,11 +62,13 @@ export async function cleanupExpiredFiles() {
               console.warn(`[cron] invalid telegram_message_id for file ${file.slug}, skipping deleteMessage`);
             } else {
               const client = await acquireClient(user.telegram_session);
+              telegramLeft = true;
               try {
                 for (const channelId of candidateChannels) {
                   try {
                     for (const id of ids) await deleteMessage(client, channelId, id);
                     if (file.is_chunked) await FileChunk.deleteMany({ file_slug: file.slug }).catch(() => {});
+                    telegramLeft = false;
                     break;
                   } catch (e: any) {
                     console.error(`[cron] failed secure file deletion attempt on channel ${channelId}:`, e?.message);
@@ -72,7 +82,15 @@ export async function cleanupExpiredFiles() {
         }
       }
 
-      // 2. Delete database records
+      // 2. Telegram still holds it: keep the rows and retry next run, for a day at most.
+      if (telegramLeft && Date.now() - new Date(file.expiry_at!).getTime() < DELETE_RETRY_MS) {
+        console.warn(`[cron] Telegram delete failed for ${file.slug}; retrying next run`);
+        continue;
+      }
+      const tempPath = (file as any).temp_file_path as string | undefined;
+      if (tempPath) await fs.unlink(tempPath).catch(() => {});
+
+      // 3. Delete database records
       await UserFile.deleteMany({ slug: file.slug });
       await File.deleteOne({ _id: file._id });
       console.log(`[cron] cleaned up expired file ${file._id} (slug: ${file.slug})`);

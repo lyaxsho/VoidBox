@@ -2,10 +2,11 @@ import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
 import { VaultRows } from './VaultSurfaces';
 import { IconAction } from './approved/controls';
 import SpringCheck from './approved/SpringCheck/SpringCheck';
+import { AccessBadge, openShareDialog } from './ShareDialog';
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import type { FileItem } from '../types';
-import { File as FileIcon, FileText, Film, Music, Archive, Code, Lock, Globe, Star, MoreHorizontal, Link as LinkIcon, Download, Trash2, FolderOpen, Check, Image, Eye, ArrowRight } from './icons';
+import { File as FileIcon, FileText, Film, Music, Archive, Code, Lock, Globe, Star, MoreHorizontal, Link as LinkIcon, Download, Trash2, FolderOpen, Check, Image, Eye, ArrowRight, UserPlus } from './icons';
 
 interface Props {
   files: FileItem[];
@@ -86,12 +87,13 @@ const RowMenu: React.FC<{ file: FileItem; folders: string[]; onClose: () => void
         <>
           <button role="menuitem" className={item} onClick={run(() => onPreview(file))}><Eye size={15} />Quick preview <kbd aria-hidden="true" className="ml-auto text-xs opacity-60">Space</kbd></button>
           <button role="menuitem" className={item} onClick={run(() => onOpen(file))}><ArrowRight size={15} />Open</button>
-          <button role="menuitem" className={item} onClick={run(() => onStar(file))}><Star size={16} />{file.starred ? 'Remove star' : 'Star'}</button>
-          <button role="menuitem" className={item} onClick={() => setMoving(true)}><FolderOpen size={16} />Move to folder</button>
+          {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => onStar(file))}><Star size={16} />{file.starred ? 'Remove star' : 'Star'}</button>}
+          {!file.shared_with_me && <button role="menuitem" className={item} onClick={() => setMoving(true)}><FolderOpen size={16} />Move to folder</button>}
+          {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => openShareDialog({ slug: file.slug || file.id, name: file.name, storage_mode: file.storage_mode }))}><UserPlus size={16} />Share…</button>}
           <button role="menuitem" className={item} onClick={run(() => onCopyLink(file))}><LinkIcon size={16} />Copy link</button>
           <button role="menuitem" className={item} onClick={run(() => onDownload(file))}><Download size={16} />Download</button>
-          <div className="h-px my-1 bg-black/[0.07] dark:bg-white/[0.08]" />
-          <button role="menuitem" className={`${item} !text-danger`} onClick={run(() => onDelete(file))}><Trash2 size={16} />Move to Trash</button>
+          {!file.shared_with_me && <div className="h-px my-1 bg-black/[0.07] dark:bg-white/[0.08]" />}
+          {!file.shared_with_me && <button role="menuitem" className={`${item} !text-danger`} onClick={run(() => onDelete(file))}><Trash2 size={16} />Move to Trash</button>}
         </>
       ) : (
         <>
@@ -115,8 +117,8 @@ const DropsList: React.FC<Props> = (p) => {
   return (
     <div className="overflow-x-auto -mx-2 px-2 pb-24">
       <div className="min-w-0 md:min-w-[860px] flex flex-col gap-1">
-        <div className="hidden md:grid grid-cols-[28px_minmax(0,2.6fr)_80px_120px_110px_90px_120px_36px] items-center gap-4 px-4 py-2 text-[12.5px] text-neutral-600 dark:text-neutral-400">
-          <span /><span>Name</span><span>Type</span><span>Storage</span><span>Expires</span><span>Size</span><span>Added</span><span />
+        <div className="hidden md:grid grid-cols-[28px_minmax(0,2.6fr)_80px_110px_110px_110px_90px_110px_36px] items-center gap-4 px-4 py-2 text-[12.5px] text-neutral-600 dark:text-neutral-400">
+          <span /><span>Name</span><span>Type</span><span>Access</span><span>Stored</span><span>Expires</span><span>Size</span><span>Added</span><span />
         </div>
         <VaultRows items={p.files} rowKey={f => f.slug || f.id} render={f => {
           const slug = f.slug || f.id;
@@ -131,7 +133,7 @@ const DropsList: React.FC<Props> = (p) => {
             <motion.div
               key={slug} data-drop-slug={slug} data-drop-name={f.name}
               onClick={openOrSelect}
-              className={`group relative flex md:grid md:grid-cols-[28px_minmax(0,2.6fr)_80px_120px_110px_90px_120px_36px] items-center gap-4 px-4 py-3 rounded-2xl cursor-pointer text-[14px] border ${
+              className={`group relative flex md:grid md:grid-cols-[28px_minmax(0,2.6fr)_80px_110px_110px_110px_90px_110px_36px] items-center gap-4 px-4 py-3 rounded-2xl cursor-pointer text-[14px] border ${
                 isSel ? 'bg-black/[0.05] dark:bg-white/[0.07] border-black/10 dark:border-white/15' : 'border-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.045] hover:border-black/[0.06] dark:hover:border-white/[0.08]'
               }`}
             >
@@ -150,12 +152,13 @@ const DropsList: React.FC<Props> = (p) => {
                     {f.starred && <Star size={13} className="flex-none fill-current text-black dark:text-white" aria-label="Starred" />}
                   </span>
                   <span className="text-xs text-neutral-600 dark:text-neutral-400 truncate">
-                    {f.folder || (f.type === 'note' ? 'Note' : 'No folder')}
+                    {f.shared_with_me ? `Shared by ${f.owner_name || 'someone'}` : f.folder || (f.type === 'note' ? 'Note' : 'No folder')}
                     <span className="md:hidden"> · {dropSize(f)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
                   </span>
                 </span>
               </span>
               <span className="hidden md:block"><span className="text-xs px-2.5 py-1 rounded-full border border-black/10 dark:border-white/12 text-black/70 dark:text-white/75">{label}</span></span>
+              <span className="hidden md:block"><AccessBadge file={f} /></span>
               <span className="hidden md:flex items-center gap-2 text-black/75 dark:text-white/80">
                 {f.storage_mode === 'secure' ? <Lock size={14} /> : <Globe size={14} />}
                 {f.storage_mode === 'secure' ? 'Secure' : 'Standard'}

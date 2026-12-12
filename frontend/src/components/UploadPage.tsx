@@ -10,11 +10,11 @@ import JellyRadio from './approved/JellyRadio/JellyRadio';
 import StatusMark from './approved/StatusMark/StatusMark';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { File as FileIcon, X, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag } from './icons';
+import { File as FileIcon, X, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users } from './icons';
 import UploadFolder from './UploadFolder';
 import { TiltCard } from './physics/TiltCard';
 import { PageType } from '../types';
-import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL } from '../lib/api';
+import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL, authHeader } from '../lib/api';
 import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import type { User } from '../hooks/useAuth';
 import { useToast } from './Toast';
@@ -116,6 +116,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
   }, [user]);
 
   const [notes, setNotes] = useState('');
+  // Who can open new drops (Drive-style sharing). Remembered between visits; each drop can change later.
+  const [shareAccess, setShareAccess] = useState<'restricted' | 'link'>(() => localStorage.getItem('vb-upload-access') === 'link' ? 'link' : 'restricted');
   const [uploadTags, setUploadTags] = useState<string[]>([]);
   const [namingFolder, setNamingFolder] = useState(false);
   const [maxUploadBytes, setMaxUploadBytes] = useState(8 * 1024 ** 3);
@@ -364,6 +366,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     try {
       const options: Parameters<typeof uploadFileWithRetry>[1] = {
         upload_id: item.uploadId,
+        access: shareAccess,
         signal: ac.signal,
         onProgress: (progress: number, loaded: number, total: number) => {
           // Only track XHR transfer progress (HTTP upload to server).
@@ -486,7 +489,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const poll = async () => {
       await Promise.all(processingSlugs.split(',').map(async slug => {
         try {
-          const response = await fetch(BASE_URL + '/file/' + encodeURIComponent(slug), { signal: controller.signal });
+          const response = await fetch(BASE_URL + '/file/' + encodeURIComponent(slug), { signal: controller.signal, headers: authHeader() });
           if (!response.ok || controller.signal.aborted) return;
           const { tg_upload_status: stage } = await response.json();
           if (!stage || controller.signal.aborted) return;
@@ -635,9 +638,20 @@ const UploadPage: React.FC<UploadPageProps> = ({
               <JellyRadio ariaLabel="Upload mode" className="vb-upload-modes" swell={0.012} shrink={0.008} barge={0} jelly={0.45} bounce={0.12} value={secureEnabled ? 'secure' : 'standard'}
                 disabled={isUploading || changingStorage} onChange={(value) => void chooseStorage(value === 'secure')}
                 items={[
-                  { value: 'secure', label: <><strong>Secure</strong><span>Your private Telegram channel</span></> },
-                  { value: 'standard', label: <><strong>Standard</strong><span>{`Shared channel, up to ${Math.round(maxUploadBytes / 1024 ** 3)} GB`}</span></> },
+                  { value: 'secure', label: <><strong>Secure</strong><span>Stored in your private Telegram channel</span></> },
+                  { value: 'standard', label: <><strong>Standard</strong><span>{`Stored in VoidBox’s channel, up to ${Math.round(maxUploadBytes / 1024 ** 3)} GB`}</span></> },
                 ]} />
+            </fieldset>
+
+            <fieldset className={`${panel} p-[18px] flex flex-col gap-3`} disabled={isUploading}>
+              <legend className="contents"><span className="flex items-center gap-2.5 font-medium text-[15.5px]"><Users size={18} /> Who can open</span></legend>
+              <JellyRadio ariaLabel="Who can open" className="vb-upload-modes" swell={0.012} shrink={0.008} barge={0} jelly={0.45} bounce={0.12} value={shareAccess}
+                disabled={isUploading} onChange={(value) => { const next = value === 'link' ? 'link' : 'restricted'; setShareAccess(next); localStorage.setItem('vb-upload-access', next); }}
+                items={[
+                  { value: 'restricted', label: <><strong>Only me</strong><span>Add people later from Share</span></> },
+                  { value: 'link', label: <><strong>Anyone with the link</strong><span>No sign-in needed</span></> },
+                ]} />
+              <p className="text-[12.5px] text-black/50 dark:text-white/45">You can change this for each drop later from Share.</p>
             </fieldset>
 
             <label className={`${panel} p-[18px] flex flex-col gap-3`}>

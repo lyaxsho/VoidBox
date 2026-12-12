@@ -156,26 +156,75 @@ export async function getBotFilePath(fileId: string): Promise<string> {
   return res.data.result.file_path as string;
 }
 
-export async function streamBotFileToResponse(
-  fileId: string,
-  res: Response,
-  options: {
-    mimetype: string;
-    filename: string;
-    inline?: boolean;
+interface StandardStreamOptions {
+  mimetype: string;
+  filename: string;
+  inline?: boolean;
+  /** Total bytes of the stored file. */
+  fileSize: number;
+  /** Parsed HTTP Range, or null for the whole file. */
+  range: { start: number; end: number } | null;
+}
+
+/** Status + headers for a (possibly partial) file answer. Browsers need real 206s to seek video. */
+function writeStreamHeaders(res: Response, o: StandardStreamOptions) {
+  const start = o.range?.start ?? 0;
+  const end = o.range?.end ?? o.fileSize - 1;
+  res.setHeader('Content-Type', o.mimetype || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `${o.inline ? 'inline' : 'attachment'}; filename="${o.filename}"`);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Length', String(end - start + 1));
+  if (o.range) {
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${o.fileSize}`);
   }
-): Promise<void> {
+  return { start, end };
+}
+
+/**
+ * Copy bytes [from, to] of a Telegram file URL into res. Asks Telegram for just that range; if it
+ * answers with the whole file instead, skips and trims locally, so the reply is correct either way.
+ * Stops (and drops the upstream download) when the browser cancels.
+ */
+export async function pipeSlice(url: string, from: number, to: number, res: Response): Promise<void> {
+  const up = await axios.get(url, {
+    responseType: 'stream',
+    headers: { Range: `bytes=${from}-${to}` },
+    validateStatus: (s) => s === 200 || s === 206,
+  });
+  const src = up.data as NodeJS.ReadableStream & { destroy(): void };
+  let skip = up.status === 206 ? 0 : from;
+  let left = to - from + 1;
+  await new Promise<void>((resolve, reject) => {
+    const finish = () => { res.off('close', finish); src.destroy(); resolve(); };
+    res.once('close', finish);
+    src.on('data', (chunk: Buffer) => {
+      let buf = chunk;
+      if (skip) {
+        if (buf.length <= skip) { skip -= buf.length; return; }
+        buf = buf.subarray(skip);
+        skip = 0;
+      }
+      if (buf.length > left) buf = buf.subarray(0, left);
+      left -= buf.length;
+      if (buf.length && !res.write(buf)) {
+        src.pause();
+        res.once('drain', () => src.resume());
+      }
+      if (left <= 0) finish();
+    });
+    src.on('end', finish);
+    src.on('error', (err) => { res.off('close', finish); reject(err); });
+  });
+}
+
+export async function streamBotFileToResponse(fileId: string, res: Response, options: StandardStreamOptions): Promise<void> {
   assertBotConfigured();
   const filePath = await getBotFilePath(fileId);
   const downloadUrl = `https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`;
-  const tgRes = await axios.get(downloadUrl, { responseType: 'stream' });
-
-  res.setHeader('Content-Type', options.mimetype || 'application/octet-stream');
-  const disposition = options.inline ? 'inline' : 'attachment';
-  res.setHeader('Content-Disposition', `${disposition}; filename="${options.filename}"`);
-  res.setHeader('Accept-Ranges', 'bytes');
-
-  tgRes.data.pipe(res);
+  const { start, end } = writeStreamHeaders(res, options);
+  await pipeSlice(downloadUrl, start, end, res);
+  res.end();
 }
 
 export async function downloadBotFileBuffer(fileId: string): Promise<Buffer> {
@@ -202,32 +251,26 @@ export async function deleteBotMessage(messageId: string): Promise<void> {
   }
 }
 
-/** Stream all chunks of a chunked file sequentially to the response. */
+/** Stream a file stored as several Bot API chunks, honouring an HTTP Range across chunks. */
 export async function streamChunkedBotFileToResponse(
-  chunks: Array<{ telegram_file_id: string }>,
+  chunks: Array<{ telegram_file_id: string; size?: number }>,
   res: Response,
-  totalSize: number,
-  options: { mimetype: string; filename: string; inline?: boolean }
+  options: StandardStreamOptions & { chunkSize: number }
 ): Promise<void> {
   assertBotConfigured();
-
-  res.setHeader('Content-Type', options.mimetype || 'application/octet-stream');
-  const disposition = options.inline ? 'inline' : 'attachment';
-  res.setHeader('Content-Disposition', `${disposition}; filename="${options.filename}"`);
-  res.setHeader('Content-Length', String(totalSize));
-  res.setHeader('Accept-Ranges', 'none');
-
-  for (const chunk of chunks) {
-    const filePath = await getBotFilePath(chunk.telegram_file_id);
-    const downloadUrl = `https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`;
-    const tgRes = await axios.get(downloadUrl, { responseType: 'stream' });
-    await new Promise<void>((resolve, reject) => {
-      tgRes.data.on('end', resolve);
-      tgRes.data.on('error', reject);
-      tgRes.data.pipe(res, { end: false });
-    });
+  const { start, end } = writeStreamHeaders(res, options);
+  let chunkStart = 0;
+  for (let i = 0; i < chunks.length && chunkStart <= end && !res.destroyed; i++) {
+    // Older rows have no size: every chunk is chunkSize except the last.
+    const size = chunks[i].size || Math.min(options.chunkSize, options.fileSize - chunkStart);
+    const chunkEnd = chunkStart + size - 1;
+    if (chunkEnd >= start) {
+      const filePath = await getBotFilePath(chunks[i].telegram_file_id);
+      const downloadUrl = `https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`;
+      await pipeSlice(downloadUrl, Math.max(start, chunkStart) - chunkStart, Math.min(end, chunkEnd) - chunkStart, res);
+    }
+    chunkStart += size;
   }
-
   res.end();
 }
 

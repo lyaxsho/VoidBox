@@ -10,7 +10,7 @@ import WarpText from './approved/WarpText/WarpText';
 const features = [
   { title: 'File storage', body: 'Choose Standard or Secure Upload and set an expiry for each drop.', route: '/upload', action: 'Open Upload' },
   { title: 'Notes', body: 'Save a text drop and share it from your vault.', route: '/text', action: 'Open Notes' },
-  { title: 'File sharing', body: 'Find your drops and copy links from the file actions.', route: '/library', action: 'Open My Drops' },
+  { title: 'Sharing', body: 'Choose who can open each drop — only you, people you add, or anyone with the link — then copy its link.', route: '/library', action: 'Open My Drops' },
   { title: 'Media previews', body: 'Open images, videos and documents directly from your drops.', route: '/library', action: 'Browse files' },
 ];
 

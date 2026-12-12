@@ -25,7 +25,8 @@ export function useUserFiles() {
       const dl = getDownloadToken();
       const list: FileItem[] = (data.files || []).map((f: FileItem & { has_thumbnail?: boolean }) => {
         if (!f.has_thumbnail || f.thumbnail) return f;
-        const q = f.storage_mode === 'secure' && dl ? `?token=${encodeURIComponent(dl)}` : '';
+        // Restricted drops need the viewer's download token; public ones still cache fine with it.
+        const q = dl ? `?token=${encodeURIComponent(dl)}` : '';
         return { ...f, thumbnail: `${BASE_URL}/thumb/${encodeURIComponent(f.slug || f.id)}${q}` };
       });
       setFiles(list);

@@ -580,7 +580,7 @@ const PoliciesPage: React.FC = () => {
                     Secure Upload
                   </h4>
                   <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                    Files are encrypted via MTProto client-side protocols (AES-256-IGE) in dedicated worker threads and uploaded directly into your private, linked Telegram channel (<code className="text-neutral-600 dark:text-neutral-400 font-mono">VoidBox Drive</code>). No file content plaintext is ever stored on VoidBox servers or database nodes.
+                    Files are encrypted via MTProto client-side protocols (AES-256-IGE) in dedicated worker threads and uploaded into your private, linked Telegram channel (<code className="text-neutral-600 dark:text-neutral-400 font-mono">VoidBox Drive</code>). Files pass through VoidBox’s server on the way; the temporary copy is deleted once the upload to Telegram finishes.
                   </p>
                 </div>
               </div>
@@ -595,7 +595,12 @@ const PoliciesPage: React.FC = () => {
                 Metadata records and chunks are preserved permanently unless deleted manually by the user or cleaned up by optional expiry triggers (ranging from 15 minutes up to 30 days) selected during upload creation. Expiry timers are strictly enforced on backend database cron processes, which purge database slugs and delete associated message blocks from Telegram channels.
               </p>
 
-              <h3 className="text-lg font-semibold text-neutral-950 dark:text-white pt-2">5. User Rights</h3>
+              <h3 className="text-lg font-semibold text-neutral-900 dark:text-white pt-2">5. Sharing and Access</h3>
+              <p>
+                Every drop has its own access setting, chosen by its owner and independent of where it is stored. <strong className="text-neutral-900 dark:text-white">Restricted</strong> drops open only for the owner and the people they added by email (those people sign in with that email). <strong className="text-neutral-900 dark:text-white">Anyone with the link</strong> drops open for anyone who has the link, without an account. When you share a Secure drop, VoidBox’s server reads it from your Telegram channel with your linked session and relays it to the people you allowed. Removing a person or switching back to Restricted ends their access immediately; unlinking Telegram stops shared Secure drops from opening.
+              </p>
+
+              <h3 className="text-lg font-semibold text-neutral-950 dark:text-white pt-2">6. User Rights</h3>
               <p>
                 You retain complete governance over your metadata. Unlinking your Telegram account instantly purges the corresponding encrypted session credentials from VoidBox databases. Manual deletion of a file slug initiates immediate cleanup signals to both our Postgres indexes and Telegram cloud storage.
               </p>

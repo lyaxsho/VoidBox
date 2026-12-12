@@ -434,6 +434,16 @@ interface SenderPool { ready: Promise<any[]>; users: number; timer?: ReturnType<
 const senderPools = new WeakMap<TelegramClient, Map<number, SenderPool>>();
 const POOL_IDLE_MS = 60_000;
 
+const GETFILE_TIMEOUT = 'GETFILE_TIMEOUT';
+const GETFILE_TIMEOUT_MS = 20_000;
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout;
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(GETFILE_TIMEOUT)), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 async function borrowSenders(client: TelegramClient, dcId: number, count: number) {
   let byDc = senderPools.get(client);
   if (!byDc) { byDc = new Map(); senderPools.set(client, byDc); }
@@ -586,8 +596,14 @@ export async function streamFileToResponse(
         if (slice.length > 0) {
           const canWriteMore = res.write(slice);
           bytesSent += slice.length;
-          if (!canWriteMore) {
-            await new Promise<void>((resolve) => res.once('drain', resolve));
+          if (!canWriteMore && !res.destroyed) {
+            // Also wake on 'close': a cancelled request (seek, closed tab) never drains, and waiting
+            // here forever kept this download's Telegram connections borrowed for good.
+            await new Promise<void>((resolve) => {
+              const done = () => { res.off('drain', done); res.off('close', done); resolve(); };
+              res.once('drain', done);
+              res.once('close', done);
+            });
           }
         }
 
@@ -637,19 +653,21 @@ export async function streamFileToResponse(
         let chunkBytes: Buffer | null = null;
         while (retries > 0 && !aborted) {
           try {
-            const resObj = await client.invokeWithSender(
+            const resObj = await withTimeout(client.invokeWithSender(
               new Api.upload.GetFile({
                 location: info.location,
                 offset: bigInt(offset),
                 limit: CHUNK_SIZE,
               }),
               sender
-            ) as any;
+            ), GETFILE_TIMEOUT_MS) as any;
             chunkBytes = resObj.bytes;
             break;
           } catch (err: any) {
             retries--;
-            if (retries === 0) throw err;
+            // A silent dead connection (idle TCP dropped by the network) never answers: give up on it,
+            // so the pool is dropped and the browser's retry gets fresh connections.
+            if (retries === 0 || err?.message === GETFILE_TIMEOUT) throw err;
             if (/FILE_REFERENCE/.test(err?.message || '')) {
               // Cached message is stale: fetch a fresh file reference.
               const fresh = await cachedChannelMessage(client, channelId, messageId, true);

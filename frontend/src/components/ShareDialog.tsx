@@ -1,0 +1,227 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import Modal from './Modal';
+import { CloseButton, FieldError, ModalPanel } from './ModalKit';
+import { PrimaryAction } from './approved/controls';
+import { Check, ChevronDown, Globe, LinkIcon, Lock, ShieldCheck, Users, X } from './icons';
+import { getShare, updateShare, type ShareAccess, type ShareState } from '../lib/api';
+import { useToast } from './Toast';
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function me(): { name: string; email: string } {
+  try {
+    const u = JSON.parse(localStorage.getItem('voidbox_user') || '{}');
+    return { name: `${u.first_name || ''} ${u.last_name || ''}`.trim() || 'You', email: u.email || '' };
+  } catch { return { name: 'You', email: '' }; }
+}
+
+const initials = (text: string) => (text.match(/\b\w/g) || ['?']).slice(0, 2).join('').toUpperCase();
+
+/**
+ * Drive-style sharing for one drop (docs/sharing-mockups): add people by email, pick general access
+ * (Restricted / Anyone with the link), copy the link. Every change saves at once.
+ */
+export default function ShareDialog({ slug, name, storageMode, onClose, onChange }: {
+  slug: string;
+  name: string;
+  storageMode?: 'secure' | 'standard';
+  onClose: () => void;
+  /** Called after each saved change, so lists and badges can update. */
+  onChange?: (state: ShareState) => void;
+}) {
+  const toast = useToast();
+  const owner = me();
+  const [state, setState] = useState<ShareState | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [draft, setDraft] = useState('');
+  const [bad, setBad] = useState<string | null>(null);
+  const [menu, setMenu] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const copyTimer = useRef<number>();
+  const url = new URL('/file/' + slug, window.location.origin).href;
+
+  useEffect(() => {
+    let live = true;
+    getShare(slug).then((s) => { if (live) setState(s); }).catch((e) => { if (live) setLoadError(e.message); });
+    return () => { live = false; window.clearTimeout(copyTimer.current); };
+  }, [slug]);
+
+  const save = async (patch: { access?: ShareAccess; people?: string[] }, optimistic: ShareState) => {
+    const before = state;
+    setState(optimistic);
+    try {
+      const saved = await updateShare(slug, patch);
+      setState(saved);
+      onChange?.(saved);
+    } catch (e: any) {
+      setState(before);
+      toast.error(e.message || 'Could not save sharing.');
+    }
+  };
+
+  const addPeople = (raw: string) => {
+    if (!state) return;
+    const parts = raw.split(/[\s,;]+/).map((p) => p.trim().toLowerCase()).filter(Boolean);
+    if (!parts.length) return;
+    const invalid = parts.find((p) => !EMAIL.test(p));
+    if (invalid) { setBad(invalid); setDraft(''); return; }
+    const known = new Set(state.people.map((p) => p.email));
+    const fresh = parts.filter((p) => !known.has(p) && p !== owner.email.toLowerCase());
+    setDraft(''); setBad(null);
+    if (!fresh.length) return;
+    const people = [...state.people.map((p) => p.email), ...fresh];
+    void save({ people }, { ...state, people: [...state.people, ...fresh.map((email) => ({ email, name: null, has_account: true }))] });
+  };
+
+  const remove = (email: string) => {
+    if (!state) return;
+    const people = state.people.filter((p) => p.email !== email);
+    void save({ people: people.map((p) => p.email) }, { ...state, people });
+  };
+
+  const setAccess = (access: ShareAccess) => {
+    setMenu(false);
+    if (!state || state.access === access) return;
+    void save({ access }, { ...state, access });
+  };
+
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' || e.key === ',' || e.key === ';') { e.preventDefault(); addPeople(draft); }
+    else if (e.key === 'Backspace' && !draft && bad) setBad(null);
+  };
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(url); } catch { /* clipboard blocked: the link is still shown */ }
+    setCopied(true);
+    window.clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopied(false), 1600);
+    if (state?.access === 'restricted') toast.success('Link copied. Only people with access can open it.');
+  };
+
+  const link = state?.access === 'link';
+  const errId = 'vbm-share-err';
+
+  return (
+    <Modal label={`Share ${name}`} onClose={onClose} className="vbm-dialog vbm-share-dialog">
+      <ModalPanel className="vbm">
+        <CloseButton onClick={onClose} />
+        <h2 className="vbm-h pr-10 break-words [overflow-wrap:anywhere]">Share “{name}”</h2>
+        <p className="vbm-sub mt-1">{storageMode === 'secure' ? 'Secure · in your Telegram channel' : 'Standard · in VoidBox’s channel'}</p>
+
+        {loadError ? <div className="mt-5"><FieldError>{loadError}</FieldError></div> : !state ? (
+          <p role="status" className="vbm-sub mt-6">Loading sharing…</p>
+        ) : (<>
+          <label className="vbm-label mt-[18px]" htmlFor="vbm-share-input">Add people by email</label>
+          <div className="vbm-share-add" data-invalid={bad ? 'true' : undefined} onClick={() => inputRef.current?.focus()}>
+            {bad && <span className="vbm-pchip bad">{bad}<button type="button" aria-label={`Remove ${bad}`} onClick={() => setBad(null)}><X size={13} /></button></span>}
+            <input id="vbm-share-input" ref={inputRef} type="email" inputMode="email" autoComplete="off" value={draft}
+              placeholder={bad ? '' : 'name@example.com'} aria-invalid={bad ? true : undefined} aria-describedby={bad ? errId : undefined}
+              onChange={(e) => { setDraft(e.target.value); if (/[,;\s]$/.test(e.target.value)) addPeople(e.target.value); }}
+              onKeyDown={onKey} onBlur={() => draft.trim() && addPeople(draft)} />
+          </div>
+          {bad && <FieldError id={errId}>“{bad}” isn’t a full email address.</FieldError>}
+
+          <span className="vbm-label mt-[18px]">People with access</span>
+          <ul className="vbm-people">
+            <li className="vbm-person">
+              <span className="vbm-pav">{initials(owner.name)}</span>
+              <span className="vbm-row-t"><span className="vbm-row-t1">{owner.name} (you)</span><span className="vbm-row-t2">{owner.email}</span></span>
+              <span className="vbm-row-t2">Owner</span>
+            </li>
+            {state.people.map((p) => (
+              <li key={p.email} className="vbm-person">
+                <span className="vbm-pav g">{initials(p.name || p.email)}</span>
+                <span className="vbm-row-t">
+                  <span className="vbm-row-t1 truncate">{p.name || p.email}</span>
+                  <span className="vbm-row-t2 truncate">{p.has_account ? (p.name ? p.email : 'VoidBox account') : 'No VoidBox account yet · access starts when they sign up'}</span>
+                </span>
+                <button type="button" className="vbm-text" onClick={() => remove(p.email)} aria-label={`Remove ${p.email}`}>Remove</button>
+              </li>
+            ))}
+          </ul>
+
+          <span className="vbm-label mt-[18px]">General access</span>
+          <div className="vbm-ga">
+            <span className={'vbm-ga-ic' + (link ? ' on' : '')}>{link ? <Globe size={17} /> : <Lock size={17} />}</span>
+            <span className="relative flex-1 min-w-0">
+              <button type="button" className="vbm-ga-sel" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
+                {link ? 'Anyone with the link' : 'Restricted'} <ChevronDown size={15} />
+              </button>
+              <span className="vbm-row-t2 block">{link ? 'Anyone on the internet with the link can view and download'
+                : state.people.length ? 'Only you and the people above can open it' : 'Only you can open it'}</span>
+              {menu && (
+                <span className="vbm-menu" role="menu" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setMenu(false); } }}>
+                  {([['restricted', <Lock key="l" size={16} />, 'Restricted', 'Only people with access can open'],
+                    ['link', <Globe key="g" size={16} />, 'Anyone with the link', 'No sign-in needed to view and download']] as const).map(([value, icon, title, hint]) => (
+                    <button key={value} type="button" role="menuitemradio" aria-checked={state.access === value} autoFocus={state.access === value}
+                      className={state.access === value ? 'on' : ''} onClick={() => setAccess(value)}>
+                      {icon}<span><span className="block">{title}</span><small>{hint}</small></span>
+                    </button>
+                  ))}
+                </span>
+              )}
+            </span>
+          </div>
+
+          {storageMode === 'secure' && (
+            <p className="vbm-note mt-3.5"><ShieldCheck size={16} /><span>This drop stays in your private Telegram channel. People you share it with open it through VoidBox’s server, which reads it with your linked session.</span></p>
+          )}
+
+          <div className="mt-5 flex items-center justify-between gap-3">
+            <button type="button" className={'vbm-btn' + (copied ? ' vbm-btn-ok' : '')} onClick={copy}>
+              {copied ? <><Check size={15} />Link copied</> : <><LinkIcon size={15} />Copy link</>}
+            </button>
+            <PrimaryAction type="button" className="vbm-primary-auto" onClick={onClose}>Done</PrimaryAction>
+          </div>
+        </>)}
+      </ModalPanel>
+    </Modal>
+  );
+}
+
+// ── One dialog for the whole app: any page calls openShareDialog(file); App renders <ShareHost>. ──
+interface ShareTarget { slug: string; name: string; storage_mode?: 'secure' | 'standard' }
+const SHARE_EVENT = 'vb-open-share';
+/** Fired after a share change is saved: { slug, state }. */
+export const SHARE_CHANGED_EVENT = 'vb-share-changed';
+
+export function openShareDialog(file: ShareTarget) {
+  window.dispatchEvent(new CustomEvent<ShareTarget>(SHARE_EVENT, { detail: file }));
+}
+
+export function ShareHost({ onChanged }: { onChanged?: (slug: string, state: ShareState) => void }) {
+  const [target, setTarget] = useState<ShareTarget | null>(null);
+  useEffect(() => {
+    const open = (e: Event) => setTarget((e as CustomEvent<ShareTarget>).detail);
+    window.addEventListener(SHARE_EVENT, open);
+    return () => window.removeEventListener(SHARE_EVENT, open);
+  }, []);
+  if (!target) return null;
+  return <ShareDialog slug={target.slug} name={target.name} storageMode={target.storage_mode}
+    onClose={() => setTarget(null)} onChange={(state) => {
+      onChanged?.(target.slug, state);
+      window.dispatchEvent(new CustomEvent(SHARE_CHANGED_EVENT, { detail: { slug: target.slug, state } }));
+    }} />;
+}
+
+/** Small pill: "Only me" / "N people" / "Link". Drops from before sharing fall back like the server does. */
+export function AccessBadge({ file }: { file: { access?: ShareAccess; storage_mode?: string; shared_count?: number; shared_with_me?: boolean } }) {
+  const access = file.access ?? (file.storage_mode === 'standard' ? 'link' : 'restricted');
+  if (access === 'link') return <span className="vb-access link" title="Anyone with the link"><Globe size={12} />Link</span>;
+  if (file.shared_with_me) return <span className="vb-access" title="Shared with you"><Users size={12} />Shared</span>;
+  const n = file.shared_count ?? 0;
+  return n
+    ? <span className="vb-access" title={`Restricted · you and ${n} ${n === 1 ? 'person' : 'people'}`}><Users size={12} />{n} {n === 1 ? 'person' : 'people'}</span>
+    : <span className="vb-access" title="Restricted · only you"><Lock size={12} />Only me</span>;
+}
+
+/** One line saying who can open a drop (preview page, media Sharing tab). */
+export function AccessLine({ access, sharedCount, role }: { access: ShareAccess; sharedCount: number; role?: 'owner' | 'viewer' }) {
+  const cls = 'flex items-center gap-2 text-[13.5px] text-black/60 dark:text-white/60';
+  if (access === 'link') return <p className={cls}><Globe size={15} className="flex-none" />Anyone with the link can view and download</p>;
+  if (role !== 'owner') return <p className={cls}><Users size={15} className="flex-none" />Shared with you · only people the owner added can open it</p>;
+  return sharedCount
+    ? <p className={cls}><Users size={15} className="flex-none" />Restricted · you and {sharedCount} {sharedCount === 1 ? 'person' : 'people'}</p>
+    : <p className={cls}><Lock size={15} className="flex-none" />Restricted · only you can open it</p>;
+}

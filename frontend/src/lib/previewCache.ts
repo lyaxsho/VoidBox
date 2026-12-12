@@ -149,16 +149,27 @@ export function clearAllPreviewCache(): void {
 }
 
 const videoPosters = new Map<string, Promise<string | undefined>>();
-let posterQueue: Promise<unknown> = Promise.resolve();
+// Two posters decode at once: one slow video no longer holds up every tile behind it.
+const POSTER_SLOTS = 2;
+let posterBusy = 0;
+const posterWaiting: (() => void)[] = [];
+function posterSlot(): Promise<() => void> {
+  const release = () => { posterBusy--; posterWaiting.shift()?.(); };
+  if (posterBusy < POSTER_SLOTS) { posterBusy++; return Promise.resolve(release); }
+  return new Promise((resolve) => posterWaiting.push(() => { posterBusy++; resolve(release); }));
+}
 
 export function getVideoPoster(slug: string): Promise<string | undefined> {
   const existing = videoPosters.get(slug);
   if (existing) return existing;
-  // Use media range requests and decode one visible tile at a time.
-  const poster = posterQueue.then(() => new Promise<string | undefined>((resolve) => {
+  // Range requests: metadata first, then only the bytes around the poster frame.
+  const poster = posterSlot().then((release) => new Promise<string | undefined>((resolve) => {
     const video = document.createElement('video');
     const timer = window.setTimeout(() => finish(), 8000);
+    let finished = false;
     function finish(value?: string) {
+      if (finished) return;
+      finished = true;
       clearTimeout(timer);
       video.onloadedmetadata = null;
       video.onloadeddata = null;
@@ -166,6 +177,7 @@ export function getVideoPoster(slug: string): Promise<string | undefined> {
       video.onerror = null;
       video.removeAttribute('src');
       video.load();
+      release();
       resolve(value);
     }
     function draw() {
@@ -182,7 +194,7 @@ export function getVideoPoster(slug: string): Promise<string | undefined> {
       } catch { finish(); }
     }
     video.crossOrigin = 'anonymous';
-    video.preload = 'auto';
+    video.preload = 'metadata';
     video.muted = true;
     // iOS Safari never decodes a frame for a video that is not muted + inline.
     video.playsInline = true;
@@ -195,7 +207,6 @@ export function getVideoPoster(slug: string): Promise<string | undefined> {
     video.onerror = () => finish();
     video.src = getDownloadUrl(slug, { preview: true });
   }));
-  posterQueue = poster;
   if (videoPosters.size >= 60) videoPosters.delete(videoPosters.keys().next().value!);
   videoPosters.set(slug, poster);
   void poster.then(value => { if (!value && videoPosters.get(slug) === poster) videoPosters.delete(slug); });

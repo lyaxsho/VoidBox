@@ -28,6 +28,7 @@ import {
   STANDARD_CHUNK_SIZE,
 } from './standardStorage.js';
 import { extractAuth, usesSecureStorage, signDownloadToken } from './jwtAuth.js';
+import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Role } from './sharing.js';
 import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MAX_SOURCE } from './videoPreview.js';
 import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, type IUser } from './models.js';
 import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
@@ -194,6 +195,8 @@ router.post('/upload', async (req: Request, res: Response) => {
 
   const { auth, user, effectiveSession, effectiveChannelId } = resolved;
   const isNote = req.body.is_note === 'true';
+  // Who can open it (sharing.ts). New drops are private unless the uploader picks "Anyone with the link".
+  const access = req.body.access === 'link' ? 'link' as const : 'restricted' as const;
   const folder = cleanName(req.body.folder);
   if (folder && !user.folders?.includes(folder)) {
     return res.status(400).json({ error: 'The selected folder no longer exists.' });
@@ -270,7 +273,7 @@ router.post('/upload', async (req: Request, res: Response) => {
       } else {
         await fs.writeFile(storedPath, data, { flag: 'wx' });
       }
-      await File.create({ name, size, mimetype, slug, uploader_ip, storage_mode, expiry_at,
+      await File.create({ access, name, size, mimetype, slug, uploader_ip, storage_mode, expiry_at,
         telegram_file_id: '', telegram_message_id: '', tg_upload_status: 'done', temp_file_path: storedPath });
       await UserFile.create({ user_id: auth.id, name, size, mimetype, slug, storage_mode, expiry_at,
         notes: req.body.notes || undefined, folder, thumbnail: cleanThumbnail(req.body.thumbnail), type: isNote ? 'note' : 'file' });
@@ -299,7 +302,7 @@ router.post('/upload', async (req: Request, res: Response) => {
 
     try {
       // 1. Create DB records immediately with status='pending'
-      await File.create({
+      await File.create({ access,
         name, size, mimetype, slug, uploader_ip,
         telegram_file_id: '',
         telegram_message_id: '',
@@ -397,7 +400,7 @@ router.post('/upload', async (req: Request, res: Response) => {
       if (size > STANDARD_CHUNK_SIZE) {
         const totalChunks = Math.ceil(size / STANDARD_CHUNK_SIZE);
         if (uploadId) initUploadProgress(uploadId, size, totalChunks);
-        const fileMeta = await File.create({
+        const fileMeta = await File.create({ access,
           name, size, mimetype, slug, uploader_ip,
           telegram_file_id: '',
           telegram_message_id: '',
@@ -435,7 +438,7 @@ router.post('/upload', async (req: Request, res: Response) => {
       tgInfo = await uploadViaStandardQueue(uploadSource, uniqueName, mimetype);
       if (!tgInfo?.file_id) return res.status(500).json({ error: 'Upload did not return a file_id.' });
       if (uploadId) { updateUploadProgress(uploadId, size); markUploadDone(uploadId); }
-      const fileMeta = await File.create({
+      const fileMeta = await File.create({ access,
         name, size, mimetype, slug, uploader_ip,
         telegram_file_id: tgInfo.file_id,
         telegram_message_id: tgInfo.message_id,
@@ -472,7 +475,7 @@ router.post('/upload', async (req: Request, res: Response) => {
 
   try {
     // Create DB records immediately
-    await File.create({
+    await File.create({ access,
       name, size, mimetype, slug, uploader_ip,
       telegram_file_id: '',
       telegram_message_id: '',
@@ -589,8 +592,14 @@ router.get('/file/:slug', async (req, res) => {
     if (file.expiry_at && new Date(file.expiry_at) < new Date()) {
       return res.status(410).json({ error: 'File expired.' });
     }
+    const auth = extractAuth(req);
+    const role = await roleFor(file, auth);
+    if (!role) return denyAccess(res, auth);
 
     res.json({
+      role,
+      access: effectiveAccess(file),
+      ...(role === 'owner' && { shared_count: file.shared_with?.length ?? 0 }),
       name: file.name,
       size: file.size,
       mimetype: file.mimetype,
@@ -633,6 +642,8 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
     if (file.expiry_at && new Date(file.expiry_at) < new Date()) {
       return res.status(410).json({ error: 'File expired.' });
     }
+    const role = await roleFor(file, auth);
+    if (!role) return denyAccess(res, auth);
     // In-app previews (?preview=1) and range requests after the first byte are not downloads.
     const rangeHdr = typeof req.headers.range === 'string' ? req.headers.range : '';
     if (req.query.preview !== '1' && (!rangeHdr || /^bytes=0-/.test(rangeHdr))) {
@@ -693,16 +704,11 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
     }
 
     if (file.storage_mode === 'secure') {
-      if (!auth) {
-        return res.status(401).json({ error: 'Authentication required (this file is stored in a private Telegram channel).' });
-      }
-      const dbUser = await User.findById(auth.id) as any;
-      const dlSession: string | undefined = auth.session || dbUser?.telegram_session || undefined;
-      
-      const candidateChannels = buildCandidateChannels(file.channel_id, auth, dbUser);
-
+      const { session: dlSession, channels: candidateChannels } = await secureSource(file, role, auth);
       if (!dlSession || candidateChannels.length === 0) {
-        return res.status(401).json({ error: 'Telegram session / channel required for this file. Please re-link Telegram.' });
+        return res.status(role === 'owner' ? 401 : 503).json({ error: role === 'owner'
+          ? 'Telegram session / channel required for this file. Please re-link Telegram.'
+          : 'The owner’s Telegram is not linked right now, so this Secure drop can’t be opened.' });
       }
 
       const range = parseRangeHeader(
@@ -780,27 +786,25 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
 
     if (file.is_chunked) {
       const chunks = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
-      console.log(`[download] "${file.name}" is_chunked=true | chunks_found=${chunks.length}/${file.total_chunks} | slug=${slug}`);
-      chunks.forEach((c, i) => console.log(`  chunk ${i}: index=${c.chunk_index} file_id=${c.telegram_file_id}`));
       if (chunks.length === 0) {
         return res.status(500).json({ error: 'File chunks not found.' });
       }
-      await streamChunkedBotFileToResponse(chunks, res, file.size, {
-        mimetype: serveMime(file),
-        filename: safeName,
-        inline,
+      const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, file.size);
+      await streamChunkedBotFileToResponse(chunks, res, {
+        mimetype: serveMime(file), filename: safeName, inline, fileSize: file.size, range, chunkSize: STANDARD_CHUNK_SIZE,
       });
     } else {
+      const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, file.size);
       await streamBotFileToResponse(file.telegram_file_id, res, {
-        mimetype: serveMime(file),
-        filename: safeName,
-        inline,
+        mimetype: serveMime(file), filename: safeName, inline, fileSize: file.size, range,
       });
     }
   } catch (err: any) {
     console.error('Download error:', err.message);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to download file.' });
+    } else {
+      res.destroy(); // a half-sent file: end it, or the browser waits forever
     }
   }
 });
@@ -829,13 +833,29 @@ router.post('/flag', async (req, res) => {
 });
 
 /** A temp file is kept only while the Telegram copy is pending, uploading or failed: then it is the copy to read. */
+/** Where to read a Secure drop: the owner's Telegram session and channel, whoever is opening it. */
+async function secureSource(file: any, role: Role, auth: ReturnType<typeof extractAuth>) {
+  const owner = role === 'owner' && auth ? await User.findById(auth.id).lean() as any : await ownerUser(file.slug) as any;
+  const session: string | undefined = (role === 'owner' && auth?.session) || owner?.telegram_session || undefined;
+  const channels = buildCandidateChannels(file.channel_id, role === 'owner' ? auth : null, owner);
+  return { session, channels };
+}
+
+/** 403 for signed-in people without access, 401 when signing in might help. */
+function denyAccess(res: Response, auth: ReturnType<typeof extractAuth>) {
+  return res.status(auth ? 403 : 401).json({ error: auth ? 'You need access to open this drop.' : 'Sign in to open this drop.', code: 'no_access', signed_in: !!auth });
+}
+
+/** Notes and code previews read the whole file into memory: refuse anything bigger. */
+const MAX_TEXT_READ_BYTES = 10 * 1024 * 1024;
+
 async function readTempCopy(file: any): Promise<Buffer | null> {
   if (!file.temp_file_path) return null;
   try { return await fs.readFile(file.temp_file_path); } catch { return null; }
 }
 
 // ── Playable copies of videos the browser can't decode (HEVC from phones) ──────────────────
-// Standard drops: anyone with the link, like the file itself. Secure drops: only the owner.
+// Same access as the drop itself (see sharing.ts).
 async function videoPreviewAccess(req: Request): Promise<{ ok: true; file: any; auth: any } | { ok: false; status: number; error: string }> {
   const file = await File.findOne({ slug: req.params.slug }).lean() as any;
   if (!file) return { ok: false, status: 404, error: 'File not found.' };
@@ -844,11 +864,7 @@ async function videoPreviewAccess(req: Request): Promise<{ ok: true; file: any; 
     return { ok: false, status: 400, error: 'Not a video.' };
   }
   const auth = extractAuth(req);
-  if (file.storage_mode === 'secure') {
-    if (!auth) return { ok: false, status: 401, error: 'Authentication required.' };
-    const owned = await UserFile.exists({ slug: file.slug, user_id: auth.id });
-    if (!owned) return { ok: false, status: 404, error: 'File not found.' };
-  }
+  if (!await roleFor(file, auth)) return { ok: false, status: auth ? 403 : 401, error: 'You need access to open this drop.' };
   return { ok: true, file, auth };
 }
 
@@ -891,6 +907,10 @@ router.get('/note-content/:slug', async (req, res) => {
   try {
     const file = await File.findOne({ slug });
     if (!file) return res.status(404).json({ error: 'File not found.' });
+    if (file.expiry_at && new Date(file.expiry_at) < new Date()) return res.status(410).json({ error: 'File expired.' });
+    const role = await roleFor(file, auth);
+    if (!role) return denyAccess(res, auth);
+    if ((file.size || 0) > MAX_TEXT_READ_BYTES) return res.status(413).json({ error: 'File too large to show as text. Download it instead.' });
 
     let buffer = Buffer.alloc(0);
     const tempCopy = await readTempCopy(file);
@@ -900,13 +920,7 @@ router.get('/note-content/:slug', async (req, res) => {
     } else if ((file.tg_upload_status ?? 'done') !== 'done') {
       return res.status(503).json({ error: 'File is still being processed. Please try again in a moment.' });
     } else if (file.storage_mode === 'secure') {
-      if (!auth) {
-        return res.status(401).json({ error: 'Authentication required (private storage).' });
-      }
-      const dbUser2 = await User.findById(auth.id) as any;
-      const noteSession: string | undefined = auth.session || dbUser2?.telegram_session || undefined;
-      
-      const candidateChannels = buildCandidateChannels(file.channel_id, auth, dbUser2);
+      const { session: noteSession, channels: candidateChannels } = await secureSource(file, role, auth);
 
       if (!noteSession || candidateChannels.length === 0) {
         return res.status(401).json({ error: 'Telegram session / channel required' });
@@ -948,7 +962,6 @@ router.get('/note-content/:slug', async (req, res) => {
     }
 
     res.set('Content-Type', 'text/plain; charset=utf-8');
-    res.set('Access-Control-Allow-Origin', '*');
     res.send(buffer.toString('utf-8'));
   } catch (err) {
     console.error('Note content error:', err);
@@ -963,6 +976,9 @@ router.get('/zip-list/:slug', async (req, res) => {
   try {
     const file = await File.findOne({ slug });
     if (!file) return res.status(404).json({ error: 'File not found.' });
+    if (file.expiry_at && new Date(file.expiry_at) < new Date()) return res.status(410).json({ error: 'File expired.' });
+    const role = await roleFor(file, auth);
+    if (!role) return denyAccess(res, auth);
     if (file.mimetype !== 'application/zip' && file.mimetype !== 'application/x-zip-compressed') {
       return res.status(400).json({ error: 'Not a ZIP file.' });
     }
@@ -978,13 +994,7 @@ router.get('/zip-list/:slug', async (req, res) => {
     } else if ((file.tg_upload_status ?? 'done') !== 'done') {
       return res.status(503).json({ error: 'File is still being processed. Please try again in a moment.' });
     } else if (file.storage_mode === 'secure') {
-      if (!auth) {
-        return res.status(401).json({ error: 'Authentication required (private storage).' });
-      }
-      const dbUser3 = await User.findById(auth.id) as any;
-      const zipSession: string | undefined = auth.session || dbUser3?.telegram_session || undefined;
-      
-      const candidateChannels = buildCandidateChannels(file.channel_id, auth, dbUser3);
+      const { session: zipSession, channels: candidateChannels } = await secureSource(file, role, auth);
 
       if (!zipSession || candidateChannels.length === 0) {
         return res.status(401).json({ error: 'Telegram session / channel required' });
@@ -1041,13 +1051,12 @@ router.get('/thumb/:slug', mydropsLimiter, async (req, res) => {
     const row = await UserFile.findOne({ slug: req.params.slug }, { thumbnail: 1, user_id: 1, storage_mode: 1 }).lean();
     const m = row?.thumbnail && /^data:(image\/(?:jpeg|png|webp));base64,(.*)$/s.exec(row.thumbnail);
     if (!row || !m) return res.status(404).end();
-    if (row.storage_mode === 'secure') {
-      const auth = extractAuth(req);
-      if (!auth || String(auth.id) !== String(row.user_id)) return res.status(404).end();
-    }
+    const file = await File.findOne({ slug: req.params.slug }, { slug: 1, access: 1, storage_mode: 1, shared_with: 1 }).lean();
+    const isPublic = !!file && effectiveAccess(file as any) === 'link';
+    if (!file || !await roleFor(file as any, extractAuth(req))) return res.status(404).end();
     res.setHeader('Content-Type', m[1]);
-    // A slug's thumbnail never changes.
-    res.setHeader('Cache-Control', `${row.storage_mode === 'secure' ? 'private' : 'public'}, max-age=604800, immutable`);
+    // A slug's thumbnail never changes; who may see it can, so only public drops are cached publicly.
+    res.setHeader('Cache-Control', `${isPublic ? 'public' : 'private'}, max-age=${isPublic ? 604800 : 300}`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.end(Buffer.from(m[2], 'base64'));
   } catch {
@@ -1073,6 +1082,10 @@ router.get('/mydrops', mydropsLimiter, async (req, res) => {
         '$expiry_at',
       ] } } },
       { $match: { $or: [{ expiry_at: null }, { expiry_at: { $gt: new Date() } }] } },
+      { $set: {
+        access: { $ifNull: [{ $arrayElemAt: ['$fileMeta.access', 0] }, { $cond: [{ $eq: ['$storage_mode', 'standard'] }, 'link', 'restricted'] }] },
+        shared_count: { $size: { $ifNull: [{ $arrayElemAt: ['$fileMeta.shared_with', 0] }, []] } },
+      } },
       { $project: { fileMeta: 0 } },
       { $sort: { created_at: -1 } },
     ]);
@@ -1252,6 +1265,90 @@ const MAX_NAME = 60;
 const cleanName = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, MAX_NAME) : '');
 
 // Store expiry on File, the record used by downloads and cleanup.
+// ── Sharing (Drive-style): owner reads/sets who can open a drop ──────────────────────────────
+async function sharePayload(file: any) {
+  const emails: string[] = file.shared_with ?? [];
+  const users = emails.length ? await User.find({ email: { $in: emails } }, { email: 1, first_name: 1, last_name: 1 }).lean() : [];
+  const byEmail = new Map(users.map((u: any) => [u.email, u]));
+  return {
+    access: effectiveAccess(file),
+    people: emails.map((email) => {
+      const u: any = byEmail.get(email);
+      return { email, name: u ? `${u.first_name || ''} ${u.last_name || ''}`.trim() || null : null, has_account: !!u };
+    }),
+  };
+}
+
+router.get('/mydrops/:slug/share', async (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  try {
+    if (!await UserFile.exists({ slug: req.params.slug, user_id: auth.id })) return res.status(404).json({ error: 'Drop not found.' });
+    const file = await File.findOne({ slug: req.params.slug }).lean();
+    if (!file) return res.status(404).json({ error: 'Drop not found.' });
+    res.json(await sharePayload(file));
+  } catch (err) {
+    console.error('share read error:', err);
+    res.status(500).json({ error: 'Could not load sharing.' });
+  }
+});
+
+router.patch('/mydrops/:slug/share', async (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  try {
+    if (!await UserFile.exists({ slug: req.params.slug, user_id: auth.id })) return res.status(404).json({ error: 'Drop not found.' });
+    const set: Record<string, unknown> = {};
+    if (req.body?.access !== undefined) {
+      if (req.body.access !== 'link' && req.body.access !== 'restricted') return res.status(400).json({ error: 'Unknown access setting.' });
+      set.access = req.body.access;
+    }
+    if (req.body?.people !== undefined) {
+      const people = cleanEmails(req.body.people);
+      if (!people) return res.status(400).json({ error: 'Enter full email addresses (up to 50 people).' });
+      const own = auth.email?.toLowerCase();
+      set.shared_with = people.filter((email) => email !== own);
+    }
+    const file = await File.findOneAndUpdate({ slug: req.params.slug }, { $set: set }, { new: true }).lean();
+    if (!file) return res.status(404).json({ error: 'Drop not found.' });
+    res.json(await sharePayload(file));
+  } catch (err) {
+    console.error('share update error:', err);
+    res.status(500).json({ error: 'Could not save sharing.' });
+  }
+});
+
+// Drops other people shared with this account's email (read-only for the viewer).
+router.get('/shared-with-me', mydropsLimiter, async (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  try {
+    const me = await User.findById(auth.id, { email: 1 }).lean();
+    if (!me?.email) return res.json({ files: [] });
+    const files = await File.find({
+      shared_with: me.email.toLowerCase(),
+      $or: [{ expiry_at: null }, { expiry_at: { $exists: false } }, { expiry_at: { $gt: new Date() } }],
+    }, { slug: 1, name: 1, size: 1, mimetype: 1, storage_mode: 1, created_at: 1, expiry_at: 1, access: 1 }).sort({ created_at: -1 }).limit(500).lean();
+    const rows = await UserFile.find({ slug: { $in: files.map((f) => f.slug) } }, { slug: 1, user_id: 1, type: 1, thumbnail: 1 }).lean();
+    const rowBySlug = new Map(rows.map((r: any) => [r.slug, r]));
+    const owners = await User.find({ _id: { $in: [...new Set(rows.map((r: any) => r.user_id))] } }, { first_name: 1, last_name: 1, email: 1 }).lean();
+    const ownerById = new Map(owners.map((u: any) => [String(u._id), u]));
+    res.json({ files: files.map((f: any) => {
+      const row: any = rowBySlug.get(f.slug);
+      const owner: any = row && ownerById.get(String(row.user_id));
+      return {
+        id: f.slug, slug: f.slug, name: f.name, size: f.size, mimetype: f.mimetype, storage_mode: f.storage_mode,
+        created_at: f.created_at, expiry_at: f.expiry_at ?? null, type: row?.type || 'file',
+        has_thumbnail: Boolean(row?.thumbnail), access: effectiveAccess(f), shared_with_me: true,
+        owner_name: owner ? `${owner.first_name || ''} ${owner.last_name || ''}`.trim() || owner.email : null,
+      };
+    }) });
+  } catch (err) {
+    console.error('shared-with-me error:', err);
+    res.status(500).json({ error: 'Could not load drops shared with you.' });
+  }
+});
+
 router.patch('/mydrops/:slug/expiry', async (req, res) => {
   try {
     const auth = extractAuth(req);

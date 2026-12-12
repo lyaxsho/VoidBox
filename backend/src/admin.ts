@@ -6,11 +6,12 @@ import { broadcastSseMessage } from './sse.js';
 const router = Router();
 const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
 
-export function requireAdmin(req: Request, res: Response, next: NextFunction) {
+export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
   const incomingSecret = req.headers['x-admin-secret'] as string;
   if (ADMIN_SECRET && incomingSecret === ADMIN_SECRET) return next();
   const auth = extractAuth(req);
-  if (auth?.is_admin) return next();
+  // The token's is_admin can be up to 30 days old: a removed admin must lose access now.
+  if (auth?.is_admin && await User.exists({ _id: auth.id, is_admin: true }).catch(() => null)) return next();
   return res.status(403).json({ error: 'Admin access required' });
 }
 

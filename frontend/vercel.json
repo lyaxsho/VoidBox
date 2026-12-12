@@ -1,43 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/upload",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/text",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/library",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/preview",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/policies",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/verify-email",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/magic-link",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/change-password",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/admin",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/file/:slug",
+      "source": "/((?!.*\\.).*)",
       "destination": "/index.html"
     }
   ],
@@ -116,6 +80,15 @@
     },
     {
       "source": "/change-password",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/dashboard",
       "headers": [
         {
           "key": "X-Robots-Tag",

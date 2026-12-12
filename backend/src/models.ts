@@ -28,6 +28,11 @@ export interface IFile extends Document {
     /** uploadId used to track progress in uploadProgressStore */
     bg_upload_id?: string;
     channel_id?: number;
+    /** Who can open it: 'restricted' = owner + shared_with, 'link' = anyone with the link.
+     *  Unset on drops made before sharing existed: see effectiveAccess() in sharing.ts. */
+    access?: 'restricted' | 'link';
+    /** Lowercase emails the owner shared the drop with. */
+    shared_with?: string[];
 }
 
 const fileSchema = new Schema<IFile>({
@@ -50,6 +55,8 @@ const fileSchema = new Schema<IFile>({
     temp_file_path: { type: String },
     bg_upload_id: { type: String },
     channel_id: { type: Number },
+    access: { type: String, enum: ['restricted', 'link'] },
+    shared_with: { type: [String], default: undefined, index: true },
 });
 
 export const File = mongoose.model<IFile>('File', fileSchema);

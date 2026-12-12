@@ -13,8 +13,9 @@ export default function SecureUploadGuide({ secureEnabled }: SecureUploadGuidePr
           <div>
             <p className="font-medium text-neutral-900 dark:text-white mb-1">Secure Upload is on</p>
             <p>
-              Files are stored in your personal Telegram channel (VoidBox Drive). Only you can access
-              them through your linked account. Larger files and direct streaming are supported.
+              Files are stored in your personal Telegram channel (VoidBox Drive). You choose who can open
+              each drop; when you share one, VoidBox’s server reads it from your channel and sends it to the
+              people you allowed. Larger files and streaming are supported.
             </p>
           </div>
         </div>

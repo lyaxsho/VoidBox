@@ -29,9 +29,16 @@ VoidBox is an outstanding, secure, and privacy-friendly file and text storage we
 
 <img alt="Standard storage: up to 2 GB in a shared bot channel. Secure storage: up to 5 GB in your own Telegram channel." src="docs/readme/storage-modes.svg" width="100%" />
 
-VoidBox supports two distinct storage types:
-1. **Standard Storage (Shared Bot Channel)**: Uploads are sent to a shared bot channel. Public share links are generated with randomly hashed slugs. Anyone with the URL can view/download.
-2. **Secure Storage (User Private Channel)**: Uploads are sent to the user's private channel using their own MTProto session. This ensures maximum privacy, requiring the user's active Telegram authentication to decrypt or stream the content.
+VoidBox supports two storage types. They decide **where the bytes live**, not who can open them:
+1. **Standard Storage (Shared Bot Channel)**: Uploads are sent to VoidBox's bot channel. No Telegram account needed.
+2. **Secure Storage (User Private Channel)**: Uploads are sent to the user's own private channel using their MTProto session.
+
+### 🔗 Sharing (per drop, like Google Drive)
+Every drop has its own access setting, picked by its owner on upload or later from **Share**:
+*   **Restricted**: only the owner and the people they add by email (they sign in with that email; drops appear under *Shared with me*).
+*   **Anyone with the link**: anyone with the randomly generated link can view and download, no account needed.
+
+Access is enforced on every read (`/file`, `/download`, `/thumb`, `/note-content`, `/zip-list`, `/video-preview`; see `backend/src/sharing.ts`). Shared Secure drops are read from the owner's channel with the owner's linked session and relayed by the server. New uploads default to Restricted; drops created before sharing keep their old behaviour (Standard → link, Secure → restricted).
 
 ```mermaid
 graph TB

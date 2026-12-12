@@ -1,15 +1,16 @@
 import { trashRequest } from '../lib/trash';
 import { Atmosphere } from './approved/atmosphere';
-import { IconAction, DeleteHold } from './approved/controls';
+import { IconAction, DeleteHold, PrimaryAction } from './approved/controls';
 import CopyChip from './CopyChip';
 import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, Download, Clock, Code, Eye, QrCode, X, AlertTriangle, Plus, File as FileIcon, Link as LinkIcon, Star, Database, Calendar, Lock, Globe } from './icons';
+import { ArrowLeft, Download, Clock, Code, Eye, QrCode, X, AlertTriangle, Plus, File as FileIcon, Link as LinkIcon, Star, Database, Calendar, Lock, Globe, UserPlus } from './icons';
 import { QRCodeSVG } from 'qrcode.react';
 import MediaPreview from './MediaPreview';
 import { FileItem, PageType } from '../types';
-import { getDownloadUrl, triggerNativeDownload, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress } from '../lib/api';
+import { AccessLine, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
+import { getDownloadUrl, triggerNativeDownload, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress, authHeader, NoAccessError } from '../lib/api';
 import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl } from '../lib/previewCache';
 import { useToast } from './Toast';
 import type { User } from '../hooks/useAuth';
@@ -225,6 +226,8 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   }, []);
   const [loading, setLoading] = useState(!cachedInfo);
   const [error, setError] = useState<string | null>(null);
+  /** Restricted drop this visitor can't open: 'out' = signed out, 'in' = signed in without access. */
+  const [noAccess, setNoAccess] = useState<'out' | 'in' | null>(null);
   const [noteContent, setNoteContent] = useState<string | null>(cachedNote);
   const [noteLoading, setNoteLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -258,6 +261,22 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const [hasAutoMinimized, setHasAutoMinimized] = useState(false);
 
   const isSecure = fileInfo?.storage_mode === 'secure';
+  // Sharing (Drive-style): the server says who this visitor is to the drop and who can open it.
+  const isOwner = fileInfo?.role === 'owner';
+  const [shareOverride, setShareOverride] = useState<{ access: 'restricted' | 'link'; count: number } | null>(null);
+  const shareAccess: 'restricted' | 'link' = shareOverride?.access ?? fileInfo?.access ?? (isSecure ? 'restricted' : 'link');
+  const sharedCount = shareOverride?.count ?? fileInfo?.shared_count ?? 0;
+  useEffect(() => {
+    const slug = (file as any).slug || file.id;
+    const onChanged = (e: Event) => {
+      const { slug: changed, state } = (e as CustomEvent).detail;
+      if (changed !== slug) return;
+      invalidateFileInfo(slug);
+      setShareOverride({ access: state.access, count: state.people.length });
+    };
+    window.addEventListener(SHARE_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(SHARE_CHANGED_EVENT, onChanged);
+  }, [file]);
   const fileChannelId = fileInfo?.channel_id;
   const userChannelId = user?.channel_id;
   const userChannelIds = user ? (user.channel_ids ?? (user.channel_id != null ? [user.channel_id] : [])) : [];
@@ -305,7 +324,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
           active = false;
           // Refresh fileInfo to get tg_upload_status=done from server
           const slug = (file as any).slug || file.id;
-          fetch(`${BASE_URL}/file/${slug}`)
+          fetch(`${BASE_URL}/file/${slug}`, { headers: authHeader() })
             .then(r => {
               if (!r.ok) throw new Error(`Server responded with ${r.status}`);
               return r.json();
@@ -399,7 +418,11 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     setLoading(true);
     getCachedFileInfo(slug)
       .then((info) => { if (!cancelled) setFileInfo(info); })
-      .catch(() => { if (!cancelled) setError('File not found'); })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof NoAccessError) setNoAccess(err.signedIn ? 'in' : 'out');
+        else setError('File not found');
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [file]);
@@ -884,6 +907,20 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const invalidCustomExpiry = expiryChoice === 'custom' && !(new Date(expiryDate).getTime() > Date.now());
 
   if (loading) return <div className="p-8 text-center text-neutral-500">Loading...</div>;
+  if (noAccess) return (
+    <section className="min-h-[70vh] flex items-center justify-center px-6">
+      <div className="max-w-[380px] text-center flex flex-col items-center gap-3">
+        <span className="w-14 h-14 rounded-[18px] grid place-items-center bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.08]"><Lock size={24} /></span>
+        <h1 className="font-serif font-normal text-[30px] leading-tight">{noAccess === 'out' ? 'Sign in to open' : 'You need access'}</h1>
+        <p className="text-[14px] text-black/60 dark:text-white/60">{noAccess === 'out'
+          ? 'This drop is only for people its owner added. Sign in with the email they shared it with.'
+          : <>You’re signed in as <b className="font-medium text-black dark:text-white">{user?.email}</b>. Ask the owner to add this email, or switch account.</>}</p>
+        {noAccess === 'out'
+          ? <PrimaryAction type="button" className="mt-2" onClick={() => window.dispatchEvent(new CustomEvent('vb-open-login'))}>Sign in</PrimaryAction>
+          : <button type="button" className="mt-2 h-10 px-4 rounded-xl border border-black/15 dark:border-white/15 text-[13.5px] font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.06]" onClick={() => window.dispatchEvent(new CustomEvent('vb-open-login', { detail: { switchAccount: true } }))}>Switch account</button>}
+      </div>
+    </section>
+  );
   if (error) return <section className="p-8 text-center"><h1 className="font-serif font-normal text-3xl">File unavailable</h1><p role="status" className="mt-3 text-neutral-600 dark:text-neutral-400">{error}</p><button className="vb-primary mt-5" onClick={() => onPageChange('library')}>{user ? 'Back to My Drops' : 'Back to Home'}</button></section>;
 
   return (
@@ -1103,6 +1140,8 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
             expiresText={fileInfo?.expiry_at ? formatDate(fileInfo.expiry_at) : 'Never'}
             shareUrl={shareUrl}
             isSecure={isSecure}
+            accessLine={<AccessLine access={shareAccess} sharedCount={sharedCount} role={fileInfo?.role} />}
+            onShare={isOwner ? () => openShareDialog({ slug, name: fileName, storage_mode: fileInfo?.storage_mode }) : undefined}
             canEdit={canEdit}
             saving={saving}
             downloading={downloading}
@@ -1197,7 +1236,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 [FileIcon, 'Type', fileInfo?.mimetype || file.mimetype || 'Unknown'],
                 [Database, 'Size', formatSize(fileInfo?.size ?? file.size)],
                 [Calendar, 'Added', fileInfo?.created_at ? formatDate(fileInfo.created_at) : '—'],
-                [isSecure ? Lock : Globe, 'Stored', isSecure ? 'Secure, your Telegram' : 'Standard, shared channel'],
+                [isSecure ? Lock : Database, 'Stored', isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel'],
                 [Clock, 'Expires', fileInfo?.expiry_at ? formatDate(fileInfo.expiry_at) : 'Never'],
                 [Download, 'Downloads', String(fileInfo?.download_count ?? 0)],
               ] as [React.ComponentType<any>, string, string][]).map(([Icon, label, value]) => (
@@ -1224,16 +1263,16 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
             )}
 
             <div className="flex flex-col gap-3">
-              <h2 className="font-serif font-normal text-[24px] leading-none">Share</h2>
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-serif font-normal text-[24px] leading-none">Share</h2>
+                {isOwner && <PrimaryAction type="button" className="vb-share-btn" onClick={() => openShareDialog({ slug, name: fileName, storage_mode: fileInfo?.storage_mode })}><UserPlus size={15} />Share</PrimaryAction>}
+              </div>
               <div className="h-12 rounded-[15px] border border-black/[0.09] dark:border-white/[0.1] bg-black/[0.02] dark:bg-white/[0.04] flex items-center gap-2.5 pl-3.5 pr-1.5 text-[14px]">
                 <LinkIcon size={16} className="flex-none text-black/55 dark:text-white/55" />
                 <span className="flex-1 min-w-0 truncate" title={shareUrl}>{shareUrl.replace(/^https?:\/\//, '')}</span>
                 <CopyChip onCopy={copyLink} />
               </div>
-              <p className="flex items-center gap-2 text-[13.5px] text-black/55 dark:text-white/55">
-                {isSecure ? <Lock size={15} className="flex-none" /> : <Globe size={15} className="flex-none" />}
-                {isSecure ? 'Only accounts linked to this Telegram channel can open it' : 'Anyone with the link can view and download'}
-              </p>
+              <AccessLine access={shareAccess} sharedCount={sharedCount} role={fileInfo?.role} />
             </div>
 
             {canEdit && (

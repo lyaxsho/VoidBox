@@ -14,15 +14,16 @@ import FuseButton from './approved/FuseButton/FuseButton';
 import { trashRequest } from '../lib/trash';
 import { PrimaryAction, DeleteHold } from './approved/controls';
 import { IconAction } from './approved/controls';
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import DropsList, { fileKind } from './DropsList';
 import DropPeek from './DropPeek';
 import FolderPeek from './FolderPeek';
 import InlineFolderName from './InlineFolderName';
-import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal } from './icons';
+import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus } from './icons';
 import { FileItem, PageType } from '../types';
-import { shareOrCopy, getDownloadUrl, TEXT_THUMB } from '../lib/api';
+import { shareOrCopy, getDownloadUrl, TEXT_THUMB, fetchSharedWithMe, getDownloadToken, BASE_URL } from '../lib/api';
+import { openShareDialog } from './ShareDialog';
 import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
 
@@ -261,6 +262,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     setTileAspects(previous => Math.abs((previous[slug] ?? 0) - clamped) < 0.01 ? previous : { ...previous, [slug]: clamped });
   }, []);
   const [animateGrid] = useState(() => !dropsGridShown);
+  const masonryHostRef = useRef<HTMLDivElement>(null);
   useEffect(() => { dropsGridShown = true; }, []);
 
   // Keep a stable ref to fetchUserFiles so effects don't need it in their
@@ -328,7 +330,21 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     };
   }, [isTouch, user, fetchUserFiles]);
 
-  const [filter, setFilter] = useState<'all' | 'images' | 'videos' | 'documents' | 'archives' | 'notes' | 'starred' | 'expiring'>('all');
+  const [filter, setFilter] = useState<'all' | 'images' | 'videos' | 'documents' | 'archives' | 'notes' | 'starred' | 'shared' | 'expiring'>('all');
+  // "Shared with me": drops other people shared with this account (read-only here).
+  const [sharedFiles, setSharedFiles] = useState<FileItem[] | null>(null);
+  useEffect(() => {
+    if (filter !== 'shared') return;
+    let live = true;
+    fetchSharedWithMe()
+      .then(rows => {
+        const dl = getDownloadToken();
+        if (live) setSharedFiles(rows.map(r => ({ ...r, uploadedAt: new Date(r.created_at),
+          thumbnail: r.has_thumbnail ? `${BASE_URL}/thumb/${encodeURIComponent(r.slug)}${dl ? `?token=${encodeURIComponent(dl)}` : ''}` : undefined })));
+      })
+      .catch(error => { if (live) { setSharedFiles([]); toast.error(error.message); } });
+    return () => { live = false; };
+  }, [filter]);
   const [actionMenu, setActionMenu] = useState<{ key: string; anchor: HTMLButtonElement } | null>(null);
   const menuFor = actionMenu?.key;
   const toggleMenu = (key: string, anchor: HTMLButtonElement) => {
@@ -529,7 +545,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   };
 
   const WEEK = 7 * 86_400_000;
-  const scoped = activeFolder ? files.filter((f) => f.folder === activeFolder) : files;
+  const scoped = filter === 'shared' ? (sharedFiles ?? []) : activeFolder ? files.filter((f) => f.folder === activeFolder) : files;
   const expiringSoon = scoped.filter((f) => f.expiry_at && new Date(f.expiry_at).getTime() - Date.now() < WEEK && new Date(f.expiry_at).getTime() > Date.now()).length;
   const filteredFiles = scoped
     .filter(file => {
@@ -552,6 +568,25 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       else cmp = String(va).localeCompare(String(vb));
       return sortDir === 'asc' ? cmp : -cmp;
     });
+
+  // Row-order masonry: each tile spans as many 4 px grid rows as it is tall (see .vb-masonry in index.css),
+  // so tiles fill left to right, then the next row, while keeping their own heights.
+  useLayoutEffect(() => {
+    const track = masonryHostRef.current?.querySelector<HTMLElement>('.vb-masonry');
+    if (!track) return;
+    const fit = (tile: HTMLElement) => {
+      // offsetHeight ignores the entrance animation's transform; the gap below matches the column gap.
+      const height = tile.offsetHeight + (parseFloat(getComputedStyle(track).columnGap) || 0);
+      const span = `span ${Math.max(1, Math.ceil(height / 4))}`;
+      if (tile.style.gridRowEnd !== span) tile.style.gridRowEnd = span;
+    };
+    const resize = new ResizeObserver(entries => entries.forEach(entry => fit(entry.target as HTMLElement)));
+    const watch = () => Array.from(track.children).forEach(child => { resize.observe(child); fit(child as HTMLElement); });
+    watch();
+    const added = new MutationObserver(watch);
+    added.observe(track, { childList: true });
+    return () => { resize.disconnect(); added.disconnect(); };
+  }, [viewMode, filteredFiles.length]);
 
   const sortLabels: Record<SortKey, string> = { date: 'Updated', name: 'Name', size: 'Size', type: 'Type' };
 
@@ -768,7 +803,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
           {([
             { id: 'all', label: 'All' }, { id: 'images', label: 'Images' }, { id: 'videos', label: 'Videos' },
             { id: 'documents', label: 'Documents' }, { id: 'archives', label: 'Archives' }, { id: 'notes', label: 'Notes' },
-            { id: 'starred', label: 'Starred' }, { id: 'expiring', label: 'Expiring' },
+            { id: 'starred', label: 'Starred' }, { id: 'shared', label: 'Shared with me' }, { id: 'expiring', label: 'Expiring' },
           ] as const).map((tab) => (
             <button key={tab.id} type="button" aria-pressed={filter === tab.id} onClick={() => setFilter(tab.id)}
               className={`h-[38px] px-[15px] rounded-full border text-[13.5px] whitespace-nowrap transition-colors ${filter === tab.id
@@ -1060,9 +1095,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               animate="visible"
               className="flex gap-5 items-start"
             >
-            <div className="flex-1 min-w-0">
+            <div ref={masonryHostRef} className="flex-1 min-w-0">
               <VaultRows animate={animateGrid} items={filteredFiles} rowKey={file => file.slug || file.id}
-                grid="vb-masonry [columns:9.5rem_2] sm:[columns:13rem_5] gap-2.5 sm:gap-3 [&>*]:mb-2.5 sm:[&>*]:mb-3 [&>*]:break-inside-avoid"
+                grid="vb-masonry"
                 render={(file, index) => {
                 const slug = file.slug || file.id;
                 const expiry = getExpiryInfo(file.expiry_at);
@@ -1104,10 +1139,14 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                     <span className="flex-1 min-w-0 flex flex-col gap-0.5">
                       <button type="button" data-drop-handle="" aria-keyshortcuts="Space" className="line-clamp-2 break-words [overflow-wrap:anywhere] text-left text-[13.5px] leading-snug text-black dark:text-white sm:text-[14.5px]">{file.type === 'note' ? (file.name || 'Untitled note') : file.name}</button>
                       <span className="text-[12px] sm:text-[12.5px] text-black/52 dark:text-white/52 tabular truncate">
+                        {(file.access ?? (file.storage_mode === 'standard' ? 'link' : 'restricted')) === 'link'
+                          ? <Globe size={12} className="inline -mt-0.5 mr-1" aria-label="Anyone with the link" />
+                          : (file.shared_count || file.shared_with_me) ? <Users size={12} className="inline -mt-0.5 mr-1" aria-label="Shared with people" /> : null}
+                        {file.shared_with_me ? `${file.owner_name || 'Shared'} · ` : ''}
                         {file.type === 'note' ? (file.size ? `Note · ${formatBytes(file.size)}` : 'Note') : `${formatBytes(file.size || 0)} · ${when}`}
                       </span>
                     </span>
-                    {onUpdateFile && <button type="button" aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred}
+                    {onUpdateFile && !file.shared_with_me && <button type="button" aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred}
                       className="flex size-8 shrink-0 items-center justify-center rounded-[10px] text-black/60 hover:bg-black/[0.05] dark:text-white/65 dark:hover:bg-white/[0.07]"
                       onClick={event => { event.stopPropagation(); void onUpdateFile(slug, { starred: !file.starred }).catch(error => toast.error(error.message)); }}>
                       <Star size={16} className={file.starred ? 'fill-current text-[#a198d5] dark:text-[#e2deff]' : ''} />
@@ -1121,10 +1160,13 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                         {([
                           ['Quick preview', Eye, () => setPeek(file)],
                           ['Open', ArrowRight, () => handleFileView(file)],
+                          ...(!file.shared_with_me ? [['Share…', UserPlus, () => openShareDialog({ slug, name: file.name, storage_mode: file.storage_mode })]] : []),
                           ['Copy link', LinkIcon, () => copyDropLink(file)],
                           ...(file.type === 'file' ? [['Download', Download, () => downloadDrop(file)]] : []),
-                          [isSelected ? 'Deselect' : 'Select', CheckSquare, () => toggleSelected(slug)],
-                          ['Move to Trash', Trash2, () => handleDelete(file)],
+                          ...(!file.shared_with_me ? [
+                            [isSelected ? 'Deselect' : 'Select', CheckSquare, () => toggleSelected(slug)],
+                            ['Move to Trash', Trash2, () => handleDelete(file)],
+                          ] : []),
                         ] as [string, React.ComponentType<{size: number}>, () => void][]).map(([label, Glyph, run]) => (
                           <button key={label} role="menuitem" type="button"
                             className={dropActionClass + (label === 'Move to Trash' ? ' !text-danger' : '')}

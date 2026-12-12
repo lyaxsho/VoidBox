@@ -339,13 +339,13 @@ export const SCENE_HTML = `<div style="position: relative; width: 1440px; height
     <div style="position: absolute; left: 290px; top: 0; width: 360px; display: flex; flex-direction: column; gap: 8px;">
       <span style="font-family: 'Playfair Display', serif; font-size: 40px; line-height: 1;">Standard</span>
       <span style="font-size: 15.5px; color: rgba(255,255,255,.65);">VoidBox’s shared channel. No setup.</span>
-      <span style="display: flex; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); font-size: 14px;"><span style="color: rgba(255,255,255,.5);">Who can open</span><span style="color: rgba(255,255,255,.85); text-align: right;">Anyone with the link</span></span>
+      <span style="display: flex; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); font-size: 14px;"><span style="color: rgba(255,255,255,.5);">Who can open</span><span style="color: rgba(255,255,255,.85); text-align: right;">You choose, per drop</span></span>
       <span style="display: flex; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); font-size: 14px;"><span style="color: rgba(255,255,255,.5);">Per upload</span><span style="color: rgba(255,255,255,.85); text-align: right;">Up to 8 GB</span></span>
     </div>
     <div style="position: absolute; left: 790px; top: 0; width: 360px; display: flex; flex-direction: column; gap: 8px;">
       <span style="font-family: 'Playfair Display', serif; font-size: 40px; line-height: 1;">Secure</span>
       <span style="font-size: 15.5px; color: rgba(255,255,255,.65);">A private channel on your Telegram. Link once.</span>
-      <span style="display: flex; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); font-size: 14px;"><span style="color: rgba(255,255,255,.5);">Who can open</span><span style="color: #e2deff; text-align: right;">Accounts linked to your channel</span></span>
+      <span style="display: flex; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); font-size: 14px;"><span style="color: rgba(255,255,255,.5);">Who can open</span><span style="color: #e2deff; text-align: right;">You choose, per drop</span></span>
       <span style="display: flex; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); font-size: 14px;"><span style="color: rgba(255,255,255,.5);">Per upload</span><span style="color: rgba(255,255,255,.85); text-align: right;">Up to 8 GB</span></span>
     </div>
   </div>
@@ -456,8 +456,8 @@ export const MOBILE_HTML = `<main style="width: 390px; background: #050506; colo
   <section aria-label="Storage" style="padding: 48px 24px; display: flex; flex-direction: column; gap: 16px; border-top: 1px solid rgba(255,255,255,.06);">
     <h2 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 36px; line-height: 1.06;">Powered by Telegram. <span style="font-style: italic;">Designed for you.</span></h2>
     <p style="margin: 0; font-size: 16px; line-height: 1.5; color: rgba(255,255,255,.6);">VoidBox keeps your files on Telegram. You choose which channel holds them.</p>
-    <div style="display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border-radius: 18px; border: 1px solid rgba(207,201,255,.45);"><span style="font-size: 12.5px; color: #cfc9ff;">Secure</span><strong style="font-weight: 500; font-size: 16px;">A private channel on your Telegram</strong><span style="font-size: 13px; color: rgba(255,255,255,.55);">Linked once with your account. Only you can open it.</span></div>
-    <div style="display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border-radius: 18px; border: 1px dashed rgba(255,255,255,.2);"><span style="font-size: 12.5px; color: rgba(255,255,255,.6);">Standard</span><strong style="font-weight: 500; font-size: 16px;">VoidBox’s shared channel</strong><span style="font-size: 13px; color: rgba(255,255,255,.55);">No setup. Anyone with the link can open it.</span></div>
+    <div style="display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border-radius: 18px; border: 1px solid rgba(207,201,255,.45);"><span style="font-size: 12.5px; color: #cfc9ff;">Secure</span><strong style="font-weight: 500; font-size: 16px;">A private channel on your Telegram</strong><span style="font-size: 13px; color: rgba(255,255,255,.55);">Linked once with your account. You choose who opens each drop.</span></div>
+    <div style="display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border-radius: 18px; border: 1px dashed rgba(255,255,255,.2);"><span style="font-size: 12.5px; color: rgba(255,255,255,.6);">Standard</span><strong style="font-weight: 500; font-size: 16px;">VoidBox’s shared channel</strong><span style="font-size: 13px; color: rgba(255,255,255,.55);">No setup. You choose who opens each drop.</span></div>
   </section>
 
   <section aria-label="The vault" style="padding: 48px 24px; display: flex; flex-direction: column; gap: 18px; border-top: 1px solid rgba(255,255,255,.06);">

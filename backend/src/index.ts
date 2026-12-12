@@ -45,6 +45,7 @@ import router, { isMediaRead } from './routes.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
 import { connectDB } from './db.js';
+import { File } from './models.js';
 import { cleanupExpiredFiles } from './cron.js';
 import { standardUploadQueue } from './uploadQueue.js';
 import { getActiveTempPaths } from './bgUploadStore.js';
@@ -179,8 +180,15 @@ app.get('/api/queue-stats', requireAdmin, (req, res) => {
 
 // Connect to MongoDB and start server
 connectDB()
-  .then(() => {
+  .then(async () => {
     if (!isDev) startFleetTelemetry();
+    // Background uploads live in this process only: any still "pending"/"uploading" at boot died with
+    // the last process (deploy, crash). Mark them failed so the app stops waiting on them forever.
+    const stuck = await File.updateMany(
+      { tg_upload_status: { $in: ['pending', 'uploading'] } },
+      { $set: { tg_upload_status: 'failed' }, $unset: { bg_upload_id: '' } },
+    ).catch((err) => { console.error('[boot] could not reset stuck uploads:', err); return null; });
+    if (stuck?.modifiedCount) console.warn(`[boot] ${stuck.modifiedCount} upload(s) interrupted by the last restart marked failed`);
     const onListening = () => {
       console.log(`VoidBox backend listening on port ${PORT}`);
     };
