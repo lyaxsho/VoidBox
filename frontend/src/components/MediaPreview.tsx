@@ -1,18 +1,21 @@
 import { LiquidGlass } from './VaultSurfaces';
-import PulseHeart from './approved/PulseHeart/PulseHeart';
-import { IconAction } from './approved/controls';
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { FileItem } from '../types';
-import { ArrowLeft, Link as LinkIcon, Download, QrCode, X, Plus, Copy, FileText } from './icons';
+import { Download, X, FileText } from './icons';
 import { PlayerMenu, SubtitleOverlay, codecLabel, usePlayerEngine } from './PlayerTracks';
+import { InfoList, NotesPanel, SectionTabs, SharingPanel, TagsEditor, panel, primaryBtn, secondaryBtn, useDismiss, type PreviewTab } from './PreviewChrome';
 
-/** V2-PreviewMedia board: big player, details column, tabs, media info and jump-to frames. */
+/** V2-PreviewMedia board: big player, details column, tabs, media info and jump-to frames.
+ *  The page header (back, star, share) comes from FilePreviewPage, shared with every file type. */
 
 interface Props {
   file: FileItem;
   src: string;
   fileName: string;
+  /** Page title (the name, or the rename field). */
+  title: React.ReactNode;
   mimetype?: string;
   size?: number;
   addedText: string;
@@ -21,16 +24,12 @@ interface Props {
   isSecure: boolean;
   /** Who can open it (AccessLine). */
   accessLine: React.ReactNode;
-  /** Owner only: opens the Share dialog. Others get Copy link. */
+  /** Owner only: opens the Share dialog. */
   onShare?: () => void;
   canEdit: boolean;
   saving: boolean;
   downloading: boolean;
   downloadProgress: number;
-  backLabel: string;
-  onBack: () => void;
-  onOpenFolder?: (folder: string) => void;
-  onStar: () => void;
   onTags: (tags: string[]) => void;
   onCopyLink: () => void;
   onShowQR: () => void;
@@ -38,8 +37,10 @@ interface Props {
   onChangeExpiry?: () => void;
   /** Rendered under Media info while the expiry editor is open. */
   expiryEditor?: React.ReactNode;
-  /** Extra rows for the ••• menu (move to folder, delete). */
-  moreMenu?: React.ReactNode;
+  /** The ••• menu (MoreMenu) of the action row. */
+  moreMenu: React.ReactNode;
+  /** Extra Media info rows (downloads, folder). */
+  extraRows?: { label: string; value: React.ReactNode }[];
   sizeText: string;
 }
 
@@ -51,8 +52,8 @@ const fmt = (s: number) => {
 };
 
 const RATES = [1, 1.25, 1.5, 2];
-const ib = 'w-11 h-11 rounded-[14px] border border-black/12 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.08]';
-const panel = 'rounded-[18px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012]';
+/** Controls hide this long after the last tap / mouse move while playing. */
+const HIDE_MS = 2500;
 
 /** Grabs a still at each time with a hidden video. Cross-origin frames need CORS; on failure tiles stay as gradients. */
 function useFrames(src: string, times: number[]) {
@@ -102,6 +103,14 @@ const MediaPreview: React.FC<Props> = (p) => {
   const [dur, setDur] = useState(0);
   const [buffered, setBuffered] = useState(0);
   const [rate, setRate] = useState(1);
+  // Volume is remembered. (iPhones ignore volume from web pages; mute still works there.)
+  const [volume, setVolume] = useState(() => { const v = Number(localStorage.getItem('vb-volume')); return Number.isFinite(v) && v > 0 && v <= 1 ? v : 1; });
+  const [muted, setMuted] = useState(false);
+  // Touch: a tap shows the controls for a few seconds; a double tap on either half skips 10 s.
+  const [controlsShown, setControlsShown] = useState(true);
+  const [skip, setSkip] = useState<{ side: -1 | 1; secs: number; key: number } | null>(null);
+  const hideTimer = useRef(0);
+  const tapRef = useRef<{ at: number; side: -1 | 1; timer: number } | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [failed, setFailed] = useState(false);
   const slug = file.slug || file.id;
@@ -109,6 +118,7 @@ const MediaPreview: React.FC<Props> = (p) => {
   const engine = usePlayerEngine(slug, p.src);
   const activeSrc = engine.src;
   const [menuOpen, setMenuOpen] = useState(false);
+  const phoneSheet = usePhoneSheet(menuOpen);
   const [waiting, setWaiting] = useState(false);
   /** Keep playing after a converted stream restarts (seek, audio switch, picture fallback). */
   const resumeRef = useRef(false);
@@ -128,30 +138,21 @@ const MediaPreview: React.FC<Props> = (p) => {
     }, 1500);
   };
   useEffect(() => { setFailed(false); }, [activeSrc]);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest('[data-player-menu],[data-player-gear]')) setMenuOpen(false); };
-    document.addEventListener('click', close);
-    return () => document.removeEventListener('click', close);
-  }, [menuOpen]);
+  const gearRef = useRef<HTMLButtonElement>(null);
+  /** Opens the settings menu at the Subtitles section (CC with nothing to show). */
+  const [menuFocus, setMenuFocus] = useState<'subs' | null>(null);
+  // pointerdown + composedPath: "Speed" re-renders the menu, so the clicked button is gone by the
+  // time a click listener runs and closest() used to report an outside click.
+  useDismiss(menuOpen, (reason) => { setMenuOpen(false); if (reason === 'escape') gearRef.current?.focus(); }, '[data-player-menu],[data-player-gear]');
+  useEffect(() => { if (!menuOpen) setMenuFocus(null); }, [menuOpen]);
   const totalDur = engine.tracks?.duration || dur;
   const unplayable = failed;
-  const [tab, setTab] = useState<'details' | 'notes' | 'sharing'>('details');
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [addingTag, setAddingTag] = useState(false);
-  const [tagDraft, setTagDraft] = useState('');
+  const [tab, setTab] = useState<PreviewTab>('details');
   const ext = (p.fileName.split('.').pop() || 'video').toUpperCase();
   const tags = file.tags ?? [];
   const jumpTimes = totalDur > 0 ? [0, 0.25, 0.5, 0.75].map((f) => f * totalDur) : [];
   // Jump-to stills need the original file (seekable); skip them while a converted stream plays.
   const frames = useFrames(p.src, engine.converted ? [] : jumpTimes);
-
-  useEffect(() => {
-    if (!moreOpen) return;
-    const close = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest('[data-media-more]')) setMoreOpen(false); };
-    document.addEventListener('click', close);
-    return () => document.removeEventListener('click', close);
-  }, [moreOpen]);
 
   const toggle = () => { const v = vRef.current; if (!v) return; if (v.paused) void v.play().catch(() => {}); else v.pause(); };
   const seek = (t: number, play = false) => {
@@ -171,13 +172,71 @@ const MediaPreview: React.FC<Props> = (p) => {
     const el = boxRef.current; if (!el) return;
     if (document.fullscreenElement) void document.exitFullscreen(); else void el.requestFullscreen?.();
   };
+  const applyVolume = (v: number, m: boolean) => {
+    const el = vRef.current;
+    if (el) { el.volume = v; el.muted = m; }
+    setVolume(v); setMuted(m);
+    if (v > 0) localStorage.setItem('vb-volume', String(v));
+  };
+  /** Mouse is over the control bar: keep it up (like YouTube). */
+  const overBar = useRef(false);
+  const controlsRef = useRef(true);
+  controlsRef.current = controlsShown;
+  const playingRef = useRef(false);
+  playingRef.current = playing;
+  const showControls = () => {
+    setControlsShown(true);
+    window.clearTimeout(hideTimer.current);
+    hideTimer.current = window.setTimeout(() => { if (!overBar.current) setControlsShown(false); }, HIDE_MS);
+  };
+  const hideControls = () => { window.clearTimeout(hideTimer.current); setControlsShown(false); };
+  /** CC: toggles subtitles, or opens Settings at Subtitles when the video has none. */
+  const ccPress = () => {
+    if (engine.subs.kind === 'off' && !engine.hasSubs) { setMenuFocus('subs'); setMenuOpen(true); showControls(); return; }
+    engine.toggleSubs();
+  };
+  /** Play from a button that may disappear (big Play): keep keyboard focus on the player so Space works. */
+  const togglePlayer = () => { boxRef.current?.focus({ preventScroll: true }); toggle(); };
+  const onVideoPointerUp = (e: React.PointerEvent<HTMLVideoElement>) => {
+    if (e.pointerType === 'mouse') { toggle(); return; }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const side: -1 | 1 = e.clientX < rect.left + rect.width / 2 ? -1 : 1;
+    const now = performance.now();
+    const last = tapRef.current;
+    if (last && now - last.at < 320 && last.side === side) {
+      // Double tap (and every further quick tap): skip 10 s more, like YouTube.
+      window.clearTimeout(last.timer);
+      tapRef.current = { at: now, side, timer: 0 };
+      seek(cur + side * 10);
+      setSkip((prev) => ({ side, secs: prev && prev.side === side && now - prev.key < 900 ? prev.secs + 10 : 10, key: now }));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      tapRef.current = null;
+      // A single tap toggles: shown -> hidden, hidden -> shown (read live, not from the tap's render).
+      if (playingRef.current && controlsRef.current) hideControls(); else showControls();
+    }, 320);
+    tapRef.current = { at: now, side, timer };
+  };
+  useEffect(() => {
+    if (!skip) return;
+    const t = window.setTimeout(() => setSkip(null), 700);
+    return () => window.clearTimeout(t);
+  }, [skip]);
+  useEffect(() => { if (playing) showControls(); else { window.clearTimeout(hideTimer.current); setControlsShown(true); } }, [playing]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => window.clearTimeout(hideTimer.current), []);
   const onKey = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).tagName === 'INPUT') return;
+    if ((e.target as HTMLElement).closest('[data-player-menu]')) return;
+    if (e.key !== 'Escape' && e.key !== 'Tab') showControls();
     if (e.key === ' ' || e.key === 'k') { e.preventDefault(); toggle(); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); seek(cur + 5); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); seek(cur - 5); }
     else if (e.key === 'f') fullscreen();
-    else if (e.key === 'c') engine.toggleSubs();
+    else if (e.key === 'm') applyVolume(volume, !muted);
+    else if (e.key === 'ArrowUp') { e.preventDefault(); applyVolume(Math.min(1, volume + 0.1), false); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); applyVolume(Math.max(0, volume - 0.1), false); }
+    else if (e.key === 'c') ccPress();
     else if (e.key === 'A' && engine.tracks && engine.tracks.audio.length > 1) {
       const list = engine.tracks.audio;
       const i = list.findIndex((a) => a.n === engine.audio);
@@ -185,38 +244,32 @@ const MediaPreview: React.FC<Props> = (p) => {
       engine.pickAudio(list[(i + 1) % list.length].n, absTime());
     }
   };
-  const addTag = () => {
-    const v = tagDraft.trim();
-    if (v && !tags.includes(v)) p.onTags([...tags, v].slice(0, 12));
-    setTagDraft(''); setAddingTag(false);
-  };
   const pct = totalDur ? Math.min(100, (cur / totalDur) * 100) : 0;
   const activeJump = jumpTimes.reduce((best, t, i) => (cur + 0.01 >= t ? i : best), 0);
   const quality = dims ? (dims.h >= 2100 ? '4K' : `${dims.h}p`) : null;
 
+  const seekBar = (
+    <div className="relative flex-1 h-4 flex items-center">
+        <div className="absolute inset-x-0 h-1 rounded-full bg-white/20" />
+        <div className="absolute left-0 h-1 rounded-full bg-white/30" style={{ width: `${totalDur ? Math.min(100, (buffered / totalDur) * 100) : 0}%` }} />
+        <div className="absolute left-0 h-1 rounded-full bg-white/60" style={{ width: `${pct}%` }} />
+        <span className="absolute w-3 h-3 -ml-1.5 rounded-full bg-white shadow pointer-events-none" style={{ left: `${pct}%` }} />
+        <input type="range" min={0} max={totalDur || 0} step={0.1} value={Math.min(cur, totalDur || cur)} onChange={(e) => seek(Number(e.target.value))}
+          aria-label="Seek" aria-valuetext={`${fmt(cur)} of ${fmt(totalDur)}`} className="absolute inset-0 w-full opacity-0 cursor-pointer" />
+      </div>
+  );
+
   return (
     <div className="max-w-[1280px] mx-auto flex flex-col gap-6">
-      <header className="flex items-center gap-3.5">
-        <IconAction type="button" onClick={p.onBack} aria-label={`Back to ${p.backLabel}`} className={`${ib} !rounded-full`}><ArrowLeft size={17} /></IconAction>
-        <nav aria-label="Breadcrumb" className="min-w-0 flex items-center gap-3.5 text-[15px]">
-          <button type="button" onClick={p.onBack} className="text-black/52 dark:text-white/52 hover:text-black dark:hover:text-white whitespace-nowrap">{p.backLabel}</button>
-          {file.folder && p.onOpenFolder && <><span className="text-black/52 dark:text-white/52" aria-hidden="true">/</span><button type="button" onClick={() => p.onOpenFolder!(file.folder!)} className="text-black/52 dark:text-white/52 hover:text-black dark:hover:text-white">{file.folder}</button></>}
-          <span className="text-black/52 dark:text-white/52" aria-hidden="true">/</span>
-          <strong className="font-medium truncate" aria-current="page">{p.fileName}</strong>
-        </nav>
-        <div className="flex-1" />
-        {p.canEdit && (
-          <PulseHeart icon="star" liked={!!file.starred} showCount={false} size={18}
-            likedColor="#bba9e5" disabled={p.saving} onChange={p.onStar} label={file.starred ? 'Remove star' : 'Star file'} />
-        )}
-        <button type="button" onClick={p.onShare ?? p.onCopyLink} className={`${ib} !w-auto px-[18px] gap-2.5 text-[14px]`}><LinkIcon size={16} /> {p.onShare ? 'Share' : 'Copy link'}</button>
-      </header>
-
-      <section className="flex flex-col lg:flex-row gap-8 items-start">
+      <section className="flex flex-col lg:flex-row gap-6 lg:gap-8 items-start">
         <div
           ref={boxRef}
           tabIndex={0}
           onKeyDown={onKey}
+          // Desktop: controls come back on mouse move and hide 2.5 s after it stops (while playing).
+          // (Pointer events, not mouse events: a tap fires a fake mousemove that would undo tap-to-hide.)
+          onPointerMove={(e) => { if (e.pointerType === 'mouse') showControls(); }}
+          onPointerLeave={(e) => { if (e.pointerType === 'mouse' && playingRef.current && !menuOpen) hideControls(); }}
           aria-label={`Video player, ${p.fileName}`}
           className="group relative w-full lg:flex-[1.45] min-w-0 h-[300px] sm:h-[420px] rounded-[26px] overflow-hidden border border-black/10 dark:border-white/10 bg-[radial-gradient(90%_80%_at_72%_30%,rgba(234,231,255,.9)_0%,rgba(140,130,210,.4)_9%,#1e1c2c_32%,#060609_70%)] [&:fullscreen]:rounded-none"
         >
@@ -225,7 +278,9 @@ const MediaPreview: React.FC<Props> = (p) => {
             src={activeSrc}
             preload="metadata"
             playsInline
-            onClick={toggle}
+            onPointerUp={onVideoPointerUp}
+            onDoubleClick={(e) => { if ((e.nativeEvent as PointerEvent).pointerType !== 'touch') fullscreen(); }}
+            onVolumeChange={(e) => { setMuted(e.currentTarget.muted); }}
             onPlay={(e) => { setPlaying(true); checkFrames(e.currentTarget); }}
             onPause={() => setPlaying(false)}
             onWaiting={() => setWaiting(true)}
@@ -237,6 +292,7 @@ const MediaPreview: React.FC<Props> = (p) => {
               if (Number.isFinite(v.duration)) setDur((d) => (engine.converted ? d || v.duration : v.duration));
               if (!v.videoWidth) { pictureFails(); return; }
               setDims({ w: v.videoWidth, h: v.videoHeight });
+              v.volume = volume; v.muted = muted;
               if (resumeRef.current) { resumeRef.current = false; void v.play().catch(() => {}); }
             }}
             // Containers/codecs the browser can't open at all (AVI, WMV, some MKV) go to the live converter too.
@@ -270,139 +326,128 @@ const MediaPreview: React.FC<Props> = (p) => {
             </div>
           )}
           <SubtitleOverlay cues={engine.cues} time={cur} />
-          {menuOpen && <PlayerMenu engine={{ ...engine, pickAudio: (n, at) => { resumeRef.current = !vRef.current?.paused; engine.pickAudio(n, at); } }}
-            rate={rate} onRate={(r) => { setRate(r); if (vRef.current) vRef.current.playbackRate = r; }} onClose={() => setMenuOpen(false)} getTime={absTime} />}
+          {menuOpen && (() => {
+            const menu = <PlayerMenu engine={{ ...engine, pickAudio: (n, at) => { resumeRef.current = !vRef.current?.paused; engine.pickAudio(n, at); } }}
+              rate={rate} onRate={(r) => { setRate(r); if (vRef.current) vRef.current.playbackRate = r; }} onClose={() => { setMenuOpen(false); gearRef.current?.focus(); }} getTime={absTime} focus={menuFocus} />;
+            // Phones show the menu as a bottom sheet. Inside the page it sat under the tab bar (the page is
+            // its own stacking layer), so it goes to <body> instead, except in full screen where only the
+            // player is visible.
+            if (!phoneSheet || document.fullscreenElement) return menu;
+            return createPortal(<>
+              <div aria-hidden="true" className="fixed inset-0 z-[10049] bg-black/50" />
+              {menu}
+            </>, document.body);
+          })()}
           <AnimatePresence>
             {!playing && !unplayable && (
               <motion.button
                 type="button"
                 aria-label="Play"
-                onClick={toggle}
+                onClick={togglePlayer}
                 initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 1.08 }}
                 transition={{ type: 'spring', stiffness: 170, damping: 20 }}
-                className="absolute left-1/2 top-[45%] -translate-x-1/2 -translate-y-1/2 w-[76px] h-[76px] rounded-full border border-white/35 bg-white/[0.14] backdrop-blur-[14px] flex items-center justify-center text-white hover:bg-white/[0.22]"
+                className="absolute left-1/2 top-[45%] -translate-x-1/2 -translate-y-1/2 w-[60px] h-[60px] sm:w-[76px] sm:h-[76px] rounded-full max-sm:bg-black/55 max-sm:border-0 sm:border sm:border-white/35 sm:bg-white/[0.14] backdrop-blur-[14px] flex items-center justify-center text-white hover:bg-white/[0.22]"
               >
                 <svg width="26" height="26" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
               </motion.button>
             )}
           </AnimatePresence>
-          <div className={`absolute inset-x-0 bottom-0 px-5 py-4 flex items-center gap-4 text-[13.5px] text-white vb-liquid-host vb-video-glass transition-opacity duration-300 ${playing ? 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100' : 'opacity-100'}`}>
-            <LiquidGlass radius={14} />
+          {skip && (
+            <span key={skip.key} aria-live="polite"
+              className={`absolute top-1/2 -translate-y-1/2 ${skip.side < 0 ? 'left-[12%]' : 'right-[12%]'} pointer-events-none rounded-full bg-black/55 px-4 py-2 text-[14px] font-medium text-white tabular animate-[vb-skip_.7s_ease-out_forwards]`}>
+              {skip.side < 0 ? `« ${skip.secs}s` : `${skip.secs}s »`}
+            </span>
+          )}
+          <div className={`absolute inset-x-0 bottom-0 px-3 sm:px-5 pt-6 pb-2.5 sm:py-4 flex flex-col gap-1 sm:gap-0 text-[13px] sm:text-[13.5px] text-white vb-liquid-host vb-video-glass max-sm:bg-gradient-to-t max-sm:from-black/85 max-sm:via-black/50 max-sm:to-transparent transition-opacity duration-300 ${!playing || controlsShown || menuOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+            onPointerDown={showControls} onFocusCapture={showControls}
+            onPointerEnter={(e) => { if (e.pointerType === 'mouse') overBar.current = true; }}
+            onPointerLeave={(e) => { if (e.pointerType === 'mouse') { overBar.current = false; if (playingRef.current) showControls(); } }}>
+            {/* Phones: a dark scrim instead of the glass bar (the glass crowded the small player). */}
+            <span className="hidden sm:contents"><LiquidGlass radius={14} /></span>
+            <div className="sm:hidden h-5 flex items-center">{seekBar}</div>
+            <div className="flex items-center gap-2 sm:gap-4">
             <button type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'} className="w-7 h-7 flex items-center justify-center">
               {playing
                 ? <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
                 : <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>}
             </button>
             <span className="tabular whitespace-nowrap">{fmt(cur)} / {fmt(totalDur)}</span>
-            <div className="relative flex-1 h-4 flex items-center">
-              <div className="absolute inset-x-0 h-1 rounded-full bg-white/20" />
-              <div className="absolute left-0 h-1 rounded-full bg-white/30" style={{ width: `${totalDur ? Math.min(100, (buffered / totalDur) * 100) : 0}%` }} />
-              <div className="absolute left-0 h-1 rounded-full bg-white/60" style={{ width: `${pct}%` }} />
-              <span className="absolute w-3 h-3 -ml-1.5 rounded-full bg-white shadow pointer-events-none" style={{ left: `${pct}%` }} />
-              <input type="range" min={0} max={totalDur || 0} step={0.1} value={Math.min(cur, totalDur || cur)} onChange={(e) => seek(Number(e.target.value))}
-                aria-label="Seek" aria-valuetext={`${fmt(cur)} of ${fmt(totalDur)}`} className="absolute inset-0 w-full opacity-0 cursor-pointer" />
-            </div>
+            <span className="hidden sm:flex flex-1 items-center">{seekBar}</span>
+            <span className="flex-1 sm:hidden" />
+            <span className="flex items-center gap-1.5">
+              <button type="button" onClick={() => applyVolume(volume || 1, !muted && volume > 0 ? true : false)} aria-label={muted || volume === 0 ? 'Unmute (M)' : 'Mute (M)'} className="w-7 h-7 flex items-center justify-center">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="#fff" />
+                  {muted || volume === 0 ? <path d="M16 9.5l5 5M21 9.5l-5 5" /> : <>{volume > 0.05 && <path d="M15.5 9.2a4 4 0 010 5.6" />}{volume > 0.5 && <path d="M18.2 6.6a7.6 7.6 0 010 10.8" />}</>}
+                </svg>
+              </button>
+              <span className="relative w-14 sm:w-20 h-5 flex items-center max-[359px]:hidden">
+                <span className="absolute inset-x-0 h-1 rounded-full bg-white/25" />
+                <span className="absolute left-0 h-1 rounded-full bg-white/80" style={{ width: `${(muted ? 0 : volume) * 100}%` }} />
+                <span className="absolute w-2.5 h-2.5 -ml-[5px] rounded-full bg-white pointer-events-none" style={{ left: `${(muted ? 0 : volume) * 100}%` }} />
+                <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={(e) => { const v = Number(e.target.value); applyVolume(v, v === 0); }}
+                  aria-label="Volume" aria-valuetext={`${Math.round((muted ? 0 : volume) * 100)}%`} className="absolute inset-0 w-full opacity-0 cursor-pointer" />
+              </span>
+            </span>
             <button type="button" aria-label={`Playback speed ${rate}x`} onClick={() => {
               const next = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
               setRate(next); if (vRef.current) vRef.current.playbackRate = next;
-            }} className="tabular min-w-[34px]">{rate}x</button>
-            <button type="button" onClick={engine.toggleSubs} aria-label={engine.subs.kind === 'off' ? 'Turn subtitles on (C)' : 'Turn subtitles off (C)'} aria-pressed={engine.subs.kind !== 'off'}
+            }} className="tabular min-w-[34px] max-sm:hidden">{rate}x</button>
+            <button type="button" onClick={ccPress} aria-label={engine.subs.kind !== 'off' ? 'Turn subtitles off (C)' : engine.hasSubs ? 'Turn subtitles on (C)' : 'Subtitles: none in this video, add a file (C)'} aria-pressed={engine.subs.kind !== 'off'}
               className={`relative w-8 h-8 rounded-[9px] flex items-center justify-center ${engine.subs.kind !== 'off' ? 'bg-white/[0.18]' : ''}`}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M10.5 10.2a2.2 2.2 0 100 3.6M17 10.2a2.2 2.2 0 100 3.6" /></svg>
               {engine.subs.kind !== 'off' && <span className="absolute right-[3px] top-[4px] h-1.5 w-1.5 rounded-full bg-[#cfc9ff]" aria-hidden="true" />}
             </button>
-            <button type="button" data-player-gear onClick={() => setMenuOpen((o) => !o)} aria-label="Playback settings" aria-haspopup="dialog" aria-expanded={menuOpen}
+            <button type="button" ref={gearRef} data-player-gear onClick={() => setMenuOpen((o) => !o)} aria-label="Playback settings" aria-haspopup="dialog" aria-expanded={menuOpen}
               className={`w-8 h-8 rounded-[9px] flex items-center justify-center ${menuOpen ? 'bg-white/[0.18]' : ''}`}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /></svg>
             </button>
             <button type="button" onClick={fullscreen} aria-label="Full screen" className="w-7 h-7 flex items-center justify-center">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
             </button>
+            </div>
           </div>
         </div>
 
         <div className="w-full lg:flex-1 min-w-0 flex flex-col gap-[18px] lg:pt-2.5">
-          <h1 className="font-serif font-normal text-[34px] xl:text-[42px] leading-[1.08] tracking-[-0.02em] [overflow-wrap:anywhere]">{p.fileName}</h1>
-          <span className="text-[14.5px] text-black/52 dark:text-white/52 flex flex-wrap gap-3.5 tabular">
+          {p.title}
+          <span className="text-[14.5px] text-black/52 dark:text-white/52 flex flex-wrap gap-x-3.5 gap-y-1 tabular">
             {ext}<span aria-hidden="true">·</span>{p.sizeText}<span aria-hidden="true">·</span>{p.addedText}
           </span>
           {file.notes && <p className="text-[15px] leading-[1.55] text-black/75 dark:text-white/75 whitespace-pre-wrap break-words">Your note: {file.notes}</p>}
-          {p.canEdit && (
-            <div className="flex flex-wrap gap-2">
-              {tags.map((t) => (
-                <IconAction key={t} type="button" disabled={p.saving} onClick={() => p.onTags(tags.filter((x) => x !== t))} aria-label={`Remove tag ${t}`}
-                  className="h-8 px-3.5 rounded-full border border-black/14 dark:border-white/14 text-[13.5px] inline-flex items-center gap-1.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]">{t}<X size={11} className="opacity-50" /></IconAction>
-              ))}
-              {addingTag ? (
-                <input autoFocus value={tagDraft} maxLength={60} onChange={(e) => setTagDraft(e.target.value)} onBlur={addTag}
-                  onKeyDown={(e) => { if (e.key === 'Enter') addTag(); if (e.key === 'Escape') { setTagDraft(''); setAddingTag(false); } }}
-                  aria-label="New tag" className="h-8 w-28 px-3 rounded-full border border-dashed border-black/25 dark:border-white/25 bg-transparent text-[13.5px]" />
-              ) : (
-                <IconAction type="button" onClick={() => setAddingTag(true)} aria-label="Add tag" className="w-8 h-8 rounded-full border border-dashed border-black/25 dark:border-white/25 flex items-center justify-center"><Plus size={14} /></IconAction>
-              )}
-            </div>
-          )}
-          <div className="flex gap-2.5 mt-1.5">
-            <button type="button" onClick={() => { boxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); toggle(); }}
-              className="h-[50px] px-[26px] rounded-2xl flex items-center gap-2.5 bg-black text-white dark:bg-white dark:text-black font-semibold text-[15px]">
+          {p.canEdit && <TagsEditor tags={tags} saving={p.saving} onTags={p.onTags} />}
+          <div className="flex gap-2.5 mt-1.5 min-w-0">
+            <button type="button" onClick={() => { boxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); togglePlayer(); }}
+              className={`${primaryBtn} max-sm:flex-1`}>
               {playing
                 ? <><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>Pause</>
                 : <><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>Play</>}
             </button>
-            <button type="button" onClick={p.onDownload} disabled={p.downloading} className={`${ib} !w-auto !h-[50px] px-5 gap-2.5 text-[15px] disabled:opacity-60`}>
-              <Download size={17} /> {p.downloading ? (p.downloadProgress > 0 ? `${p.downloadProgress}%` : 'Starting…') : 'Download'}
+            <button type="button" onClick={p.onDownload} disabled={p.downloading} className={`${secondaryBtn} max-sm:flex-1`}>
+              <Download size={17} className="flex-none" /> <span className="truncate">{p.downloading ? (p.downloadProgress > 0 ? `${p.downloadProgress}%` : 'Starting…') : 'Download'}</span>
             </button>
-            <div className="relative" data-media-more>
-              <button type="button" onClick={() => setMoreOpen((v) => !v)} aria-label="More actions" aria-haspopup="menu" aria-expanded={moreOpen} className={`${ib} !w-[50px] !h-[50px] tracking-[1px]`}>•••</button>
-              <AnimatePresence>
-                {moreOpen && (
-                  <motion.div role="menu" initial={{ opacity: 0, y: -4, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }}
-                    className="absolute right-0 top-[58px] z-30 w-56 rounded-2xl vb-liquid-host p-1.5 text-[13.5px]">
-                    <LiquidGlass radius={16} strong />
-                    <button role="menuitem" type="button" onClick={() => { setMoreOpen(false); p.onShowQR(); }} className="w-full flex items-center gap-2 px-3 h-9 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"><QrCode size={15} /> QR code</button>
-                    <button role="menuitem" type="button" onClick={() => { setMoreOpen(false); p.onCopyLink(); }} className="w-full flex items-center gap-2 px-3 h-9 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"><Copy size={15} /> Copy link</button>
-                    {p.moreMenu}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+            {p.moreMenu}
           </div>
         </div>
       </section>
 
-      <nav aria-label="Sections" role="tablist" className="flex gap-[30px] border-b border-black/[0.08] dark:border-white/[0.08] text-[15px]">
-        {([['details', 'Details'], ['notes', `Notes (${file.notes ? 1 : 0})`], ['sharing', 'Sharing']] as const).map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-            className={`relative py-3 px-0.5 ${tab === id ? 'text-black dark:text-white' : 'text-black/52 dark:text-white/52 hover:text-black dark:hover:text-white'}`}>
-            {label}
-            {tab === id && <motion.span layoutId="vb-media-tab" className="absolute inset-x-0 -bottom-px h-0.5 bg-black dark:bg-white" transition={{ type: 'spring', stiffness: 170, damping: 20 }} />}
-          </button>
-        ))}
-      </nav>
+      <SectionTabs tab={tab} onTab={setTab} notes={file.notes ? 1 : 0} />
 
       {tab === 'details' && (
         <section className="grid gap-9 md:grid-cols-[340px_minmax(0,1fr)]">
-          <div>
+          <div className="min-w-0">
             <strong className="font-medium text-[16px]">Media info</strong>
-            <dl className="mt-2.5">
-              {([
-                ['Type', `Video (${ext})`],
-                ['Size', p.sizeText],
-                ['Resolution', dims ? `${dims.w} × ${dims.h}` : '—'],
-                ['Duration', dur ? fmt(dur) : '—'],
-                ['Stored', p.isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel'],
-                ['Expires', p.expiresText],
-              ] as [string, string][]).map(([k, v]) => (
-                <div key={k} className="grid grid-cols-[110px_1fr] py-2 text-[14.5px]">
-                  <dt className="text-black/52 dark:text-white/52">{k}</dt>
-                  <dd className="flex items-center gap-2.5 min-w-0">{v}
-                    {k === 'Expires' && p.onChangeExpiry && <button type="button" onClick={p.onChangeExpiry} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Change</button>}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            <InfoList rows={[
+              { label: 'Type', value: `Video (${ext})` },
+              { label: 'Size', value: p.sizeText },
+              { label: 'Resolution', value: dims ? `${dims.w} × ${dims.h}` : '—' },
+              { label: 'Duration', value: dur ? fmt(dur) : '—' },
+              { label: 'Stored', value: p.isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel' },
+              { label: 'Expires', value: p.expiresText, action: p.onChangeExpiry && <button type="button" onClick={p.onChangeExpiry} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Change</button> },
+              ...(p.extraRows ?? []),
+            ]} />
             {p.expiryEditor}
           </div>
           <div className="flex flex-col gap-3.5">
@@ -429,30 +474,29 @@ const MediaPreview: React.FC<Props> = (p) => {
         </section>
       )}
 
-      {tab === 'notes' && (
-        <section className="max-w-[640px]">
-          {file.notes
-            ? <p className="text-[15px] leading-[1.6] text-black/80 dark:text-white/80 whitespace-pre-wrap break-words">{file.notes}</p>
-            : <p className="text-[15px] text-black/52 dark:text-white/52">No note on this drop. Notes are added when you upload.</p>}
-        </section>
-      )}
+      {tab === 'notes' && <NotesPanel notes={file.notes} />}
 
-      {tab === 'sharing' && (
-        <section className="max-w-[560px] flex flex-col gap-3">
-          <div className="h-12 rounded-[15px] border border-black/[0.09] dark:border-white/[0.1] bg-black/[0.02] dark:bg-white/[0.04] flex items-center gap-2.5 pl-3.5 pr-1.5 text-[14px]">
-            <LinkIcon size={16} className="flex-none text-black/55 dark:text-white/55" />
-            <span className="flex-1 min-w-0 truncate" title={p.shareUrl}>{p.shareUrl.replace(/^https?:\/\//, '')}</span>
-            <button type="button" onClick={p.onCopyLink} className="h-9 px-3.5 rounded-[11px] bg-black text-white dark:bg-white dark:text-black text-[13px] font-semibold">Copy</button>
-          </div>
-          {p.accessLine}
-          <span className="flex flex-wrap gap-2">
-            {p.onShare && <button type="button" onClick={p.onShare} className={`${ib} !w-auto px-4 gap-2 text-[14px]`}><LinkIcon size={16} /> Manage access</button>}
-            <button type="button" onClick={p.onShowQR} className={`${ib} !w-auto px-4 gap-2 text-[14px]`}><QrCode size={16} /> Show QR code</button>
-          </span>
-        </section>
-      )}
+      {tab === 'sharing' && <SharingPanel shareUrl={p.shareUrl} onCopyLink={p.onCopyLink} accessLine={p.accessLine} onShare={p.onShare} onShowQR={p.onShowQR} />}
     </div>
   );
 };
 
 export default MediaPreview;
+
+/** True on phone-width screens while `open`; also hides the floating tab bar (html.vb-sheet-open). */
+function usePhoneSheet(open: boolean): boolean {
+  const query = '(max-width: 639.98px)';
+  const [phone, setPhone] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const sync = () => setPhone(mq.matches);
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+  useEffect(() => {
+    if (!open || !phone) return;
+    document.documentElement.classList.add('vb-sheet-open');
+    return () => document.documentElement.classList.remove('vb-sheet-open');
+  }, [open, phone]);
+  return phone;
+}

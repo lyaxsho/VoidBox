@@ -1,11 +1,11 @@
 import { trashRequest } from '../lib/trash';
 import { Atmosphere } from './approved/atmosphere';
-import { IconAction, DeleteHold, PrimaryAction } from './approved/controls';
-import CopyChip from './CopyChip';
-import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { PrimaryAction } from './approved/controls';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, Download, Clock, Code, Eye, QrCode, X, AlertTriangle, Plus, File as FileIcon, Link as LinkIcon, Star, Database, Calendar, Lock, Globe, UserPlus } from './icons';
+import { Download, Clock, Code, Eye, X, AlertTriangle, File as FileIcon, Lock, ExternalLink } from './icons';
+import { InfoList, MoreMenu, NotesPanel, PreviewHeader, PreviewTitle, RenameField, SectionTabs, SharingPanel, TagsEditor, panel, primaryBtn, secondaryBtn, type PreviewTab } from './PreviewChrome';
 import { QRCodeSVG } from 'qrcode.react';
 import MediaPreview from './MediaPreview';
 import { FileItem, PageType } from '../types';
@@ -22,27 +22,6 @@ const PdfPreview = lazy(() => import('./PdfPreview'));
 import { ArchiveView, CsvView, DocxView, FontView, HeicView, Note, SheetView, SniffView } from './FileViewers';
 import { ZIP_LIKE } from '../lib/zipList';
 const CodeBlock = lazy(() => import('./CodeBlock'));
-
-function DeleteButton({ slug, onDeleted }: { slug: string; fileName?: string; onDeleted: () => void; theme: 'dark' | 'light' }) {
-  const toast = useToast();
-  const [deleting, setDeleting] = useState(false);
-
-  const doDelete = async () => {
-    setDeleting(true);
-    try {
-      const operation = crypto.randomUUID();
-      const result = await trashRequest<{ moved: string[] }>('', { slugs: [slug], operation });
-      if (!result.moved.length) throw new Error('File could not be moved to Trash');
-      sessionStorage.setItem('voidbox-trash-undo', JSON.stringify({ operation, count: 1, expiresAt: Date.now() + 10000 }));
-      invalidatePreviewCache(slug);
-      onDeleted();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not move file to Trash');
-    } finally { setDeleting(false); }
-  };
-
-  return <DeleteHold disabled={deleting} doneLabel="Moved" onHold={() => void doDelete()}>Hold to move to Trash</DeleteHold>;
-}
 
 const CODE_EXTS = new Set([
   'md','markdown','html','htm','css','scss','less','sass',
@@ -206,17 +185,23 @@ interface FilePreviewPageProps {
   user?: User | null;
   folders?: string[];
   onOpenFolder?: (folder: string) => void;
-  onUpdateFile?: (slug: string, patch: Partial<Pick<FileItem, 'folder' | 'tags' | 'starred'>>) => Promise<void>;
+  onUpdateFile?: (slug: string, patch: Partial<Pick<FileItem, 'folder' | 'tags' | 'starred' | 'name'>>) => Promise<void>;
   onRefresh?: () => void;
 }
 
 const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, theme, user, folders = [], onOpenFolder, onUpdateFile, onRefresh }) => {
   const toast = useToast();
   const [editor, setEditor] = useState<'tags' | 'folder' | 'expiry' | null>(null);
-  const [tag, setTag] = useState('');
   const [expiryChoice, setExpiryChoice] = useState<ExpiryPreset['value']>('none');
   const [expiryDate, setExpiryDate] = useState('');
   const [saving, setSaving] = useState(false);
+  // Rename (owner, from the ⋯ menu): the new name shows at once and rolls back if saving fails.
+  const [renaming, setRenaming] = useState(false);
+  const [nameOverride, setNameOverride] = useState<string | null>(null);
+  const [trashing, setTrashing] = useState(false);
+  const [tab, setTab] = useState<PreviewTab>('details');
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
   const initialSlug = (file as any).slug || file.id;
   const cachedInfo = peekFileInfo(initialSlug);
   const cachedNote = peekNoteContent(initialSlug);
@@ -542,6 +527,14 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     };
   }, []);
 
+  // Esc closes the QR popup (the backdrop click closes it too).
+  useEffect(() => {
+    if (!showQR) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setShowQR(false); } };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [showQR]);
+
   useEffect(() => {
     if (isChannelMismatch) {
       setNoteContent(null);
@@ -756,7 +749,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     preview = <video src={previewUrl || getDownloadUrl(slug)} controls className={`mx-auto max-h-96 rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
   } else if (fileInfo?.mimetype?.startsWith('audio/')) {
     preview = (
-      <audio controls onError={() => setPreviewFailed(true)} className={`mx-auto w-full max-w-2xl mb-6${theme === 'dark' ? ' bg-white text-black' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white', color: 'black' } : {}}>
+      <audio ref={audioRef} controls onPlay={() => setAudioPlaying(true)} onPause={() => setAudioPlaying(false)} onError={() => setPreviewFailed(true)} className={`mx-auto w-full max-w-2xl mb-6${theme === 'dark' ? ' bg-white text-black' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white', color: 'black' } : {}}>
         <source src={previewUrl || getDownloadUrl(slug)} type={fileInfo.mimetype} />
         Your browser does not support the audio element.
       </audio>
@@ -773,20 +766,18 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       (() => {
         if (!noteContent) return null;
         const lines = noteContent.split('\n');
-        const title = lines[0];
-        const underline = lines[1] && /^[=\-]+$/.test(lines[1]) ? lines[1] : null;
-        const rest = underline ? lines.slice(2).join('\n') : lines.slice(1).join('\n');
+        // Notes saved with a title start with "Title" then a ===== line; anything else is all body.
+        const titled = lines.length > 1 && /^[=\-]{3,}$/.test(lines[1].trim());
+        const title = titled ? lines[0] : '';
+        const rest = titled ? lines.slice(2).join('\n') : noteContent;
         return (
-          <pre
-            className="mx-auto w-full max-w-2xl rounded-2xl mb-6 p-6 overflow-x-auto whitespace-pre-wrap break-words text-left text-base border border-black/10 dark:border-white/10 bg-white text-black dark:bg-[#0b0b0d] dark:text-white"
-            style={{ fontFamily: 'Inter, sans-serif' }}
+          <article
+            className="mx-auto w-full min-w-0 max-w-2xl rounded-2xl mb-0 sm:mb-6 p-4 sm:p-6 text-left border border-black/10 dark:border-white/10 bg-white text-black dark:bg-[#0b0b0d] dark:text-white"
           >
-            <div className="text-center">
-              <div className="font-semibold text-lg mb-1">{title}</div>
-              {underline && <div className="text-center mb-3">{underline}</div>}
-            </div>
-            {rest}
-          </pre>
+            {title.trim() && <h2 className="font-semibold text-[17px] sm:text-lg leading-snug mb-3 [overflow-wrap:anywhere]">{title}</h2>}
+            {/* Notes keep their line breaks but wrap long words and links on phones, never scroll sideways. */}
+            <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-[15px] sm:text-base leading-relaxed">{rest.replace(/^\n+/, '')}</div>
+          </article>
         );
       })()
     );
@@ -876,7 +867,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     }).format(new Date(dateStr));
   };
 
-  const fileName = fileInfo?.name || file.name;
+  const fileName: string = nameOverride ?? (fileInfo?.name || file.name);
   const shareUrl = new URL('/file/' + slug, window.location.origin).href;
   const canEdit = Boolean(onUpdateFile);
   const isVideoLayout = Boolean(fileInfo?.mimetype?.startsWith('video/')) && !isChannelMismatch;
@@ -887,7 +878,6 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     try {
       await update();
       setEditor(null);
-      setTag('');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not save file details.');
     } finally {
@@ -908,6 +898,89 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     onRefresh?.();
   }
   const invalidCustomExpiry = expiryChoice === 'custom' && !(new Date(expiryDate).getTime() > Date.now());
+
+  async function rename(next: string) {
+    if (!onUpdateFile) return;
+    const previous = fileName;
+    setRenaming(false);
+    setNameOverride(next);
+    try {
+      await onUpdateFile(slug, { name: next });
+      invalidateFileInfo(slug);
+      setFileInfo((info: any) => (info ? { ...info, name: next } : info));
+      toast.success('Renamed');
+    } catch (err) {
+      setNameOverride(previous);
+      toast.error(err instanceof Error ? err.message : 'Could not rename the file.');
+    }
+  }
+
+  /** Instant: no confirm, no hold. My Drops then shows "File moved to Trash" with Undo (LibraryPage
+   *  reads voidbox-trash-undo), and Undo restores it through /mydrops/trash/restore. */
+  async function moveToTrash() {
+    if (trashing) return;
+    setTrashing(true);
+    try {
+      const operation = crypto.randomUUID();
+      const result = await trashRequest<{ moved: string[] }>('', { slugs: [slug], operation });
+      if (!result.moved.length) throw new Error('File could not be moved to Trash');
+      sessionStorage.setItem('voidbox-trash-undo', JSON.stringify({ operation, count: 1, expiresAt: Date.now() + 10000 }));
+      invalidatePreviewCache(slug);
+      onRefresh?.();
+      onPageChange('library');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not move file to Trash');
+      setTrashing(false);
+    }
+  }
+
+  const openShare = () => openShareDialog({ slug, name: fileName, storage_mode: fileInfo?.storage_mode });
+  const header = (
+    <PreviewHeader backLabel={user ? 'My Drops' : 'Home'} onBack={() => onPageChange('library')}
+      folder={file.folder} onOpenFolder={onOpenFolder} fileName={fileName}
+      canStar={canEdit} starred={!!file.starred} saving={saving}
+      onStar={() => void saveDetails(() => onUpdateFile!(slug, { starred: !file.starred }))}
+      onShare={isOwner ? openShare : copyLink} shareLabel={isOwner ? 'Share' : 'Copy link'} />
+  );
+  const moreMenu = (
+    <MoreMenu onCopyLink={copyLink} onShowQR={() => setShowQR(true)}
+      onRename={canEdit ? () => setRenaming(true) : undefined}
+      folders={folders} folder={file.folder}
+      onMove={canEdit ? (folder) => void saveDetails(() => onUpdateFile!(slug, { folder })) : undefined}
+      onTrash={canEdit ? () => void moveToTrash() : undefined}
+      saving={saving} trashing={trashing} />
+  );
+  const titleNode = renaming && canEdit
+    ? <RenameField name={fileName} onSave={(next) => void rename(next)} onCancel={() => setRenaming(false)} />
+    : <PreviewTitle name={fileName} />;
+  const expiryEditor = editor === 'expiry' ? (
+    <form className="vb-glass rounded-2xl p-3 mt-2 space-y-2 max-w-[420px]" onSubmit={(e) => { e.preventDefault(); if (!invalidCustomExpiry) void saveDetails(saveExpiry); }}
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setEditor(null); } }}>
+      <label className="block text-xs font-medium">Delete after
+        <select className="vb-field mt-1" value={expiryChoice} onChange={(e) => setExpiryChoice(e.target.value as ExpiryPreset['value'])}>
+          <option value="none">Never</option>
+          {EXPIRY_PRESETS.map((preset) => <option key={preset.value} value={preset.value}>{preset.label}</option>)}
+        </select>
+      </label>
+      {expiryChoice === 'custom' && <input aria-label="Custom expiry" type="datetime-local" className="vb-field" min={getMinDateTimeString()} value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />}
+      <button className="vb-primary" disabled={saving || invalidCustomExpiry}>Save expiry</button>
+    </form>
+  ) : null;
+  const changeExpiry = canEdit ? () => setEditor(editor === 'expiry' ? null : 'expiry') : undefined;
+  const sizeText = formatSize(fileInfo?.size ?? file.size);
+  const addedText = fileInfo?.created_at ? formatDate(fileInfo.created_at) : '—';
+  const expiresText = fileInfo?.expiry_at ? formatDate(fileInfo.expiry_at) : 'Never';
+  const extraRows = [
+    { label: 'Downloads', value: String(fileInfo?.download_count ?? 0) },
+    ...(canEdit ? [{ label: 'Folder', value: file.folder || 'None' }] : []),
+  ];
+  const accessLine = <AccessLine access={shareAccess} sharedCount={sharedCount} role={fileInfo?.role} />;
+  // Action row for non-video files: Play (audio) or Open (PDF, pictures) where it applies, then Download.
+  const mime: string = fileInfo?.mimetype || '';
+  const viewable = !isChannelMismatch && !tooLargeToPreview && !previewFailed;
+  const isAudio = viewable && mime.startsWith('audio/');
+  const canOpen = viewable && (mime === 'application/pdf' || (mime.startsWith('image/') && kind !== 'heic'));
+  const downloadLabel = downloading ? (downloadProgress > 0 ? `${downloadProgress}%` : 'Starting…') : 'Download';
 
   if (loading) return <PreviewSkeleton />;
   if (noAccess) return (
@@ -937,53 +1010,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     >
       {!user && <Atmosphere kind="share" />}
       <div className="max-w-[1280px] mx-auto">
-        {!isVideoLayout && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="flex items-center justify-between gap-2 mb-8"
-        >
-          <nav aria-label="Breadcrumb" className="min-w-0 flex flex-wrap items-center gap-2 text-sm text-neutral-600 dark:text-neutral-400">
-          <motion.button
-            onClick={() => onPageChange('library')}
-            className="flex items-center gap-2 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white transition-colors shrink-0"
-            whileHover={{ scale: 1.05, x: -5 }}
-            whileTap={{ scale: 0.95 }}
-            title="Back to Library"
-          >
-            <ArrowLeft size={20} />
-            <span className="whitespace-nowrap">{user ? 'My Drops' : 'Home'}</span>
-          </motion.button>
-          {file.folder && onOpenFolder && <><span aria-hidden="true">/</span><button type="button" className="hover:underline" onClick={() => onOpenFolder(file.folder!)}>{file.folder}</button></>}
-          <span aria-hidden="true">/</span><span className="truncate min-w-0" aria-current="page">{fileInfo?.name || file.name}</span>
-          </nav>
-
-          <div className="flex items-center gap-2 sm:gap-3">
-            <motion.button
-              onClick={handleDownload}
-              disabled={downloading || isChannelMismatch}
-              className="vb-primary disabled:opacity-50 disabled:cursor-not-allowed" aria-label="Download"
-              whileHover={downloading || isChannelMismatch ? {} : { scale: 1.05 }}
-              whileTap={downloading || isChannelMismatch ? {} : { scale: 0.95 }}
-              title={downloading ? 'Downloading' : isChannelMismatch ? 'Access Denied' : 'Download'}
-            >
-              {downloading ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                  <span className="hidden sm:inline whitespace-nowrap">
-                    {downloadProgress > 0 ? `Downloading… ${downloadProgress}%` : 'Downloading…'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Download size={18} />
-                  <span className="hidden sm:inline whitespace-nowrap">Download</span>
-                </>
-              )}
-            </motion.button>
-          </div>
-        </motion.div>
-        )}
+        <div className="mb-6">{header}</div>
 
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -1138,164 +1165,93 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
             file={file}
             src={previewUrl || getDownloadUrl(slug, { preview: true })}
             fileName={fileName}
-            sizeText={formatSize(fileInfo?.size ?? file.size)}
-            addedText={fileInfo?.created_at ? formatDate(fileInfo.created_at) : '—'}
-            expiresText={fileInfo?.expiry_at ? formatDate(fileInfo.expiry_at) : 'Never'}
+            title={titleNode}
+            sizeText={sizeText}
+            addedText={addedText}
+            expiresText={expiresText}
             shareUrl={shareUrl}
             isSecure={isSecure}
-            accessLine={<AccessLine access={shareAccess} sharedCount={sharedCount} role={fileInfo?.role} />}
-            onShare={isOwner ? () => openShareDialog({ slug, name: fileName, storage_mode: fileInfo?.storage_mode }) : undefined}
+            accessLine={accessLine}
+            onShare={isOwner ? openShare : undefined}
             canEdit={canEdit}
             saving={saving}
             downloading={downloading}
             downloadProgress={downloadProgress}
-            backLabel={user ? 'My Drops' : 'Home'}
-            onBack={() => onPageChange('library')}
-            onOpenFolder={onOpenFolder}
-            onStar={() => void saveDetails(() => onUpdateFile!(slug, { starred: !file.starred }))}
             onTags={(next) => void saveDetails(() => onUpdateFile!(slug, { tags: next }))}
             onCopyLink={copyLink}
             onShowQR={() => setShowQR(true)}
             onDownload={handleDownload}
-            onChangeExpiry={canEdit ? () => setEditor(editor === 'expiry' ? null : 'expiry') : undefined}
-            expiryEditor={editor === 'expiry' ? (
-              <form className="vb-glass rounded-2xl p-3 mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); if (!invalidCustomExpiry) void saveDetails(saveExpiry); }}>
-                <label className="block text-xs font-medium">Delete after
-                  <select className="vb-field mt-1" value={expiryChoice} onChange={(e) => setExpiryChoice(e.target.value as ExpiryPreset['value'])}>
-                    <option value="none">Never</option>
-                    {EXPIRY_PRESETS.map((preset) => <option key={preset.value} value={preset.value}>{preset.label}</option>)}
-                  </select>
-                </label>
-                {expiryChoice === 'custom' && <input aria-label="Custom expiry" type="datetime-local" className="vb-field" min={getMinDateTimeString()} value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />}
-                <button className="vb-primary" disabled={saving || invalidCustomExpiry}>Save expiry</button>
-              </form>
-            ) : null}
-            moreMenu={canEdit ? (
-              <>
-                <label className="block px-3 pt-2 pb-1.5 text-[12px] text-black/55 dark:text-white/55">Move to folder
-                  <select aria-label="Move to folder" className="vb-field mt-1 !h-9 !text-[13px]" disabled={saving} value={file.folder ?? ''} onChange={(e) => { const folder = e.target.value; void saveDetails(() => onUpdateFile!(slug, { folder })); }}>
-                    <option value="">No folder</option>
-                    {folders.map((f) => <option key={f} value={f}>{f}</option>)}
-                  </select>
-                </label>
-                <div className="px-1.5 pb-1"><DeleteButton slug={slug} fileName={fileName} onDeleted={() => { onRefresh?.(); onPageChange('library'); }} theme={theme} /></div>
-              </>
-            ) : null}
+            onChangeExpiry={changeExpiry}
+            expiryEditor={expiryEditor}
+            moreMenu={moreMenu}
+            extraRows={extraRows}
           />
         ) : (
-        <div className="grid items-start gap-6 xl:gap-7 lg:grid-cols-[minmax(0,1fr)_380px]">
-          <section aria-label="File viewer" className="rounded-[26px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] min-w-0 overflow-hidden">
-            <div className="flex items-center gap-3.5 px-5 py-4 border-b border-black/[0.07] dark:border-white/[0.07]">
-              <span className="w-11 h-11 flex-none rounded-xl flex items-center justify-center bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08]"><FileIcon size={19} /></span>
-              <span className="flex flex-col min-w-0">
-                <strong className="font-medium text-[16px] truncate">{fileName}</strong>
-                <span className="text-[13px] text-black/55 dark:text-white/55 truncate tabular">
-                  {(fileName.split('.').pop() || 'file').toUpperCase()} · {formatSize(fileInfo?.size ?? file.size)}{fileInfo?.created_at ? ` · added ${formatDate(fileInfo.created_at)}` : ''}
-                </span>
+        <div className="flex flex-col gap-6">
+          <div className="grid items-start gap-6 lg:gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
+            <section aria-label="File viewer" className="rounded-[26px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] min-w-0 overflow-hidden">
+              <div className="p-2.5 sm:p-5 min-h-[240px] sm:min-h-[520px] flex flex-col justify-center">
+                {preview ?? <div className="flex flex-col items-center gap-3 py-12 text-black/55 dark:text-white/55"><FileIcon size={34} /><p>Preview unavailable for this file.</p></div>}
+              </div>
+            </section>
+
+            <div className="min-w-0 flex flex-col gap-[18px] lg:pt-2.5">
+              {titleNode}
+              <span className="text-[14.5px] text-black/52 dark:text-white/52 flex flex-wrap gap-x-3.5 gap-y-1 tabular">
+                {(fileName.split('.').pop() || 'file').toUpperCase()}<span aria-hidden="true">·</span>{sizeText}<span aria-hidden="true">·</span>{addedText}
               </span>
-              <span className="ml-auto flex items-center gap-1">
-                <IconAction type="button" onClick={copyLink} aria-label="Copy share link" title="Copy share link" className="w-10 h-10 rounded-xl flex items-center justify-center hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"><LinkIcon size={18} /></IconAction>
-                {canEdit && (
-                  <IconAction type="button" disabled={saving} onClick={() => void saveDetails(() => onUpdateFile!(slug, { starred: !file.starred }))} aria-pressed={!!file.starred} aria-label={file.starred ? 'Remove star' : 'Star'} title={file.starred ? 'Remove star' : 'Star'} className="w-10 h-10 rounded-xl flex items-center justify-center hover:bg-black/[0.05] dark:hover:bg-white/[0.07]">
-                    <Star size={18} className={file.starred ? 'fill-current' : ''} />
-                  </IconAction>
+              {file.notes && <p className="text-[15px] leading-[1.55] text-black/75 dark:text-white/75 whitespace-pre-wrap break-words">Your note: {file.notes}</p>}
+              {canEdit && <TagsEditor tags={tags} saving={saving} onTags={(next) => void saveDetails(() => onUpdateFile!(slug, { tags: next }))} />}
+              <div className="flex gap-2.5 mt-1.5 min-w-0">
+                {isAudio && (
+                  <button type="button" className={`${primaryBtn} max-sm:flex-1`} onClick={() => { const a = audioRef.current; if (!a) return; if (a.paused) void a.play().catch(() => {}); else a.pause(); }}>
+                    {audioPlaying
+                      ? <><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>Pause</>
+                      : <><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>Play</>}
+                  </button>
                 )}
-                <button type="button" onClick={() => setShowQR(true)} aria-label="Show QR code" title="QR code" className="w-10 h-10 rounded-xl flex items-center justify-center hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"><QrCode size={18} /></button>
-              </span>
-            </div>
-            <div className="p-4 sm:p-5 min-h-[520px] flex flex-col justify-center">
-              {preview ?? <div className="flex flex-col items-center gap-3 py-12 text-black/55 dark:text-white/55"><FileIcon size={34} /><p>Preview unavailable for this file.</p></div>}
-            </div>
-          </section>
-
-          <aside aria-label="File details" className="min-w-0 flex flex-col gap-5">
-            <div className="flex flex-col gap-2">
-              <h1 className="font-serif font-normal text-[34px] xl:text-[38px] leading-[1.06] tracking-[-0.02em] [overflow-wrap:anywhere]">{fileName}</h1>
-              {file.notes && <p className="text-[15px] leading-relaxed text-black/60 dark:text-white/60 whitespace-pre-wrap break-words">{file.notes}</p>}
-            </div>
-            {canEdit && (
-              <div className="flex flex-wrap gap-2 items-center">
-                {tags.map((value) => (
-                  <IconAction disabled={saving} key={value} type="button" aria-label={`Remove tag ${value}`}
-                    className="h-[34px] px-3.5 rounded-full border border-black/12 dark:border-white/14 bg-black/[0.02] dark:bg-white/[0.04] text-[13.5px] inline-flex items-center gap-1.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-                    onClick={() => void saveDetails(() => onUpdateFile!(slug, { tags: tags.filter((current) => current !== value) }))}>{value}<X size={12} className="opacity-60" /></IconAction>
-                ))}
-                {tags.length < 12 && <IconAction type="button" aria-label="Add tag" className="w-[34px] h-[34px] rounded-full border border-dashed border-black/25 dark:border-white/25 flex items-center justify-center hover:bg-black/[0.04] dark:hover:bg-white/[0.06]" onClick={() => setEditor(editor === 'tags' ? null : 'tags')}><Plus size={15} /></IconAction>}
+                {canOpen && (
+                  <a href={getDownloadUrl(slug, { preview: true })} target="_blank" rel="noopener noreferrer" className={`${primaryBtn} max-sm:flex-1`}>
+                    <ExternalLink size={17} className="flex-none" /> Open
+                  </a>
+                )}
+                <button type="button" onClick={handleDownload} disabled={downloading || isChannelMismatch}
+                  className={`${isAudio || canOpen ? secondaryBtn : primaryBtn} max-sm:flex-1`}>
+                  <Download size={17} className="flex-none" /> <span className="truncate">{downloadLabel}</span>
+                </button>
+                {moreMenu}
               </div>
-            )}
-            {editor === 'tags' && (
-              <form className="flex gap-2 -mt-2" onSubmit={(e) => {
-                e.preventDefault();
-                const value = tag.trim();
-                if (!value || tags.includes(value)) return;
-                void saveDetails(() => onUpdateFile!(slug, { tags: [...tags, value] }));
-              }}>
-                <input aria-label="New tag" autoFocus className="vb-field" maxLength={60} value={tag} onChange={(e) => setTag(e.target.value)} />
-                <button className="vb-primary" disabled={saving || !tag.trim() || tags.includes(tag.trim())}>Add</button>
-              </form>
-            )}
-            <dl className="border-y border-black/[0.08] dark:border-white/[0.08] py-2 text-[14.5px]">
-              {([
-                [FileIcon, 'Type', fileInfo?.mimetype || file.mimetype || 'Unknown'],
-                [Database, 'Size', formatSize(fileInfo?.size ?? file.size)],
-                [Calendar, 'Added', fileInfo?.created_at ? formatDate(fileInfo.created_at) : '—'],
-                [isSecure ? Lock : Database, 'Stored', isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel'],
-                [Clock, 'Expires', fileInfo?.expiry_at ? formatDate(fileInfo.expiry_at) : 'Never'],
-                [Download, 'Downloads', String(fileInfo?.download_count ?? 0)],
-              ] as [React.ComponentType<any>, string, string][]).map(([Icon, label, value]) => (
-                <div key={label} className="grid grid-cols-[22px_100px_minmax(0,1fr)] items-center gap-2.5 py-2">
-                  <Icon size={16} className="text-black/50 dark:text-white/50" />
-                  <dt className="text-black/55 dark:text-white/55">{label}</dt>
-                  <dd className="min-w-0 break-words flex items-center gap-2.5">{value}
-                    {label === 'Expires' && canEdit && <button type="button" className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline" onClick={() => setEditor(editor === 'expiry' ? null : 'expiry')}>Change</button>}
-                  </dd>
+            </div>
+          </div>
+
+          <SectionTabs tab={tab} onTab={setTab} notes={file.notes ? 1 : 0} />
+
+          {tab === 'details' && (
+            <section className="grid gap-9 md:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+              <div className="min-w-0">
+                <strong className="font-medium text-[16px]">File info</strong>
+                <InfoList rows={[
+                  { label: 'Type', value: fileInfo?.mimetype || file.mimetype || 'Unknown' },
+                  { label: 'Size', value: sizeText },
+                  { label: 'Added', value: addedText },
+                  { label: 'Stored', value: isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel' },
+                  { label: 'Expires', value: expiresText, action: changeExpiry && <button type="button" onClick={changeExpiry} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Change</button> },
+                  ...extraRows,
+                ]} />
+                {expiryEditor}
+              </div>
+              {file.notes && (
+                <div className={`${panel} self-start px-4 py-3.5 flex items-center gap-3.5`}>
+                  <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+                    <strong className="font-medium text-[14.5px]">Your note</strong>
+                    <span className="text-[13px] text-black/52 dark:text-white/52 line-clamp-2">{file.notes}</span>
+                  </span>
                 </div>
-              ))}
-            </dl>
-            {editor === 'expiry' && (
-              <form className="vb-glass rounded-2xl p-3 -mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); if (!invalidCustomExpiry) void saveDetails(saveExpiry); }}>
-                <label className="block text-xs font-medium">Delete after
-                  <select className="vb-field mt-1" value={expiryChoice} onChange={(e) => setExpiryChoice(e.target.value as ExpiryPreset['value'])}>
-                    <option value="none">Never</option>
-                    {EXPIRY_PRESETS.map((preset) => <option key={preset.value} value={preset.value}>{preset.label}</option>)}
-                  </select>
-                </label>
-                {expiryChoice === 'custom' && <input aria-label="Custom expiry" type="datetime-local" className="vb-field" min={getMinDateTimeString()} value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />}
-                <button className="vb-primary" disabled={saving || invalidCustomExpiry}>Save expiry</button>
-              </form>
-            )}
-
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="font-serif font-normal text-[24px] leading-none">Share</h2>
-                {isOwner && <PrimaryAction type="button" className="vb-share-btn" onClick={() => openShareDialog({ slug, name: fileName, storage_mode: fileInfo?.storage_mode })}><UserPlus size={15} />Share</PrimaryAction>}
-              </div>
-              <div className="h-12 rounded-[15px] border border-black/[0.09] dark:border-white/[0.1] bg-black/[0.02] dark:bg-white/[0.04] flex items-center gap-2.5 pl-3.5 pr-1.5 text-[14px]">
-                <LinkIcon size={16} className="flex-none text-black/55 dark:text-white/55" />
-                <span className="flex-1 min-w-0 truncate" title={shareUrl}>{shareUrl.replace(/^https?:\/\//, '')}</span>
-                <CopyChip onCopy={copyLink} />
-              </div>
-              <AccessLine access={shareAccess} sharedCount={sharedCount} role={fileInfo?.role} />
-            </div>
-
-            {canEdit && (
-              <div className="rounded-[24px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] p-4 flex items-center gap-4">
-                <svg aria-hidden="true" width="96" height="70" viewBox="0 0 190 130" className="flex-none"><defs><linearGradient id="vbpv-f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#2e2f35" /><stop offset="1" stopColor="#121214" /></linearGradient><radialGradient id="vbpv-g" cx=".5" cy=".5" r=".5"><stop offset="0" stopColor="#e6e3ff" stopOpacity=".8" /><stop offset="1" stopColor="#e6e3ff" stopOpacity="0" /></radialGradient></defs><path d="M40 18h46l12 12h62a8 8 0 0 1 8 8v80H32V26a8 8 0 0 1 8-8z" fill="url(#vbpv-f)" /><ellipse cx="100" cy="50" rx="56" ry="10" fill="url(#vbpv-g)" /><path d="M14 52h58l12-12h88a8 8 0 0 1 8 9l-10 72H24z" fill="url(#vbpv-f)" stroke="rgba(255,255,255,.4)" /></svg>
-                <span className="flex flex-col gap-1.5 min-w-0">
-                  <strong className="font-medium text-[15.5px] truncate">{file.folder ? `In ${file.folder}` : 'Not in a folder'}</strong>
-                  {editor === 'folder' ? (
-                    <select aria-label="Destination folder" className="vb-field" disabled={saving} value={file.folder ?? ''} onChange={(e) => { const folder = e.target.value; void saveDetails(() => onUpdateFile!(slug, { folder })); }}>
-                      <option value="">No folder</option>
-                      {folders.map((folder) => <option key={folder} value={folder}>{folder}</option>)}
-                    </select>
-                  ) : (
-                    <button type="button" className="text-left text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline" onClick={() => setEditor('folder')}>Move to folder</button>
-                  )}
-                </span>
-              </div>
-            )}
-            {canEdit && <div><DeleteButton slug={slug} fileName={fileName} onDeleted={() => { onRefresh?.(); onPageChange('library'); }} theme={theme} /></div>}
-          </aside>
+              )}
+            </section>
+          )}
+          {tab === 'notes' && <NotesPanel notes={file.notes} />}
+          {tab === 'sharing' && <SharingPanel shareUrl={shareUrl} onCopyLink={copyLink} accessLine={accessLine} onShare={isOwner ? openShare : undefined} onShowQR={() => setShowQR(true)} />}
         </div>
         )}
 

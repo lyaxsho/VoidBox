@@ -181,6 +181,8 @@ export function usePlayerEngine(slug: string, nativeSrc: string) {
     keepOriginal, notice, dismissNotice: () => setNotice(null),
     pickAudio, useOriginalAudio, fallbackPicture, restartAt,
     subs, cues, subProgress, subError, chooseSubs, addSubtitleFile, toggleSubs,
+    /** Something for CC to turn on: a text track in the file or a subtitle file picked before. */
+    hasSubs: Boolean(lastSubs || tracks?.subtitles.some((s) => s.text)),
   };
 }
 
@@ -196,16 +198,24 @@ export function SubtitleOverlay({ cues, time }: { cues: Cue[]; time: number }) {
 
 const RATES_ALL = [0.75, 1, 1.25, 1.5, 2];
 
-export function PlayerMenu({ engine, rate, onRate, onClose, getTime }: {
+export function PlayerMenu({ engine, rate, onRate, onClose, getTime, focus }: {
   engine: ReturnType<typeof usePlayerEngine>;
   rate: number;
   onRate: (r: number) => void;
   onClose: () => void;
   getTime: () => number;
+  /** 'subs': opened from CC with no subtitles, so jump to "Add subtitle file…". */
+  focus?: 'subs' | null;
 }) {
   const { tracks } = engine;
   const fileInput = useRef<HTMLInputElement>(null);
+  const addSubs = useRef<HTMLButtonElement>(null);
   const [speedOpen, setSpeedOpen] = useState(false);
+  useEffect(() => {
+    if (focus !== 'subs' || !addSubs.current) return;
+    addSubs.current.scrollIntoView({ block: 'nearest' });
+    addSubs.current.focus({ preventScroll: true });
+  }, [focus]);
   const item = 'w-full flex items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-left text-[13.5px] hover:bg-white/[0.07] focus-visible:bg-white/[0.09]';
   const check = (on: boolean) => <span className="w-4 flex-none text-[#cfc9ff]" aria-hidden="true">{on ? '✓' : ''}</span>;
   const label = 'px-2.5 pt-2 pb-1 text-[11px] uppercase tracking-[0.12em] text-white/45';
@@ -213,7 +223,7 @@ export function PlayerMenu({ engine, rate, onRate, onClose, getTime }: {
   return (
     <div role="dialog" aria-label="Playback settings" data-player-menu
       onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}
-      className="vb-player-menu absolute bottom-[78px] right-3 z-[6] w-[300px] max-h-[calc(100%-96px)] overflow-y-auto rounded-2xl max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:right-0 max-sm:z-[100] max-sm:w-auto max-sm:max-h-[70vh] max-sm:rounded-b-none max-sm:pb-6 border border-white/12 bg-[rgba(17,17,20,.94)] p-1.5 text-[#f2f2f2] shadow-[0_24px_60px_-20px_rgba(0,0,0,.8)] backdrop-blur-[16px]">
+      className="vb-player-menu absolute bottom-[78px] right-3 z-[6] w-[300px] max-h-[calc(100%-96px)] overflow-y-auto rounded-2xl max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:right-0 max-sm:z-[10050] max-sm:w-auto max-sm:max-h-[70dvh] max-sm:rounded-b-none max-sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))] border border-white/12 bg-[rgba(17,17,20,.94)] p-1.5 text-[#f2f2f2] shadow-[0_24px_60px_-20px_rgba(0,0,0,.8)] backdrop-blur-[16px]">
       {speedOpen ? (<>
         <button type="button" className={`${item} text-white/70`} onClick={() => setSpeedOpen(false)}>‹ Speed</button>
         {RATES_ALL.map((r) => (
@@ -256,7 +266,8 @@ export function PlayerMenu({ engine, rate, onRate, onClose, getTime }: {
           );
         })}
         {engine.subs.kind === 'file' && <div className={item}>{check(true)}<span className="truncate">{engine.subs.name}</span></div>}
-        <button type="button" className={item} onClick={() => fileInput.current?.click()}>
+        {focus === 'subs' && !engine.hasSubs && <p role="status" className="px-2.5 pb-1 text-[12px] text-white/60">No subtitles in this video. Add a .srt or .vtt file.</p>}
+        <button ref={addSubs} type="button" className={item} onClick={() => fileInput.current?.click()}>
           {check(false)}<span><span className="block">Add subtitle file…</span><small className="block text-[11.5px] text-white/50">.srt or .vtt · stays in this browser</small></span>
         </button>
         <input ref={fileInput} type="file" accept=".srt,.vtt,text/vtt" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void engine.addSubtitleFile(f); e.target.value = ''; }} />
