@@ -14,7 +14,7 @@ import FuseButton from './approved/FuseButton/FuseButton';
 import { trashRequest } from '../lib/trash';
 import { PrimaryAction, DeleteHold } from './approved/controls';
 import { IconAction } from './approved/controls';
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import DropsList, { fileKind } from './DropsList';
 import DropPeek from './DropPeek';
@@ -262,7 +262,38 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     setTileAspects(previous => Math.abs((previous[slug] ?? 0) - clamped) < 0.01 ? previous : { ...previous, [slug]: clamped });
   }, []);
   const [animateGrid] = useState(() => !dropsGridShown);
-  const masonryHostRef = useRef<HTMLDivElement>(null);
+  // Row-order masonry: each tile spans as many 4 px grid rows as it is tall (see .vb-masonry in index.css),
+  // so tiles fill left to right, then the next row, while keeping their own heights. A callback ref, so
+  // it attaches whenever the grid mounts (it appears only after the drops load or the view switches).
+  const masonryCleanup = useRef<(() => void) | null>(null);
+  const masonryHostRef = useCallback((host: HTMLDivElement | null) => {
+    masonryCleanup.current?.();
+    masonryCleanup.current = null;
+    if (!host) return;
+    const resize = new ResizeObserver(entries => entries.forEach(entry => fit(entry.target as HTMLElement)));
+    const fit = (tile: HTMLElement) => {
+      const track = tile.parentElement;
+      if (!track) return;
+      // offsetHeight ignores the entrance animation's transform; the gap below matches the column gap.
+      const height = tile.offsetHeight + (parseFloat(getComputedStyle(track).columnGap) || 0);
+      const span = `span ${Math.max(1, Math.ceil(height / 4))}`;
+      if (tile.style.gridRowEnd !== span) tile.style.gridRowEnd = span;
+    };
+    const seen = new WeakSet<Element>();
+    const watch = () => {
+      const track = host.querySelector<HTMLElement>('.vb-masonry');
+      if (!track) return;
+      Array.from(track.children).forEach(child => {
+        if (!seen.has(child)) { seen.add(child); resize.observe(child); }
+        fit(child as HTMLElement);
+      });
+    };
+    watch();
+    // The list library renders its rows a moment later, and rows come and go with filters.
+    const added = new MutationObserver(watch);
+    added.observe(host, { childList: true, subtree: true });
+    masonryCleanup.current = () => { resize.disconnect(); added.disconnect(); };
+  }, []);
   useEffect(() => { dropsGridShown = true; }, []);
 
   // Keep a stable ref to fetchUserFiles so effects don't need it in their
@@ -569,24 +600,6 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       return sortDir === 'asc' ? cmp : -cmp;
     });
 
-  // Row-order masonry: each tile spans as many 4 px grid rows as it is tall (see .vb-masonry in index.css),
-  // so tiles fill left to right, then the next row, while keeping their own heights.
-  useLayoutEffect(() => {
-    const track = masonryHostRef.current?.querySelector<HTMLElement>('.vb-masonry');
-    if (!track) return;
-    const fit = (tile: HTMLElement) => {
-      // offsetHeight ignores the entrance animation's transform; the gap below matches the column gap.
-      const height = tile.offsetHeight + (parseFloat(getComputedStyle(track).columnGap) || 0);
-      const span = `span ${Math.max(1, Math.ceil(height / 4))}`;
-      if (tile.style.gridRowEnd !== span) tile.style.gridRowEnd = span;
-    };
-    const resize = new ResizeObserver(entries => entries.forEach(entry => fit(entry.target as HTMLElement)));
-    const watch = () => Array.from(track.children).forEach(child => { resize.observe(child); fit(child as HTMLElement); });
-    watch();
-    const added = new MutationObserver(watch);
-    added.observe(track, { childList: true });
-    return () => { resize.disconnect(); added.disconnect(); };
-  }, [viewMode, filteredFiles.length]);
 
   const sortLabels: Record<SortKey, string> = { date: 'Updated', name: 'Name', size: 'Size', type: 'Type' };
 
