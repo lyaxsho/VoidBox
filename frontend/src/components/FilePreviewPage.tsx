@@ -287,7 +287,9 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     .map((id) => normalizeChannelId(id))
     .filter((id): id is number => id !== null);
 
-  const isChannelMismatch = isSecure && (
+  // The server now decides who may open a drop (sharing) and reads Secure drops with the owner's
+  // session, so a viewer's own Telegram doesn't matter. This check only covers old API answers.
+  const isChannelMismatch = !fileInfo?.role && isSecure && (
     !user ||
     !user.telegram_linked ||
     (fileChannelIdNorm != null &&
