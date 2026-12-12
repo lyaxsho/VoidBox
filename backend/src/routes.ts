@@ -30,6 +30,8 @@ import {
 import { extractAuth, usesSecureStorage, signDownloadToken } from './jwtAuth.js';
 import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Role } from './sharing.js';
 import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MAX_SOURCE } from './videoPreview.js';
+import { sendShareInvite } from './email.js';
+import { getTracks, subtitleFile, subtitleStatus, streamConverted, dropMedia } from './media.js';
 import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, type IUser } from './models.js';
 import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
 import { registerBgUpload, completeBgUpload, failBgUpload, getBgUpload } from './bgUploadStore.js';
@@ -618,6 +620,18 @@ router.get('/file/:slug', async (req, res) => {
   }
 });
 
+/**
+ * A drop's bytes never change for its slug, so in-app previews may stay in the browser's cache:
+ * reopening a video, image or PDF then plays from disk instead of Telegram. Private (per browser),
+ * and error answers (always JSON) are never cached.
+ */
+function cachePreview(req: Request, res: Response) {
+  if (req.query.preview !== '1') return;
+  res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
+  const json = res.json.bind(res);
+  res.json = (body: any) => { res.removeHeader('Cache-Control'); return json(body); };
+}
+
 const downloadLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: isDev ? 5_000 : 20,
@@ -644,6 +658,7 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
     }
     const role = await roleFor(file, auth);
     if (!role) return denyAccess(res, auth);
+    cachePreview(req, res);
     // In-app previews (?preview=1) and range requests after the first byte are not downloads.
     const rangeHdr = typeof req.headers.range === 'string' ? req.headers.range : '';
     if (req.query.preview !== '1' && (!rangeHdr || /^bytes=0-/.test(rangeHdr))) {
@@ -900,6 +915,55 @@ router.get('/video-preview/:slug', async (req, res) => {
   }
 });
 
+// ── Player: track list, embedded subtitles as WebVTT, converted audio/picture (media.ts) ──
+const mediaToken = (auth: any) => (auth ? signDownloadToken(String(auth.id)) : undefined);
+
+router.get('/media/:slug/tracks', async (req, res) => {
+  try {
+    const access = await videoPreviewAccess(req);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    res.json(await getTracks(access.file.slug, mediaToken(access.auth)));
+  } catch (err: any) {
+    console.error('[media] tracks error:', err?.message || err);
+    res.status(500).json({ error: 'Could not read this video’s tracks.' });
+  }
+});
+
+router.get('/media/:slug/subtitles/:n', async (req, res) => {
+  try {
+    const access = await videoPreviewAccess(req);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const n = parseInt(req.params.n, 10);
+    const tracks = await getTracks(access.file.slug, mediaToken(access.auth));
+    const track = tracks.subtitles.find((t) => t.n === n);
+    if (!track) return res.status(404).json({ error: 'No such subtitle track.' });
+    if (!track.text) return res.status(415).json({ error: 'Picture subtitles can’t be shown.' });
+    const ready = subtitleFile(access.file.slug, n);
+    if (ready) {
+      res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
+      return res.sendFile(ready, { headers: { 'Content-Type': 'text/vtt; charset=utf-8' } });
+    }
+    res.status(202).json(subtitleStatus(access.file.slug, n, mediaToken(access.auth), tracks.duration));
+  } catch (err: any) {
+    console.error('[media] subtitles error:', err?.message || err);
+    res.status(500).json({ error: 'Could not prepare subtitles.' });
+  }
+});
+
+router.get('/media/:slug/stream', async (req, res) => {
+  try {
+    const access = await videoPreviewAccess(req);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const audio = req.query.audio === undefined ? null : parseInt(String(req.query.audio), 10);
+    const start = Math.max(0, parseFloat(String(req.query.t || '0')) || 0);
+    if (audio !== null && (!Number.isInteger(audio) || audio < 0)) return res.status(400).json({ error: 'Bad audio track.' });
+    streamConverted(access.file.slug, mediaToken(access.auth), { audio, start, video: req.query.video === 'h264' ? 'h264' : 'copy' }, res);
+  } catch (err: any) {
+    console.error('[media] stream error:', err?.message || err);
+    if (!res.headersSent) res.status(500).json({ error: 'Could not start the video.' });
+  }
+});
+
 router.get('/note-content/:slug', async (req, res) => {
   const auth = extractAuth(req);
   const { slug } = req.params;
@@ -962,6 +1026,7 @@ router.get('/note-content/:slug', async (req, res) => {
     }
 
     res.set('Content-Type', 'text/plain; charset=utf-8');
+    res.set('Cache-Control', 'private, max-age=604800, immutable'); // a drop's text never changes
     res.send(buffer.toString('utf-8'));
   } catch (err) {
     console.error('Note content error:', err);
@@ -1148,7 +1213,7 @@ router.post('/mydrops/trash/restore', async (req, res) => {
 });
 
 async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promise<{ ok: boolean; reason?: string }> {
-  dropPreview(slug);
+  dropPreview(slug); void dropMedia(slug);
   const userFile = await UserFile.findOne({ slug, user_id: auth.id, ...(fromTrash ? { trash_purging: true } : { trash_purging: { $ne: true } }) });
   if (!userFile) return { ok: false, reason: 'not_found' };
 
@@ -1293,6 +1358,33 @@ router.get('/mydrops/:slug/share', async (req, res) => {
   }
 });
 
+/** Invite emails per owner per day: sharing must not become a way to send mail to anyone. */
+const INVITES_PER_DAY = 30;
+const inviteLog = new Map<string, number[]>();
+
+async function inviteNewPeople(auth: NonNullable<ReturnType<typeof extractAuth>>, file: any, emails: string[]) {
+  try {
+    const existing = new Set((await User.find({ email: { $in: emails } }, { email: 1 }).lean()).map((u: any) => u.email));
+    const strangers = emails.filter((email) => !existing.has(email));
+    if (!strangers.length) return;
+    const owner = await User.findById(auth.id, { email: 1, first_name: 1, last_name: 1 }).lean() as any;
+    if (!owner?.email) return;
+    const now = Date.now();
+    const sent = (inviteLog.get(String(auth.id)) ?? []).filter((t) => now - t < 86_400_000);
+    for (const to of strangers) {
+      if (sent.length >= INVITES_PER_DAY) { console.warn(`[share] invite cap reached for ${auth.id}`); break; }
+      sent.push(now);
+      await sendShareInvite(to, {
+        fromName: `${owner.first_name || ''} ${owner.last_name || ''}`.trim(), fromEmail: owner.email,
+        fileName: file.name, slug: file.slug,
+      }).catch((err) => console.error('[share] invite email failed:', err?.message || err));
+    }
+    inviteLog.set(String(auth.id), sent);
+  } catch (err: any) {
+    console.error('[share] invite error:', err?.message || err);
+  }
+}
+
 router.patch('/mydrops/:slug/share', async (req, res) => {
   const auth = extractAuth(req);
   if (!auth) return res.status(401).json({ error: 'Authentication required' });
@@ -1309,9 +1401,13 @@ router.patch('/mydrops/:slug/share', async (req, res) => {
       const own = auth.email?.toLowerCase();
       set.shared_with = people.filter((email) => email !== own);
     }
-    const file = await File.findOneAndUpdate({ slug: req.params.slug }, { $set: set }, { new: true }).lean();
-    if (!file) return res.status(404).json({ error: 'Drop not found.' });
+    const before = await File.findOneAndUpdate({ slug: req.params.slug }, { $set: set }, { new: false }).lean();
+    if (!before) return res.status(404).json({ error: 'Drop not found.' });
+    const file = { ...before, ...set } as any;
     res.json(await sharePayload(file));
+    // People just added who have no VoidBox account get an invite email (best effort, after replying).
+    const added = ((set.shared_with as string[] | undefined) ?? []).filter((email) => !(before.shared_with ?? []).includes(email));
+    if (added.length) void inviteNewPeople(auth, file, added);
   } catch (err) {
     console.error('share update error:', err);
     res.status(500).json({ error: 'Could not save sharing.' });

@@ -4,8 +4,8 @@ import { IconAction } from './approved/controls';
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { FileItem } from '../types';
-import { ArrowLeft, Link as LinkIcon, Download, QrCode, X, Plus, Copy, Lock, Globe, FileText } from './icons';
-import { BASE_URL, getDownloadToken } from '../lib/api';
+import { ArrowLeft, Link as LinkIcon, Download, QrCode, X, Plus, Copy, FileText } from './icons';
+import { PlayerMenu, SubtitleOverlay, codecLabel, usePlayerEngine } from './PlayerTracks';
 
 /** V2-PreviewMedia board: big player, details column, tabs, media info and jump-to frames. */
 
@@ -104,77 +104,47 @@ const MediaPreview: React.FC<Props> = (p) => {
   const [rate, setRate] = useState(1);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [failed, setFailed] = useState(false);
-  /** Why the browser can't show the picture: phones record HEVC (H.265), which most desktop
-   *  Chrome/Brave/Firefox builds can't decode. Without this the player sits black (or plays sound only). */
-  const [codecIssue, setCodecIssue] = useState<'hevc' | 'video' | null>(null);
-  useEffect(() => {
-    setCodecIssue(null);
-    const request = new AbortController();
-    // The first 64 KB hold the MP4/MOV header (ftyp + moov for phone recordings).
-    fetch(p.src, { headers: { Range: 'bytes=0-65535' }, signal: request.signal })
-      .then((res) => (res.ok ? res.arrayBuffer() : null))
-      .then((buf) => {
-        if (!buf) return;
-        const head = new TextDecoder('latin1').decode(new Uint8Array(buf));
-        if (!/hvc1|hev1/.test(head)) return;
-        const probe = document.createElement('video');
-        const supported = ['hvc1.1.6.L93.B0', 'hev1.1.6.L93.B0'].some((c) =>
-          (typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported?.(`video/mp4; codecs="${c}"`)) || probe.canPlayType(`video/mp4; codecs="${c}"`) !== '');
-        if (!supported) setCodecIssue('hevc');
-      })
-      .catch(() => {});
-    return () => request.abort();
-  }, [p.src]);
-  // A video track the browser can't decode still loads: width stays 0, or frames never arrive while audio plays.
+  const slug = file.slug || file.id;
+  // Audio tracks, subtitles and converted playback (PlayerTracks.tsx): plays natively when it can.
+  const engine = usePlayerEngine(slug, p.src);
+  const activeSrc = engine.src;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  /** Keep playing after a converted stream restarts (seek, audio switch, picture fallback). */
+  const resumeRef = useRef(false);
+  const absTime = () => engine.timeOffset + (vRef.current?.currentTime || 0);
+  // A picture the browser can't decode (HEVC on most desktop Chrome/Firefox) still "loads": its width
+  // stays 0, or no frames arrive while sound plays. Then switch to the live H.264 stream, which starts
+  // within seconds. Browsers that can decode it just play it, like before.
+  const pictureFails = () => {
+    if (engine.picture !== 'native') { setFailed(true); return; }
+    resumeRef.current = !vRef.current?.paused;
+    engine.fallbackPicture(absTime());
+  };
   const checkFrames = (v: HTMLVideoElement) => {
     window.setTimeout(() => {
       const q = (v as HTMLVideoElement & { getVideoPlaybackQuality?: () => VideoPlaybackQuality }).getVideoPlaybackQuality?.();
-      if (!v.paused && v.currentTime > 0.8 && q && q.totalVideoFrames === 0) { v.pause(); setCodecIssue((c) => c ?? 'video'); }
+      if (!v.paused && v.currentTime > 0.8 && q && q.totalVideoFrames === 0 && engine.picture === 'native') { resumeRef.current = true; pictureFails(); }
     }, 1500);
   };
-  // Workaround: the server converts the video to H.264 once (cached), and the player switches to it.
-  const [activeSrc, setActiveSrc] = useState(p.src);
-  const [copy, setCopy] = useState<{ status: string; progress: number } | null>(null);
-  useEffect(() => { setActiveSrc(p.src); setCopy(null); }, [p.src]);
-  const slug = file.slug || file.id;
+  useEffect(() => { setFailed(false); }, [activeSrc]);
   useEffect(() => {
-    if (!codecIssue || activeSrc !== p.src) return;
-    let stop = false;
-    let timer = 0;
-    const token = localStorage.getItem('voidbox_token');
-    const poll = async () => {
-      try {
-        const res = await fetch(`${BASE_URL}/video-preview/${encodeURIComponent(slug)}/status`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-        const job = res.ok ? await res.json() : { status: 'failed', progress: 0 };
-        if (stop) return;
-        setCopy({ status: job.status, progress: job.progress || 0 });
-        if (job.status === 'ready') {
-          const dl = getDownloadToken();
-          setFailed(false);
-          setDims(null);
-          setActiveSrc(`${BASE_URL}/video-preview/${encodeURIComponent(slug)}${dl ? `?token=${encodeURIComponent(dl)}` : ''}`);
-          setCodecIssue(null);
-          return;
-        }
-        if (job.status === 'working') timer = window.setTimeout(poll, 1500);
-      } catch {
-        if (!stop) setCopy({ status: 'failed', progress: 0 });
-      }
-    };
-    void poll();
-    return () => { stop = true; clearTimeout(timer); };
-  }, [codecIssue, activeSrc, p.src, slug]);
-  const usingCopy = activeSrc !== p.src;
-  const converting = codecIssue !== null && (copy === null || copy.status === 'working' || copy.status === 'none');
-  const unplayable = failed || codecIssue !== null;
+    if (!menuOpen) return;
+    const close = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest('[data-player-menu],[data-player-gear]')) setMenuOpen(false); };
+    document.addEventListener('click', close);
+    return () => document.removeEventListener('click', close);
+  }, [menuOpen]);
+  const totalDur = engine.tracks?.duration || dur;
+  const unplayable = failed;
   const [tab, setTab] = useState<'details' | 'notes' | 'sharing'>('details');
   const [moreOpen, setMoreOpen] = useState(false);
   const [addingTag, setAddingTag] = useState(false);
   const [tagDraft, setTagDraft] = useState('');
   const ext = (p.fileName.split('.').pop() || 'video').toUpperCase();
   const tags = file.tags ?? [];
-  const jumpTimes = dur > 0 ? [0, 0.25, 0.5, 0.75].map((f) => f * dur) : [];
-  const frames = useFrames(activeSrc, jumpTimes);
+  const jumpTimes = totalDur > 0 ? [0, 0.25, 0.5, 0.75].map((f) => f * totalDur) : [];
+  // Jump-to stills need the original file (seekable); skip them while a converted stream plays.
+  const frames = useFrames(p.src, engine.converted ? [] : jumpTimes);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -186,7 +156,15 @@ const MediaPreview: React.FC<Props> = (p) => {
   const toggle = () => { const v = vRef.current; if (!v) return; if (v.paused) void v.play().catch(() => {}); else v.pause(); };
   const seek = (t: number, play = false) => {
     const v = vRef.current; if (!v) return;
-    v.currentTime = Math.max(0, Math.min(t, v.duration || t));
+    const to = Math.max(0, Math.min(t, totalDur || t));
+    if (engine.converted) {
+      // A converted stream can't seek: restart it at the new time.
+      resumeRef.current = play || !v.paused;
+      setCur(to);
+      engine.restartAt(to);
+      return;
+    }
+    v.currentTime = to;
     if (play) void v.play().catch(() => {});
   };
   const fullscreen = () => {
@@ -199,13 +177,20 @@ const MediaPreview: React.FC<Props> = (p) => {
     else if (e.key === 'ArrowRight') { e.preventDefault(); seek(cur + 5); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); seek(cur - 5); }
     else if (e.key === 'f') fullscreen();
+    else if (e.key === 'c') engine.toggleSubs();
+    else if (e.key === 'A' && engine.tracks && engine.tracks.audio.length > 1) {
+      const list = engine.tracks.audio;
+      const i = list.findIndex((a) => a.n === engine.audio);
+      resumeRef.current = !vRef.current?.paused;
+      engine.pickAudio(list[(i + 1) % list.length].n, absTime());
+    }
   };
   const addTag = () => {
     const v = tagDraft.trim();
     if (v && !tags.includes(v)) p.onTags([...tags, v].slice(0, 12));
     setTagDraft(''); setAddingTag(false);
   };
-  const pct = dur ? (cur / dur) * 100 : 0;
+  const pct = totalDur ? Math.min(100, (cur / totalDur) * 100) : 0;
   const activeJump = jumpTimes.reduce((best, t, i) => (cur + 0.01 >= t ? i : best), 0);
   const quality = dims ? (dims.h >= 2100 ? '4K' : `${dims.h}p`) : null;
 
@@ -243,46 +228,50 @@ const MediaPreview: React.FC<Props> = (p) => {
             onClick={toggle}
             onPlay={(e) => { setPlaying(true); checkFrames(e.currentTarget); }}
             onPause={() => setPlaying(false)}
-            onTimeUpdate={(e) => setCur(e.currentTarget.currentTime)}
-            onProgress={(e) => { const b = e.currentTarget.buffered; if (b.length) setBuffered(b.end(b.length - 1)); }}
+            onWaiting={() => setWaiting(true)}
+            onPlaying={() => setWaiting(false)}
+            onTimeUpdate={(e) => setCur(engine.timeOffset + e.currentTarget.currentTime)}
+            onProgress={(e) => { const b = e.currentTarget.buffered; if (b.length) setBuffered(engine.timeOffset + b.end(b.length - 1)); }}
             onLoadedMetadata={(e) => {
               const v = e.currentTarget;
-              setDur(v.duration);
-              if (!v.videoWidth) setCodecIssue((c) => c ?? 'video');
-              else setDims({ w: v.videoWidth, h: v.videoHeight });
+              if (Number.isFinite(v.duration)) setDur((d) => (engine.converted ? d || v.duration : v.duration));
+              if (!v.videoWidth) { pictureFails(); return; }
+              setDims({ w: v.videoWidth, h: v.videoHeight });
+              if (resumeRef.current) { resumeRef.current = false; void v.play().catch(() => {}); }
             }}
-            // Containers/codecs the browser can't open at all (AVI, WMV, some MKV) go to the converter too.
-            onError={() => { if (activeSrc === p.src) setCodecIssue((c) => c ?? 'video'); else setFailed(true); }}
+            // Containers/codecs the browser can't open at all (AVI, WMV, some MKV) go to the live converter too.
+            onError={() => pictureFails()}
             className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-300 ${dims ? 'opacity-100 bg-black' : 'opacity-0'}`}
           />
           {(quality || ext) && (
             <span className="absolute right-4 top-4 flex gap-1.5 text-[12px] text-white pointer-events-none">
-              {usingCopy && <span title="Converted to H.264 so this browser can play it. Download keeps the original." className="px-2 py-1 rounded-lg bg-black/50 border border-white/20">Converted</span>}
+              {engine.converted && <span title="Converted on the fly so this browser can play it. Download keeps the original." className="px-2 py-1 rounded-lg bg-black/50 border border-white/20">Converted</span>}
               {quality && <span className="px-2 py-1 rounded-lg bg-black/50 border border-white/20">{quality}</span>}
               <span className="px-2 py-1 rounded-lg bg-black/50 border border-white/20">{ext}</span>
             </span>
           )}
           {unplayable && (
             <div role="status" className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-3 bg-black/55 px-6 text-center text-white">
-              {converting ? (<>
-                <span className="size-7 animate-spin rounded-full border-2 border-white/25 border-t-white" aria-hidden="true" />
-                <p className="max-w-[440px] text-[15px] leading-relaxed text-white/85">
-                  {codecIssue === 'hevc' ? 'This is an HEVC (H.265) phone video. ' : ''}Making a version this browser can play{copy && copy.progress > 0 ? ` · ${Math.round(copy.progress * 100)}%` : '…'}
-                </p>
-                <span className="text-[12.5px] text-white/55">Only the first time. Download keeps the original.</span>
-              </>) : (<>
-              <p className="max-w-[440px] text-[15px] leading-relaxed text-white/85">
-                {copy?.status === 'too-big' ? 'This video is too large to convert for the browser. Download it to watch.'
-                  : codecIssue === 'hevc'
-                  ? 'This video is HEVC (H.265), the format phones record in. This browser can’t play it. Download it to watch, or open the link on your phone.'
-                  : codecIssue === 'video'
-                    ? 'This browser can’t decode this video’s picture. Download it to watch, or open the link on your phone.'
-                    : 'This video can’t play in the browser. Download it to open it.'}
-              </p>
+              <p className="max-w-[440px] text-[15px] leading-relaxed text-white/85">This video can’t play in the browser. Download it to watch, or open the link on your phone.</p>
               <button type="button" onClick={p.onDownload} className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-[14px] font-semibold text-black"><Download size={16} /> Download</button>
-              </>)}
             </div>
           )}
+          {engine.converted && waiting && !unplayable && (
+            <div role="status" className="pointer-events-none absolute left-4 top-4 z-[3] flex items-center gap-2 rounded-xl border border-white/15 bg-black/60 px-3 py-2 text-[12.5px] text-white backdrop-blur">
+              <span className="size-3.5 animate-spin rounded-full border-2 border-white/25 border-t-white" aria-hidden="true" />
+              {engine.picture === 'h264' ? 'Converting this video for your browser…' : 'Converting audio…'}{cur > 1 ? ` starting at ${fmt(cur)}` : ''}
+            </div>
+          )}
+          {engine.notice && (
+            <div role="status" className="absolute left-4 right-4 top-4 z-[4] flex items-start gap-2.5 rounded-xl border border-white/15 bg-[rgba(12,12,16,.75)] px-3 py-2.5 text-[12.5px] text-white backdrop-blur">
+              <span className="flex-1"><b className="font-medium">This audio can’t play in your browser.</b> It’s {codecLabel(engine.notice)}. VoidBox is playing a converted stereo track.</span>
+              <button type="button" className="h-7 flex-none rounded-lg border border-white/25 px-2.5 font-medium" onClick={() => { resumeRef.current = !vRef.current?.paused; engine.useOriginalAudio(absTime()); }}>Use original</button>
+              <button type="button" aria-label="Dismiss" className="h-7 w-7 flex-none rounded-lg grid place-items-center text-white/70 hover:text-white" onClick={engine.dismissNotice}><X size={14} /></button>
+            </div>
+          )}
+          <SubtitleOverlay cues={engine.cues} time={cur} />
+          {menuOpen && <PlayerMenu engine={{ ...engine, pickAudio: (n, at) => { resumeRef.current = !vRef.current?.paused; engine.pickAudio(n, at); } }}
+            rate={rate} onRate={(r) => { setRate(r); if (vRef.current) vRef.current.playbackRate = r; }} onClose={() => setMenuOpen(false)} getTime={absTime} />}
           <AnimatePresence>
             {!playing && !unplayable && (
               <motion.button
@@ -306,19 +295,28 @@ const MediaPreview: React.FC<Props> = (p) => {
                 ? <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
                 : <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>}
             </button>
-            <span className="tabular whitespace-nowrap">{fmt(cur)} / {fmt(dur)}</span>
+            <span className="tabular whitespace-nowrap">{fmt(cur)} / {fmt(totalDur)}</span>
             <div className="relative flex-1 h-4 flex items-center">
               <div className="absolute inset-x-0 h-1 rounded-full bg-white/20" />
-              <div className="absolute left-0 h-1 rounded-full bg-white/30" style={{ width: `${dur ? (buffered / dur) * 100 : 0}%` }} />
+              <div className="absolute left-0 h-1 rounded-full bg-white/30" style={{ width: `${totalDur ? Math.min(100, (buffered / totalDur) * 100) : 0}%` }} />
               <div className="absolute left-0 h-1 rounded-full bg-white/60" style={{ width: `${pct}%` }} />
               <span className="absolute w-3 h-3 -ml-1.5 rounded-full bg-white shadow pointer-events-none" style={{ left: `${pct}%` }} />
-              <input type="range" min={0} max={dur || 0} step={0.1} value={cur} onChange={(e) => seek(Number(e.target.value))}
-                aria-label="Seek" aria-valuetext={`${fmt(cur)} of ${fmt(dur)}`} className="absolute inset-0 w-full opacity-0 cursor-pointer" />
+              <input type="range" min={0} max={totalDur || 0} step={0.1} value={Math.min(cur, totalDur || cur)} onChange={(e) => seek(Number(e.target.value))}
+                aria-label="Seek" aria-valuetext={`${fmt(cur)} of ${fmt(totalDur)}`} className="absolute inset-0 w-full opacity-0 cursor-pointer" />
             </div>
             <button type="button" aria-label={`Playback speed ${rate}x`} onClick={() => {
               const next = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
               setRate(next); if (vRef.current) vRef.current.playbackRate = next;
             }} className="tabular min-w-[34px]">{rate}x</button>
+            <button type="button" onClick={engine.toggleSubs} aria-label={engine.subs.kind === 'off' ? 'Turn subtitles on (C)' : 'Turn subtitles off (C)'} aria-pressed={engine.subs.kind !== 'off'}
+              className={`relative w-8 h-8 rounded-[9px] flex items-center justify-center ${engine.subs.kind !== 'off' ? 'bg-white/[0.18]' : ''}`}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M10.5 10.2a2.2 2.2 0 100 3.6M17 10.2a2.2 2.2 0 100 3.6" /></svg>
+              {engine.subs.kind !== 'off' && <span className="absolute right-[3px] top-[4px] h-1.5 w-1.5 rounded-full bg-[#cfc9ff]" aria-hidden="true" />}
+            </button>
+            <button type="button" data-player-gear onClick={() => setMenuOpen((o) => !o)} aria-label="Playback settings" aria-haspopup="dialog" aria-expanded={menuOpen}
+              className={`w-8 h-8 rounded-[9px] flex items-center justify-center ${menuOpen ? 'bg-white/[0.18]' : ''}`}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /></svg>
+            </button>
             <button type="button" onClick={fullscreen} aria-label="Full screen" className="w-7 h-7 flex items-center justify-center">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
             </button>

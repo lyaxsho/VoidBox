@@ -134,7 +134,7 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
                 <span className="vbm-pav g">{initials(p.name || p.email)}</span>
                 <span className="vbm-row-t">
                   <span className="vbm-row-t1 truncate">{p.name || p.email}</span>
-                  <span className="vbm-row-t2 truncate">{p.has_account ? (p.name ? p.email : 'VoidBox account') : 'No VoidBox account yet · access starts when they sign up'}</span>
+                  <span className="vbm-row-t2 truncate">{p.has_account ? (p.name ? p.email : 'VoidBox account') : 'Invited by email · access starts when they sign up'}</span>
                 </span>
                 <button type="button" className="vbm-text" onClick={() => remove(p.email)} aria-label={`Remove ${p.email}`}>Remove</button>
               </li>

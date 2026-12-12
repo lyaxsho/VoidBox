@@ -173,3 +173,34 @@ function passwordResetEmailHtml(link: string, email: string): string {
     .replace(/Verify email/g, 'Reset password')
     .replace("If you didn't create a VoidBox account, you can safely ignore this email.", "If you didn't request a password reset, you can safely ignore this email.");
 }
+
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
+/** Someone shared a drop with an email that has no VoidBox account yet: invite them to sign up. */
+export async function sendShareInvite(to: string, opts: { fromName: string; fromEmail: string; fileName: string; slug: string }): Promise<void> {
+  const link = `${APP_URL}/file/${encodeURIComponent(opts.slug)}`;
+  const from = opts.fromName && opts.fromName !== opts.fromEmail ? `${opts.fromName} (${opts.fromEmail})` : opts.fromEmail;
+  if (!resend) {
+    console.log(`[email] RESEND_API_KEY not set — share invite for ${to} from ${opts.fromEmail}: ${link}`);
+    return;
+  }
+  const who = escapeHtml(from);
+  const name = escapeHtml(opts.fileName);
+  const html = verifyEmailHtml(link, to)
+    .replace('Verify your email — VoidBox', 'A file was shared with you — VoidBox')
+    .replace('Confirm your email', `${escapeHtml(opts.fromName || opts.fromEmail)} shared a file with you`)
+    .replace(/Click the button below to verify[\s\S]*?This link expires in&nbsp;24&nbsp;hours\./,
+      `<strong class="em-email" style="color:#222222;">${who}</strong> shared <strong class="em-email" style="color:#222222;">${name}</strong> with you on VoidBox. ` +
+      `Create a free account with <strong class="em-email" style="color:#222222;">${escapeHtml(to)}</strong> to open it.<br><br>` +
+      `VoidBox is a private vault for files and notes: big uploads, previews for almost any file, expiring links, and sharing you control.`)
+    .replace(/Verify email &rarr;/, 'Open the file &rarr;')
+    .replace("If you didn't create a VoidBox account, you can safely ignore this email.",
+      "You got this because someone shared a file with this address. If you don't know them, you can ignore this email.");
+  await resend.emails.send({
+    from: FROM,
+    to,
+    replyTo: opts.fromEmail,
+    subject: `${opts.fromName || opts.fromEmail} shared "${opts.fileName.slice(0, 80)}" with you on VoidBox`,
+    html,
+  });
+}
