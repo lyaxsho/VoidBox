@@ -270,7 +270,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        <nav aria-label="Main" className="flex flex-col gap-1">
+        <nav aria-label="Main" className="flex shrink-0 flex-col gap-1">
           {navRow('home', user ? '/dashboard' : '/', Home, user ? 'Dashboard' : 'Home')}
           {navRow('upload', '/upload', Upload, 'Upload', 'U')}
           {navRow('text', '/text', FileText, 'Notes', 'N')}
@@ -279,9 +279,11 @@ const Sidebar: React.FC<SidebarProps> = ({
         </nav>
 
         {user && (
-          <div {...(collapsed ? { inert: '' } : {})} aria-hidden={collapsed} className={`vb-sidebar-label w-[220px] shrink-0 ${collapsed ? 'opacity-0 pointer-events-none -translate-x-2' : 'opacity-100 translate-x-0'}`}>
-            <div className="h-px bg-black/[0.07] dark:bg-white/[0.08] mx-3 my-4" />
-            <div className="flex items-center px-3.5 pb-1.5">
+          // Takes the leftover height and scrolls inside it, so many folders never push the storage
+          // card, Notifications or the account out of the sidebar.
+          <div {...(collapsed ? { inert: '' } : {})} aria-hidden={collapsed} className={`vb-sidebar-label w-[220px] flex-1 min-h-0 flex flex-col ${collapsed ? 'opacity-0 pointer-events-none -translate-x-2' : 'opacity-100 translate-x-0'}`}>
+            <div className="h-px shrink-0 bg-black/[0.07] dark:bg-white/[0.08] mx-3 my-4" />
+            <div className="flex shrink-0 items-center px-3.5 pb-1.5">
               <span className="text-xs text-black/45 dark:text-white/40">Folders</span>
               <IconAction
                 type="button"
@@ -292,7 +294,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                 <Plus size={14} />
               </IconAction>
             </div>
-            <div className="flex flex-col gap-0.5 overflow-y-auto min-h-0 max-h-[34vh] -mx-1 px-1">
+            <div className="flex flex-col gap-0.5 overflow-y-auto overscroll-contain min-h-0 flex-1 -mx-1 px-1 pb-2 [scrollbar-width:thin]">
               {folderNames.length === 0 && (
                 <button type="button" onClick={onNewFolder} className="text-left text-[13px] text-black/45 dark:text-white/40 px-3.5 py-2 rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.05]">
                   Group drops into folders
@@ -307,7 +309,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                     data-drop-folder={name}
                     onClick={() => onOpenFolder?.(name)}
                     aria-current={active ? 'page' : undefined}
-                    className={`relative flex items-center gap-3 h-9 px-3.5 rounded-xl text-[14px] ${active ? 'text-black dark:text-white' : 'text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white'}`}
+                    className={`relative flex shrink-0 items-center gap-3 h-9 px-3.5 rounded-xl text-[14px] ${active ? 'text-black dark:text-white' : 'text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white'}`}
                   >
                     {active && (
                       <motion.span layoutId="vb-side-lens" className="absolute inset-0 rounded-xl bg-black/[0.06] dark:bg-white/[0.09]" transition={{ type: 'spring', stiffness: 520, damping: 42 }} />
@@ -322,7 +324,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
 
-        <div className="flex-1" />
+        {!user && <div className="flex-1" />}
 
         {user && (() => {
           const total = files.reduce((n, f) => n + (f.size || 0), 0);
