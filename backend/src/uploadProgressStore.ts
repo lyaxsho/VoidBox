@@ -1,3 +1,5 @@
+import { redact } from './logRedact.js';
+
 export interface UploadProgressEntry {
   totalBytes: number;
   processedBytes: number;
@@ -41,7 +43,8 @@ export function markUploadDone(uploadId: string): void {
 
 export function markUploadFailed(uploadId: string, error: string): void {
   const entry = store.get(uploadId);
-  if (entry) { entry.failed = true; entry.error = error; }
+  // This text is served by the public progress endpoint: never let a token-bearing error through.
+  if (entry) { entry.failed = true; entry.error = redact(error); }
 }
 
 export function setUploadProgressBytes(uploadId: string, processedBytes: number): void {

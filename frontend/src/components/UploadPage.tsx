@@ -13,7 +13,8 @@ import { File as FileIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, File
 import UploadFolder from './UploadFolder';
 import { TiltCard } from './physics/TiltCard';
 import { PageType } from '../types';
-import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL, authHeader } from '../lib/api';
+import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL, authHeader, type UploadResponse } from '../lib/api';
+import { uploadResumable, ResumableUnsupported, forgetResumable, discardResumable, unfinishedUploads } from '../lib/resumableUpload';
 import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import type { User } from '../hooks/useAuth';
 import { useToast } from './Toast';
@@ -91,13 +92,19 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const toast = useToast();
   const secureEnabled = Boolean(user?.secure_upload_enabled);
 
-  type QueueStatus = 'pending' | 'uploading' | 'processing' | 'done' | 'error' | 'cancelled';
+  type QueueStatus = 'pending' | 'uploading' | 'processing' | 'done' | 'error' | 'cancelled' | 'paused';
   interface QueueItem {
     id: string;
     file: File;
     status: QueueStatus;
     progress: number;
     uploadedBytes: number;
+    /** Bytes the server already held when this attempt started (resume), so speed counts only new bytes. */
+    startBytes?: number;
+    /** Sent in resumable chunks: can pause, and Retry continues where it stopped. */
+    resumable?: boolean;
+    /** "Reconnecting" / "Waiting for connection" while chunks retry. */
+    waiting?: string;
     totalBytes: number;
     uploadId: string;
     backendTrace?: string[];
@@ -115,6 +122,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const runIds = useRef<Set<string>>(new Set());
   /** null = upload every waiting item; a set = only these (Retry). */
   const runOnly = useRef<Set<string> | null>(null);
+  /** Items the current run already sent (so a failure is not retried in a loop). */
+  const triedRef = useRef<Set<string>>(new Set());
   const queueSectionRef = useRef<HTMLElement>(null);
   const [isUploading, setIsUploading] = useState(false);
   const cancelRemainingRef = useRef(false);
@@ -211,6 +220,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
       ac.abort();
       abortControllersRef.current.delete(id);
     }
+    // Bytes kept on the server for resuming are freed too (a stored drop is left alone by the server).
+    if (item && item.status !== 'processing' && item.status !== 'done') void discardResumable(item.file);
     if (item && (item.status === 'uploading' || item.status === 'processing')) {
       updateItem(id, { status: 'cancelled', error: 'Cancelled' });
     } else {
@@ -220,13 +231,21 @@ const UploadPage: React.FC<UploadPageProps> = ({
     }
   };
 
-  // Retry sends the file again under a fresh id: the server discards a failed drop, so nothing duplicates.
+  /** Pause keeps the server session: Resume continues from the bytes already there. */
+  const pauseItem = (id: string) => {
+    abortControllersRef.current.get(id)?.abort('pause');
+  };
+
+  // Retry (and Resume) sends the file again under a fresh id. A resumable session continues from the
+  // server's offset; otherwise the server discarded the failed drop, so nothing duplicates.
   const retryItem = (id: string) => {
     setQueue((q) => q.map((it) => it.id === id
-      ? { ...it, status: 'pending', progress: 0, uploadedBytes: 0, error: undefined, slug: undefined, backendTrace: undefined, uploadId: crypto.randomUUID() }
+      ? { ...it, status: 'pending', error: undefined, waiting: undefined, slug: undefined, backendTrace: undefined, uploadId: crypto.randomUUID(),
+          ...(it.resumable ? {} : { progress: 0, uploadedBytes: 0 }) }
       : it));
     if (isUploading) {
       runOnly.current?.add(id);
+      triedRef.current.delete(id); // Retry/Resume pressed mid-run: this run picks it up again
     } else {
       runOnly.current = new Set([id]);
       setRetryTick((t) => t + 1);
@@ -302,12 +321,14 @@ const UploadPage: React.FC<UploadPageProps> = ({
   }, []);
 
   // ── Speed / ETA helpers ────────────────────────────────────────────────────
+  /** Bytes sent in this attempt (a resumed upload starts above 0). */
+  const sentBytes = (item: QueueItem) => Math.max(0, item.uploadedBytes - (item.startBytes ?? 0));
   const getUploadSpeedString = (item: QueueItem) => {
     if (!uploadStartTime || item.status !== 'uploading') return '';
     const elapsedMs = Date.now() - uploadStartTime;
     if (elapsedMs < 1000) return '';
-    if (item.uploadedBytes <= 0) return '';
-    return `${formatBytes(item.uploadedBytes / (elapsedMs / 1000))}/s`;
+    if (sentBytes(item) <= 0) return '';
+    return `${formatBytes(sentBytes(item) / (elapsedMs / 1000))}/s`;
   };
 
   const getUploadEtaString = (item: QueueItem) => {
@@ -316,8 +337,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
     if (elapsedMs < 3000) return 'calculating…';
     const loaded = item.uploadedBytes;
     const total = item.totalBytes || item.file.size;
-    if (loaded <= 0) return 'calculating…';
-    const speed = loaded / (elapsedMs / 1000);
+    if (sentBytes(item) <= 0) return 'calculating…';
+    const speed = sentBytes(item) / (elapsedMs / 1000);
     const remainingSeconds = Math.round((total - loaded) / speed);
     if (remainingSeconds <= 0) return '';
     return remainingSeconds < 60
@@ -333,8 +354,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
     if (elapsedMs < 5000) return null;
     const loaded = item.uploadedBytes;
     const total = item.totalBytes || item.file.size;
-    if (loaded <= 0) return null;
-    const speed = loaded / (elapsedMs / 1000);
+    if (sentBytes(item) <= 0) return null;
+    const speed = sentBytes(item) / (elapsedMs / 1000);
     return Math.round((total - loaded) / speed / 60);
   };
 
@@ -350,7 +371,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     let total = item.totalBytes || item.file.size;
     if (item.status === 'uploading' && uploadStartTime) {
       const elapsed = Date.now() - uploadStartTime;
-      speedBps = item.uploadedBytes / (elapsed / 1000);
+      speedBps = sentBytes(item) / (elapsed / 1000);
     }
 
     if (speedBps <= 0) return null;
@@ -398,7 +419,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const ac = new AbortController();
     abortControllersRef.current.set(item.id, ac);
     runIds.current.add(item.id);
-    updateItem(item.id, { status: 'uploading', progress: 0, uploadedBytes: 0, error: undefined });
+    updateItem(item.id, { status: 'uploading', error: undefined, waiting: undefined, ...(item.resumable ? {} : { progress: 0, uploadedBytes: 0 }) });
     try {
       const options: Parameters<typeof uploadFileWithRetry>[1] = {
         upload_id: item.uploadId,
@@ -424,14 +445,35 @@ const UploadPage: React.FC<UploadPageProps> = ({
       if (notes.trim()) options.notes = notes.trim();
       if (user?.id) options.user_id = user.id;
       options.thumbnail = await thumbnails.current.get(item.file);
-      const response = await uploadFileWithRetry(item.file, {
-        ...options,
-        maxRetries: 2,
-        onRetry: (attempt: number, err: any) => {
-          toast.info(`${item.file.name}: retry ${attempt}/2`);
-          console.warn('Upload retry', attempt, err?.message);
-        },
-      });
+      const size = item.file.size;
+      let response: UploadResponse;
+      try {
+        // Chunked and resumable: a dropped connection, a pause or a reload continues from the server's offset.
+        response = await uploadResumable(item.file, {
+          userId: user?.id,
+          signal: ac.signal,
+          fields: {
+            upload_id: item.uploadId, access: shareAccess, expiry_at: options.expiry_at, folder: options.folder,
+            notes: options.notes, user_id: options.user_id, thumbnail: options.thumbnail,
+          },
+          onStart: (offset) => updateItem(item.id, { resumable: true, startBytes: offset, uploadedBytes: offset, totalBytes: size,
+            progress: size ? Math.min(99, (offset / size) * 100) : 0 }),
+          onProgress: (loaded) => updateItem(item.id, { status: 'uploading', uploadedBytes: Math.min(size, loaded), totalBytes: size,
+            progress: size ? Math.min(99, (loaded / size) * 100) : 99 }),
+          onWaiting: (reason) => updateItem(item.id, { waiting: reason ?? undefined }),
+        });
+      } catch (err) {
+        if (!(err instanceof ResumableUnsupported)) throw err;
+        // Older server: one request for the whole file.
+        response = await uploadFileWithRetry(item.file, {
+          ...options,
+          maxRetries: 2,
+          onRetry: (attempt: number, err: any) => {
+            toast.info(`${item.file.name}: retry ${attempt}/2`);
+            console.warn('Upload retry', attempt, err?.message);
+          },
+        });
+      }
       // Server responded 201 — file is accepted. Telegram push runs in background.
       onFileAdd({
         name: response.file.name,
@@ -441,7 +483,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
         slug: response.slug,
       });
       const durationMs = Date.now() - startMs;
+      // Kept while Telegram storage runs: if the server restarts meanwhile, Retry completes from its saved bytes.
+      if (!response.bg_upload) forgetResumable(item.file);
       updateItem(item.id, {
+        waiting: undefined,
         status: response.bg_upload ? 'processing' : 'done',
         progress: 100, slug: response.slug, uploadDurationMs: durationMs,
         backendTrace: response.bg_upload
@@ -451,16 +496,18 @@ const UploadPage: React.FC<UploadPageProps> = ({
       return true;
     } catch (err: any) {
       if (err?.isAbort) {
-        updateItem(item.id, { status: 'cancelled', error: 'Cancelled' });
+        if (ac.signal.reason === 'pause') updateItem(item.id, { status: 'paused', waiting: undefined });
+        else updateItem(item.id, { status: 'cancelled', error: 'Cancelled', waiting: undefined });
         return false;
       }
+      if (err?.status === 404) forgetResumable(item.file); // session expired: Retry starts over
       if (err?.code === 'telegram_link_required') {
         onRequestLinkTelegram?.();
         updateItem(item.id, { status: 'error', error: 'Telegram link required' });
         return false;
       }
       // The run's summary toast reports it; the row shows the reason and Retry.
-      updateItem(item.id, { status: 'error', error: err?.message || 'Upload failed' });
+      updateItem(item.id, { status: 'error', error: err?.message || 'Upload failed', waiting: undefined });
       return false;
     } finally {
       abortControllersRef.current.delete(item.id);
@@ -479,7 +526,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     cancelRemainingRef.current = false;
 
     // Pick the next waiting item each time, so a Retry pressed mid-run joins this run.
-    const tried = new Set<string>();
+    const tried = triedRef.current = new Set<string>();
     let successCount = 0;
     for (;;) {
       if (cancelRemainingRef.current) break;
@@ -607,6 +654,20 @@ const UploadPage: React.FC<UploadPageProps> = ({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [processingKey]);
 
+  // A stored drop needs no resume data on this device any more.
+  const forgotten = useRef(new WeakSet<File>());
+  useEffect(() => {
+    for (const it of queue) {
+      if (it.status === 'done' && it.resumable && !forgotten.current.has(it.file)) {
+        forgotten.current.add(it.file);
+        forgetResumable(it.file);
+      }
+    }
+  }, [queue]);
+
+  // Uploads left unfinished on this device (page closed or reloaded mid-upload): picking the same file resumes it.
+  const unfinished = user ? unfinishedUploads(user.id).filter((s) => !queue.some((it) => it.file.name === s.name && it.file.size === s.size)) : [];
+
   // Tags chosen before upload are applied to each drop once the server has accepted it.
   useEffect(() => {
     if (!uploadTags.length) return;
@@ -654,7 +715,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const activeItems = queue.filter((it) => it.status === 'uploading' || it.status === 'processing');
   const totalSpeed = activeItems.reduce((sum, it) => {
     const t = it.uploadId === currentUploadId && uploadStartTime ? (Date.now() - uploadStartTime) / 1000 : 0;
-    return sum + (t > 0 ? it.uploadedBytes / t : 0);
+    return sum + (t > 0 ? sentBytes(it) / t : 0);
   }, 0);
   const pickWithAccept = (accept: string) => {
     const el = fileInputRef.current;
@@ -712,6 +773,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
               <p className="relative text-[15px] text-black/55 dark:text-white/55">
                 <span className="[@media(pointer:coarse)]:hidden">or </span><button type="button" className="underline underline-offset-4 text-black dark:text-white" onClick={() => pickWithAccept('')}>choose files</button><span className="[@media(pointer:coarse)]:hidden">, or paste with <kbd className="font-sans text-[12px] px-1.5 rounded-md border border-black/15 dark:border-white/20">Ctrl V</kbd></span>
               </p>
+              {unfinished.length > 0 && (
+                <p className="relative mt-1 w-full min-w-0 text-[13px] text-black/55 dark:text-white/55 [overflow-wrap:anywhere]">
+                  {unfinished.length === 1 ? <>Unfinished: <span className="text-black dark:text-white">{unfinished[0].name}</span>.</> : `${unfinished.length} unfinished uploads.`} Add the same file again to continue where it stopped.
+                </p>
+              )}
               {(() => {
                 const active = queue.find((it) => it.uploadId === currentUploadId && (it.status === 'uploading' || it.status === 'processing'));
                 const waiting = queue.filter((it) => it.status === 'pending').length;
@@ -873,18 +939,23 @@ const UploadPage: React.FC<UploadPageProps> = ({
                           </span>
                           <span className="inline-flex items-center gap-2">
                             <button type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Retry ${item.file.name}`}
-                              className="!min-h-10 sm:!min-h-9 h-10 sm:h-9 px-3.5 rounded-[11px] inline-flex items-center gap-1.5 text-[13px] font-medium text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105 disabled:opacity-50">
+                              className="!min-h-[45px] sm:!min-h-9 h-[45px] sm:h-9 px-3.5 rounded-[11px] inline-flex items-center gap-1.5 text-[13px] font-medium text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105 disabled:opacity-50">
                               <RefreshCw size={14} aria-hidden="true" /> Retry
                             </button>
                             <button type="button" onClick={() => removeItem(item.id)} aria-label={`Remove ${item.file.name}`}
-                              className="!min-h-10 sm:!min-h-9 h-10 sm:h-9 px-3.5 rounded-[11px] text-[13px] text-black/75 dark:text-white/75 border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] hover:bg-black/[0.07] dark:hover:bg-white/[0.08]">
+                              className="!min-h-[45px] sm:!min-h-9 h-[45px] sm:h-9 px-3.5 rounded-[11px] text-[13px] text-black/75 dark:text-white/75 border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] hover:bg-black/[0.07] dark:hover:bg-white/[0.08]">
                               Remove
                             </button>
                           </span>
                         </span>
                       ) : item.status === 'cancelled' ? 'Cancelled'
                         : item.status === 'processing' ? <CallChip name={item.backendTrace?.at(-1) || 'Waiting for server'} icon="file" status="running" progressOpacity={0} showTimer size={26} />
-                        : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{isThis && uploadStartTime ? ` · ${getUploadSpeedString(item)}${getUploadEtaString(item) ? ` · ${getUploadEtaString(item)}` : ''}` : ''}</>
+                        : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{item.waiting ? ` · ${item.waiting}…` : isThis && uploadStartTime ? ` · ${getUploadSpeedString(item)}${getUploadEtaString(item) ? ` · ${getUploadEtaString(item)}` : ''}` : ''}
+                            {item.resumable && <>{' · '}<button type="button" onClick={() => pauseItem(item.id)} aria-label={`Pause ${item.file.name}`}
+                              className="min-h-[45px] sm:min-h-0 underline underline-offset-2 text-[#8f86e6] dark:text-[#cfc9ff]">Pause</button></>}</>
+                        : item.status === 'paused' ? <>Paused at <span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{' · '}
+                            <button type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Resume ${item.file.name}`}
+                              className="min-h-[45px] sm:min-h-0 underline underline-offset-2 text-[#8f86e6] dark:text-[#cfc9ff] disabled:opacity-50">Resume</button></>
                         : 'Waiting'}
                       {warning && <span className="block text-[11.5px] text-black/45 dark:text-white/45 whitespace-normal">{warning.msg}</span>}
                     </span>

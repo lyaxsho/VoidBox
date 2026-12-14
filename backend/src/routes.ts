@@ -160,7 +160,7 @@ function safeFilename(name: string): string {
   return path.basename(name).replace(/[^a-zA-Z0-9_\-.]/g, '_');
 }
 
-async function resolveSecureMode(req: Request): Promise<{
+export async function resolveSecureMode(req: Request): Promise<{
   auth: NonNullable<ReturnType<typeof extractAuth>>;
   user: IUser;
   secure: boolean;
@@ -196,18 +196,28 @@ router.get('/limits', (_req, res) => {
  * file again, so nothing else needs the temp copy.
  */
 const FAILED_UPLOAD_KEEP_MS = 10 * 60 * 1000;
-async function discardFailedUpload(slug: string, tempPath: string, uploadId: string, error: string) {
+export async function discardFailedUpload(slug: string, tempPath: string | undefined, uploadId: string, error: string) {
   markUploadFailed(uploadId, error.slice(0, 300));
   await File.updateOne({ slug }, { tg_upload_status: 'failed', $unset: { bg_upload_id: '', temp_file_path: '' } }).catch(() => {});
   await Promise.allSettled([
-    UserFile.deleteOne({ slug }),
+    UserFile.deleteMany({ slug }),
     FileChunk.deleteMany({ file_slug: slug }),
-    fs.unlink(tempPath),
+    tempPath ? fs.unlink(tempPath) : Promise.resolve(),
   ]);
   setTimeout(() => { File.deleteOne({ slug, tg_upload_status: 'failed' }).catch(() => {}); }, FAILED_UPLOAD_KEEP_MS).unref?.();
 }
 
-router.post('/upload', async (req: Request, res: Response) => {
+/** Largest upload this account may send now (also checked when a resumable session starts). */
+export function uploadMaxBytes(secure: boolean): number {
+  return secure || isBotMtprotoConfigured() ? MAX_UPLOAD_BYTES : STANDARD_MAX_BYTES;
+}
+
+/**
+ * Everything after the bytes are on disk. POST /upload (one multipart request) and the resumable
+ * upload's complete step (resumableUpload.ts, which puts the assembled temp file in req.files) both
+ * end here, so storage, progress and failure handling are one code path.
+ */
+export async function handleUpload(req: Request, res: Response) {
   const resolved = await resolveSecureMode(req);
   if (!resolved) {
     return res.status(401).json({ error: 'Authentication required' });
@@ -252,7 +262,7 @@ router.post('/upload', async (req: Request, res: Response) => {
 
   // Files larger than Telegram's per-file limit are stored as several parts, so the only cap is
   // the server's temp disk (MAX_UPLOAD_BYTES). Standard over the legacy Bot API keeps its 2 GB cap.
-  const maxSize = secure || isBotMtprotoConfigured() ? MAX_UPLOAD_BYTES : STANDARD_MAX_BYTES;
+  const maxSize = uploadMaxBytes(secure);
   if (size > maxSize) {
     if (tempPath) fs.unlink(tempPath).catch(() => {});
     return res.status(413).json({ error: `File too large (max ${Math.round(maxSize / 1024 ** 3)} GB per upload).` });
@@ -599,7 +609,8 @@ router.post('/upload', async (req: Request, res: Response) => {
       await discardFailedUpload(slug, tempPath, uploadId, msg);
     }
   });
-});
+}
+router.post('/upload', handleUpload);
 
 router.get('/file/:slug', async (req, res) => {
   try {

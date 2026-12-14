@@ -42,13 +42,12 @@ import path from 'path';
 const { json } = pkg;
 const UPLOAD_TEMP_DIR_PATH = process.env.UPLOAD_TEMP_DIR || path.join(os.tmpdir(), 'voidbox_uploads');
 import router, { isMediaRead } from './routes.js';
+import resumableRouter, { recoverInterruptedUploads } from './resumableUpload.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
 import { connectDB } from './db.js';
-import { File } from './models.js';
-import { cleanupExpiredFiles } from './cron.js';
+import { cleanupExpiredFiles, cleanStaleTempFiles, sweepRequestTempFiles } from './cron.js';
 import { standardUploadQueue } from './uploadQueue.js';
-import { getActiveTempPaths } from './bgUploadStore.js';
 import { MAX_UPLOAD_BYTES } from './telegramPool.js';
 
 const app = express();
@@ -86,6 +85,9 @@ app.use(fileUpload({
   tempFileDir: UPLOAD_TEMP_DIR_PATH,
   abortOnLimit: true,
 }));
+// A multipart file lands on disk before any route runs. Delete it when the request ends unless
+// the upload handler handed it to a background upload (401, 413, 429, aborted, wrong route...).
+app.use(sweepRequestTempFiles);
 
 // Timeout for all requests:
 // - Upload / Download endpoints: 2h (covers large file transfers; Telegram stream runs in background)
@@ -109,7 +111,10 @@ app.use(rateLimit({
     const url = req.originalUrl || req.url || '';
     // Previews, thumbnails and video ranges have their own per-minute limiter in routes.ts.
     const apiPath = url.split('?')[0].replace(/^\/api(?=\/)/, '');
-    return url.includes('/upload-progress/') || url.includes('/mydrops') || isMediaRead(req.method, apiPath);
+    // Resumable chunks (one file = many PUTs) have their own per-minute limiter in resumableUpload.ts;
+    // starting and completing a resumable upload still count here, like one POST /upload.
+    const resumableChunk = req.method === 'PUT' && apiPath.startsWith('/upload/resumable/');
+    return url.includes('/upload-progress/') || url.includes('/mydrops') || resumableChunk || isMediaRead(req.method, apiPath);
   },
 }));
 
@@ -151,6 +156,7 @@ app.use('/api/auth/resend-verification', emailCodeSendLimiter);
 
 app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api', resumableRouter);
 app.use('/api', router);
 
 app.get('/', (req, res) => {
@@ -183,12 +189,13 @@ connectDB()
   .then(async () => {
     if (!isDev) startFleetTelemetry();
     // Background uploads live in this process only: any still "pending"/"uploading" at boot died with
-    // the last process (deploy, crash). Mark them failed so the app stops waiting on them forever.
-    const stuck = await File.updateMany(
-      { tg_upload_status: { $in: ['pending', 'uploading'] } },
-      { $set: { tg_upload_status: 'failed' }, $unset: { bg_upload_id: '' } },
-    ).catch((err) => { console.error('[boot] could not reset stuck uploads:', err); return null; });
-    if (stuck?.modifiedCount) console.warn(`[boot] ${stuck.modifiedCount} upload(s) interrupted by the last restart marked failed`);
+    // the last process (deploy, crash). They are discarded like any failed upload (gone from My Drops);
+    // ones whose bytes came from a resumable session that survived on disk can be completed again.
+    const stuck = await recoverInterruptedUploads()
+      .catch((err) => { console.error('[boot] could not clean up interrupted uploads:', err); return null; });
+    if (stuck?.discarded || stuck?.resumable) {
+      console.warn(`[boot] uploads interrupted by the last restart: ${stuck.discarded} discarded, ${stuck.resumable} kept resumable`);
+    }
     const onListening = () => {
       console.log(`VoidBox backend listening on port ${PORT}`);
     };
@@ -220,36 +227,11 @@ connectDB()
       }, 60 * 1000);
     }
 
-    // ── Stale temp-file janitor ───────────────────────────────────────────────
-    // Safety net for orphaned upload temp files (e.g. from crashed connections).
-    // express-fileupload's finally{} should clean them, but this is a backstop.
-    const TEMP_DIR = UPLOAD_TEMP_DIR_PATH;
-    const STALE_MS = 3 * 60 * 60 * 1000; // 3 hours — safe for large uploads, clean orphans
-    async function cleanStaleTempFiles() {
-      try {
-        const { readdir, stat, unlink } = await import('fs/promises');
-        // Skip any temp files that belong to active background uploads
-        const activePaths = getActiveTempPaths();
-        const files = await readdir(TEMP_DIR).catch(() => [] as string[]);
-        const now = Date.now();
-        let removed = 0;
-        for (const f of files) {
-          const fp = `${TEMP_DIR}/${f}`;
-          // Never delete a file that a background upload is currently using
-          if (activePaths.has(fp)) continue;
-          const st = await stat(fp).catch(() => null);
-          if (st && now - st.mtimeMs > STALE_MS) {
-            await unlink(fp).catch(() => {});
-            removed++;
-          }
-        }
-        if (removed > 0) console.log(`[temp-janitor] removed ${removed} stale file(s) from ${TEMP_DIR}`);
-      } catch (err) {
-        console.error('[temp-janitor] error:', err);
-      }
-    }
-    cleanStaleTempFiles(); // run once at startup
-    setInterval(cleanStaleTempFiles, 5 * 60 * 1000); // then every 5 min
+    // ── Stale temp-file janitor (cron.ts) ─────────────────────────────────────
+    // Orphaned multipart temp files older than 3 h, and resumable sessions untouched for 24 h.
+    const janitor = () => cleanStaleTempFiles(UPLOAD_TEMP_DIR_PATH).catch((err) => console.error('[temp-janitor] error:', err));
+    janitor(); // run once at startup
+    setInterval(janitor, 5 * 60 * 1000); // then every 5 min
 
     // ── Adaptive concurrency scaler ───────────────────────────────────────────
     // Watches system RSS every 10 s and scales upload workers between 1 and the

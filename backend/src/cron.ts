@@ -3,6 +3,63 @@ import { deleteBotMessage } from './telegramBot.js';
 import { acquireClient, releaseClient } from './telegramPool.js';
 import { deleteMessage } from './telegram.js';
 import fs from 'fs/promises';
+import path from 'path';
+import type { Request, Response, NextFunction } from 'express';
+import { getActiveTempPaths } from './bgUploadStore.js';
+import { cleanupResumableSessions } from './resumableUpload.js';
+
+/** Multipart temp files older than this are orphans (a live upload keeps writing, so its mtime is fresh). */
+export const STALE_TEMP_MS = 3 * 60 * 60 * 1000;
+
+function requestTempPaths(files: unknown): string[] {
+  if (!files || typeof files !== 'object') return [];
+  const out: string[] = [];
+  for (const entry of Object.values(files as Record<string, unknown>)) {
+    for (const f of Array.isArray(entry) ? entry : [entry]) {
+      const p = (f as { tempFilePath?: unknown } | null)?.tempFilePath;
+      if (typeof p === 'string' && p) out.push(p);
+    }
+  }
+  return out;
+}
+
+/**
+ * Express middleware, right after express-fileupload: once the request is over (answered, refused or
+ * aborted), delete the temp files it wrote unless a background upload took them over. Routes that
+ * refuse an upload (401, 400, 413, 429) or never expected a file no longer leave bytes in the temp dir.
+ */
+export function sweepRequestTempFiles(req: Request, res: Response, next: NextFunction) {
+  const temps = requestTempPaths((req as any).files);
+  if (temps.length) {
+    let swept = false;
+    const sweep = () => {
+      if (swept) return;
+      swept = true;
+      const active = getActiveTempPaths();
+      for (const p of temps) if (!active.has(p)) fs.unlink(p).catch(() => {});
+    };
+    res.once('finish', sweep);
+    res.once('close', sweep);
+  }
+  next();
+}
+
+/** Janitor pass: orphaned temp files older than STALE_TEMP_MS, then expired resumable sessions. */
+export async function cleanStaleTempFiles(dir: string, now = Date.now()): Promise<number> {
+  const active = getActiveTempPaths();
+  const names = await fs.readdir(dir).catch(() => [] as string[]);
+  let removed = 0;
+  for (const n of names) {
+    const fp = path.join(dir, n);
+    if (active.has(fp) || active.has(`${dir}/${n}`)) continue; // a background upload still reads it
+    const st = await fs.stat(fp).catch(() => null);
+    if (!st || !st.isFile() || now - st.mtimeMs <= STALE_TEMP_MS) continue; // dirs (resumable/) are not temp files
+    await fs.unlink(fp).then(() => { removed++; }, () => {});
+  }
+  if (removed > 0) console.log(`[temp-janitor] removed ${removed} stale file(s) from ${dir}`);
+  await cleanupResumableSessions(now);
+  return removed;
+}
 
 /** Telegram deletes that fail are retried each run for this long before the rows are dropped anyway. */
 const DELETE_RETRY_MS = 24 * 60 * 60 * 1000;

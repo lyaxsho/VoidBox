@@ -29,6 +29,7 @@
 
 import { parentPort, workerData } from 'worker_threads';
 import './env.js';
+import './logRedact.js'; // the worker has its own console: scrub it too
 import { patchGramJsCrypto } from './wasmIge.js';
 patchGramJsCrypto();
 
