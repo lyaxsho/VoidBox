@@ -126,23 +126,23 @@ const hero = h(
     { type: 'img', props: { src: logo, width: 291, height: 210, style: { width: 291, height: 210 } } },
     text(
       { fontFamily: 'Plex', fontWeight: 400, fontSize: 30, color: C.paper, marginTop: 26, lineHeight: 1.35, width: 600 },
-      'Drop a file, get a link. The bytes live in Telegram, not on our disks.',
+      'Drop a file, get a link. The bytes live in Telegram channels.',
     ),
     h(
       'div',
       { marginTop: 34, alignItems: 'center' },
       h('div', { width: 10, height: 10, borderRadius: 10, backgroundColor: C.horizon, marginRight: 12 }),
-      text({ fontFamily: 'Plex', fontWeight: 400, fontSize: 20, color: C.dust }, 'Files, notes and expiring links on top of Telegram channels'),
+      text({ fontFamily: 'Plex', fontWeight: 400, fontSize: 20, color: C.dust }, 'Files, notes and sharing, up to 8 GB per upload'),
     ),
   ),
 );
 
 // ── 2. Upload flow (a real sequence, so numbers carry meaning) ───────────
 const steps = [
-  ['Drop', 'Drag, paste or pick files. Big ones stream to disk, not RAM.'],
-  ['Encrypt & send', 'A worker thread runs MTProto AES-IGE so the API stays responsive.'],
-  ['Land in Telegram', 'Shared bot channel, or your own VoidBox Drive channel.'],
-  ['Share & expire', 'A short slug link. A cron sweep deletes it when time runs out.'],
+  ['Drop', 'Drag, paste or pick. 8 MB chunks resume after a dropped connection.'],
+  ['Relay', 'The server holds a temp copy and sends it over MTProto in a worker thread.'],
+  ['Land in Telegram', 'Shared bot channel, or your own VoidBox Drive channel. Temp copy deleted.'],
+  ['Share & expire', 'Restricted, anyone with the link, or people by email. Expired drops are swept.'],
 ];
 const flow = h(
   'div',
@@ -214,9 +214,9 @@ const modes = h(
     'Standard',
     'default',
     [
-      ['2 GB', 'per file, sent in 19 MB chunks by the VoidBox bot'],
-      ['Shared', 'one VoidBox channel, queued under heavy load'],
-      ['Public', 'anyone with the link can open it'],
+      ['8 GB', 'per upload, sent by the VoidBox bot in parts up to 2000 MiB'],
+      ['Shared', 'one VoidBox channel, no Telegram account needed'],
+      ['Per drop', 'Restricted, anyone with the link, or people by email'],
     ],
     C.aurora,
     false,
@@ -225,9 +225,9 @@ const modes = h(
     'Secure',
     'your Telegram',
     [
-      ['5 GB', 'per file, uploaded over parallel MTProto senders'],
-      ['Private', 'kept in your own VoidBox Drive channel'],
-      ['Yours', 'linked to your account with an OTP code and 2FA'],
+      ['8 GB', 'per upload, over parallel MTProto senders'],
+      ['Your channel', 'kept in your own VoidBox Drive channel'],
+      ['Linked', 'by OTP code (and 2FA); the session is kept server-side'],
     ],
     C.horizon,
     true,

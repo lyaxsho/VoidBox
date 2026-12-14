@@ -1,25 +1,27 @@
 <div align="center">
 
-<img alt="VoidBox: drop a file, get a link. The bytes live in Telegram." src="docs/readme/hero.svg" width="100%" />
+<img alt="VoidBox: drop a file, get a link. The bytes live in Telegram channels." src="docs/readme/hero.svg" width="100%" />
 
 # VoidBox — Version ख
-## Modern, Privacy-Focused, Telegram-Powered Cloud Storage
+## Telegram-Powered File & Note Sharing
 
-VoidBox is an outstanding, secure, and privacy-friendly file and text storage web application that transforms **Telegram** into an infinite, free cloud storage driver. It features a modern React SPA frontend, a TypeScript Express backend, and leverages MongoDB Atlas to map users, files, and channels dynamically.
+VoidBox is a file and note sharing web app that stores the bytes in **Telegram** channels. It has a React SPA frontend, a TypeScript Express backend, and MongoDB Atlas for users, drop metadata and sharing rules.
 
-[Live Demo](https://voidbox.lyaxsh.com) · Backend on [Railway](https://railway.com)
+[Live Demo](https://voidbox.lyaxsh.com) · Frontend on Vercel · Backend on a Docker Compose VM
 
 ---
 
 ### 📱 Interface Preview
 
-| **Dashboard (Welcome Screen)** | **Multi-File Upload Queue** |
+| **Dashboard** | **My Drops** |
 | :---: | :---: |
-| <img src="https://voidbox-backend.fly.dev/api/download/vLfwSLT8Lbe7iGD2" alt="VoidBox Dashboard Interface" width="100%" /> | <img src="https://voidbox-backend.fly.dev/api/download/2qLlNAsWX7U5h_m5" alt="Multi-File Upload Queue" width="100%" /> |
-| **User Library Dashboard** | **Bulk File Selector** |
-| <img src="https://voidbox-backend.fly.dev/api/download/xb9FNix75W5IcLuq" alt="User Library Dashboard" width="100%" /> | <img src="https://voidbox-backend.fly.dev/api/download/LgqTs19s1yRxGm0c" alt="Bulk File Selector" width="100%" /> |
-| **Interactive File Previewer** | **Mobile Desk Handoff (QR Code)** |
-| <img src="https://voidbox-backend.fly.dev/api/download/uVErYdV2J1oaeksh" alt="Interactive File Previewer" width="100%" /> | <img src="https://voidbox-backend.fly.dev/api/download/XuXImqfwRPM4mlsH" alt="QR Code Sharing" width="100%" /> |
+| <img src="docs/readme/screens/dashboard.png" alt="VoidBox dashboard with drop counts, storage breakdown and recent drops" width="100%" /> | <img src="docs/readme/screens/my-drops.png" alt="My Drops grid with type filters, sort and search" width="100%" /> |
+| **File Preview** | **Upload** |
+| <img src="docs/readme/screens/preview.png" alt="Image drop open in the previewer with Open, Download and Share" width="100%" /> | <img src="docs/readme/screens/upload.png" alt="Upload page with storage mode, access, note, expiry and folder options" width="100%" /> |
+| **Share Dialog** | **Phone** |
+| <img src="docs/readme/screens/share.png" alt="Share dialog: add people by email, general access Restricted" width="100%" /> | <img src="docs/readme/screens/phone-my-drops.png" alt="My Drops on a phone with the bottom navigation" width="45%" /> |
+
+<sub>Screenshots from a local build with a test account and sample data.</sub>
 
 ---
 
@@ -33,26 +35,28 @@ VoidBox supports two storage types. They decide **where the bytes live**, not wh
 1. **Standard Storage (Shared Bot Channel)**: Uploads are sent to VoidBox's bot channel. No Telegram account needed.
 2. **Secure Storage (User Private Channel)**: Uploads are sent to the user's own private channel using their MTProto session, which the server keeps in MongoDB so it can read the files back.
 
-In both modes the upload lands as a temporary file on the server (`UPLOAD_TEMP_DIR`), is sent to Telegram, then deleted. Telegram's MTProto AES-IGE protects the transfer to Telegram; it is not end-to-end encryption. Uploads go up to 8 GB; files over ~2000 MiB are stored as several parts.
+In both modes the upload lands as a temporary file on the server (`UPLOAD_TEMP_DIR`), is sent to Telegram, then deleted. Telegram's MTProto AES-IGE protects the transfer to Telegram; it is not end-to-end encryption, and the server can read what it relays. Uploads go up to 8 GB (`MAX_UPLOAD_GB`); files over ~2000 MiB are stored as several Telegram parts.
 
 ### 🔗 Sharing (per drop, like Google Drive)
 Every drop has its own access setting, picked by its owner on upload or later from **Share**:
 *   **Restricted**: only the owner and the people they add by email (they sign in with that email; drops appear under *Shared with me*).
 *   **Anyone with the link**: anyone with the randomly generated link can view and download, no account needed.
 
-Access is enforced on every read (`/file`, `/download`, `/thumb`, `/note-content`, `/zip-list`, `/video-preview`; see `backend/src/sharing.ts`). Shared Secure drops are read from the owner's channel with the owner's linked session and relayed by the server. New uploads default to Restricted; drops created before sharing keep their old behaviour (Standard → link, Secure → restricted).
+Access is enforced on every read (`/file`, `/download`, `/thumb`, `/note-content`, `/zip-list`, `/video-preview`, `/media`; see `backend/src/sharing.ts`). Shared Secure drops are read from the owner's channel with the owner's linked session and relayed by the server. New uploads default to Restricted; drops created before sharing keep their old behaviour (Standard → link, Secure → restricted).
 
 ```mermaid
 graph TB
     subgraph Browser["Browser Client"]
         UI["React 18 SPA<br/>voidbox.lyaxsh.com"]
     end
-    subgraph Vercel["Vercel CDN"]
-        CDN["Static Frontend Bundle"]
+    subgraph Vercel["Vercel"]
+        CDN["Static frontend bundle<br/>(deploys on push to main)"]
     end
-    subgraph Railway["Railway · voidbox-backend"]
-        API["Express API<br/>:4000"]
-        Cron["Hourly cron<br/>expired file cleanup"]
+    subgraph VM["Linux VM · Docker Compose"]
+        Caddy["caddy<br/>TLS reverse proxy"]
+        API["api · Express :4000<br/>(ffmpeg included)"]
+        Vol[("uploads volume<br/>temp files · resumable sessions<br/>video preview cache")]
+        Cron["Expiry sweep + temp janitor"]
         Queue["Standard upload queue"]
     end
     subgraph DB["MongoDB Atlas"]
@@ -62,15 +66,17 @@ graph TB
         SharedCh["Shared bot channel<br/>standard storage"]
         UserCh["User MTProto channels<br/>secure storage"]
     end
-    subgraph Email["Resend Service"]
-        Mail["noreply@voidbox.lyaxsh.com"]
+    subgraph Email["Resend"]
+        Mail["Sign-in & verification codes"]
     end
     UI --> CDN
-    UI -- "REST + JWT" --> API
+    UI -- "REST + JWT" --> Caddy
+    Caddy --> API
+    API --> Vol
     API --> Mongo
     API -- "Standard Upload" --> SharedCh
     API -- "Secure Upload (MTProto Session)" --> UserCh
-    API -- "Verify / Magic Link" --> Mail
+    API -- "Email codes / reset links" --> Mail
     Cron --> Mongo
     Queue --> SharedCh
 ```
@@ -80,55 +86,59 @@ graph TB
 ## ✨ Features
 
 ### 🔐 Authentication
-*   **Email & Password:** Native authorization with `bcrypt` password hashing and JWT validation (replacing old Supabase Auth).
-*   **Email Verification:** Gated access option (`REQUIRE_EMAIL_VERIFICATION=true`) requiring newly signed-up users to confirm their address via transactional verification emails.
-*   **Magic Link Sign-In:** One-click email verification login with single-use, 15-minute expiration tokens.
-*   **Telegram MTProto Link:** User linking with an OTP code and optional 2FA password. The Telegram session is stored on the user's MongoDB record, not in the JWT.
-*   **Password Strength Meter:** Real-time entropy evaluation visualizer with 4-bar indicator and dictionary check.
+*   **Email & Password:** `bcrypt` password hashing and JWT sessions.
+*   **Email Code Sign-In:** Request a 6-digit code by email (valid 10 minutes) and sign in without a password. Attempts are rate-limited.
+*   **Email Verification:** With `REQUIRE_EMAIL_VERIFICATION=true`, new accounts confirm their address with an emailed code.
+*   **Telegram MTProto Link:** Link a Telegram account with an OTP code and optional 2FA password to use Secure mode. The session is stored on the user's MongoDB record, not in the JWT.
+*   **Password Reset:** Emailed 15-minute reset links and a change-password page.
 
 ### 📤 Upload Page
-*   **Multi-File Queue:** Concurrent file uploader tracking individual speeds, percentage bars, cancellation triggers, and status badges.
-*   **Global Drag & Drop:** Full-screen blurred dropzone overlay triggered anywhere on the page.
-*   **Clipboard Insertion:** Paste files or screenshot snapshots directly into the queue via `Ctrl/Cmd + V`.
-*   **Auto-Retry Engine:** Automatic recovery for transient issues (5xx/408/429/network errors) using exponential backoff (500ms ➔ 1s ➔ 2s) with random jitter.
-*   **Canvas Thumbnails:** Live client-side thumbnail generation for images and videos.
-*   **Confirm-on-Leave:** Safety dialog preventing users from accidentally closing the page during ongoing uploads.
+*   **Resumable Uploads:** Files go up in 8 MB chunks into a server-side session (`resumableUpload.ts`). A dropped connection, a page reload or a server restart only costs the chunk in flight; uploads can be paused and resumed.
+*   **Multi-File Queue:** Per-file progress, speed, pause, cancel and status badges. The queue keeps running while you open previews or other pages.
+*   **Global Drag & Drop:** Full-screen dropzone overlay anywhere in the app.
+*   **Clipboard Insertion:** Paste files or screenshots with `Ctrl/Cmd + V`.
+*   **Upload Options:** Storage mode (Standard or Secure), who can open it, a note, an expiry and a folder or tags.
+*   **Auto-Retry:** Transient failures (5xx/408/429/network) retry with exponential backoff and jitter.
+*   **Confirm-on-Leave:** Warns before closing the tab during an upload.
 
-### 📚 Personal Library ("My Drops")
-*   **Virtual Card List:** Performance-optimized card grids using `content-visibility: auto` to virtualize off-screen files.
-*   **Debounced Search:** Instant search filter matching titles, sizes, and file categories with a 180ms debounce threshold.
-*   **Responsive Sorting:** Select and sort by Upload Date, File Name, Size, or Extension, with toggleable Ascending/Descending controls.
-*   **Bulk Select & Delete:** Mass operations supporting Shift + Click selections and rapid API deletions (up to 100 files simultaneously).
-*   **Storage Usage Pill:** Dynamic header visualizer rendering the current allocated data limits.
-*   **Expiry Countdown Badges:** Color-coded timers displaying the remaining lifespan of public drops (green ➔ amber ➔ red ➔ expired).
-*   **Mobile Enhancements:** Touch-first **Swipe-to-delete** gestures and **Pull-to-refresh** actions.
+### 📚 My Drops
+*   **Grid & List Views:** Tiles render in batches and are memoized, so large vaults stay quick.
+*   **Filters, Search & Sort:** Type filters (Images, Videos, Documents, Archives, Notes, Starred, Shared with me, Expiring), instant search and sort.
+*   **Drive-Style Selection:** Click, Shift-click or `Ctrl+A`, then act on the selection from a bar: share, move, trash, download.
+*   **Rename, Move & Folders:** Rename in place (`F2`), move between folders, star and tag drops.
+*   **Trash with Undo:** Deleting moves drops to the trash with an undo toast; restore or delete them for good from the trash panel.
+*   **Expiry Badges:** Colour-coded countdowns for drops that expire.
+*   **Mobile:** Bottom navigation, touch-friendly tiles and actions.
+
+### ⌨️ Keyboard Shortcuts
+Press `?` anywhere for the full list. Highlights: `/` search, `U` upload, `N` new note, `[` toggle sidebar, `G` then `L`/`U`/`T`/`H` to jump between pages, `Space` quick look, `F2` rename, `Del` trash, `Esc` clear selection.
 
 ### 🖼️ Preview Engine & Streaming
-*   **Media Players:** Native HTML5 audio and video playback, supporting HTTP Range requests for instant video seeking.
-*   **PDF Viewer:** Sandboxed iframe renderer for documents.
-*   **ZIP File Explorer:** Previews zip archive indices without forcing a complete file download.
-*   **Syntax Highlighting:** Integrated Prism highlighting parser supporting line numbering for over 30 coding languages.
-*   **Markdown Renderer:** Instant toggle tab between markdown source and parsed rich-text representation.
-*   **QR Code Sharing:** SVG QR code generation for quick file sharing to mobile devices.
-*   **Web Share Integration:** Triggers the native mobile OS sharing sheet on touch devices, falling back to clipboard copying on desktop.
+*   **Video Player:** HTTP Range streaming for instant seeking, audio track switching, embedded subtitles (served as WebVTT), and a converted H.264 copy for codecs the browser can't play (HEVC phone videos and similar; `media.ts`, `videoPreview.ts`, ffmpeg).
+*   **Audio, Images & PDF:** Native playback and viewers.
+*   **ZIP Explorer:** Lists archive contents without downloading the whole file.
+*   **Code & Markdown:** Syntax highlighting with line numbers, and a rendered Markdown view.
+*   **Sharing from the Preview:** Share dialog, copy link and a QR code for opening the drop on a phone.
+*   **Offline Handling:** Losing the connection shows an offline screen with retry instead of a broken page.
 
-### ⚡ Background Uploads (Secure Mode)
-*   **Worker-Thread Encryption:** MTProto AES-IGE runs in a dedicated Worker Thread (`uploadWorker.ts`), so health checks and API calls stay fast during multi-GB uploads.
+### ⚡ Background Transfers
+*   **Worker-Thread MTProto:** Secure uploads run in a Worker Thread (`uploadWorker.ts`), so health checks and API calls stay fast during multi-GB transfers.
 *   **WASM AES-IGE:** `wasmIge.ts` swaps GramJS's pure-JS AES-IGE (MTProto transport encryption) for mtcute's WASM build.
-*   **Parallel Senders:** Large files upload through several MTProto connections at once, with staggered starts to spread CPU load.
-*   **Upload Now, Send Later:** Files land on disk, the API answers immediately, and the Telegram transfer finishes in the background (`bgUploadStore.ts`). The preview page shows live speed, ETA and CPU-throttle warnings.
-*   **Optional Speed Cap:** Transfers run at full speed. `SECURE_UPLOAD_RATE_MBPS` / `SECURE_DOWNLOAD_RATE_MBPS` (default 0 = off) can cap Secure files over 500 MB on a small VM.
+*   **Bot over MTProto:** With `TG_API_ID`/`TG_API_HASH` set, the Standard bot uploads over MTProto (`botMtproto.ts`) in parts up to 2000 MiB instead of 19 MB Bot API chunks.
+*   **Parallel Senders:** Large files go through several MTProto connections at once.
+*   **Upload Now, Send Later:** Once the bytes are on the server, the API answers and the Telegram transfer finishes in the background (`bgUploadStore.ts`). The preview page shows live progress.
+*   **Optional Speed Cap:** `SECURE_UPLOAD_RATE_MBPS` / `SECURE_DOWNLOAD_RATE_MBPS` (default 0 = off) can cap transfers on a small VM.
+*   **Temp Janitor:** Orphaned temp files (3 h) and abandoned resumable sessions (24 h) are cleaned up automatically.
 
-### 🔔 Notifications & Accounts
-*   **Live Announcements:** Admins publish notifications that reach open tabs instantly over Server-Sent Events (`sse.ts`), with an unread badge in the sidebar.
-*   **Password Reset:** Emailed 15-minute reset links and a dedicated change-password page.
-*   **Expiry Presets & Watcher:** Pick an expiry when dropping a file or note; the app warns you before your own drops expire.
+### 🔔 Notifications
+*   **Live Announcements:** Admins publish notifications that reach open tabs over Server-Sent Events (`sse.ts`), with an unread badge.
+*   **Expiry Watcher:** The app warns you before your own drops expire.
 
 ### 🛠️ Admin Dashboard
-*   **Aggregate Analytics:** Comprehensive charts illustrating total users, verified accounts, active Telegram connections, and overall storage usage.
-*   **User Management Sheet:** View, filter, verify, designate admin privileges, unlink Telegram sessions, or remove accounts entirely.
-*   **Global File Control:** Browse, search, and delete any standard file drop.
-*   **Notification Manager:** Create, edit and remove site-wide announcements.
+*   **Analytics:** Users, verified accounts, Telegram links and storage use.
+*   **User Management:** Verify, grant admin, unlink Telegram, or delete accounts.
+*   **File Control:** Browse, search and delete standard drops.
+*   **Notification Manager:** Create, edit and remove announcements.
 
 ---
 
@@ -138,53 +148,76 @@ graph TB
 VoidBox/
 ├── backend/
 │   ├── src/
-│   │   ├── index.ts              # Express initialization & db connection
-│   │   ├── routes.ts             # Core business endpoints (Upload, Download, ZIP)
-│   │   ├── auth.ts               # Local login, magic link, and MTProto link endpoints
-│   │   ├── admin.ts              # Paginated stats and control panel handlers
-│   │   ├── models.ts             # Mongoose schemas (File, User, UserFile, chunks)
-│   │   ├── telegram.ts           # GramJS MTProto client functions for secure storage
-│   │   ├── telegramBot.ts        # Telegram Bot API functions for standard storage
-│   │   ├── telegramPool.ts       # GramJS client connection pooling manager
-│   │   ├── standardStorage.ts    # Direct & chunked upload distribution logics
+│   │   ├── index.ts              # Express setup, rate limits, cron + janitor timers
+│   │   ├── env.ts                # Loads .env (root, then backend/)
+│   │   ├── routes.ts             # Upload, download, previews, My Drops, sharing, trash, folders
+│   │   ├── resumableUpload.ts    # Chunked, resumable upload sessions
+│   │   ├── sharing.ts            # Per-drop access checks
+│   │   ├── media.ts              # Audio/subtitle tracks and converted streams (ffmpeg)
+│   │   ├── videoPreview.ts       # Cached H.264 copies of unplayable videos
+│   │   ├── auth.ts               # Login, email codes, Telegram link, profile
+│   │   ├── admin.ts              # Admin stats, users, files, notifications
+│   │   ├── jwtAuth.ts            # JWT helpers
+│   │   ├── models.ts             # Mongoose schemas
+│   │   ├── db.ts                 # MongoDB connection
+│   │   ├── telegram.ts           # GramJS MTProto functions (secure storage)
+│   │   ├── telegramBot.ts        # Bot API functions (standard storage)
+│   │   ├── botMtproto.ts         # Standard bot logged in over MTProto
+│   │   ├── telegramPool.ts       # GramJS client pool, upload limits
+│   │   ├── standardStorage.ts    # Standard direct & chunked uploads
 │   │   ├── uploadQueue.ts        # Concurrency-controlled standard upload queue
-│   │   ├── secureUpload.ts       # Spawns secure uploads in a Worker Thread
-│   │   ├── uploadWorker.ts       # Worker: MTProto encryption + parallel upload
+│   │   ├── secureUpload.ts       # Spawns uploads in a Worker Thread
+│   │   ├── uploadWorker.ts       # Worker: MTProto parallel upload
 │   │   ├── wasmIge.ts            # AES-256-IGE (MTProto transport) via WASM
 │   │   ├── bgUploadStore.ts      # Registry of in-flight background uploads
-│   │   ├── uploadProgressStore.ts # Progress/ETA for upload polling
+│   │   ├── uploadProgressStore.ts # Progress for upload polling
 │   │   ├── sse.ts                # Server-Sent Events for live notifications
+│   │   ├── logRedact.ts          # Strips tokens and secrets from logs
 │   │   ├── fleetTelemetry.ts     # Optional CPU/memory/disk heartbeat
-│   │   ├── email.ts              # Resend email templates (Verify & Magic link)
-│   │   └── cron.ts               # Expired file cleanup worker
-│   ├── Dockerfile
-│   ├── railway.json          # Railway build + healthcheck config
-│   ├── fly.toml              # Legacy Fly.io config
+│   │   ├── email.ts              # Resend email templates
+│   │   ├── cron.ts               # Expired-drop cleanup and temp janitor
+│   │   └── test-*.ts, bench-transfer.ts # Manual Telegram transfer checks
+│   ├── test/                     # node:test unit tests (npm test)
+│   ├── Dockerfile                # node:20-alpine + ffmpeg
 │   └── package.json
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
-│   │   │   ├── HomePage.tsx      # Main greeting lander
-│   │   │   ├── UploadPage.tsx    # Drag-drop file queue uploader
-│   │   │   ├── LibraryPage.tsx   # Sortable/searchable library dashboard
-│   │   │   ├── FilePreviewPage.tsx # Dynamic multimedia content renderer
-│   │   │   ├── LoginPage.tsx     # Strength-check forms & magic link portals
-│   │   │   ├── AdminPage.tsx     # Platform analytics dashboard
+│   │   │   ├── HomePage.tsx          # Landing page
+│   │   │   ├── DashboardPage.tsx     # Signed-in home: stats, storage, recent
+│   │   │   ├── UploadPage.tsx        # Upload queue and options
+│   │   │   ├── LibraryPage.tsx       # My Drops: grid/list, filters, selection bar
+│   │   │   ├── FilePreviewPage.tsx   # Preview page
+│   │   │   ├── MediaPreview.tsx      # Video/audio player
+│   │   │   ├── PlayerTracks.tsx      # Audio track and subtitle menus
+│   │   │   ├── ShareDialog.tsx       # Per-drop sharing
+│   │   │   ├── MoveDialog.tsx        # Move to folder
+│   │   │   ├── TrashPanel.tsx        # Trash: restore or delete
+│   │   │   ├── ShortcutsHelp.tsx     # "?" shortcuts sheet
+│   │   │   ├── TextDropPage.tsx      # Notes
+│   │   │   ├── LoginPage.tsx         # Password and email-code sign-in
+│   │   │   ├── LinkTelegramModal.tsx # Telegram link for Secure mode
+│   │   │   ├── AdminPage.tsx         # Admin dashboard
 │   │   │   ├── NotificationPanel.tsx # Announcement inbox
-│   │   │   ├── ChangePasswordPage.tsx # Password reset form
-│   │   │   └── Sidebar.tsx       # Desktop layout navigation panel
-│   │   ├── hooks/
-│   │   │   ├── useAuth.ts        # Client login credentials & token tracker
-│   │   │   └── useLocalStorage.ts # Offline settings & state caches
+│   │   │   ├── Sidebar.tsx, MobileBottomNav.tsx # Navigation
+│   │   │   └── ...                   # Dialogs, viewers, shared UI
+│   │   ├── landing/              # Landing page scene
+│   │   ├── hooks/                # useAuth, useTheme, useLocalStorage, ...
 │   │   ├── lib/
-│   │   │   └── api.ts            # Client-side endpoint configurations
-│   │   ├── App.tsx               # Root layout, routes, and keyboard shortcuts
-│   │   └── main.tsx              # React mounting root
+│   │   │   ├── api.ts            # API client (VITE_BACKEND_URL)
+│   │   │   ├── resumableUpload.ts # Chunked upload client
+│   │   │   ├── trash.ts          # Trash API helpers
+│   │   │   └── motion/           # Springs and animation loop
+│   │   ├── App.tsx               # Routes, layout, keyboard shortcuts
+│   │   └── main.tsx              # React entry
+│   ├── public/                   # Static assets, robots.txt, sitemap
+│   ├── vercel.json               # SPA rewrite + noindex headers
 │   ├── tailwind.config.js
 │   └── package.json
-├── docs/readme/              # README artwork (generated SVGs)
-├── scripts/readme-art/       # Satori script that renders docs/readme/*.svg
-└── readme.md                     # Documentation
+├── docs/readme/                  # README artwork and screenshots
+├── scripts/readme-art/           # Satori script that renders docs/readme/*.svg
+├── .env.example                  # Variable names for backend/.env
+└── readme.md
 ```
 
 ---
@@ -193,80 +226,74 @@ VoidBox/
 
 ### 1. Upload Flow (Standard vs. Secure Storage)
 
-<img alt="Upload flow: drop, encrypt and send, land in Telegram, share and expire" src="docs/readme/upload-flow.svg" width="100%" />
+<img alt="Upload flow: drop, relay through the server, land in Telegram, share and expire" src="docs/readme/upload-flow.svg" width="100%" />
 
-VoidBox determines standard vs. secure storage modes based on the user's preferences and linked Telegram accounts:
+The app sends each file through a resumable session; when every byte is on the server, the complete step hands the temp file to the same pipeline as the single-request `POST /api/upload` (which still works for older clients):
 
 ```mermaid
 sequenceDiagram
     actor User
     participant UI as React UI
     participant API as Backend API
+    participant Disk as Temp volume
     participant DB as MongoDB
     participant TG as Telegram
-    
+
     User->>UI: Drop / Paste / Select File
-    UI->>UI: Create Client-Side Canvas Thumbnail
-    UI->>API: POST /api/upload (Multipart Form Data)
-    Note over API: Verify Auth Token & size limits.<br/>Generate Unique URL Slug.
-    
-    alt storage_mode = secure
-        Note over API: gramJS MTProto Upload
-        API->>TG: Send File to User's private "VoidBox Drive" Channel
-        TG-->>API: Returns telegram_message_id
-    else storage_mode = standard
-        alt size > 19MB (Chunked)
-            Note over API: Telegram Bot API has 20MB download limit.<br/>File split into 19MB chunks.
-            loop for each chunk
-                API->>TG: Bot sendDocument -> Shared Channel
-                TG-->>API: Returns telegram_file_id & message_id
-                API->>DB: Record FileChunk entry
-            end
-        else size <= 19MB (Direct)
-            API->>TG: Bot sendDocument -> Shared Channel
-            TG-->>API: Returns telegram_file_id & message_id
-        end
+    UI->>API: POST /api/upload/resumable (name, size, type)
+    API-->>UI: Session id, offset, 8 MB chunk size
+    loop each 8 MB chunk
+        UI->>API: PUT /api/upload/resumable/:id?offset=N
+        API->>Disk: Append bytes
+        API-->>UI: New offset (409 + offset if out of sync)
     end
-    
+    Note over UI,API: On network loss or reload: GET /api/upload/resumable/:id, continue from offset
+    UI->>API: POST /api/upload/resumable/:id/complete (mode, access, expiry, folder)
     API->>DB: Save metadata (File & UserFile)
-    API-->>UI: Return upload metadata (Slug, name, size)
-    UI->>UI: Render Completed Drop card & display toast
+    API-->>UI: Slug (transfer continues in background)
+
+    alt storage_mode = secure
+        API->>TG: Worker thread, parallel MTProto senders → user's "VoidBox Drive" channel
+    else storage_mode = standard
+        API->>TG: Bot (MTProto, or Bot API chunks) → shared channel
+    end
+    Note over API,TG: Files over ~2000 MiB go up as several parts (FileChunk rows)
+    API->>Disk: Delete temp file
+    UI->>API: Poll GET /api/upload-progress/:uploadId
 ```
 
 ### 2. Authentication Flow
-
-VoidBox handles native user login, magic link generation, and Telegram account linking:
 
 ```mermaid
 stateDiagram-v2
     [*] --> CheckEmail: Enter email address
     CheckEmail --> RegisterAccount: Email not in DB
     CheckEmail --> LoginOptions: Email registered
-    
+
     state RegisterAccount {
         [*] --> SignupPost: POST /api/auth/signup
-        SignupPost --> SendVerification: REQUIRE_EMAIL_VERIFICATION = true
-        SendVerification --> ClickLink: User opens verification email link
-        ClickLink --> VerifiedSession: GET /api/auth/verify-email -> JWT Issued
+        SignupPost --> SendCode: REQUIRE_EMAIL_VERIFICATION = true
+        SendCode --> EnterCode: User enters 6-digit code
+        EnterCode --> VerifiedSession: POST /api/auth/email-code/verify -> JWT
     }
-    
+
     state LoginOptions {
-        [*] --> PasswordLogin: POST /api/auth/login -> JWT Issued
-        [*] --> MagicLinkRequest: POST /api/auth/magic-link/request
-        MagicLinkRequest --> MagicMail: Sends Resend email link
-        MagicMail --> MagicVerify: GET /api/auth/magic-link/verify -> JWT Issued
+        [*] --> PasswordLogin: POST /api/auth/login -> JWT
+        [*] --> CodeRequest: POST /api/auth/magic-link/request
+        CodeRequest --> CodeMail: Emails a 6-digit code
+        CodeMail --> CodeVerify: POST /api/auth/email-code/verify -> JWT
     }
 
     VerifiedSession --> MainLibrary: Authenticated
     PasswordLogin --> MainLibrary: Authenticated
-    MagicVerify --> MainLibrary: Authenticated
-    
+    CodeVerify --> MainLibrary: Authenticated
+
     MainLibrary --> MTProtoLink: (Optional) Link Telegram
     state MTProtoLink {
-        [*] --> RequestCode: POST /link-telegram/sendCode (Phone number)
-        RequestCode --> VerifyCode: Enter OTP & optional 2FA password
-        VerifyCode --> CreateChannel: Client builds private "VoidBox Drive" channel
-        CreateChannel --> SaveCredentials: Save MTProto session to User document
+        [*] --> RequestCode: POST /api/auth/link-telegram/sendCode (phone)
+        RequestCode --> VerifyCode: POST /api/auth/link-telegram/verify (OTP + optional 2FA)
+        VerifyCode --> CreateChannel: Private "VoidBox Drive" channel
+        CreateChannel --> SaveCredentials: Session saved on the User document
     }
 ```
 
@@ -278,32 +305,26 @@ sequenceDiagram
     participant API as Backend API
     participant DB as MongoDB
     participant TG as Telegram
-    
-    Viewer->>API: GET /api/download/:slug
+
+    Viewer->>API: GET /api/download/:slug (Range supported)
     API->>DB: Fetch file metadata
-    
-    alt is_expired?
-        API-->>Viewer: Return 410 (Expired)
+    Note over API: sharing.ts: owner, invited email, or link access?
+
+    alt no access
+        API-->>Viewer: 401 / 403
+    else expired
+        API-->>Viewer: 410 (Expired)
     end
-    
+
     alt storage_mode = secure
         Note over API: Loads the owner's session from MongoDB
-        API->>TG: MTProto stream download from message ID (iterDownload)
-        TG-->>API: Return binary stream (Supports Range seek)
+        API->>TG: MTProto stream from the message (iterDownload)
     else storage_mode = standard
-        alt is_chunked = true
-            loop for each chunk
-                API->>TG: Bot getFile & download chunk stream
-                TG-->>API: Send chunk stream
-            end
-        else is_chunked = false
-            API->>TG: Bot getFile & download file stream
-            TG-->>API: Send file stream
-        end
+        API->>TG: Bot download (MTProto or Bot API)
     end
-    
-    API-->>Viewer: Pipe binary stream directly to client
-    Note over API: Update download count increment
+    Note over API,TG: Multi-part files are streamed part by part
+    TG-->>API: Bytes
+    API-->>Viewer: Pipe the stream to the client
 ```
 
 ---
@@ -311,57 +332,51 @@ sequenceDiagram
 ## ⚙️ Setup & Configuration
 
 ### Prerequisites
-*   Node.js (v20+ recommended)
-*   MongoDB Atlas cluster
-*   Telegram account, bot token, and developer credentials (`api_id` & `api_hash` from [my.telegram.org](https://my.telegram.org))
-*   Resend API account (for transaction emails)
+*   Node.js 20+
+*   MongoDB Atlas cluster (or any MongoDB)
+*   Telegram bot token, a channel for Standard storage, and `api_id` & `api_hash` from [my.telegram.org](https://my.telegram.org)
+*   Resend API key (for email codes and reset links)
+*   ffmpeg on the `PATH` (only for converted video playback; the Docker image includes it)
 
 ### Environment Variables
 
-#### Backend Configuration (`backend/.env`)
-Create a `.env` file inside the `backend` folder:
+#### Backend (`backend/.env`)
+The backend loads a root `.env` first, then `backend/.env`, which wins. Start from the variable names in [`.env.example`](.env.example). Variables read by `backend/src`:
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `MONGODB_URL` | yes | MongoDB connection string |
+| `JWT_SECRET` | yes | Signs session JWTs (e.g. `openssl rand -hex 64`) |
+| `TELEGRAM_BOT_TOKEN` | yes | Standard storage bot (from @BotFather) |
+| `TELEGRAM_CHANNEL_ID` | yes | Shared Standard storage channel (`-100…`) |
+| `TG_API_ID`, `TG_API_HASH` | yes | MTProto app credentials (Secure mode, bot over MTProto) |
+| `PORT` | no | API port (default 4000) |
+| `NODE_ENV` | no | `production` or `development` |
+| `FRONTEND_URL` | no | Allowed CORS origins, comma-separated (default: localhost:5173 and :4173) |
+| `APP_URL` | no | Frontend URL used in email links |
+| `RESEND_API_KEY`, `EMAIL_FROM` | no | Email sending (Resend) |
+| `REQUIRE_EMAIL_VERIFICATION` | no | `true` to require a verified email |
+| `TEMP_TOKEN_SECRET` | no | Separate secret for short-lived link tokens (derived from `JWT_SECRET` if unset) |
+| `ADMIN_SECRET` | no | Optional secret for the admin login check |
+| `UPLOAD_TEMP_DIR` | no | Temp uploads, resumable sessions, media cache (default: OS temp dir) |
+| `MAX_UPLOAD_GB` | no | Max upload size (default 8) |
+| `STANDARD_UPLOAD_CONCURRENCY` | no | Standard upload workers (default 4, scaled down under memory pressure) |
+| `STANDARD_TRANSPORT` | no | `bot_api` forces Bot API chunks instead of bot-over-MTProto |
+| `BOT_MTPROTO_SESSION_FILE` | no | Where the bot's MTProto session is cached |
+| `SECURE_UPLOAD_CONCURRENCY`, `SECURE_UPLOAD_INFLIGHT` | no | MTProto upload tuning |
+| `SECURE_DOWNLOAD_CONCURRENCY`, `SECURE_DOWNLOAD_INFLIGHT`, `SECURE_DOWNLOAD_CHUNK_KB` | no | MTProto download tuning |
+| `SECURE_UPLOAD_RATE_MBPS`, `SECURE_DOWNLOAD_RATE_MBPS` | no | Optional speed caps (0 = off) |
+| `FFMPEG_PATH`, `FFPROBE_PATH` | no | ffmpeg/ffprobe binaries (default: from `PATH`) |
+| `MEDIA_STREAMS_MAX` | no | Concurrent converted media streams (default 3) |
+| `VIDEO_PREVIEW_CACHE_MB` | no | Converted video cache size (default 4096) |
+| `VIDEO_PREVIEW_MAX_SOURCE_MB` | no | Largest video that gets a converted copy (default 2048) |
+| `FLEET_URL`, `FLEET_KEY`, `FLEET_INTERVAL_SECONDS` | no | Optional telemetry heartbeat |
+| `TZ` | no | Server time zone |
+
+#### Frontend (`frontend/.env`)
 
 ```env
-# Database
-MONGODB_URL=mongodb+srv://<user>:<password>@cluster.mongodb.net/voidbox
-
-# Server
-PORT=4000
-NODE_ENV=production
-FRONTEND_URL=https://voidbox.lyaxsh.com   # Comma-separated for multiple origins
-
-# Secrets
-JWT_SECRET=your_jwt_secret_key           # Generate via: openssl rand -hex 64
-TEMP_TOKEN_SECRET=your_temp_token_secret
-ADMIN_SECRET=your_admin_secret_key
-
-# Email (Resend)
-RESEND_API_KEY=re_your_api_key
-EMAIL_FROM=VoidBox <noreply@voidbox.lyaxsh.com>
-APP_URL=https://voidbox.lyaxsh.com
-REQUIRE_EMAIL_VERIFICATION=true
-
-# Telegram API Configuration (Secure Mode)
-TG_API_ID=1234567                         # Get from my.telegram.org
-TG_API_HASH=your_telegram_api_hash       # Get from my.telegram.org
-
-# Telegram Bot Configuration (Standard Mode)
-TELEGRAM_BOT_TOKEN=your_bot_token        # Get from @BotFather
-TELEGRAM_CHANNEL_ID=-100xxxxxxxxxx        # ID of your shared Telegram storage channel
-
-# Concurrency & throttling
-STANDARD_UPLOAD_CONCURRENCY=4
-SECURE_UPLOAD_CONCURRENCY=2
-SECURE_UPLOAD_RATE_MBPS=0                # 0 = no speed cap
-SECURE_DOWNLOAD_RATE_MBPS=0
-TZ=Asia/Kolkata
-```
-
-#### Frontend Configuration (`frontend/.env`)
-Create a `.env` file inside the `frontend` folder:
-
-```env
-VITE_BACKEND_URL=https://<your-railway-domain>/api
+VITE_BACKEND_URL=https://api.your-domain.com/api   # default: http://localhost:4000/api
 ```
 
 ---
@@ -372,90 +387,148 @@ VITE_BACKEND_URL=https://<your-railway-domain>/api
 ```sh
 cd backend
 npm install
-npm run dev
+npm run build
+npm start
 ```
-*   The API server will listen on [http://localhost:4000](http://localhost:4000) (or the port defined in your `.env` file).
+*   Needs a `backend/.env` (see above). The API listens on [http://localhost:4000](http://localhost:4000) unless `PORT` is set.
+*   `npm run dev` rebuilds and restarts on change; `npm test` runs the unit tests.
 
-### 2. Start the Frontend Application
+### 2. Start the Frontend
 ```sh
 cd frontend
 npm install
 npm run dev
 ```
-*   The application client starts at [http://localhost:5173](http://localhost:5173).
+*   The app starts at [http://localhost:5173](http://localhost:5173) and talks to `VITE_BACKEND_URL` (default `http://localhost:4000/api`).
 
 ---
 
 ## 📚 API Endpoints
 
-### 🔑 Authentication Routes
-*   `POST /api/auth/check-email` — Check if an email address is already registered.
-*   `POST /api/auth/signup` — Register a new account (initiates email verification if enabled).
-*   `POST /api/auth/login` — Sign in with credentials, returns a session JWT.
-*   `GET  /api/auth/verify-email?token=...` — Verify email via verification link token.
-*   `POST /api/auth/resend-verification` — Request a new email verification token.
-*   `POST /api/auth/magic-link/request` — Request a one-click magic sign-in link.
-*   `GET  /api/auth/magic-link/verify?token=...` — Verify magic link token, signs user in, and auto-verifies email.
-*   `GET  /api/auth/me` — Returns the current authenticated user's profile and active settings.
-*   `POST /api/auth/link-telegram/sendCode` — Initiates secure Telegram MTProto linking.
-*   `POST /api/auth/link-telegram/verify` — Validates the Telegram OTP code and optional 2FA password to save the session.
-*   `DELETE /api/auth/link-telegram` — Removes active Telegram session integrations.
-*   `PATCH /api/auth/secure-upload` — Toggle user's default storage mode (Standard vs. Secure).
-*   `PATCH /api/auth/change-name` — Update the display name.
-*   `POST /api/auth/request-password-change` — Email a 15-minute password reset link.
-*   `POST /api/auth/reset-password` — Set a new password using the emailed token.
-*   `GET  /api/auth/queue-status` — Retrieve current job status for standard file uploads.
+All routes are under `/api`. "Auth" means a `Authorization: Bearer <JWT>` header.
 
-### 📁 File & Storage Routes
-*   `POST /api/upload` — Upload files or text notes (configured with multi-file headers).
-*   `GET  /api/file/:slug` — Retrieve basic file metadata.
-*   `GET  /api/download/:slug` — Download or stream target file.
-*   `GET  /api/note-content/:slug` — Fetch raw contents of text note drops.
-*   `GET  /api/zip-list/:slug` — List file index entries of zip archives.
-*   `GET  /api/mydrops` — List all files and notes uploaded by the current user.
-*   `DELETE /api/mydrops/:slug` — Delete a specific file.
-*   `POST /api/mydrops/bulk-delete` — Batch deletion endpoint (supports up to 100 slugs).
-*   `POST /api/flag` — Flag drops for abuse.
-*   `GET  /api/upload-progress/:uploadId` — Poll status/progress of background chunk processing.
-*   `GET  /api/notifications/active` — Active announcements for the current user.
-*   `GET  /api/notifications/stream` — Server-Sent Events stream of new announcements.
+### 🔑 Authentication (`/api/auth`)
+| Method & path | Purpose |
+| --- | --- |
+| `POST /check-email` | Is this email registered? |
+| `POST /signup` | Create an account (sends a verification code if required) |
+| `POST /login` | Email + password → JWT |
+| `POST /magic-link/request` | Email a 6-digit sign-in code (name kept for older clients) |
+| `POST /email-code/verify` | Exchange an emailed code (sign-in or verification) for a JWT |
+| `POST /resend-verification` | Send a new verification code |
+| `GET /verify-email?token=…`, `GET /magic-link/verify?token=…` | Legacy link-based verification and sign-in |
+| `GET /me` | Current user profile and settings |
+| `PATCH /change-name` | Update display name |
+| `PATCH /secure-upload` | Toggle default storage mode |
+| `POST /link-telegram/sendCode` | Start Telegram linking (phone number) |
+| `POST /link-telegram/verify` | Confirm OTP and optional 2FA, save session |
+| `DELETE /link-telegram` | Unlink Telegram |
+| `POST /request-password-change` | Email a 15-minute reset link |
+| `POST /reset-password` | Set a new password with the emailed token |
+| `GET /queue-status` | Standard upload queue status |
 
-### 🛡️ Admin Routes
-*   `GET  /api/admin/stats` — Retrieve global system counts and storage metrics.
-*   `GET  /api/admin/users` — Fetch a paginated list of registered users.
-*   `PATCH /api/admin/users/:id` — Perform administrative actions on a user (`verify_email`, `toggle_admin`, `unlink_telegram`).
-*   `DELETE /api/admin/users/:id` — Delete a user and clean up all their files.
-*   `GET  /api/admin/files` — Fetch a paginated list of all public standard files.
-*   `DELETE /api/admin/files/:id` — Remove a file from standard storage.
-*   `GET|POST /api/admin/notifications` — List or create announcements.
-*   `PATCH|DELETE /api/admin/notifications/:id` — Edit or remove an announcement.
+### 📤 Uploads
+| Method & path | Purpose |
+| --- | --- |
+| `GET /limits` | Max upload size and Telegram part size |
+| `POST /upload/resumable` | Start a session `{name,size,mimetype,lastModified}` → `{id,offset,chunkBytes}` |
+| `GET /upload/resumable/:id` | Session state and server offset |
+| `PUT /upload/resumable/:id?offset=N` | Append a chunk (raw bytes); `409` with the real offset if out of sync |
+| `POST /upload/resumable/:id/complete` | Finish with the same form fields as `POST /upload` |
+| `DELETE /upload/resumable/:id` | Cancel and delete the session |
+| `POST /upload` | Single-request multipart upload (files or text notes) |
+| `GET /upload-progress/:uploadId` | Background transfer progress |
+
+### 📁 Files, Previews & Media
+| Method & path | Purpose |
+| --- | --- |
+| `GET /file/:slug` | Drop metadata |
+| `GET /download/:slug` | Download or stream (Range supported) |
+| `GET /thumb/:slug` | Thumbnail |
+| `GET /note-content/:slug` | Text note contents |
+| `GET /zip-list/:slug` | ZIP archive listing |
+| `GET /video-preview/:slug/status`, `GET /video-preview/:slug` | Start / fetch the converted H.264 copy |
+| `GET /media/:slug/tracks` | Audio and subtitle tracks |
+| `GET /media/:slug/subtitles/:n` | Embedded subtitle as WebVTT |
+| `GET /media/:slug/stream` | Converted stream (e.g. another audio track) |
+| `POST /flag` | Report a drop for abuse |
+
+### 📚 My Drops, Sharing & Trash (Auth)
+| Method & path | Purpose |
+| --- | --- |
+| `GET /mydrops` | List your drops |
+| `PATCH /mydrops/:slug` | Rename, move to folder, star, tag |
+| `PATCH /mydrops/:slug/expiry` | Change expiry |
+| `GET /mydrops/:slug/share`, `PATCH /mydrops/:slug/share` | Read / change access and invited people |
+| `GET /shared-with-me` | Drops shared with your email |
+| `GET /mydrops/trash`, `POST /mydrops/trash` | List trash / move drops to trash |
+| `POST /mydrops/trash/restore` | Restore from trash (undo) |
+| `DELETE /mydrops/trash/:slug` | Delete a trashed drop for good |
+| `DELETE /mydrops/:slug`, `POST /mydrops/bulk-delete` | Delete one / many drops |
+| `POST /folders`, `PATCH /folders/:name`, `DELETE /folders/:name` | Create, rename, delete folders |
+| `GET /notifications/active` | Active announcements |
+| `GET /notifications/stream` | Server-Sent Events stream of announcements |
+
+### 🛡️ Admin (`/api/admin`, admin only)
+| Method & path | Purpose |
+| --- | --- |
+| `POST /verify` | Check admin access |
+| `GET /stats` | Global counts and storage metrics |
+| `GET /users`, `PATCH /users/:id`, `DELETE /users/:id` | List users; `verify_email` / `toggle_admin` / `unlink_telegram`; delete a user and their files |
+| `GET /files`, `DELETE /files/:id` | List / delete standard drops |
+| `GET /notifications`, `POST /notifications` | List / create announcements |
+| `PATCH /notifications/:id`, `DELETE /notifications/:id` | Edit / remove an announcement |
+| `GET /api/queue-stats` | Upload queue and memory diagnostics |
 
 ---
 
 ## 🚀 Deployment
 
-### Backend Service (Railway)
-The backend builds from `backend/Dockerfile`; `backend/railway.json` sets the health check (`GET /`) and restart policy.
+### Frontend (Vercel)
+The Vercel project is connected to this repository: every push to `main` deploys production.
+*   **Root Directory:** `frontend`
+*   **Build Command:** `npm run build` · **Output Directory:** `dist`
+*   **Environment Variable:** `VITE_BACKEND_URL=https://<your-api-domain>/api`
+*   `frontend/vercel.json` rewrites every non-file path to `index.html` (SPA routing) and adds `noindex` headers to private pages.
 
-1. Create a Railway project and a service from this repository, with **Root Directory** set to `backend`.
-2. Add every variable from the backend `.env` above under **Variables**. Do not set `PORT`: Railway injects it.
-3. Deploy, then open **Settings → Networking → Generate Domain**.
-4. Point the frontend's `VITE_BACKEND_URL` at `https://<that-domain>/api` and redeploy the frontend.
+### Backend (Docker Compose on a VM)
+The API runs on a Linux VM with Docker Compose and two services:
+*   **`api`**: built from `backend/Dockerfile` (Node 20 + ffmpeg), reads its variables from an env file.
+*   **`caddy`**: TLS reverse proxy in front of `api`, with automatic HTTPS.
 
-Or deploy straight from your machine with the Railway CLI:
-```sh
-cd backend
-railway link
-railway up
+A named volume is mounted at `/uploads` and `UPLOAD_TEMP_DIR=/uploads`, so temp upload files, resumable sessions (`/uploads/resumable`) and the video preview cache survive container rebuilds. The compose file and Caddyfile live on the server, outside the repo. A minimal example:
+
+```yaml
+# docker-compose.yml (next to a checkout of this repo)
+services:
+  api:
+    build: ./VoidBox/backend
+    env_file: ./backend.env          # the variables listed above
+    environment:
+      UPLOAD_TEMP_DIR: /uploads
+    volumes:
+      - uploads:/uploads
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    restart: unless-stopped
+volumes:
+  uploads:
+  caddy_data:
 ```
 
-`backend/fly.toml` is kept for anyone who prefers Fly.io (`fly deploy` from `backend/`).
+```caddyfile
+# Caddyfile
+api.your-domain.com {
+    reverse_proxy api:4000
+}
+```
 
-### Frontend Client (Vercel / Netlify)
-Connect your repository and point the build configuration to the `frontend/` folder:
-*   **Build Command:** `npm run build`
-*   **Output Directory:** `dist`
-*   **Build Environment Variable:** `VITE_BACKEND_URL=https://your-backend-api.com/api`
+To deploy, on the VM: update the checkout to `origin/main` (`git pull`, or `git fetch && git reset --hard origin/main`), then run `docker compose up -d --build`.
 
 ---
 
@@ -466,6 +539,7 @@ cd scripts/readme-art
 npm install
 npm run build
 ```
+Screenshots in `docs/readme/screens/` are captured from a local build with a test account.
 
 ---
 
@@ -482,4 +556,3 @@ npm run build
 
 - Developed by [lyaxsho](https://www.github.com/lyaxsho) // [contact@lyaxsh.com](mailto:contact@lyaxsh.com) 
 - Assisted by [Tanmay Singh](https://www.github.com/tanmaysingh3856) // [tanmaysingh3856@gmail.com](mailto:tanmaysingh3856@gmail.com)
-
