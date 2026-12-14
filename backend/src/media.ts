@@ -145,6 +145,7 @@ export function streamConverted(slug: string, token: string | undefined, opts: {
   const { audio, start, video } = opts;
   const args = ['-hide_banner', '-nostdin', '-loglevel', 'error',
     ...(start > 0 ? ['-ss', String(start)] : []),
+    '-rw_timeout', '30000000', // µs: give up on a hung read of the source instead of waiting forever
     '-i', sourceUrl(slug, token),
     '-map', '0:v:0', '-map', audio === null ? '0:a:0?' : `0:a:${audio}`, '-sn', '-dn',
     ...(video === 'copy' ? ['-c:v', 'copy'] : [
@@ -160,8 +161,23 @@ export function streamConverted(slug: string, token: string | undefined, opts: {
   res.setHeader('Cache-Control', 'no-store');
   ff.stdout.pipe(res);
   let done = false;
-  const finish = () => { if (done) return; done = true; streams--; ff.kill('SIGKILL'); };
+  let stall: NodeJS.Timeout | undefined;
+  const finish = () => { if (done) return; done = true; streams--; clearTimeout(stall); ff.kill('SIGKILL'); };
   res.on('close', finish); // seek / pause-close / tab closed: stop converting at once
+  res.req?.on('close', finish); // the request can close without the response ever starting
+  // Watchdog: a converter that sends nothing for a while is stuck (its own read of the source hung).
+  // Without this, stuck jobs held every slot for hours and all videos needing conversion got 503.
+  const STALL_MS = 45_000;
+  const armStall = () => {
+    clearTimeout(stall);
+    stall = setTimeout(() => {
+      console.error(`[media] stream ${slug} a${audio ?? 0} ${video}: no output for ${STALL_MS / 1000}s, stopping`);
+      finish();
+      if (!res.headersSent) res.status(504).json({ error: 'Converting took too long. Try again.' }); else res.destroy();
+    }, STALL_MS);
+  };
+  armStall();
+  ff.stdout.on('data', armStall);
   ff.on('error', (err) => { finish(); if (!res.headersSent) res.status(500).json({ error: 'Could not start the converter.' }); else res.destroy(err); });
   ff.on('close', (code) => {
     if (code && code !== 255 && !done) console.error(`[media] stream ${slug} a${audio ?? 0} ${video} exited ${code}: ${stderr.trim().split('\n').pop() || ''}`);
