@@ -20,7 +20,7 @@ window.addEventListener('unhandledrejection', (event) => { if (isChunkError(even
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppErrorBoundary>
-    <BrowserRouter>
+    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <MotionConfig reducedMotion="user">
       <ToastProvider>
         <TooltipScope><App /></TooltipScope>

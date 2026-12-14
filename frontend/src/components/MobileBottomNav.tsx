@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import Glass from './Glass';
 import { Home, Upload, FileText, FolderOpen, LogIn, Settings } from './icons';
 import { PageType } from '../types';
+import { usePendingPage } from '../hooks/usePendingPage';
 
 interface Props {
   currentPage: PageType;
@@ -19,7 +20,8 @@ const TABS: Array<{ id: PageType; icon: React.ComponentType<any>; label: string 
   { id: 'policies', icon: LogIn, label: 'Sign in' },
 ];
 
-const MobileBottomNav: React.FC<Props> = ({ currentPage, onPageChange, isSignedIn, onSignIn }) => {
+const MobileBottomNav: React.FC<Props> = ({ currentPage: routePage, onPageChange, isSignedIn, onSignIn }) => {
+  const [currentPage, setPending] = usePendingPage(routePage);
   return (
     <Glass
       as="nav"
@@ -44,6 +46,7 @@ const MobileBottomNav: React.FC<Props> = ({ currentPage, onPageChange, isSignedI
                   onSignIn?.();
                   return;
                 }
+                setPending(tab.id);
                 onPageChange(tab.id);
               }}
               whileTap={{ scale: 0.94 }}

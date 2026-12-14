@@ -10,6 +10,7 @@ import type { FileItem } from '../types';
 import { User } from '../hooks/useAuth';
 import { PageType } from '../types';
 import ThemeToggle from './ThemeToggle';
+import { usePendingPage } from '../hooks/usePendingPage';
 import { useState } from 'react';
 
 // Upstream Liquid preset; sizing and playback stay tuned for the sidebar.
@@ -72,6 +73,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   collapsed: railMode = false,
   onToggleCollapse,
 }) => {
+  const [shownPage, setPending] = usePendingPage(currentPage);
   const reduce = useReducedMotion();
   // The logo is rendered with MetallicPaint wherever WebGL2 runs; the plain wordmark is the fallback.
   const [metal] = useState(() => !reduce && typeof document !== 'undefined' && !!document.createElement('canvas').getContext('webgl2'));
@@ -96,6 +98,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const handleNavClick = (page: PageType) => {
+    setPending(page);
     onPageChange(page);
     if (isMobile && onClose) {
       onClose();
@@ -146,7 +149,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                     animate={{ opacity: 1, x: 0 }}
                     transition={{ delay: index * 0.1 }}
                     onClick={() => handleNavClick(item.id)}
-                    className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-colors ${currentPage === item.id
+                    className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-colors ${shownPage === item.id
                       ? 'bg-neutral-900 dark:bg-white text-white dark:text-black'
                       : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-900'
                       }`}
@@ -183,10 +186,11 @@ const Sidebar: React.FC<SidebarProps> = ({
   const initials = `${(user?.first_name?.[0] ?? '').toUpperCase()}${(user?.last_name?.[0] ?? '').toUpperCase()}` || 'V';
 
   function navRow(id: PageType, href: string, Icon: typeof Home, label: string, hint?: string) {
-    const active = currentPage === id && !activeFolder;
+    const active = shownPage === id && !activeFolder;
     return (
       <Link
         to={href}
+        onClick={() => setPending(id)}
         aria-current={active ? 'page' : undefined}
         title={collapsed ? label : undefined}
         aria-label={collapsed ? label : undefined}
