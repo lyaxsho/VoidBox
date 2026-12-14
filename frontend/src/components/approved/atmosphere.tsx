@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { hasFastGpu } from '../../lib/gpu';
 
 const GhostFibers = lazy(() => import('./GhostFibers/GhostFibers'));
 const GradientASCII = lazy(() => import('./GradientASCII/GradientASCII'));
@@ -10,7 +11,7 @@ export function Atmosphere({ kind }: { kind: 'fibers' | 'veil' | 'share' | 'cta'
   const [enabled, setEnabled] = useState(false);
   useEffect(() => {
     const query = matchMedia('(min-width: 1024px) and (prefers-reduced-motion: no-preference)');
-    const update = () => setEnabled(query.matches && (navigator.hardwareConcurrency || 4) >= 4);
+    const update = () => setEnabled(query.matches && (navigator.hardwareConcurrency || 4) >= 4 && hasFastGpu());
     update();
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);

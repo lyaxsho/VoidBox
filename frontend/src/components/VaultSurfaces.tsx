@@ -10,7 +10,7 @@ export function WhileHovered({ children, linger = 700 }: { children: ReactNode; 
   const [on, setOn] = useState(false);
   useEffect(() => {
     const parent = anchor.current?.parentElement;
-    if (!parent || !matchMedia('(hover: hover)').matches) return;
+    if (!parent || !matchMedia('(hover: hover)').matches || !hasFastGpu()) return;
     let timer = 0;
     const enter = () => { clearTimeout(timer); setOn(true); };
     const leave = () => { clearTimeout(timer); timer = window.setTimeout(() => setOn(false), linger); };
@@ -37,6 +37,7 @@ export function WhileHovered({ children, linger = 700 }: { children: ReactNode; 
 import AnimatedList from './approved/AnimatedList/AnimatedList';
 import GlassSurface from './approved/GlassSurface/GlassSurface';
 import MagicBento from './approved/MagicBento/MagicBento';
+import { hasFastGpu } from '../lib/gpu';
 
 export function VaultRows<T>({ items, rowKey, render, grid, animate = true }: {
   /** false: rows appear at once (e.g. when returning to a page already seen). */
