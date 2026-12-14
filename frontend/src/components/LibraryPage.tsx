@@ -6,7 +6,8 @@ import { createPortal } from 'react-dom';
 import { useLibraryDrag } from '../hooks/useLibraryDrag';
 import { useReducedMotion } from 'framer-motion';
 import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
-import { CardLighting, VaultRows, WhileHovered } from './VaultSurfaces';
+import { CardLighting, VaultRows, WhileHovered, useRenderBatches } from './VaultSurfaces';
+import { useStableActions } from '../lib/useStableActions';
 import StarBorder from './approved/StarBorder/StarBorder';
 import TrashPanel from './TrashPanel';
 import Shredder from './approved/Shredder/Shredder';
@@ -14,7 +15,7 @@ import FuseButton from './approved/FuseButton/FuseButton';
 import { trashRequest } from '../lib/trash';
 import { PrimaryAction } from './approved/controls';
 import { IconAction } from './approved/controls';
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, useDeferredValue, memo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import DropsList, { fileKind } from './DropsList';
 import DropPeek from './DropPeek';
@@ -90,6 +91,11 @@ function saveTileAspects() {
   clearTimeout(aspectSaveTimer);
   aspectSaveTimer = setTimeout(() => { try { sessionStorage.setItem(ASPECT_KEY, JSON.stringify(tileAspectCache)); } catch { /* full */ } }, 400);
 }
+/** Tile art shape bounds (width / height): a tall PDF page or phone screenshot is at most ~1.33x as tall
+ *  as wide, so the grid scans evenly; wide images and videos keep their shape up to 1.9. */
+const MIN_TILE_ASPECT = 0.75;
+const MAX_TILE_ASPECT = 1.9;
+const clampAspect = (ratio: number) => Math.min(MAX_TILE_ASPECT, Math.max(MIN_TILE_ASPECT, ratio));
 /** The grid plays its entrance once per visit to the app, not on every return to My Drops. */
 let dropsGridShown = false;
 
@@ -238,6 +244,197 @@ const SkeletonCard: React.FC = () => (
   </div>
 );
 
+/** Handlers shared by every tile. Identities never change (useStableActions), so tiles stay memoized. */
+type TileActions = {
+  click: (file: FileItem, event: React.MouseEvent) => void;
+  star: (file: FileItem) => void;
+  toggleMenu: (slug: string, anchor: HTMLButtonElement) => void;
+  closeMenu: () => void;
+  peek: (file: FileItem) => void;
+  open: (file: FileItem) => void;
+  share: (file: FileItem) => void;
+  copyLink: (file: FileItem) => void;
+  download: (file: FileItem) => void;
+  rename: (file: FileItem) => void;
+  move: (slug: string) => void;
+  toggleSelected: (slug: string) => void;
+  trash: (file: FileItem) => void;
+  aspect: (slug: string, ratio: number) => void;
+  pointerDown: (slug: string, event: React.PointerEvent) => void;
+  pointerMove: (event: React.PointerEvent) => void;
+  pointerUp: () => void;
+  pointerCancel: () => void;
+  contextMenu: (event: React.MouseEvent) => void;
+};
+
+interface DropTileProps {
+  file: FileItem;
+  isSelected: boolean;
+  isPeek: boolean;
+  selectMode: boolean;
+  /** Set only on the tile whose ⋯ menu is open. */
+  menuAnchor: HTMLButtonElement | null;
+  tilt: boolean;
+  lift: boolean;
+  aspect?: number;
+  canUpdate: boolean;
+  /** Changes once a minute so "5 min ago" and expiry badges stay current. */
+  minute: number;
+  actions: TileActions;
+}
+
+/** One grid tile. Memoized: starring, selecting or opening a menu re-renders only the tiles involved. */
+const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, menuAnchor, tilt, lift, aspect, canUpdate, actions }: DropTileProps) {
+  const slug = file.slug || file.id;
+  const expiry = getExpiryInfo(file.expiry_at);
+  const kind = tileKind(file);
+  const when = relTime(file.created_at || file.uploadedAt);
+  const menuOpen = !!menuAnchor;
+  const onAspect = useCallback((ratio: number) => actions.aspect(slug, ratio), [actions, slug]);
+  return (
+    <div
+      data-drop-slug={slug} data-drop-name={file.name}
+      className={`group relative rounded-[20px] flex flex-col cursor-pointer ${menuOpen ? 'z-40' : ''} border bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] transition-[border-color,box-shadow,transform] duration-200 ${lift && !menuOpen ? 'hover:-translate-y-0.5 active:scale-[0.99]' : ''} ${isSelected || isPeek
+        ? 'border-[#cfc9ff]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_0_0_1px_rgba(207,201,255,0.3),0_0_40px_-10px_rgba(207,201,255,0.45)]'
+        : 'border-black/[0.08] dark:border-white/[0.09] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] hover:border-black/20 dark:hover:border-white/20'}`}
+      onPointerDown={event => actions.pointerDown(slug, event)}
+      onPointerMove={actions.pointerMove}
+      onPointerUp={actions.pointerUp}
+      onPointerCancel={actions.pointerCancel}
+      onContextMenu={actions.contextMenu}
+      onClick={event => actions.click(file, event)}
+    >
+      <div style={aspect ? { aspectRatio: String(aspect) } : undefined}
+        className={`relative ${aspect ? '' : 'h-[112px] sm:h-[132px]'} flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]`}>
+        <CardPixels />
+        <TileArt file={file} kind={kind} tilt={tilt} onAspect={onAspect} />
+        {expiry && (
+          <span className={`absolute left-2.5 top-2.5 z-[3] text-[11.5px] px-2 py-0.5 rounded-full tabular ${expiry.tone === 'danger' || expiry.tone === 'expired' ? 'bg-white text-black dark:bg-white dark:text-black shadow' : 'bg-black/55 text-white border border-white/15 backdrop-blur'}`}>
+            {expiry.label.replace('expires ', '')}
+          </span>
+        )}
+        {(isSelected || selectMode) && (
+          <span className={`absolute right-2.5 top-2.5 z-[3] w-[22px] h-[22px] rounded-[7px] flex items-center justify-center ${isSelected ? 'bg-[#e2deff] text-black' : 'border border-white/40 bg-black/40'}`}>
+            {isSelected && <Check size={13} strokeWidth={2.4} />}
+          </span>
+        )}
+      </div>
+      <div className="relative z-[3] flex items-center gap-1.5 px-3 py-1.5">
+        <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+          <button type="button" data-drop-handle="" aria-keyshortcuts="Space" className="line-clamp-2 break-words [overflow-wrap:anywhere] text-left text-[13.5px] leading-snug text-black dark:text-white sm:text-[14.5px]">{file.type === 'note' ? (file.name || 'Untitled note') : file.name}</button>
+          <span className="text-[12px] sm:text-[12.5px] text-black/52 dark:text-white/52 tabular truncate">
+            {(file.access ?? (file.storage_mode === 'standard' ? 'link' : 'restricted')) === 'link'
+              ? <Globe size={12} className="inline -mt-0.5 mr-1" aria-label="Anyone with the link" />
+              : (file.shared_count || file.shared_with_me) ? <Users size={12} className="inline -mt-0.5 mr-1" aria-label="Shared with people" /> : null}
+            {file.shared_with_me ? `${file.owner_name || 'Shared'} · ` : ''}
+            {file.type === 'note' ? (file.size ? `Note · ${formatBytes(file.size)}` : 'Note') : `${formatBytes(file.size || 0)} · ${when}`}
+          </span>
+        </span>
+        {canUpdate && !file.shared_with_me && <button type="button" aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred}
+          className="flex size-10 lg:size-8 shrink-0 items-center justify-center rounded-[10px] text-black/60 hover:bg-black/[0.05] dark:text-white/65 dark:hover:bg-white/[0.07]"
+          onClick={event => { event.stopPropagation(); actions.star(file); }}>
+          <Star size={16} className={file.starred ? 'fill-current text-[#a198d5] dark:text-[#e2deff]' : ''} />
+        </button>}
+        <div className="relative flex-none" data-tile-menu>
+          <button type="button" aria-label={`More actions for ${file.name}`} aria-haspopup="menu" aria-expanded={menuOpen}
+            onClick={(e) => { e.stopPropagation(); actions.toggleMenu(slug, e.currentTarget); }}
+            onDoubleClick={(e) => e.stopPropagation()}
+            className="w-10 h-10 lg:w-8 lg:h-8 -mr-1.5 rounded-[10px] flex items-center justify-center text-black/52 dark:text-white/52 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07] tracking-[1px] text-[13px]"><MoreHorizontal size={17} /></button>
+          {menuAnchor && <DropActionsPopup anchor={menuAnchor} close={actions.closeMenu}>
+            {([
+              ['Quick preview', Eye, () => actions.peek(file)],
+              ['Open', ArrowRight, () => actions.open(file)],
+              ...(!file.shared_with_me ? [['Share…', UserPlus, () => actions.share(file)]] : []),
+              ['Copy link', LinkIcon, () => actions.copyLink(file)],
+              ...(file.type === 'file' ? [['Download', Download, () => actions.download(file)]] : []),
+              ...(!file.shared_with_me ? [
+                ...(canUpdate ? [['Rename', Pencil, () => actions.rename(file)], ['Move to…', FolderOpen, () => actions.move(slug)]] : []),
+                [isSelected ? 'Deselect' : 'Select', CheckSquare, () => actions.toggleSelected(slug)],
+                ['Move to Trash', Trash2, () => actions.trash(file)],
+              ] : []),
+            ] as [string, React.ComponentType<{size: number}>, () => void][]).map(([label, Glyph, run]) => (
+              <button key={label} role="menuitem" type="button"
+                className={dropActionClass + (label === 'Move to Trash' ? ' !text-danger' : '')}
+                onClick={() => { actions.closeMenu(); run(); }}>
+                <Glyph size={15} />{label}
+                {label === 'Quick preview' && <kbd aria-hidden="true" className="ml-auto text-[10px] opacity-55">Space</kbd>}
+              </button>
+            ))}
+          </DropActionsPopup>}
+        </div>
+      </div>
+    </div>
+  );
+});
+
+/** Sort menu (WAI-ARIA menu button): arrow keys move between options, Esc closes and returns focus. */
+type SortKey = 'date' | 'name' | 'size' | 'type';
+const SORT_KEYS: SortKey[] = ['date', 'name', 'size', 'type'];
+const sortLabels: Record<SortKey, string> = { date: 'Updated', name: 'Name', size: 'Size', type: 'Type' };
+
+function SortMenu({ sortKey, sortDir, onChoose }: { sortKey: SortKey; sortDir: 'asc' | 'desc'; onChoose: (key: SortKey) => void }) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []);
+  const close = (refocus: boolean) => { setOpen(false); if (refocus) buttonRef.current?.focus(); };
+  useEffect(() => {
+    if (!open) return;
+    // Focus the checked option when the menu opens (keyboard and pointer alike, as native menus do).
+    const id = requestAnimationFrame(() => (items().find(item => item.getAttribute('aria-checked') === 'true') ?? items()[0])?.focus());
+    const handler = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest('[data-sort-menu]')) setOpen(false); };
+    window.addEventListener('mousedown', handler);
+    return () => { cancelAnimationFrame(id); window.removeEventListener('mousedown', handler); };
+  }, [open]);
+  const onMenuKey = (event: React.KeyboardEvent) => {
+    const list = items();
+    const index = list.indexOf(document.activeElement as HTMLElement);
+    let next = -1;
+    if (event.key === 'ArrowDown') next = (index + 1) % list.length;
+    else if (event.key === 'ArrowUp') next = (index - 1 + list.length) % list.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = list.length - 1;
+    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return; }
+    else if (event.key === 'Tab') { close(false); return; }
+    if (next < 0) return;
+    event.preventDefault();
+    list[next]?.focus();
+  };
+  return (
+    <div data-sort-menu className="relative">
+      <button ref={buttonRef} type="button" id="vb-sort-button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
+        aria-controls={open ? 'vb-sort-menu' : undefined} aria-label={`Sort by ${sortLabels[sortKey]}, ${sortDir === 'asc' ? 'ascending' : 'descending'}`}
+        onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); } }}
+        className="h-[38px] px-[15px] rounded-full border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] flex items-center gap-2 text-black/75 dark:text-white/75">
+        {sortLabels[sortKey]}
+        {sortDir === 'asc' ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            ref={menuRef} id="vb-sort-menu" role="menu" aria-labelledby="vb-sort-button" onKeyDown={onMenuKey}
+            initial={{ opacity: 0, y: -6, scale: 0.98, filter: 'blur(4px)' }}
+            animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
+            exit={{ opacity: 0, y: -6, scale: 0.98 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="absolute right-0 mt-2 w-48 rounded-xl vb-drop-surface z-30 p-1.5"
+          >
+            {SORT_KEYS.map((k) => (
+              <button key={k} type="button" role="menuitemradio" aria-checked={sortKey === k} tabIndex={-1}
+                onClick={() => onChoose(k)}
+                className="w-full flex items-center justify-between px-3 h-10 rounded-xl text-sm text-black/80 dark:text-white/85 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] focus-visible:bg-black/[0.05] dark:focus-visible:bg-white/[0.08]"
+              >
+                <span className="flex items-center gap-2">{sortKey === k ? <Check size={14} /> : <span className="w-[14px]" />}{sortLabels[k]}</span>
+                {sortKey === k && <span className="text-xs text-black/45 dark:text-white/45">{sortDir === 'asc' ? 'Ascending' : 'Descending'}</span>}
+              </button>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 const LibraryPage: React.FC<LibraryPageProps> = ({
   files,
   onPageChange,
@@ -264,7 +461,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   // Thumbnail aspect ratio per drop: phone grid tiles take the shape of their thumbnail (masonry).
   const [tileAspects, setTileAspects] = useState<Record<string, number>>(() => ({ ...tileAspectCache }));
   const rememberAspect = useCallback((slug: string, ratio: number) => {
-    const clamped = Math.min(1.9, Math.max(0.62, ratio));
+    const clamped = clampAspect(ratio);
     if (Math.abs((tileAspectCache[slug] ?? 0) - clamped) >= 0.01) { tileAspectCache[slug] = clamped; saveTileAspects(); }
     setTileAspects(previous => Math.abs((previous[slug] ?? 0) - clamped) < 0.01 ? previous : { ...previous, [slug]: clamped });
   }, []);
@@ -535,16 +732,23 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     } finally { setBulkDeleting(false); }
   };
   const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
-  type SortKey = 'date' | 'name' | 'size' | 'type';
+  // Search filters on every keystroke; useDeferredValue keeps typing responsive while the grid
+  // catches up. Only very large vaults (500+) also wait for a short pause in typing.
+  const deferredSearch = useDeferredValue(searchInput);
+  const [pausedSearch, setPausedSearch] = useState('');
+  const bigVault = files.length >= 500;
+  useEffect(() => {
+    if (!bigVault) return;
+    const id = setTimeout(() => setPausedSearch(searchInput), 150);
+    return () => clearTimeout(id);
+  }, [searchInput, bigVault]);
+  const search = (bigVault ? pausedSearch : deferredSearch).trim().toLowerCase();
   const [sortKey, setSortKey] = useState<SortKey>('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [sortOpen, setSortOpen] = useState(false);
-
-  useEffect(() => {
-    const id = setTimeout(() => setSearch(searchInput.trim().toLowerCase()), 180);
-    return () => clearTimeout(id);
-  }, [searchInput]);
+  const chooseSort = useCallback((k: SortKey) => {
+    if (sortKey === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else { setSortKey(k); setSortDir(k === 'name' || k === 'type' ? 'asc' : 'desc'); }
+  }, [sortKey]);
 
   // Grid shortcuts (Drive): Esc clears the selection, Delete trashes it, Ctrl/Cmd+A selects all,
   // F2 renames the one selected file. Ignored while typing or when a dialog is open.
@@ -552,7 +756,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (e.defaultPrevented || (target && target.closest('input, textarea, select, [contenteditable], [role="dialog"], dialog[open]'))) return;
+      if (e.defaultPrevented || (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable], [role="dialog"], dialog[open]'))) return;
       if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
       const st = shortcutState.current;
       if (e.key === 'Escape' && st.selectMode) { e.preventDefault(); setSelectedSlugs(new Set()); setSelectedFolders(new Set()); }
@@ -581,7 +785,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const [, setTick] = useState(0);
+  const [minute, setTick] = useState(0);
   useEffect(() => {
     const hasExpiring = files.some((f) => f.expiry_at);
     if (!hasExpiring) return;
@@ -597,32 +801,24 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
-  useEffect(() => {
-    if (!sortOpen) return;
-    const handler = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      if (!target.closest('[data-sort-menu]')) setSortOpen(false);
-    };
-    window.addEventListener('mousedown', handler);
-    return () => window.removeEventListener('mousedown', handler);
-  }, [sortOpen]);
-
-  const getSortValue = (f: FileItem, key: SortKey): string | number => {
-    if (key === 'name') return (f.name || '').toLowerCase();
-    if (key === 'size') return f.size || 0;
-    if (key === 'type') {
-      if (f.type === 'note') return 'note';
-      const ext = (f.name || '').split('.').pop()?.toLowerCase() || '';
-      return ext;
-    }
-    return new Date(f.created_at || f.uploadedAt || 0).getTime();
-  };
-
   const WEEK = 7 * 86_400_000;
-  const scoped = filter === 'shared' ? (sharedFiles ?? []) : activeFolder ? files.filter((f) => f.folder === activeFolder) : files;
-  const expiringSoon = scoped.filter((f) => f.expiry_at && new Date(f.expiry_at).getTime() - Date.now() < WEEK && new Date(f.expiry_at).getTime() > Date.now()).length;
-  const filteredFiles = scoped
-    .filter(file => {
+  // Memoized: the grid and its tiles only redo work when the list itself changes.
+  const scoped = useMemo(() => filter === 'shared' ? (sharedFiles ?? []) : activeFolder ? files.filter((f) => f.folder === activeFolder) : files,
+    [filter, sharedFiles, activeFolder, files]);
+  const expiringSoon = useMemo(() => scoped.filter((f) => f.expiry_at && new Date(f.expiry_at).getTime() - Date.now() < WEEK && new Date(f.expiry_at).getTime() > Date.now()).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [scoped, minute]);
+  const filteredFiles = useMemo(() => {
+    const getSortValue = (f: FileItem, key: SortKey): string | number => {
+      if (key === 'name') return (f.name || '').toLowerCase();
+      if (key === 'size') return f.size || 0;
+      if (key === 'type') {
+        if (f.type === 'note') return 'note';
+        return (f.name || '').split('.').pop()?.toLowerCase() || '';
+      }
+      return new Date(f.created_at || f.uploadedAt || 0).getTime();
+    };
+    return scoped.filter(file => {
       if (filter === 'images' && tileKind(file) !== 'image') return false;
       if (filter === 'videos' && tileKind(file) !== 'video') return false;
       if (filter === 'documents' && tileKind(file) !== 'doc') return false;
@@ -642,34 +838,19 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       else cmp = String(va).localeCompare(String(vb));
       return sortDir === 'asc' ? cmp : -cmp;
     });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scoped, filter, search, sortKey, sortDir, minute]);
   shortcutState.current = { selectMode, selectedSlugs, filteredFiles };
   handleBulkDeleteRef.current = handleBulkDelete;
 
   // Phones: long-press a card to start selecting (like Drive). The click that follows is swallowed.
   const longPress = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
-  const pressHandlers = (slug: string) => ({
-    onPointerDown: (e: React.PointerEvent) => {
-      if (e.pointerType !== 'touch') return;
-      const lp = { timer: 0, x: e.clientX, y: e.clientY, fired: false };
-      lp.timer = window.setTimeout(() => { lp.fired = true; toggleSelected(slug); navigator.vibrate?.(12); }, 480);
-      longPress.current = lp;
-    },
-    onPointerMove: (e: React.PointerEvent) => {
-      const lp = longPress.current;
-      if (lp && !lp.fired && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) { window.clearTimeout(lp.timer); longPress.current = null; }
-    },
-    onPointerUp: () => { const lp = longPress.current; if (lp && !lp.fired) { window.clearTimeout(lp.timer); longPress.current = null; } },
-    onPointerCancel: () => { const lp = longPress.current; if (lp) window.clearTimeout(lp.timer); longPress.current = null; },
-    onContextMenu: (e: React.MouseEvent) => { if (longPress.current) e.preventDefault(); },
-  });
   const swallowLongPressClick = () => {
     const lp = longPress.current;
     if (lp?.fired) { longPress.current = null; return true; }
     return false;
   };
 
-
-  const sortLabels: Record<SortKey, string> = { date: 'Updated', name: 'Name', size: 'Size', type: 'Type' };
 
   // Quick preview is separate from opening a file.
   const [peek, setPeek] = useState<FileItem | null>(null);
@@ -738,6 +919,58 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   // (inside Trash) still asks first.
   const handleDelete = async (file: FileItem) => {
     await moveToTrash([file.slug || file.id], true);
+  };
+
+  const tileActions = useStableActions<TileActions>({
+    click: (file, e) => {
+      if (swallowLongPressClick()) return;
+      if (selectMode || e.ctrlKey || e.metaKey || e.shiftKey) { toggleSelected(file.slug || file.id); return; }
+      handleFileView(file);
+    },
+    star: (file) => { void onUpdateFile?.(file.slug || file.id, { starred: !file.starred }).catch(error => toast.error(error.message)); },
+    toggleMenu,
+    closeMenu: () => setActionMenu(null),
+    peek: setPeek,
+    open: handleFileView,
+    share: (file) => openShareDialog({ slug: file.slug || file.id, name: file.name, storage_mode: file.storage_mode }),
+    copyLink: (file) => { void copyDropLink(file); },
+    download: downloadDrop,
+    rename: setRenamingFile,
+    move: (slug) => setMovingSlugs([slug]),
+    toggleSelected,
+    trash: (file) => { void handleDelete(file); },
+    aspect: rememberAspect,
+    pointerDown: (slug, e) => {
+      if (e.pointerType !== 'touch') return;
+      const lp = { timer: 0, x: e.clientX, y: e.clientY, fired: false };
+      lp.timer = window.setTimeout(() => { lp.fired = true; toggleSelected(slug); navigator.vibrate?.(12); }, 480);
+      longPress.current = lp;
+    },
+    pointerMove: (e) => {
+      const lp = longPress.current;
+      if (lp && !lp.fired && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) { window.clearTimeout(lp.timer); longPress.current = null; }
+    },
+    pointerUp: () => { const lp = longPress.current; if (lp && !lp.fired) { window.clearTimeout(lp.timer); longPress.current = null; } },
+    pointerCancel: () => { const lp = longPress.current; if (lp) window.clearTimeout(lp.timer); longPress.current = null; },
+    contextMenu: (e) => { if (longPress.current) e.preventDefault(); },
+  });
+  const listActions = useStableActions({
+    star: (f: FileItem) => { void onUpdateFile?.(f.slug || f.id, { starred: !f.starred }).catch((e) => toast.error(e.message)); },
+    move: (f: FileItem, folder: string) => { void onUpdateFile?.(f.slug || f.id, { folder }).then(() => toast.success(folder ? `Moved to ${folder}` : 'Removed from folder')).catch((e) => toast.error(e.message)); },
+    rename: (f: FileItem) => setRenamingFile(f),
+  });
+  const listFolders = useMemo(() => Array.from(new Set([...folders, ...files.map((f) => f.folder || '').filter(Boolean)])).sort(), [folders, files]);
+  // First screen at once, the rest as the user scrolls toward it. Restarts on another filter/view/sort.
+  const batches = useRenderBatches(filteredFiles.length, `${filter}|${viewMode}|${activeFolder}|${sortKey}|${sortDir}`);
+  const shownFiles = useMemo(() => filteredFiles.slice(0, batches.count), [filteredFiles, batches.count]);
+  const peekSlug = peek ? peek.slug || peek.id : undefined;
+  const tilt = !isTouch && !reducedMotion;
+  const renderTile = (file: FileItem) => {
+    const slug = file.slug || file.id;
+    const aspect = tileAspects[slug];
+    return <DropTile key={slug} file={file} isSelected={selectedSlugs.has(slug)} isPeek={peekSlug === slug} selectMode={selectMode}
+      menuAnchor={actionMenu?.key === slug ? actionMenu.anchor : null} tilt={tilt} lift={!reducedMotion}
+      aspect={aspect ? clampAspect(aspect) : undefined} canUpdate={!!onUpdateFile} minute={minute} actions={tileActions} />;
   };
 
   // Quick Look: centered dialog over a blurred page; the grid never changes shape.
@@ -918,37 +1151,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
           ))}
           </div>
           <div className="flex-1" />
-          <div data-sort-menu className="relative">
-            <button type="button" onClick={() => setSortOpen((v) => !v)} aria-haspopup="menu" aria-expanded={sortOpen}
-              className="h-[38px] px-[15px] rounded-full border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] flex items-center gap-2 text-black/75 dark:text-white/75">
-              {sortLabels[sortKey]}
-              {sortDir === 'asc' ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            </button>
-            <AnimatePresence>
-              {sortOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: -6, scale: 0.98, filter: 'blur(4px)' }}
-                  animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                  className="absolute right-0 mt-2 w-48 rounded-xl vb-drop-surface z-30 p-1.5"
-                >
-                  {(['date','name','size','type'] as SortKey[]).map((k) => (
-                    <button key={k} type="button"
-                      onClick={() => {
-                        if (sortKey === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-                        else { setSortKey(k); setSortDir(k === 'name' || k === 'type' ? 'asc' : 'desc'); }
-                      }}
-                      className="w-full flex items-center justify-between px-3 h-10 rounded-xl text-sm text-black/80 dark:text-white/85 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-                    >
-                      <span className="flex items-center gap-2">{sortKey === k ? <Check size={14} /> : <span className="w-[14px]" />}{sortLabels[k]}</span>
-                      {sortKey === k && <span className="text-xs text-black/45 dark:text-white/45">{sortDir === 'asc' ? 'Ascending' : 'Descending'}</span>}
-                    </button>
-                  ))}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+          <SortMenu sortKey={sortKey} sortDir={sortDir} onChoose={chooseSort} />
           <div className="flex p-[3px] rounded-[13px] border border-black/10 dark:border-white/10" role="group" aria-label="View">
             {(['grid', 'list'] as const).map((v) => (
               <button key={v} type="button" aria-label={v === 'grid' ? 'Grid view' : 'List view'} aria-pressed={viewMode === v} onClick={() => setViewMode(v)}
@@ -1061,7 +1264,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
           </section>
         )}
 
-        <AnimatePresence mode="wait">
+        {/* No AnimatePresence mode="wait" here: waiting for the old state's exit animation made every
+            filter and grid/list switch take ~0.4 s. The new state swaps in at once and fades in. */}
+        <>
           {filesError && files.length === 0 && filter !== 'shared' ? (
             <motion.div key="load-error" role="alert" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
               className="mx-auto mt-10 max-w-md rounded-[22px] border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-7 text-center">
@@ -1181,136 +1386,33 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
             </motion.div>
           ) : (
             viewMode === 'list' ? (
-            <motion.div key="list" className="flex items-start gap-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <motion.div key="list" className="flex items-start gap-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }}>
               <div className="min-w-0 flex-1"><DropsList
-                files={filteredFiles}
-                folders={Array.from(new Set([...folders, ...files.map((f) => f.folder || '').filter(Boolean)])).sort()}
+                files={shownFiles}
+                folders={listFolders}
                 selectMode={selectMode}
                 selected={selectedSlugs}
                 onToggleSelect={toggleSelected}
                 onOpen={handleFileView}
                 onPreview={setPeek}
-                onStar={(f) => onUpdateFile?.(f.slug || f.id, { starred: !f.starred }).catch((e) => toast.error(e.message))}
-                onMove={(f, folder) => onUpdateFile?.(f.slug || f.id, { folder }).then(() => toast.success(folder ? `Moved to ${folder}` : 'Removed from folder')).catch((e) => toast.error(e.message))}
-                onCopyLink={async (f) => {
-                  const r = await shareOrCopy({ title: f.name || 'VoidBox file', text: 'Shared via VoidBox', url: `${window.location.origin}/file/${f.slug || f.id}` });
-                  if (r === 'copied') toast.success('Link copied'); else if (r === 'failed') toast.error('Could not copy the link');
-                }}
-                onDownload={(f) => {
-                  const iframe = document.createElement('iframe');
-                  iframe.style.display = 'none';
-                  iframe.src = getDownloadUrl(f.slug || f.id);
-                  document.body.appendChild(iframe);
-                  setTimeout(() => iframe.remove(), 10000);
-                }}
+                onStar={listActions.star}
+                onMove={listActions.move}
+                onCopyLink={copyDropLink}
+                onDownload={downloadDrop}
                 onDelete={handleDelete}
-                onRename={onUpdateFile ? setRenamingFile : undefined}
+                onRename={onUpdateFile ? listActions.rename : undefined}
               /></div>
             </motion.div>
           ) : (
-            <motion.div
-              key="files"
-              variants={{
-                hidden: {},
-                visible: { transition: { staggerChildren: 0.03 } },
-              }}
-              initial="hidden"
-              animate="visible"
-              className="flex gap-5 items-start"
-            >
+            <div key="files" className="flex gap-5 items-start">
             <div ref={masonryHostRef} className="flex-1 min-w-0">
-              <VaultRows animate={animateGrid} items={filteredFiles} rowKey={file => file.slug || file.id}
-                grid="vb-masonry"
-                render={(file, index) => {
-                const slug = file.slug || file.id;
-                const expiry = getExpiryInfo(file.expiry_at);
-                const kind = tileKind(file);
-                const isPeek = !!peek && (peek.slug || peek.id) === slug;
-                const isSelected = selectedSlugs.has(slug);
-                const when = relTime(file.created_at || file.uploadedAt);
-                return (
-                <motion.div
-                  key={slug || index}
-                  data-drop-slug={slug} data-drop-name={file.name}
-                  whileHover={reducedMotion || menuFor === slug ? undefined : { y: -2 }}
-                  whileTap={reducedMotion ? undefined : { scale: 0.99 }}
-                  className={`group relative rounded-[20px] flex flex-col cursor-pointer ${menuFor === slug ? 'z-40' : ''} border bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] transition-[border-color,box-shadow] duration-200 ${isSelected || isPeek
-                    ? 'border-[#cfc9ff]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_0_0_1px_rgba(207,201,255,0.3),0_0_40px_-10px_rgba(207,201,255,0.45)]'
-                    : 'border-black/[0.08] dark:border-white/[0.09] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] hover:border-black/20 dark:hover:border-white/20'}`}
-                  {...pressHandlers(slug)}
-                  onClick={(e) => {
-                    if (swallowLongPressClick()) return;
-                    if (selectMode || e.ctrlKey || e.metaKey || e.shiftKey) { toggleSelected(slug); return; }
-                    handleFileView(file);
-                  }}
-
-                >
-                  <div style={tileAspects[slug] ? { aspectRatio: String(tileAspects[slug]) } : undefined}
-                    className={`relative ${tileAspects[slug] ? '' : 'h-[112px] sm:h-[132px]'} flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]`}>
-                    <CardPixels />
-                    <TileArt file={file} kind={kind} tilt={!isTouch && !reducedMotion} onAspect={ratio => rememberAspect(slug, ratio)} />
-                    {expiry && (
-                      <span className={`absolute left-2.5 top-2.5 z-[3] text-[11.5px] px-2 py-0.5 rounded-full tabular ${expiry.tone === 'danger' || expiry.tone === 'expired' ? 'bg-white text-black dark:bg-white dark:text-black shadow' : 'bg-black/55 text-white border border-white/15 backdrop-blur'}`}>
-                        {expiry.label.replace('expires ', '')}
-                      </span>
-                    )}
-                    {(isSelected || selectMode) && (
-                      <span className={`absolute right-2.5 top-2.5 z-[3] w-[22px] h-[22px] rounded-[7px] flex items-center justify-center ${isSelected ? 'bg-[#e2deff] text-black' : 'border border-white/40 bg-black/40'}`}>
-                        {isSelected && <Check size={13} strokeWidth={2.4} />}
-                      </span>
-                    )}
-                  </div>
-                  <div className="relative z-[3] flex items-center gap-1.5 px-3 py-1.5">
-                    <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                      <button type="button" data-drop-handle="" aria-keyshortcuts="Space" className="line-clamp-2 break-words [overflow-wrap:anywhere] text-left text-[13.5px] leading-snug text-black dark:text-white sm:text-[14.5px]">{file.type === 'note' ? (file.name || 'Untitled note') : file.name}</button>
-                      <span className="text-[12px] sm:text-[12.5px] text-black/52 dark:text-white/52 tabular truncate">
-                        {(file.access ?? (file.storage_mode === 'standard' ? 'link' : 'restricted')) === 'link'
-                          ? <Globe size={12} className="inline -mt-0.5 mr-1" aria-label="Anyone with the link" />
-                          : (file.shared_count || file.shared_with_me) ? <Users size={12} className="inline -mt-0.5 mr-1" aria-label="Shared with people" /> : null}
-                        {file.shared_with_me ? `${file.owner_name || 'Shared'} · ` : ''}
-                        {file.type === 'note' ? (file.size ? `Note · ${formatBytes(file.size)}` : 'Note') : `${formatBytes(file.size || 0)} · ${when}`}
-                      </span>
-                    </span>
-                    {onUpdateFile && !file.shared_with_me && <button type="button" aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred}
-                      className="flex size-10 lg:size-8 shrink-0 items-center justify-center rounded-[10px] text-black/60 hover:bg-black/[0.05] dark:text-white/65 dark:hover:bg-white/[0.07]"
-                      onClick={event => { event.stopPropagation(); void onUpdateFile(slug, { starred: !file.starred }).catch(error => toast.error(error.message)); }}>
-                      <Star size={16} className={file.starred ? 'fill-current text-[#a198d5] dark:text-[#e2deff]' : ''} />
-                    </button>}
-                    <div className="relative flex-none" data-tile-menu>
-                      <button type="button" aria-label={`More actions for ${file.name}`} aria-haspopup="menu" aria-expanded={menuFor === slug}
-                        onClick={(e) => { e.stopPropagation(); toggleMenu(slug, e.currentTarget); }}
-                        onDoubleClick={(e) => e.stopPropagation()}
-                        className="w-10 h-10 lg:w-8 lg:h-8 -mr-1.5 rounded-[10px] flex items-center justify-center text-black/52 dark:text-white/52 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07] tracking-[1px] text-[13px]"><MoreHorizontal size={17} /></button>
-                      {actionMenu?.key === slug && <DropActionsPopup anchor={actionMenu.anchor} close={() => setActionMenu(null)}>
-                        {([
-                          ['Quick preview', Eye, () => setPeek(file)],
-                          ['Open', ArrowRight, () => handleFileView(file)],
-                          ...(!file.shared_with_me ? [['Share…', UserPlus, () => openShareDialog({ slug, name: file.name, storage_mode: file.storage_mode })]] : []),
-                          ['Copy link', LinkIcon, () => copyDropLink(file)],
-                          ...(file.type === 'file' ? [['Download', Download, () => downloadDrop(file)]] : []),
-                          ...(!file.shared_with_me ? [
-                            ...(onUpdateFile ? [['Rename', Pencil, () => setRenamingFile(file)], ['Move to…', FolderOpen, () => setMovingSlugs([slug])]] : []),
-                            [isSelected ? 'Deselect' : 'Select', CheckSquare, () => toggleSelected(slug)],
-                            ['Move to Trash', Trash2, () => void handleDelete(file)],
-                          ] : []),
-                        ] as [string, React.ComponentType<{size: number}>, () => void][]).map(([label, Glyph, run]) => (
-                          <button key={label} role="menuitem" type="button"
-                            className={dropActionClass + (label === 'Move to Trash' ? ' !text-danger' : '')}
-                            onClick={() => { setActionMenu(null); run(); }}>
-                            <Glyph size={15} />{label}
-                            {label === 'Quick preview' && <kbd aria-hidden="true" className="ml-auto text-[10px] opacity-55">Space</kbd>}
-                          </button>
-                        ))}
-                      </DropActionsPopup>}
-                    </div>
-                  </div>
-                </motion.div>
-                );
-              }} />
+              <VaultRows animate={animateGrid} items={shownFiles} rowKey={file => file.slug || file.id}
+                grid="vb-masonry" render={renderTile} />
             </div>
-            </motion.div>
+            </div>
           ))}
-        </AnimatePresence>
+          {batches.sentinel}
+        </>
         </div>
         </div>
       </div>

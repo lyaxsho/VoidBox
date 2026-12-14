@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Key, type ReactNode } from 'react';
+import { startTransition, useEffect, useMemo, useRef, useState, type Key, type ReactNode } from 'react';
 
 /**
  * Renders hover-only effects (lighting, pixel shimmer) only while the parent card is hovered.
@@ -47,11 +47,37 @@ export function VaultRows<T>({ items, rowKey, render, grid, animate = true }: {
   render: (item: T, index: number) => ReactNode;
   grid?: string;
 }) {
+  // Same array while `items` is the same: the list re-measures every row whenever this changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const entries = useMemo(() => items.map(item => ({ id: String(rowKey(item)), title: '' })), [items]);
   return <AnimatedList presentation frame={false} width="100%" maxHeight="none" showGradients={false}
     selectOnHover={false} enableArrowNavigation={false} initialSelectedIndex={-1}
     className="vb-animated-rows" trackClassName={grid} gap={0} stagger={0.025}
-    items={items.map(item => ({ id: String(rowKey(item)), title: '' }))}
+    items={entries}
     animation={animate ? 'fade' : 'none'} animateOnce renderItem={(_, index) => render(items[index], index)} />;
+}
+
+/**
+ * Renders a long list in batches: the first `first` rows at once, then `step` more each time the
+ * returned sentinel comes within ~a screen of the viewport. Starts over when `resetKey` changes
+ * (another filter, view or sort), so switching never mounts the whole list in one go.
+ */
+export function useRenderBatches(total: number, resetKey: string, first = 12, step = 12) {
+  const [state, setState] = useState({ key: resetKey, n: first });
+  let n = state.n;
+  if (state.key !== resetKey) { n = first; setState({ key: resetKey, n: first }); }
+  const sentinel = useRef<HTMLDivElement>(null);
+  const more = n < total;
+  useEffect(() => {
+    const element = sentinel.current;
+    if (!more || !element) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) startTransition(() => setState(current => ({ ...current, n: current.n + step })));
+    }, { rootMargin: '900px 0px' });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [more, n, step]);
+  return { count: Math.min(n, total), sentinel: more ? <div ref={sentinel} aria-hidden="true" className="h-px w-full" /> : null };
 }
 
 export function LiquidGlass({ radius = 24, strong = false }: { radius?: number; strong?: boolean }) {
