@@ -1,10 +1,41 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import fs from 'node:fs';
+import os from 'node:os';
+import type { Server } from 'node:http';
 import { User, UserFile, Notification } from './models.js';
 import { extractAuth } from './jwtAuth.js';
 import { broadcastSseMessage } from './sse.js';
+import { standardUploadQueue } from './uploadQueue.js';
 
 const router = Router();
 const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
+
+/** Search text is matched literally: an unescaped `(` or `.*` from the search box must not become a regex. */
+const literal = (q: string) => q.slice(0, 200).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** ?sort=field or ?sort=-field, limited to the allowed fields. */
+function sortParam(raw: unknown, allowed: string[], fallback: Record<string, 1 | -1>): Record<string, 1 | -1> {
+  if (typeof raw !== 'string') return fallback;
+  const desc = raw.startsWith('-');
+  const field = desc ? raw.slice(1) : raw;
+  return allowed.includes(field) ? { [field]: desc ? -1 : 1, _id: 1 } : fallback;
+}
+
+const STARTED_AT = new Date(Date.now() - Math.round(process.uptime() * 1000));
+const VERSION = (() => {
+  if (process.env.GIT_COMMIT) return process.env.GIT_COMMIT.slice(0, 12);
+  try {
+    return String(JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || 'unknown');
+  } catch { return 'unknown'; }
+})();
+
+/** Overridable in tests so a restart does not end the test run. */
+export const restartControl = {
+  delayMs: 500,
+  cooldownMs: 60_000,
+  exit: (code: number) => { process.exit(code); },
+};
+let lastRestartAt = 0;
 
 export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
   const incomingSecret = req.headers['x-admin-secret'] as string;
@@ -55,14 +86,14 @@ router.get('/users', requireAdmin, async (req, res) => {
   try {
     const page  = Math.max(1, parseInt(req.query.page  as string) || 1);
     const limit = Math.min(100, parseInt(req.query.limit as string) || 20);
-    const q     = req.query.q as string;
+    const q     = typeof req.query.q === 'string' ? req.query.q.trim() : '';
 
     const filter: Record<string, unknown> = {};
-    if (q) filter.email = { $regex: q, $options: 'i' };
+    if (q) filter.email = { $regex: literal(q), $options: 'i' };
 
     const [users, total] = await Promise.all([
-      User.find(filter, { password_hash: 0, telegram_session: 0, email_verify_token: 0 })
-        .sort({ created_at: -1 })
+      User.find(filter, { password_hash: 0, telegram_session: 0, email_verify_token: 0, email_code_hash: 0 })
+        .sort(sortParam(req.query.sort, ['created_at', 'email'], { created_at: -1, _id: 1 }))
         .skip((page - 1) * limit)
         .limit(limit)
         .lean(),
@@ -99,6 +130,9 @@ router.patch('/users/:id', requireAdmin, async (req, res) => {
     if (!user) return res.status(404).json({ error: 'User not found' });
 
     const { action } = req.body;
+    if (action === 'toggle_admin' && user.is_admin && extractAuth(req)?.id === req.params.id) {
+      return res.status(400).json({ error: 'You cannot remove your own admin access' });
+    }
     if (action === 'verify_email') {
       await User.updateOne({ _id: req.params.id }, { $set: { email_verified: true }, $unset: { email_verify_token: 1 } });
     } else if (action === 'toggle_admin') {
@@ -122,6 +156,9 @@ router.patch('/users/:id', requireAdmin, async (req, res) => {
 // DELETE /api/admin/users/:id
 router.delete('/users/:id', requireAdmin, async (req, res) => {
   try {
+    if (extractAuth(req)?.id === req.params.id) {
+      return res.status(400).json({ error: 'You cannot delete your own account here' });
+    }
     await Promise.all([
       User.deleteOne({ _id: req.params.id }),
       UserFile.deleteMany({ user_id: req.params.id }),
@@ -138,13 +175,14 @@ router.get('/files', requireAdmin, async (req, res) => {
   try {
     const page  = Math.max(1, parseInt(req.query.page  as string) || 1);
     const limit = Math.min(100, parseInt(req.query.limit as string) || 20);
-    const q     = req.query.q as string;
+    const q     = typeof req.query.q === 'string' ? req.query.q.trim() : '';
 
     const filter: Record<string, unknown> = {};
-    if (q) filter.name = { $regex: q, $options: 'i' };
+    if (q) filter.name = { $regex: literal(q), $options: 'i' };
+    const sort = sortParam(req.query.sort, ['created_at', 'name', 'size', 'download_count'], { created_at: -1, _id: 1 });
 
     const [files, total] = await Promise.all([
-      UserFile.find(filter).sort({ created_at: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      UserFile.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).lean(),
       UserFile.countDocuments(filter),
     ]);
 
@@ -273,6 +311,46 @@ router.delete('/notifications/:id', requireAdmin, async (req, res) => {
     console.error('[Admin] Error deleting notification:', err);
     res.status(500).json({ error: 'Failed to delete notification', details: err?.message });
   }
+});
+
+// GET /api/admin/health — read-only process facts for the Server card (and restart polling).
+router.get('/health', requireAdmin, (_req, res) => {
+  const mem = process.memoryUsage();
+  const cooldownLeft = Math.max(0, lastRestartAt + restartControl.cooldownMs - Date.now());
+  res.set('Cache-Control', 'no-store').json({
+    uptime_s: Math.round(process.uptime()),
+    started_at: STARTED_AT.toISOString(),
+    node: process.version,
+    version: VERSION,
+    memory: { rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal },
+    system: { total: os.totalmem(), free: os.freemem(), load1: +os.loadavg()[0].toFixed(2) },
+    uploads: standardUploadQueue.getStats(),
+    restart_cooldown_s: Math.ceil(cooldownLeft / 1000),
+  });
+});
+
+// POST /api/admin/restart — answer 202 first, then exit; Docker (restart: unless-stopped) starts a fresh process.
+router.post('/restart', requireAdmin, (req, res) => {
+  const now = Date.now();
+  const wait = lastRestartAt + restartControl.cooldownMs - now;
+  if (wait > 0) {
+    const retry = Math.ceil(wait / 1000);
+    res.set('Retry-After', String(retry));
+    return res.status(429).json({ error: `The API was restarted moments ago. Try again in ${retry} s.`, retry_after_s: retry });
+  }
+  lastRestartAt = now;
+  const at = new Date(now).toISOString();
+  console.log(`[admin] restart requested by ${extractAuth(req)?.id ?? 'admin-secret'} at ${at}`);
+  // The socket knows the http.Server that accepted it: close it so no new connections land on a dying process.
+  const server = (req.socket as unknown as { server?: Server }).server;
+  res.on('finish', () => {
+    setTimeout(() => {
+      try { server?.close(); server?.closeIdleConnections?.(); } catch { /* already closing */ }
+      console.log('[admin] exiting for restart');
+      restartControl.exit(0);
+    }, restartControl.delayMs);
+  });
+  res.status(202).json({ restarting: true, at });
 });
 
 export default router;
