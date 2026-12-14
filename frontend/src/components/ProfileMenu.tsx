@@ -55,6 +55,7 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
   const [savingName, setSavingName] = React.useState(false);
   const [nameError, setNameError] = React.useState('');
   const [passwordState, setPasswordState] = React.useState<'idle' | 'sending' | 'sent'>('idle');
+  const editBtnRef = React.useRef<HTMLButtonElement>(null);
 
   React.useEffect(() => {
     if (!open) return;
@@ -75,6 +76,8 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
     setNameError('');
     setFirstName(user.firstName);
     setLastName(user.lastName);
+    // The form is gone: put focus back on Edit instead of losing it.
+    setTimeout(() => editBtnRef.current?.focus(), 0);
   };
 
   const handleSaveName = async (e: React.FormEvent) => {
@@ -121,7 +124,17 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
         <CloseButton onClick={onClose} />
 
         {editing ? (
-          <form onSubmit={handleSaveName} className="vbm-stack pr-10">
+          <form
+            onSubmit={handleSaveName}
+            className="vbm-stack pr-10"
+            // Esc cancels the edit only; the next Esc closes the sheet.
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || savingName) return;
+              e.preventDefault();
+              e.stopPropagation();
+              cancelEdit();
+            }}
+          >
             <div className="flex items-center gap-3.5">
               <span className="vbm-avatar">{user.photoUrl ? <img src={user.photoUrl} alt="" className="size-full object-cover" /> : initials}</span>
               <div className="min-w-0 flex flex-col">
@@ -156,7 +169,7 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
               <h2 className="vbm-name truncate">{fullName}</h2>
               <span className="vbm-sub truncate">{user.email}</span>
             </div>
-            {onChangeName && <button type="button" className="vbm-btn sm" onClick={() => setEditing(true)}>Edit</button>}
+            {onChangeName && <button ref={editBtnRef} type="button" className="vbm-btn sm" onClick={() => setEditing(true)}>Edit</button>}
           </div>
         )}
 
@@ -191,7 +204,7 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
                   : <span className="vbm-status off"><span className="vbm-dot" />Not connected · needed for Secure uploads</span>}
               </span>
               {!user.telegramLinked && onLinkTelegram && (
-                <PrimaryAction type="button" className="vbm-primary-sm" onClick={() => { onClose(); setTimeout(onLinkTelegram, 120); }}>Link</PrimaryAction>
+                <PrimaryAction type="button" className="vbm-primary-sm" onClick={() => { onClose(); onLinkTelegram(); }}>Link</PrimaryAction>
               )}
               {user.telegramLinked && onUnlinkTelegram && !confirmUnlink && (
                 <button type="button" className="vbm-btn sm" onClick={() => setConfirmUnlink(true)}>Unlink</button>

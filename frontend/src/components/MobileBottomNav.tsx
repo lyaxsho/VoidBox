@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import Glass from './Glass';
-import { Home, Upload, FileText, FolderOpen, LogIn, Settings } from './icons';
+import { Home, Upload, FileText, FolderOpen, LogIn, Info } from './icons';
 import { PageType } from '../types';
 import { usePendingPage } from '../hooks/usePendingPage';
 
@@ -35,7 +35,7 @@ const MobileBottomNav: React.FC<Props> = ({ currentPage: routePage, onPageChange
       <div className="flex items-stretch justify-around px-1.5 py-1.5">
         {TABS.map((tab) => {
           const isAuthSlot = tab.id === 'policies';
-          const Icon = isAuthSlot ? (isSignedIn ? Settings : LogIn) : tab.icon;
+          const Icon = isAuthSlot ? (isSignedIn ? Info : LogIn) : tab.icon;
           const label = isAuthSlot ? (isSignedIn ? 'Info' : 'Sign in') : tab.label;
           const active = isSignedIn ? currentPage === tab.id : !isAuthSlot && currentPage === tab.id;
           return (

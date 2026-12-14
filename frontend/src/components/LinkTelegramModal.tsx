@@ -41,11 +41,27 @@ function splitInternational(raw: string): { cc: string; num: string } | null {
   return { cc: all.slice(0, ccLen), num: all.slice(ccLen) };
 }
 
+// Calling codes for the regions most visitors come from. Unknown region: India (most users).
+const CALLING_CODES: Record<string, string> = {
+  IN: '91', US: '1', CA: '1', GB: '44', IE: '353', AU: '61', NZ: '64', DE: '49', FR: '33', ES: '34', IT: '39', NL: '31',
+  BE: '32', CH: '41', AT: '43', SE: '46', NO: '47', DK: '45', FI: '358', PL: '48', PT: '351', GR: '30', TR: '90', RU: '7',
+  UA: '380', BR: '55', MX: '52', AR: '54', CO: '57', CL: '56', JP: '81', KR: '82', CN: '86', HK: '852', TW: '886',
+  SG: '65', MY: '60', ID: '62', PH: '63', TH: '66', VN: '84', PK: '92', BD: '880', LK: '94', NP: '977', AE: '971',
+  SA: '966', QA: '974', KW: '965', IL: '972', IR: '98', EG: '20', NG: '234', KE: '254', ZA: '27',
+};
+function guessCallingCode(): string {
+  for (const tag of navigator.languages?.length ? navigator.languages : [navigator.language]) {
+    const region = tag?.split(/[-_]/)[1]?.toUpperCase();
+    if (region && CALLING_CODES[region]) return CALLING_CODES[region];
+  }
+  return '91';
+}
+
 export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2FA, onSuccess, onClose }: LinkTelegramModalProps) {
   const dark = useIsDark();
   const [step, setStep] = useState<Step>('phone');
   const [needs2FA, setNeeds2FA] = useState(false);
-  const [cc, setCc] = useState('');
+  const [cc, setCc] = useState(guessCallingCode);
   const [num, setNum] = useState('');
   const [phoneCode, setPhoneCode] = useState('');
   const [codeStatus, setCodeStatus] = useState<CodeSlotsStatus>('idle');
@@ -65,6 +81,7 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
   useEffect(() => () => clearTimeout(doneTimer.current), []);
 
   const phone = `+${cc}${digits(num)}`;
+  const phoneValid = !!cc && cc.length + digits(num).length >= 8;
   const prettyPhone = `+${cc} ${num.trim()}`;
   const labels = needs2FA ? ['Phone', 'Code', 'Password'] : ['Phone', 'Code'];
   const stepNumber = step === 'phone' ? 1 : step === 'code' ? 2 : step === '2fa' ? 3 : labels.length + 1;
@@ -226,9 +243,13 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
                 onChange={(e) => { setNum(e.target.value.replace(/[^\d\s-]/g, '')); setError(''); }}
               />
             </div>
-            {error ? <FieldError id="vbm-tg-err">{error}</FieldError> : <p id="vbm-tg-hint" className="vbm-hint">Telegram will send a login code to this number.</p>}
+            {error ? <FieldError id="vbm-tg-err">{error}</FieldError> : (
+              <p id="vbm-tg-hint" className="vbm-hint">
+                {phoneValid ? 'Telegram will send a login code to this number.' : 'Enter your phone number with country code.'}
+              </p>
+            )}
           </div>
-          <PrimaryAction type="submit" className="vbm-primary" disabled={loading || !cc || !digits(num)}>
+          <PrimaryAction type="submit" className="vbm-primary" disabled={loading || !phoneValid}>
             {loading ? <>{spinner}Sending code…</> : 'Send code'}
           </PrimaryAction>
         </form>

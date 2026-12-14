@@ -1,5 +1,5 @@
 import { Atmosphere } from './components/approved/atmosphere';
-import { useState, useCallback, useRef, useEffect, lazy, Suspense } from 'react';
+import { useState, useCallback, useRef, useEffect, lazy, Suspense, type ComponentProps } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import Sidebar from './components/Sidebar';
 import Glass from './components/Glass';
@@ -11,7 +11,16 @@ const UploadPage = lazy(() => import('./components/UploadPage'));
 const TextDropPage = lazy(() => import('./components/TextDropPage'));
 const LibraryPage = lazy(() => import('./components/LibraryPage'));
 const LoginPage = lazy(() => import('./components/LoginPage'));
-const LinkTelegramModal = lazy(() => import('./components/LinkTelegramModal'));
+// Link Telegram: preloaded once the account is known to be unlinked, and rendered directly (no
+// Suspense round, which held the dialog back ~200 ms) when its code is already here.
+type LinkTelegramType = typeof import('./components/LinkTelegramModal').default;
+let LinkTelegramLoaded: LinkTelegramType | null = null;
+const loadLinkTelegram = () => import('./components/LinkTelegramModal').then((m) => { LinkTelegramLoaded = m.default; return m; });
+const LinkTelegramLazy = lazy(loadLinkTelegram);
+function LinkTelegramModal(props: ComponentProps<LinkTelegramType>) {
+  const [Comp] = useState(() => LinkTelegramLoaded ?? LinkTelegramLazy);
+  return <Comp {...props} />;
+}
 import ThemeToggle from './components/ThemeToggle';
 import { useUserFiles } from './hooks/useLocalStorage';
 import { useAuth } from './hooks/useAuth';
@@ -40,6 +49,7 @@ const VerifyEmailPage = lazy(() => import('./components/VerifyEmailPage'));
 const MagicLinkPage = lazy(() => import('./components/MagicLinkPage'));
 const ChangePasswordPage = lazy(() => import('./components/ChangePasswordPage'));
 const FilePreviewPage = lazy(() => import('./components/FilePreviewPage'));
+const ShortcutsHelp = lazy(() => import('./components/ShortcutsHelp'));
 
 function PublicFilePreview({ theme, user, files, folders, updateFile, refresh }: {
   theme: 'dark' | 'light';
@@ -111,6 +121,9 @@ function App() {
   const pathname = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
   const currentPage: PageType = pathToPage(pathname);
   const knownPage = Object.values(PAGE_PATHS).includes(pathname);
+  // Tab to light up in the sidebar / bottom nav. On a 404 none: 'preview' has no tab.
+  const navPage: PageType = knownPage || pathname.startsWith('/file/') ? currentPage : 'preview';
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const reducedMotion = useReducedMotion();
   const [selectedFile, setSelectedFile] = useState<FileItem | undefined>();
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -415,12 +428,19 @@ function App() {
     const handler = (e: KeyboardEvent) => {
       // Esc: close any open modal
       if (e.key === 'Escape') {
-        if (showLoginModal || showLinkTelegram) return;
+        if (e.defaultPrevented || showLoginModal || showLinkTelegram) return;
         if (profileOpen) { setProfileOpen(false); return; }
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isTyping(e.target)) return;
+      // ? opens the shortcuts sheet (not over another dialog).
+      if (e.key === '?') {
+        if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
+        e.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
       // g + <letter> sequence
       if (e.key === 'g') {
         lastG = Date.now();
@@ -447,6 +467,15 @@ function App() {
   useEffect(() => { if (user || currentPage === 'upload') setUploadWanted(true); }, [user, currentPage]);
   useEffect(() => { if (showNotifications) setNotifWanted(true); }, [showNotifications]);
   useEffect(() => { if (newFolderOpen) setFolderDialogWanted(true); }, [newFolderOpen]);
+  // Unlinked accounts get "Link Telegram" prompts (account sheet, sidebar, Secure upload): fetch the
+  // dialog's code once the app is idle, so it opens at once.
+  const needsTelegram = !!user && !user.telegram_linked;
+  useEffect(() => {
+    if (!needsTelegram) return;
+    const t = window.setTimeout(() => void loadLinkTelegram().catch(() => {}), 3000);
+    return () => window.clearTimeout(t);
+  }, [needsTelegram]);
+  useEffect(() => { if (profileOpen && needsTelegram) void loadLinkTelegram().catch(() => {}); }, [profileOpen, needsTelegram]);
   if (loading) return <BootSplash />;
 
   // Signed-out visitors at / get the cinematic landing (full-bleed, no app chrome).
@@ -627,7 +656,7 @@ function App() {
 
             <div className="hidden lg:block">
               <Sidebar
-                currentPage={currentPage}
+                currentPage={navPage}
                 onPageChange={handlePageChange}
                 onSignOut={user ? handleSignOut : undefined}
                 theme={theme}
@@ -651,35 +680,36 @@ function App() {
             </div>
 
             <MobileBottomNav
-              currentPage={currentPage}
+              currentPage={navPage}
               onPageChange={handlePageChange}
               isSignedIn={!!user}
               onSignIn={triggerLoginModal}
             />
 
             <main id="main-content" tabIndex={-1} className={`vb-sidebar-main ${sidebarCollapsed ? 'lg:ml-[100px]' : 'lg:ml-[272px]'} pt-[76px] lg:pt-0 pb-28 lg:pb-0 flex-1 min-w-0`}>
+              {/* Outside <Routes>: opening a file preview used to unmount the Upload page and kill running uploads. */}
+              <div style={{ display: knownPage && currentPage === 'upload' ? 'block' : 'none' }}>
+                {(uploadWanted || !!user || currentPage === 'upload') && <Suspense fallback={currentPage === 'upload' ? <BootSplash /> : null}><UploadPage
+                  pageDragging={pageDragging}
+                  onNewFolder={() => navigate('/library?new=1')}
+                  onCreateFolder={user ? createFolderInline : undefined}
+                  dragLabel={dragLabel}
+                  onPageChange={handlePageChange}
+                  onFileAdd={handleFileAdd}
+                  theme={theme}
+                  user={user}
+                  triggerLoginModal={triggerLoginModal}
+                  onSetSecureUpload={setSecureUpload}
+                  onRequestLinkTelegram={() => setShowLinkTelegram(true)}
+                  folders={folderNames}
+                  pendingDropFiles={pendingDropFiles}
+                  onConsumePendingDrop={() => setPendingDropFiles(null)}
+                /></Suspense>}
+              </div>
               <Routes>
                 <Route path="/file/:slug" element={<PublicFilePreview theme={theme} user={user} files={files} folders={folderNames} updateFile={updateFile} refresh={() => { if (user) void fetchUserFiles(user.id).catch(() => {}); }} />} />
                 <Route path="*" element={
                   <>
-                    <div style={{ display: knownPage && currentPage === 'upload' ? 'block' : 'none' }}>
-                      {(uploadWanted || !!user || currentPage === 'upload') && <Suspense fallback={currentPage === 'upload' ? <BootSplash /> : null}><UploadPage
-                        pageDragging={pageDragging}
-                        onNewFolder={() => navigate('/library?new=1')}
-                        onCreateFolder={user ? createFolderInline : undefined}
-                        dragLabel={dragLabel}
-                        onPageChange={handlePageChange}
-                        onFileAdd={handleFileAdd}
-                        theme={theme}
-                        user={user}
-                        triggerLoginModal={triggerLoginModal}
-                        onSetSecureUpload={setSecureUpload}
-                        onRequestLinkTelegram={() => setShowLinkTelegram(true)}
-                        folders={folderNames}
-                        pendingDropFiles={pendingDropFiles}
-                        onConsumePendingDrop={() => setPendingDropFiles(null)}
-                      /></Suspense>}
-                    </div>
                     {(!knownPage || currentPage !== 'upload') && (
                       <AnimatePresence initial={false}>
                         <motion.div
@@ -755,6 +785,7 @@ function App() {
         onRefresh={fetchNotifications}
         refreshing={notificationsLoading}
       /></Suspense>}
+      {shortcutsOpen && <Suspense fallback={null}><ShortcutsHelp onClose={() => setShortcutsOpen(false)} /></Suspense>}
     </div>
   );
 }

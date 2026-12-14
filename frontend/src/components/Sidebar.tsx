@@ -219,11 +219,16 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <div
-      onMouseEnter={(e) => { if (railMode && e.nativeEvent instanceof MouseEvent && matchMedia('(hover: hover)').matches) openSoon(70); }}
+      onMouseEnter={(e) => { if (railMode && e.nativeEvent instanceof MouseEvent && matchMedia('(hover: hover)').matches) openSoon(140); }}
       onMouseLeave={() => { if (railMode) closeSoon(300); }}
       onFocus={() => { if (railMode) openSoon(0); }}
       onBlur={(e) => { if (railMode && !e.currentTarget.contains(e.relatedTarget as Node)) closeSoon(0); }}
     >
+    {/* The hover-opened panel floats over the page: dim the page under it so the covered edge
+        reads as "behind the panel", not as clipped text. Clicks pass through; leaving closes it. */}
+    {railMode && (
+      <span aria-hidden="true" className={`pointer-events-none fixed inset-0 z-30 bg-black/25 dark:bg-black/55 transition-opacity duration-300 ${hoverOpen ? 'opacity-100' : 'opacity-0'}`} />
+    )}
     <Glass as="aside" radius={28} bezel={26} strength={56} className={`vb-sidebar fixed left-4 top-4 bottom-4 overflow-hidden whitespace-nowrap ${collapsed ? 'w-[76px]' : 'w-[248px]'} ${overlay ? 'z-40 shadow-[0_30px_90px_-20px_rgba(0,0,0,0.85)]' : 'z-20'}`}>
       <span aria-hidden="true" className={`pointer-events-none absolute inset-0 rounded-[28px] bg-white dark:bg-[#0b0b0d] transition-opacity duration-200 ${overlay ? 'opacity-100' : 'opacity-0'}`} />
       <div className="relative h-full flex flex-col py-6 px-2.5">
@@ -331,7 +336,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                 {user.telegram_linked ? (
                   <span className="text-xs text-black/50 dark:text-white/50">{pct}% in Secure</span>
                 ) : (
-                  <button type="button" onClick={onLinkTelegram} className="text-left text-xs text-black/55 dark:text-white/55 underline underline-offset-2 hover:text-black dark:hover:text-white">Link Telegram for private storage</button>
+                  <button type="button" onClick={onLinkTelegram} className="whitespace-normal text-left text-xs text-black/55 dark:text-white/55 underline underline-offset-2 hover:text-black dark:hover:text-white">Link Telegram for private storage</button>
                 )}
               </span>
             </div>
