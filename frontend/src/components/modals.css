@@ -214,3 +214,8 @@ button.vbm-link:disabled { opacity: .55; cursor: default; }
 .vb-access.link { color: #5d52c4; border-color: rgba(111,100,214,.45); background: rgba(111,100,214,.12); }
 .dark .vb-access.link { color: #cfc9ff; border-color: rgba(207,201,255,.45); background: rgba(207,201,255,.14); }
 .vb-share-btn.specular-button { min-height: 38px; height: 38px; padding-inline: 16px; font-size: 13.5px; }
+
+/* Modal content fade (was gsap FadeContent; plain CSS keeps gsap off the first page load). */
+.vbm-fade-in { animation: vbm-fade-in .22s ease-out both; }
+@keyframes vbm-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .vbm-fade-in { animation: none; } }

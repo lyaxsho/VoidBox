@@ -22,6 +22,10 @@ interface Props {
   onOpenFile: (f: FileItem) => void;
   onOpenFolder: (name: string) => void;
   onNewFolder: () => void;
+  /** The drops list failed to load: show Retry instead of zeros. */
+  loadError?: string | null;
+  onRetry?: () => void;
+  retrying?: boolean;
 }
 
 const DAY = 86_400_000;
@@ -51,7 +55,7 @@ const BUCKET_COLOR: Record<Bucket, string> = {
 const panel = 'rounded-[22px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]';
 
 /** Signed-in home: what is in the vault right now, at a glance. All numbers come from the user's drops. */
-const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onPageChange, onOpenFile, onOpenFolder, onNewFolder }) => {
+const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onPageChange, onOpenFile, onOpenFolder, onNewFolder, loadError, onRetry, retrying }) => {
   const reduce = useReducedMotion();
   const pinned = useMemo(() => {
     try {
@@ -126,6 +130,13 @@ const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onP
             <Upload size={17} /> Upload
           </button>
         </header>
+
+        {loadError && files.length === 0 && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[20px] border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] px-5 py-4">
+            <span className="flex-1 min-w-[200px] text-[14.5px]"><b className="font-medium">{loadError}</b> <span className="text-black/55 dark:text-white/55">Your files are safe; the numbers below are not up to date.</span></span>
+            {onRetry && <button type="button" disabled={retrying} onClick={onRetry} className="h-10 rounded-full px-5 bg-black text-white dark:bg-white dark:text-black text-sm font-semibold disabled:opacity-50">{retrying ? 'Retrying…' : 'Retry'}</button>}
+          </div>
+        )}
 
         <AnimatedContent trigger="mount" once duration={reduce ? 0 : 0.28} distance={reduce ? 0 : 6} initialOpacity={reduce ? 1 : .85}>
         <section className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">

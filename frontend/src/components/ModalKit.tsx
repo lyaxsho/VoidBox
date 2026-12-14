@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import FadeContent from './approved/FadeContent/FadeContent';
 import { AlertTriangle, X } from './icons';
 import './modals.css';
 
@@ -16,7 +15,7 @@ export function useIsDark() {
   return dark;
 }
 
-/** Matte panel shared by the Account, Sign-in and Link Telegram modals: scale-in + FadeContent. */
+/** Matte panel shared by the Account, Sign-in and Link Telegram modals: scale-in + a CSS fade (no gsap on the first load). */
 export function ModalPanel({ children, className = '' }: { children: ReactNode; className?: string }) {
   const reduced = useReducedMotion();
   return (
@@ -26,7 +25,7 @@ export function ModalPanel({ children, className = '' }: { children: ReactNode; 
       animate={{ scale: 1 }}
       transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
     >
-      <FadeContent trigger="mount" duration={0.22} initialOpacity={0}>{children}</FadeContent>
+      <div className="vbm-fade-in">{children}</div>
     </motion.div>
   );
 }

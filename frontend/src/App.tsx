@@ -6,7 +6,8 @@ import Glass from './components/Glass';
 // Loaded on demand: only the page or dialog in view is downloaded and kept in memory.
 const HomePage = lazy(() => import('./components/HomePage'));
 const DashboardPage = lazy(() => import('./components/DashboardPage'));
-import UploadPage from './components/UploadPage';
+// Lazy, but never unmounted once loaded (uploads keep running while you browse).
+const UploadPage = lazy(() => import('./components/UploadPage'));
 const TextDropPage = lazy(() => import('./components/TextDropPage'));
 const LibraryPage = lazy(() => import('./components/LibraryPage'));
 const LoginPage = lazy(() => import('./components/LoginPage'));
@@ -21,8 +22,9 @@ import GlobalDropOverlay from './components/GlobalDropOverlay';
 import MobileBottomNav from './components/MobileBottomNav';
 import { Link, Routes, Route, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { useToast } from './components/Toast';
-import NotificationPanel from './components/NotificationPanel';
-import NewFolderDialog from './components/NewFolderDialog';
+// Only needed after a tap: loaded on first open, then kept (so their close animations still play).
+const NotificationPanel = lazy(() => import('./components/NotificationPanel'));
+const NewFolderDialog = lazy(() => import('./components/NewFolderDialog'));
 import { ShareHost } from './components/ShareDialog';
 import PreviewSkeleton from './components/PreviewSkeleton';
 import BootSplash from './components/BootSplash';
@@ -122,6 +124,10 @@ function App() {
   const [dragLabel, setDragLabel] = useState('Drop to upload');
   // Desktop sidebar: full (248px) or icon rail (76px). Remembered; '[' toggles.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('voidbox-sidebar-collapsed') !== '0');
+  // First-load weight: these mount the first time they're needed and then stay mounted.
+  const [uploadWanted, setUploadWanted] = useState(false);
+  const [notifWanted, setNotifWanted] = useState(false);
+  const [folderDialogWanted, setFolderDialogWanted] = useState(false);
   const toggleSidebar = () => setSidebarCollapsed((c) => { localStorage.setItem('voidbox-sidebar-collapsed', c ? '0' : '1'); return !c; });
   // Phones: switching tabs waited on a network fetch for each page's code the first time. Once the
   // app is idle, fetch what the visitor will open next: the vault pages when signed in, the sign-in
@@ -438,6 +444,9 @@ function App() {
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [showLoginModal, showLinkTelegram, profileOpen, navigate, user]);
+  useEffect(() => { if (user || currentPage === 'upload') setUploadWanted(true); }, [user, currentPage]);
+  useEffect(() => { if (showNotifications) setNotifWanted(true); }, [showNotifications]);
+  useEffect(() => { if (newFolderOpen) setFolderDialogWanted(true); }, [newFolderOpen]);
   if (loading) return <BootSplash />;
 
   // Signed-out visitors at / get the cinematic landing (full-bleed, no app chrome).
@@ -460,6 +469,9 @@ function App() {
               onOpenFile={handleFileSelect}
               onOpenFolder={(name) => navigate(`/library?folder=${encodeURIComponent(name)}`)}
               onNewFolder={() => navigate('/library?new=1')}
+              loadError={filesError}
+              retrying={filesLoading}
+              onRetry={() => void fetchUserFiles(user.id).catch(() => {})}
             />
           );
         }
@@ -651,7 +663,7 @@ function App() {
                 <Route path="*" element={
                   <>
                     <div style={{ display: knownPage && currentPage === 'upload' ? 'block' : 'none' }}>
-                      <UploadPage
+                      {(uploadWanted || !!user || currentPage === 'upload') && <Suspense fallback={currentPage === 'upload' ? <BootSplash /> : null}><UploadPage
                         pageDragging={pageDragging}
                         onNewFolder={() => navigate('/library?new=1')}
                         onCreateFolder={user ? createFolderInline : undefined}
@@ -666,7 +678,7 @@ function App() {
                         folders={folderNames}
                         pendingDropFiles={pendingDropFiles}
                         onConsumePendingDrop={() => setPendingDropFiles(null)}
-                      />
+                      /></Suspense>}
                     </div>
                     {(!knownPage || currentPage !== 'upload') && (
                       <AnimatePresence initial={false}>
@@ -720,7 +732,7 @@ function App() {
       </Routes>
       {user && <ShareHost onChanged={(slug, state) => setUserFiles(files.map((f) => (f.slug || f.id) === slug
         ? { ...f, access: state.access, shared_count: state.people.length } : f))} />}
-      <NewFolderDialog
+      {(newFolderOpen || folderDialogWanted) && <Suspense fallback={null}><NewFolderDialog
         open={newFolderOpen}
         onClose={() => setNewFolderOpen(false)}
         onCreate={async (name) => {
@@ -732,8 +744,8 @@ function App() {
             toast.error(e?.message || 'Could not create the folder');
           }
         }}
-      />
-      <NotificationPanel
+      /></Suspense>}
+      {(showNotifications || notifWanted) && <Suspense fallback={null}><NotificationPanel
         open={showNotifications}
         onClose={() => setShowNotifications(false)}
         notifications={notifications}
@@ -742,7 +754,7 @@ function App() {
         onMarkRead={handleMarkRead}
         onRefresh={fetchNotifications}
         refreshing={notificationsLoading}
-      />
+      /></Suspense>}
     </div>
   );
 }
