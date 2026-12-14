@@ -197,7 +197,9 @@ const MediaPreview: React.FC<Props> = (p) => {
   };
   /** Play from a button that may disappear (big Play): keep keyboard focus on the player so Space works. */
   const togglePlayer = () => { boxRef.current?.focus({ preventScroll: true }); toggle(); };
+  const lastPointerType = useRef('mouse');
   const onVideoPointerUp = (e: React.PointerEvent<HTMLVideoElement>) => {
+    lastPointerType.current = e.pointerType;
     if (e.pointerType === 'mouse') { toggle(); return; }
     const rect = e.currentTarget.getBoundingClientRect();
     const side: -1 | 1 = e.clientX < rect.left + rect.width / 2 ? -1 : 1;
@@ -279,7 +281,8 @@ const MediaPreview: React.FC<Props> = (p) => {
             preload="metadata"
             playsInline
             onPointerUp={onVideoPointerUp}
-            onDoubleClick={(e) => { if ((e.nativeEvent as PointerEvent).pointerType !== 'touch') fullscreen(); }}
+            // dblclick carries no pointer type: use the last pointerup's, so a touch double tap only seeks.
+            onDoubleClick={() => { if (lastPointerType.current !== 'touch') fullscreen(); }}
             onVolumeChange={(e) => { setMuted(e.currentTarget.muted); }}
             onPlay={(e) => { setPlaying(true); checkFrames(e.currentTarget); }}
             onPause={() => setPlaying(false)}
@@ -340,18 +343,24 @@ const MediaPreview: React.FC<Props> = (p) => {
           })()}
           <AnimatePresence>
             {!playing && !unplayable && (
-              <motion.button
-                type="button"
-                aria-label="Play"
-                onClick={togglePlayer}
+              // The wrapper centres it; the spring animates scale, which would wipe a translate-based centring.
+              <motion.div
+                key="big-play"
                 initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 1.08 }}
                 transition={{ type: 'spring', stiffness: 170, damping: 20 }}
-                className="absolute left-1/2 top-[45%] -translate-x-1/2 -translate-y-1/2 w-[60px] h-[60px] sm:w-[76px] sm:h-[76px] rounded-full max-sm:bg-black/55 max-sm:border-0 sm:border sm:border-white/35 sm:bg-white/[0.14] backdrop-blur-[14px] flex items-center justify-center text-white hover:bg-white/[0.22]"
+                className="absolute inset-0 z-[2] flex items-center justify-center pointer-events-none"
               >
-                <svg width="26" height="26" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
-              </motion.button>
+                <button
+                  type="button"
+                  aria-label="Play"
+                  onClick={togglePlayer}
+                  className="pointer-events-auto w-[60px] h-[60px] sm:w-[76px] sm:h-[76px] rounded-full max-sm:bg-black/55 max-sm:border-0 sm:border sm:border-white/35 sm:bg-white/[0.14] backdrop-blur-[14px] flex items-center justify-center text-white hover:bg-white/[0.22]"
+                >
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="#fff" aria-hidden="true" className="ml-[3px]"><path d="M8 5v14l11-7z" /></svg>
+                </button>
+              </motion.div>
             )}
           </AnimatePresence>
           {skip && (
