@@ -10,8 +10,8 @@ import { ArrowLeft, Link as LinkIcon, QrCode, Copy, Pencil, Trash2 as Trash, Plu
 export const ib = 'w-11 h-11 rounded-[14px] border border-black/12 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.08]';
 export const panel = 'rounded-[18px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012]';
 /** Big black/white button of the action row. */
-export const primaryBtn = 'h-[50px] min-w-0 px-5 sm:px-[26px] rounded-2xl flex items-center justify-center gap-2.5 bg-black text-white dark:bg-white dark:text-black font-semibold text-[15px] disabled:opacity-60';
-export const secondaryBtn = `${ib} !w-auto !h-[50px] min-w-0 px-4 sm:px-5 gap-2.5 text-[15px] disabled:opacity-60`;
+export const primaryBtn = 'h-[50px] min-w-0 px-5 max-[359px]:px-3 max-[359px]:gap-1.5 sm:px-[26px] rounded-2xl flex items-center justify-center gap-2.5 bg-black text-white dark:bg-white dark:text-black font-semibold text-[15px] disabled:opacity-60';
+export const secondaryBtn = `${ib} !w-auto !h-[50px] min-w-0 px-4 sm:px-5 gap-2.5 max-[359px]:px-3 max-[359px]:gap-1.5 text-[15px] disabled:opacity-60`;
 
 /**
  * Closes a popover on Escape and on a press outside anything matching `inside`.

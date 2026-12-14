@@ -4,7 +4,7 @@ import { PrimaryAction } from './approved/controls';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, Clock, Code, Eye, X, AlertTriangle, File as FileIcon, Lock, ExternalLink } from './icons';
+import { Download, Clock, Code, Eye, X, AlertTriangle, File as FileIcon, Lock, ExternalLink, RefreshCw } from './icons';
 import { InfoList, MoreMenu, NotesPanel, PreviewHeader, PreviewTitle, RenameField, SectionTabs, SharingPanel, TagsEditor, panel, primaryBtn, secondaryBtn, type PreviewTab } from './PreviewChrome';
 import { QRCodeSVG } from 'qrcode.react';
 import MediaPreview from './MediaPreview';
@@ -212,6 +212,9 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   }, []);
   const [loading, setLoading] = useState(!cachedInfo);
   const [error, setError] = useState<string | null>(null);
+  /** The file info request never reached the server (offline / network drop). */
+  const [offline, setOffline] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   /** Restricted drop this visitor can't open: 'out' = signed out, 'in' = signed in without access. */
   const [noAccess, setNoAccess] = useState<'out' | 'in' | null>(null);
   const [noteContent, setNoteContent] = useState<string | null>(cachedNote);
@@ -404,16 +407,28 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       return;
     }
     setLoading(true);
+    setOffline(false);
     getCachedFileInfo(slug)
-      .then((info) => { if (!cancelled) setFileInfo(info); })
+      .then((info) => { if (!cancelled) { setFileInfo(info); setError(null); } })
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof NoAccessError) setNoAccess(err.signedIn ? 'in' : 'out');
+        // fetch() rejects (TypeError) only when the request never got an answer: that is a
+        // network problem, not a missing drop, so don't claim "not found".
+        else if (err instanceof TypeError || !navigator.onLine) setOffline(true);
         else setError('File not found');
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [file]);
+  }, [file, retryKey]);
+
+  // Offline screen: try again by itself as soon as the connection is back.
+  useEffect(() => {
+    if (!offline) return;
+    const retry = () => setRetryKey((k) => k + 1);
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [offline]);
 
   // ── Sync with active download progress on mount / file change ─────────────────────────────
   useEffect(() => {
@@ -995,6 +1010,13 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
           ? <PrimaryAction type="button" className="mt-2" onClick={() => window.dispatchEvent(new CustomEvent('vb-open-login'))}>Sign in</PrimaryAction>
           : <button type="button" className="mt-2 h-10 px-4 rounded-xl border border-black/15 dark:border-white/15 text-[13.5px] font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.06]" onClick={() => window.dispatchEvent(new CustomEvent('vb-open-login', { detail: { switchAccount: true } }))}>Switch account</button>}
       </div>
+    </section>
+  );
+  if (offline) return (
+    <section className="p-8 text-center">
+      <h1 className="font-serif font-normal text-3xl">You’re offline</h1>
+      <p role="status" className="mt-3 text-neutral-600 dark:text-neutral-400">Couldn’t reach VoidBox to open this drop. It will load again when you’re back online.</p>
+      <button type="button" className="vb-primary mt-5 inline-flex items-center gap-2" onClick={() => setRetryKey((k) => k + 1)}><RefreshCw size={15} />Retry</button>
     </section>
   );
   if (error) return <section className="p-8 text-center"><h1 className="font-serif font-normal text-3xl">File unavailable</h1><p role="status" className="mt-3 text-neutral-600 dark:text-neutral-400">{error}</p><button className="vb-primary mt-5" onClick={() => onPageChange('library')}>{user ? 'Back to My Drops' : 'Back to Home'}</button></section>;

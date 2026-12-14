@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { startTransition, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import Modal from './Modal';
 import { CloseButton, FieldError, ModalPanel } from './ModalKit';
 import { PrimaryAction } from './approved/controls';
@@ -35,6 +35,8 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
   const [loadError, setLoadError] = useState('');
   const [draft, setDraft] = useState('');
   const [bad, setBad] = useState<string | null>(null);
+  /** An email the user tried to add that already has access: noted inline, its row highlighted. */
+  const [dupe, setDupe] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const [copied, setCopied] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -47,17 +49,28 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
     return () => { live = false; window.clearTimeout(copyTimer.current); };
   }, [slug]);
 
-  const save = async (patch: { access?: ShareAccess; people?: string[] }, optimistic: ShareState) => {
-    const before = state;
+  // Last state the server confirmed (rollback target) and a counter so a slow older save can't
+  // overwrite a newer optimistic pick when the user clicks quickly.
+  const confirmed = useRef<ShareState | null>(null);
+  const saveSeq = useRef(0);
+  useEffect(() => { if (state && !saveSeq.current) confirmed.current = state; }, [state]);
+
+  const save = (patch: { access?: ShareAccess; people?: string[] }, optimistic: ShareState) => {
+    // The UI flips at once; the request runs in the background and rolls back on failure.
     setState(optimistic);
-    try {
-      const saved = await updateShare(slug, patch);
+    const seq = ++saveSeq.current;
+    updateShare(slug, patch).then((saved) => {
+      confirmed.current = saved;
+      if (seq !== saveSeq.current) return;
+      saveSeq.current = 0;
       setState(saved);
       onChange?.(saved);
-    } catch (e: any) {
-      setState(before);
-      toast.error(e.message || 'Could not save sharing.');
-    }
+    }, (e: any) => {
+      if (seq !== saveSeq.current) return;
+      saveSeq.current = 0;
+      setState(confirmed.current);
+      toast.error(e?.message || 'Could not save sharing.');
+    });
   };
 
   const addPeople = (raw: string) => {
@@ -65,10 +78,12 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
     const parts = raw.split(/[\s,;]+/).map((p) => p.trim().toLowerCase()).filter(Boolean);
     if (!parts.length) return;
     const invalid = parts.find((p) => !EMAIL.test(p));
-    if (invalid) { setBad(invalid); setDraft(''); return; }
+    if (invalid) { setBad(invalid); setDraft(''); setDupe(null); return; }
     const known = new Set(state.people.map((p) => p.email));
-    const fresh = parts.filter((p) => !known.has(p) && p !== owner.email.toLowerCase());
-    setDraft(''); setBad(null);
+    const mine = owner.email.toLowerCase();
+    const fresh = [...new Set(parts.filter((p) => !known.has(p) && p !== mine))];
+    const already = parts.find((p) => known.has(p) || p === mine);
+    setDraft(''); setBad(null); setDupe(already ?? null);
     if (!fresh.length) return;
     const people = [...state.people.map((p) => p.email), ...fresh];
     void save({ people }, { ...state, people: [...state.people, ...fresh.map((email) => ({ email, name: null, has_account: true }))] });
@@ -76,6 +91,7 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
 
   const remove = (email: string) => {
     if (!state) return;
+    if (dupe === email) setDupe(null);
     const people = state.people.filter((p) => p.email !== email);
     void save({ people: people.map((p) => p.email) }, { ...state, people });
   };
@@ -101,6 +117,8 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
 
   const link = state?.access === 'link';
   const errId = 'vbm-share-err';
+  // Highlight for the row of an email that was re-added (bleeds into the gutter so text stays put).
+  const hl = ' -mx-2 px-2 rounded-xl bg-[rgba(168,157,233,.14)] ring-1 ring-[rgba(168,157,233,.45)] transition-colors';
 
   return (
     <Modal label={`Share ${name}`} onClose={onClose} className="vbm-dialog vbm-share-dialog">
@@ -117,20 +135,25 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
             {bad && <span className="vbm-pchip bad">{bad}<button type="button" aria-label={`Remove ${bad}`} onClick={() => setBad(null)}><X size={13} /></button></span>}
             <input id="vbm-share-input" ref={inputRef} type="email" inputMode="email" autoComplete="off" value={draft}
               placeholder={bad ? '' : 'name@example.com'} aria-invalid={bad ? true : undefined} aria-describedby={bad ? errId : undefined}
-              onChange={(e) => { setDraft(e.target.value); if (/[,;\s]$/.test(e.target.value)) addPeople(e.target.value); }}
+              onChange={(e) => { setDraft(e.target.value); if (dupe) setDupe(null); if (/[,;\s]$/.test(e.target.value)) addPeople(e.target.value); }}
               onKeyDown={onKey} onBlur={() => draft.trim() && addPeople(draft)} />
           </div>
           {bad && <FieldError id={errId}>“{bad}” isn’t a full email address.</FieldError>}
+          {!bad && dupe && (
+            <p role="status" className="vbm-sub mt-[7px] text-[12.5px] break-words [overflow-wrap:anywhere]">
+              {dupe === owner.email.toLowerCase() ? 'That’s you: you already own this drop.' : `${dupe} already has access.`}
+            </p>
+          )}
 
           <span className="vbm-label mt-[18px]">People with access</span>
           <ul className="vbm-people">
-            <li className="vbm-person">
+            <li className={'vbm-person' + (dupe && dupe === owner.email.toLowerCase() ? hl : '')}>
               <span className="vbm-pav">{initials(owner.name)}</span>
               <span className="vbm-row-t"><span className="vbm-row-t1">{owner.name} (you)</span><span className="vbm-row-t2">{owner.email}</span></span>
               <span className="vbm-row-t2">Owner</span>
             </li>
             {state.people.map((p) => (
-              <li key={p.email} className="vbm-person">
+              <li key={p.email} className={'vbm-person' + (dupe === p.email ? hl : '')}>
                 <span className="vbm-pav g">{initials(p.name || p.email)}</span>
                 <span className="vbm-row-t">
                   <span className="vbm-row-t1 truncate">{p.name || p.email}</span>
@@ -149,10 +172,10 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
                 {link ? 'Anyone with the link' : 'Restricted'} <ChevronDown size={15} />
               </button>
               <span className="vbm-row-t2 block">{link ? 'Anyone on the internet with the link can view and download'
-                : state.people.length ? 'Only you and the people above can open it' : 'Only you can open it'}</span>
+                : state.people.length ? 'Only you and the people above can open it in VoidBox' : 'Only you can open it in VoidBox'}</span>
               {menu && (
                 <span className="vbm-menu" role="menu" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setMenu(false); } }}>
-                  {([['restricted', <Lock key="l" size={16} />, 'Restricted', 'Only people with access can open'],
+                  {([['restricted', <Lock key="l" size={16} />, 'Restricted', 'Only you and people you add can open it'],
                     ['link', <Globe key="g" size={16} />, 'Anyone with the link', 'No sign-in needed to view and download']] as const).map(([value, icon, title, hint]) => (
                     <button key={value} type="button" role="menuitemradio" aria-checked={state.access === value} autoFocus={state.access === value}
                       className={state.access === value ? 'on' : ''} onClick={() => setAccess(value)}>
@@ -197,11 +220,29 @@ export function ShareHost({ onChanged }: { onChanged?: (slug: string, state: Sha
     window.addEventListener(SHARE_EVENT, open);
     return () => window.removeEventListener(SHARE_EVENT, open);
   }, []);
+  // Re-rendering the whole file list for one badge is the slow part of a share change (~400 ms
+  // at 4x CPU on the Library). The list is hidden behind the modal anyway, so saved changes are
+  // held while the dialog is open and handed on once, as a transition, when it closes.
+  const pending = useRef<{ slug: string; state: ShareState } | null>(null);
+  const isOpen = useRef(false);
+  isOpen.current = !!target;
+  const publish = (change: { slug: string; state: ShareState }) => startTransition(() => {
+    onChanged?.(change.slug, change.state);
+    window.dispatchEvent(new CustomEvent(SHARE_CHANGED_EVENT, { detail: change }));
+  });
+  const close = () => {
+    isOpen.current = false;
+    setTarget(null);
+    const change = pending.current;
+    pending.current = null;
+    if (change) publish(change);
+  };
   if (!target) return null;
-  return <ShareDialog slug={target.slug} name={target.name} storageMode={target.storage_mode}
-    onClose={() => setTarget(null)} onChange={(state) => {
-      onChanged?.(target.slug, state);
-      window.dispatchEvent(new CustomEvent(SHARE_CHANGED_EVENT, { detail: { slug: target.slug, state } }));
+  return <ShareDialog key={target.slug} slug={target.slug} name={target.name} storageMode={target.storage_mode}
+    onClose={close} onChange={(state) => {
+      const change = { slug: target.slug, state };
+      if (isOpen.current) pending.current = change; // a save that lands after closing goes out at once
+      else publish(change);
     }} />;
 }
 
@@ -223,5 +264,5 @@ export function AccessLine({ access, sharedCount, role }: { access: ShareAccess;
   if (role !== 'owner') return <p className={cls}><Users size={15} className="flex-none" />Shared with you · only people the owner added can open it</p>;
   return sharedCount
     ? <p className={cls}><Users size={15} className="flex-none" />Restricted · you and {sharedCount} {sharedCount === 1 ? 'person' : 'people'}</p>
-    : <p className={cls}><Lock size={15} className="flex-none" />Restricted · only you can open it</p>;
+    : <p className={cls}><Lock size={15} className="flex-none" />Restricted · only you can open it in VoidBox</p>;
 }
