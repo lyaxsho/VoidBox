@@ -544,7 +544,9 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
 :root { --vb-hold-bg: rgba(0, 0, 0, .06); --vb-hold-ink: #18181b; }
 .dark { --vb-hold-bg: rgba(255, 255, 255, .07); --vb-hold-ink: #f4f4f5; }
 
-.vb-sidebar { transition: width 420ms cubic-bezier(.22,1,.36,1), box-shadow 420ms ease; }
+.vb-sidebar { transition: width 420ms cubic-bezier(.22,1,.36,1); will-change: width; }
+/* Hover-opened sidebar has a solid surface: no live backdrop blur/refraction to recompute per frame. */
+.vb-sidebar.vb-sidebar-open > .vb-liquid-lens { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 .vb-sidebar-main { transition: margin-left 420ms cubic-bezier(.22,1,.36,1); }
 .vb-sidebar-label { transition: opacity 220ms ease, transform 420ms cubic-bezier(.22,1,.36,1); }
 .vb-sidebar-toggle { transition: transform 420ms cubic-bezier(.22,1,.36,1), background-color 180ms ease; }
@@ -582,3 +584,8 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .dark .vb-header-star .pulse-heart:hover .pulse-heart__pill { background: rgba(255, 255, 255, 0.08); }
 
 .vb-header-star .pulse-heart__sr { position: absolute; }
+
+/* Dropdowns (GlideSelect): long names such as folders get an ellipsis instead of spilling out. */
+.glide-select__menu { max-width: min(340px, calc(100vw - 32px)); }
+.glide-select__name, .glide-select__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.glide-select__trigger { max-width: 100%; min-width: 0; }

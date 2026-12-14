@@ -229,16 +229,20 @@ const Sidebar: React.FC<SidebarProps> = ({
     {railMode && (
       <span aria-hidden="true" className={`pointer-events-none fixed inset-0 z-30 bg-black/25 dark:bg-black/55 transition-opacity duration-300 ${hoverOpen ? 'opacity-100' : 'opacity-0'}`} />
     )}
-    <Glass as="aside" radius={28} bezel={26} strength={56} className={`vb-sidebar fixed left-4 top-4 bottom-4 overflow-hidden whitespace-nowrap ${collapsed ? 'w-[76px]' : 'w-[248px]'} ${overlay ? 'z-40 shadow-[0_30px_90px_-20px_rgba(0,0,0,0.85)]' : 'z-20'}`}>
-      <span aria-hidden="true" className={`pointer-events-none absolute inset-0 rounded-[28px] bg-white dark:bg-[#0b0b0d] transition-opacity duration-200 ${overlay ? 'opacity-100' : 'opacity-0'}`} />
+    <Glass as="aside" radius={28} bezel={26} strength={56} className={`vb-sidebar fixed left-4 top-4 bottom-4 overflow-hidden whitespace-nowrap ${collapsed ? 'w-[76px]' : 'w-[248px]'} ${overlay ? 'vb-sidebar-open z-40 shadow-[0_30px_90px_-20px_rgba(0,0,0,0.85)]' : 'z-20'}`}>
+      {/* Opening: the solid surface appears at once (and the glass blur switches off, see index.css),
+          so nothing has to re-blur the page on every frame of the width animation. */}
+      <span aria-hidden="true" className={`pointer-events-none absolute inset-0 rounded-[28px] bg-white dark:bg-[#0b0b0d] transition-opacity ${overlay ? 'opacity-100 duration-0' : 'opacity-0 duration-200'}`} />
       <div className="relative h-full flex flex-col py-6 px-2.5">
         <div className="relative h-[112px] shrink-0 mb-4">
           <Link to={user ? '/dashboard' : '/'} aria-label="VoidBox home" onPointerEnter={() => setLogoLive(true)} onPointerLeave={() => setLogoLive(false)} onFocus={() => setLogoLive(true)} onBlur={() => setLogoLive(false)} className={`absolute top-0 ${collapsed ? 'left-2 w-10 h-10' : 'left-[42px] w-36 h-28'}`}>
             <span aria-hidden={!collapsed} className={`absolute left-0 top-0 vb-sidebar-label ${collapsed ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
             {(
-              metal && collapsed ? (
+              // Both logos stay mounted and just fade: re-creating a WebGL canvas on every hover
+              // (shader compile + image decode) made the sidebar stutter as it opened and closed.
+              metal ? (
                 <span role="img" aria-label="VoidBox" className="vb-sidebar-metal block w-10 h-10">
-                  <MetallicPaint {...liquidLogo} text="vb" scale={1} intro={false} paused={!logoLive} fontFamily="'Playfair Display', serif" fontWeight={500} lightMode={theme !== 'dark'} speed={0.25} dpr={1} />
+                  <MetallicPaint {...liquidLogo} text="vb" scale={1} intro={false} paused={!logoLive || !collapsed} fontFamily="'Playfair Display', serif" fontWeight={500} lightMode={theme !== 'dark'} speed={0.25} dpr={1} />
                 </span>
               ) : <span className="block font-serif italic text-[26px] leading-none text-black dark:text-white">vb</span>
             )}
@@ -246,8 +250,8 @@ const Sidebar: React.FC<SidebarProps> = ({
               <span aria-hidden={collapsed} className={`absolute left-0 -top-5 block w-36 h-36 vb-sidebar-label ${collapsed ? 'opacity-0 -translate-x-2 pointer-events-none' : 'opacity-100 translate-x-0'}`}>
                 <img src={theme === 'dark' ? '/voidbox-wordmark-dark.png' : '/voidbox-wordmark-light.png'} alt="VoidBox" width={384} height={384}
                   className={`h-auto w-full object-contain ${metal ? 'opacity-30' : ''}`} />
-                {metal && !collapsed && <span className="vb-sidebar-metal pointer-events-none absolute inset-0" aria-hidden="true">
-                  <MetallicPaint {...liquidLogo} paused={!logoLive} scale={1} intro={false} imageSrc="/voidbox-wordmark-dark.png" lightMode={theme !== 'dark'} speed={0.25} dpr={1} />
+                {metal && <span className="vb-sidebar-metal pointer-events-none absolute inset-0" aria-hidden="true">
+                  <MetallicPaint {...liquidLogo} paused={!logoLive || collapsed} scale={1} intro={false} imageSrc="/voidbox-wordmark-dark.png" lightMode={theme !== 'dark'} speed={0.25} dpr={1} />
                 </span>}
               </span>
           </Link>
@@ -308,7 +312,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                     {active && (
                       <motion.span layoutId="vb-side-lens" className="absolute inset-0 rounded-xl bg-black/[0.06] dark:bg-white/[0.09]" transition={{ type: 'spring', stiffness: 520, damping: 42 }} />
                     )}
-                    <span className="relative w-2 h-2 rounded-[3px] border border-current opacity-70" />
+                    <span className="relative w-2 h-2 shrink-0 rounded-[3px] border border-current opacity-70" />
                     <span className="relative truncate">{name}</span>
                     <span className="relative ml-auto text-xs tabular text-neutral-600 dark:text-neutral-400">{folderCount(name)}</span>
                   </button>

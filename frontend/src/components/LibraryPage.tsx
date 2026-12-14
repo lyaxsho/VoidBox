@@ -1084,15 +1084,15 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       <div className="max-w-[1180px] mx-auto">
         <header className="flex flex-wrap items-end gap-3 sm:gap-3.5 mb-3 sm:mb-5">
           <div className="flex flex-col gap-1 sm:gap-2 flex-[1_1_380px] min-w-0">
-            <nav aria-label="Breadcrumb" className="text-[14px] text-black/50 dark:text-white/52">
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center whitespace-pre text-[14px] text-black/50 dark:text-white/52">
               <button type="button" onClick={() => onPageChange('home')} className="py-2 -my-2 hover:text-black dark:hover:text-white">Home</button>
               <span aria-hidden="true"> / </span>
-              {activeFolder ? <><button type="button" onClick={onClearFolder} className="py-2 -my-2 hover:text-black dark:hover:text-white">My Drops</button><span aria-hidden="true"> / </span><span aria-current="page">{activeFolder}</span></> : <span aria-current="page">My Drops</span>}
+              {activeFolder ? <><button type="button" onClick={onClearFolder} className="py-2 -my-2 hover:text-black dark:hover:text-white">My Drops</button><span aria-hidden="true"> / </span><span aria-current="page" className="min-w-0 truncate" title={activeFolder}>{activeFolder}</span></> : <span aria-current="page">My Drops</span>}
             </nav>
-            <div className="flex items-center gap-3.5">
-              <h1 className="font-serif font-normal text-[36px] sm:text-[44px] md:text-[56px] leading-none truncate tracking-[-0.025em] text-black dark:text-white">{activeFolder || 'My Drops'}</h1>
+            <div className="flex min-w-0 items-center gap-3.5">
+              <h1 title={activeFolder || undefined} className="min-w-0 font-serif font-normal text-[36px] sm:text-[44px] md:text-[56px] leading-none truncate tracking-[-0.025em] text-black dark:text-white">{activeFolder || 'My Drops'}</h1>
               {(filesFetched && !(filesError && files.length === 0)) || filter === 'shared'
-                ? <span className="text-[13px] px-[11px] py-1 rounded-full border border-black/15 dark:border-white/14 tabular">{scoped.length} {scoped.length === 1 ? 'drop' : 'drops'}</span>
+                ? <span className="shrink-0 whitespace-nowrap text-[13px] px-[11px] py-1 rounded-full border border-black/15 dark:border-white/14 tabular">{scoped.length} {scoped.length === 1 ? 'drop' : 'drops'}</span>
                 : <span className="h-[26px] w-16 rounded-full bg-black/[0.05] dark:bg-white/[0.06] animate-pulse" aria-hidden="true" />}
             </div>
             <p className="hidden sm:block text-[15px] text-black/52 dark:text-white/52">
