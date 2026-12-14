@@ -569,3 +569,16 @@ html, body { overflow-x: clip; }
 
 /* My Drops "New" button: same height as the search pill beside it. */
 .vb-new-btn.specular-button, .vb-new-btn.vb-primary { height: 46px; min-height: 46px; padding-inline: 20px; font-size: 15px; flex-shrink: 0; }
+
+/* PulseHeart (star/like) ships a fixed dark pill: follow the light theme too. */
+html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0, 0, 0, 0.55); --ph-text: #111; }
+/* Preview header star: same 44 px rounded square, border and hover as the Share button beside it. */
+.vb-header-star .pulse-heart__pill {
+  width: 44px; height: 44px; padding: 0 !important; gap: 0; justify-content: center; border-radius: 14px;
+  border: 1px solid rgba(0, 0, 0, 0.12); background: rgba(0, 0, 0, 0.03);
+}
+.dark .vb-header-star .pulse-heart__pill { border-color: rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.04); }
+.vb-header-star .pulse-heart:hover .pulse-heart__pill { background: rgba(0, 0, 0, 0.06); }
+.dark .vb-header-star .pulse-heart:hover .pulse-heart__pill { background: rgba(255, 255, 255, 0.08); }
+
+.vb-header-star .pulse-heart__sr { position: absolute; }

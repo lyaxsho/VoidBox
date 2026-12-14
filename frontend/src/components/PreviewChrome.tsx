@@ -66,7 +66,7 @@ export function PreviewHeader(p: {
         <strong className="font-medium truncate min-w-0 max-sm:hidden" aria-current="page">{p.fileName}</strong>
       </nav>
       {p.canStar && (
-        <span className="flex-none">
+        <span className="flex-none vb-header-star">
           <PulseHeart icon="star" liked={p.starred} showCount={false} size={18}
             likedColor="#bba9e5" disabled={p.saving} onChange={p.onStar} label={p.starred ? 'Remove star' : 'Star file'} />
         </span>
@@ -185,7 +185,8 @@ export type PreviewTab = 'details' | 'notes' | 'sharing';
 export function SectionTabs({ tab, onTab, notes }: { tab: PreviewTab; onTab: (t: PreviewTab) => void; notes: number }) {
   return (
     <nav aria-label="Sections" role="tablist" className="flex gap-[26px] sm:gap-[30px] border-b border-black/[0.08] dark:border-white/[0.08] text-[15px]">
-      {([['details', 'Details'], ['notes', `Notes (${notes})`], ['sharing', 'Sharing']] as const).map(([id, label]) => (
+      {/* No note on this drop: no Notes tab (it only said "No note"). */}
+      {([['details', 'Details'], ...(notes > 0 ? [['notes', 'Note']] as const : []), ['sharing', 'Sharing']] as const).map(([id, label]) => (
         <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => onTab(id)}
           className={`relative py-3 px-0.5 whitespace-nowrap ${tab === id ? 'text-black dark:text-white' : 'text-black/52 dark:text-white/52 hover:text-black dark:hover:text-white'}`}>
           {label}
