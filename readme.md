@@ -27,11 +27,13 @@ VoidBox is an outstanding, secure, and privacy-friendly file and text storage we
 
 ## 🧭 Architecture
 
-<img alt="Standard storage: up to 2 GB in a shared bot channel. Secure storage: up to 5 GB in your own Telegram channel." src="docs/readme/storage-modes.svg" width="100%" />
+<img alt="Standard storage: a shared bot channel. Secure storage: your own Telegram channel. Up to 8 GB per upload in either." src="docs/readme/storage-modes.svg" width="100%" />
 
 VoidBox supports two storage types. They decide **where the bytes live**, not who can open them:
 1. **Standard Storage (Shared Bot Channel)**: Uploads are sent to VoidBox's bot channel. No Telegram account needed.
-2. **Secure Storage (User Private Channel)**: Uploads are sent to the user's own private channel using their MTProto session.
+2. **Secure Storage (User Private Channel)**: Uploads are sent to the user's own private channel using their MTProto session, which the server keeps in MongoDB so it can read the files back.
+
+In both modes the upload lands as a temporary file on the server (`UPLOAD_TEMP_DIR`), is sent to Telegram, then deleted. Telegram's MTProto AES-IGE protects the transfer to Telegram; it is not end-to-end encryption. Uploads go up to 8 GB; files over ~2000 MiB are stored as several parts.
 
 ### 🔗 Sharing (per drop, like Google Drive)
 Every drop has its own access setting, picked by its owner on upload or later from **Share**:
@@ -81,7 +83,7 @@ graph TB
 *   **Email & Password:** Native authorization with `bcrypt` password hashing and JWT validation (replacing old Supabase Auth).
 *   **Email Verification:** Gated access option (`REQUIRE_EMAIL_VERIFICATION=true`) requiring newly signed-up users to confirm their address via transactional verification emails.
 *   **Magic Link Sign-In:** One-click email verification login with single-use, 15-minute expiration tokens.
-*   **Telegram MTProto Link:** Seamless user linking using an OTP code and optional 2FA password, embedding Telegram session states directly in the user's secure JWT payload.
+*   **Telegram MTProto Link:** User linking with an OTP code and optional 2FA password. The Telegram session is stored on the user's MongoDB record, not in the JWT.
 *   **Password Strength Meter:** Real-time entropy evaluation visualizer with 4-bar indicator and dictionary check.
 
 ### 📤 Upload Page
@@ -112,10 +114,10 @@ graph TB
 
 ### ⚡ Background Uploads (Secure Mode)
 *   **Worker-Thread Encryption:** MTProto AES-IGE runs in a dedicated Worker Thread (`uploadWorker.ts`), so health checks and API calls stay fast during multi-GB uploads.
-*   **Native AES-IGE:** `nativeAesIge.ts` implements IGE on top of Node's OpenSSL AES (AES-NI) instead of pure-JS crypto.
+*   **WASM AES-IGE:** `wasmIge.ts` swaps GramJS's pure-JS AES-IGE (MTProto transport encryption) for mtcute's WASM build.
 *   **Parallel Senders:** Large files upload through several MTProto connections at once, with staggered starts to spread CPU load.
 *   **Upload Now, Send Later:** Files land on disk, the API answers immediately, and the Telegram transfer finishes in the background (`bgUploadStore.ts`). The preview page shows live speed, ETA and CPU-throttle warnings.
-*   **Rate Limits per User:** `SECURE_UPLOAD_RATE_MBPS` / `SECURE_DOWNLOAD_RATE_MBPS` cap large transfers so a small VM keeps its CPU credits.
+*   **Optional Speed Cap:** Transfers run at full speed. `SECURE_UPLOAD_RATE_MBPS` / `SECURE_DOWNLOAD_RATE_MBPS` (default 0 = off) can cap Secure files over 500 MB on a small VM.
 
 ### 🔔 Notifications & Accounts
 *   **Live Announcements:** Admins publish notifications that reach open tabs instantly over Server-Sent Events (`sse.ts`), with an unread badge in the sidebar.
@@ -148,7 +150,7 @@ VoidBox/
 │   │   ├── uploadQueue.ts        # Concurrency-controlled standard upload queue
 │   │   ├── secureUpload.ts       # Spawns secure uploads in a Worker Thread
 │   │   ├── uploadWorker.ts       # Worker: MTProto encryption + parallel upload
-│   │   ├── nativeAesIge.ts       # AES-256-IGE on Node's native crypto
+│   │   ├── wasmIge.ts            # AES-256-IGE (MTProto transport) via WASM
 │   │   ├── bgUploadStore.ts      # Registry of in-flight background uploads
 │   │   ├── uploadProgressStore.ts # Progress/ETA for upload polling
 │   │   ├── sse.ts                # Server-Sent Events for live notifications
@@ -264,7 +266,7 @@ stateDiagram-v2
         [*] --> RequestCode: POST /link-telegram/sendCode (Phone number)
         RequestCode --> VerifyCode: Enter OTP & optional 2FA password
         VerifyCode --> CreateChannel: Client builds private "VoidBox Drive" channel
-        CreateChannel --> SaveCredentials: Encryption of MTProto session to User document
+        CreateChannel --> SaveCredentials: Save MTProto session to User document
     }
 ```
 
@@ -285,7 +287,7 @@ sequenceDiagram
     end
     
     alt storage_mode = secure
-        Note over API: Requires User session in JWT payload
+        Note over API: Loads the owner's session from MongoDB
         API->>TG: MTProto stream download from message ID (iterDownload)
         TG-->>API: Return binary stream (Supports Range seek)
     else storage_mode = standard
@@ -350,8 +352,8 @@ TELEGRAM_CHANNEL_ID=-100xxxxxxxxxx        # ID of your shared Telegram storage c
 # Concurrency & throttling
 STANDARD_UPLOAD_CONCURRENCY=4
 SECURE_UPLOAD_CONCURRENCY=2
-SECURE_UPLOAD_RATE_MBPS=3
-SECURE_DOWNLOAD_RATE_MBPS=3
+SECURE_UPLOAD_RATE_MBPS=0                # 0 = no speed cap
+SECURE_DOWNLOAD_RATE_MBPS=0
 TZ=Asia/Kolkata
 ```
 

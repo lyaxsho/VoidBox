@@ -199,7 +199,7 @@ export const SCENE_HTML = `<div style="position: relative; width: 1440px; height
         <div style="flex: 1; display: flex; flex-direction: column; gap: 8px;">
           <span style="font-size: 16px; color: rgba(255,255,255,.78);">Good evening, Ada</span>
           <span style="font-family: 'Playfair Display', serif; font-size: 60px; line-height: 1.02; letter-spacing: -0.025em;">Your vault, organized.</span>
-          <span style="font-size: 16px; color: rgba(255,255,255,.52);">Files, notes and links, stored in Telegram and nowhere else.</span>
+          <span style="font-size: 16px; color: rgba(255,255,255,.52);">Files, notes and links, kept on Telegram.</span>
         </div>
         <span style="height: 46px; width: 330px; border-radius: 999px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.03); display: flex; align-items: center; padding: 0 18px; box-sizing: border-box; font-size: 14px; color: rgba(255,255,255,.45);">Search files, notes, folders<span style="margin-left: auto; font-size: 11px; border: 1px solid rgba(255,255,255,.14); border-radius: 6px; padding: 1px 6px;">Ctrl K</span></span>
         <span style="height: 46px; padding: 0 20px; border-radius: 16px; display: flex; align-items: center; background: linear-gradient(180deg,#e2deff,#b9b1f5); color: #0b0a14; font-weight: 600; font-size: 14.5px;">Upload</span>

@@ -15,7 +15,7 @@ export default function SecureUploadGuide({ secureEnabled }: SecureUploadGuidePr
             <p>
               Files are stored in your personal Telegram channel (VoidBox Drive). You choose who can open
               each drop; when you share one, VoidBox’s server reads it from your channel and sends it to the
-              people you allowed. Larger files and streaming are supported.
+              people you allowed. Files up to 8 GB and streaming are supported.
             </p>
           </div>
         </div>
@@ -40,12 +40,12 @@ export default function SecureUploadGuide({ secureEnabled }: SecureUploadGuidePr
             </li>
             <li className="flex items-start gap-2">
               <AlertTriangle size={14} className="mt-1 shrink-0" />
-              Upload and download speeds may be slower than Secure Upload for small files (Standard upload is capped at 2GB)
+              Everyone shares one VoidBox bot, so speeds may be slower than Secure Upload.
             </li>
           </ul>
           <p className="text-neutral-500 dark:text-neutral-500 pt-1">
-            Turn on <strong>Secure Upload</strong> and link Telegram for private storage in your own
-            channel that only your account can open.
+            Turn on <strong>Secure Upload</strong> and link Telegram to store files in a private channel on
+            your own Telegram. VoidBox opens them only for you and people you share them with.
           </p>
         </div>
       </div>

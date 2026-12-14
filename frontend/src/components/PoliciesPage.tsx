@@ -60,21 +60,21 @@ interface TopicContent {
 }
 
 const infoTopics = [
-  { id: 'architecture', title: 'System Overview', icon: <Server size={16} />, desc: 'End-to-end data flow' },
-  { id: 'secure', title: 'Secure Upload', icon: <Shield size={16} />, desc: 'MTProto private storage' },
+  { id: 'architecture', title: 'System Overview', icon: <Server size={16} />, desc: 'Full data flow' },
+  { id: 'secure', title: 'Secure Upload', icon: <Shield size={16} />, desc: 'Your own Telegram channel' },
   { id: 'standard', title: 'Standard Upload', icon: <HardDrive size={16} />, desc: 'Shared Telegram storage' },
-  { id: 'rate-limit', title: 'Performance Limits', icon: <Activity size={16} />, desc: 'Rate limiting & stability' }
+  { id: 'rate-limit', title: 'Performance Limits', icon: <Activity size={16} />, desc: 'CPU & stability' }
 ] as const;
 
 const topicData: Record<InfoTopic, TopicContent> = {
   architecture: {
     title: 'System Architecture Overview',
-    description: 'VoidBox acts as a high-performance web interface on top of Telegram cloud infrastructure, routing metadata through PostgreSQL and secure operations through worker threads.',
+    description: 'VoidBox acts as a high-performance web interface on top of Telegram cloud infrastructure, keeping metadata in MongoDB and running Telegram uploads in worker threads.',
     nodes: [
       { id: 'client', title: 'React Client', tech: 'Vite / Tailwind / Framer', icon: 'client' },
       { id: 'backend', title: 'Backend API', tech: 'Node.js / Express', icon: 'backend' },
-      { id: 'db', title: 'Database', tech: 'PostgreSQL', icon: 'db' },
-      { id: 'worker', title: 'Worker Threads', tech: 'Crypto Offload', icon: 'worker' },
+      { id: 'db', title: 'Database', tech: 'MongoDB', icon: 'db' },
+      { id: 'worker', title: 'Worker Threads', tech: 'Upload Offload', icon: 'worker' },
       { id: 'telegram', title: 'Telegram Cloud', tech: 'File Storage', icon: 'telegram' }
     ],
     steps: [
@@ -87,133 +87,133 @@ const topicData: Record<InfoTopic, TopicContent> = {
       {
         title: 'API Gateway Routing',
         tech: 'Express Server',
-        details: 'The backend handles authentication, issues upload pre-allocations, tracks upload state via temporary IDs, and verifies access tokens.',
+        details: 'The backend handles authentication and access checks. Each upload is saved as a temporary file on the server, sent on to Telegram, then deleted.',
         stat: 'Express REST Endpoints'
       },
       {
         title: 'Session & Metadata Persistence',
-        tech: 'PostgreSQL DB',
-        details: 'User accounts, file slugs, linked Telegram account sessions (AES-encrypted at rest), and rate limit configurations are stored here.',
-        stat: 'Row-level access controls'
+        tech: 'MongoDB',
+        details: 'User accounts, file names and links, sharing settings, and linked Telegram sessions (needed to reach Secure files) are stored here.',
+        stat: 'Per-drop access settings'
       },
       {
         title: 'Node.js Worker Delegation',
         tech: 'Worker Threads API',
-        details: 'To prevent blocking Node\'s single-threaded event loop, all secure MTProto AES-IGE uploads are offloaded to dedicated OS-level threads.',
+        details: 'To keep Node\'s single-threaded event loop free, Secure uploads to Telegram run in dedicated OS-level threads.',
         stat: '1 Worker per Upload'
       },
       {
         title: 'Telegram Storage Endpoint',
         tech: 'Telegram Datacenters',
-        details: 'The final destination. Secure uploads go to a private user channel; standard uploads go to a shared Bot channel. Speed limiters are applied for large files.',
+        details: 'The final destination. Secure uploads go to a private channel on your own Telegram; Standard uploads go to VoidBox\'s shared bot channel.',
         stat: 'Up to 8 GB per upload, stored in parts of up to 2 GB'
       }
     ]
   },
   secure: {
     title: 'Secure Upload Workflow',
-    description: 'Secure uploads establish a direct MTProto tunnel to your Telegram channel (VoidBox Drive). Files are encrypted with AES-256-IGE in worker threads, ensuring the server never holds your plaintext.',
+    description: 'Secure uploads are stored in a private channel on your own Telegram (VoidBox Drive). The file passes through VoidBox\'s server as a temporary copy, which is deleted once Telegram has it. VoidBox opens it only for you and people you share it with.',
     nodes: [
       { id: 'client', title: 'React Client', tech: 'Drag-and-Drop Ingestion', icon: 'client' },
       { id: 'backend', title: 'Backend Router', tech: 'Session Retrieval', icon: 'backend' },
-      { id: 'worker', title: 'Worker Thread', tech: 'MTProto Cryptography', icon: 'worker' },
+      { id: 'worker', title: 'Worker Thread', tech: 'GramJS / MTProto', icon: 'worker' },
       { id: 'telegram', title: 'Private Channel', tech: 'VoidBox Drive', icon: 'telegram' }
     ],
     steps: [
       {
         title: 'Initial Chunk Ingestion',
         tech: 'Vite Frontend',
-        details: 'The user drags a file in. The client requests a secure upload. The frontend establishes an upload-progress connection with the server.',
-        stat: 'Instant Ingestion'
+        details: 'The user drags a file in. It is uploaded to the server and saved as a temporary file while it waits for Telegram. Progress is reported back to the browser.',
+        stat: 'Temporary Server Copy'
       },
       {
         title: 'Session Retrieval & Offload',
         tech: 'Node.js Backend',
-        details: 'The backend fetches the user\'s encrypted Telegram session string from PostgreSQL, decrypts it in memory, and spawns an independent Worker Thread.',
-        stat: 'In-Memory Decryption'
+        details: 'The backend loads the user\'s linked Telegram session from MongoDB and starts an independent Worker Thread for the upload.',
+        stat: 'Session Kept by VoidBox'
       },
       {
-        title: 'AES-256 IGE Encryption',
+        title: 'Upload over MTProto',
         tech: 'Worker Thread + GramJS',
-        details: 'The worker thread logs in via GramJS using the decrypted session. It reads the file chunks, encrypting them in-memory using AES-256-IGE. The main thread remains responsive.',
+        details: 'The worker signs in to Telegram with that session and sends the file in chunks. Telegram\'s MTProto protocol encrypts each chunk in transit (AES-256-IGE). The main thread remains responsive.',
         stat: 'Dedicated OS Thread'
       },
       {
-        title: 'Direct Private Channel Storage',
+        title: 'Private Channel Storage',
         tech: 'Telegram MTProto',
-        details: 'Encrypted chunks are uploaded via TCP obfuscated sockets. Telegram stores the files in the user\'s personal \'VoidBox Drive\' channel. The backend logs the final file ID.',
-        stat: 'No Plaintext stored on Disk'
+        details: 'Telegram stores the file in the user\'s own \'VoidBox Drive\' channel, in parts if it is over 2 GB. The backend logs the file ID and deletes the temporary copy.',
+        stat: 'Temp Copy Deleted After Upload'
       }
     ]
   },
   standard: {
     title: 'Standard Upload Workflow',
-    description: 'Standard uploads use a shared, hidden Telegram channel managed by the VoidBox Bot API. Since Telegram Bot downloads are restricted, files are split into small 19MB parts.',
+    description: 'Standard uploads go to a shared, hidden Telegram channel run by the VoidBox bot. No Telegram account is needed. Large files are stored in parts.',
     nodes: [
-      { id: 'client', title: 'React Client', tech: 'Chunk Streamer', icon: 'client' },
+      { id: 'client', title: 'React Client', tech: 'Upload Queue', icon: 'client' },
       { id: 'backend', title: 'Backend API', tech: 'Split & Router', icon: 'backend' },
-      { id: 'bot', title: 'Telegram Bot API', tech: 'Shared Bot Token', icon: 'bot' },
+      { id: 'bot', title: 'VoidBox Bot', tech: 'Shared Bot Token', icon: 'bot' },
       { id: 'telegram', title: 'Shared Channel', tech: 'VoidBox Shared Storage', icon: 'telegram' }
     ],
     steps: [
       {
-        title: '19MB Chunk Splitting',
-        tech: 'React & Axios Streamer',
-        details: 'The browser streams the file in pieces. Because Telegram Bot API getFile has a 20MB limit for bot downloads, the system splits standard uploads into 19MB parts.',
-        stat: '19MB Chunk Size'
+        title: 'Temporary Copy & Splitting',
+        tech: 'Express Server',
+        details: 'The browser uploads the file to the server, which saves a temporary copy. The bot stores it in parts of up to 2 GB over MTProto, or 19 MB pieces when only the Bot API is set up.',
+        stat: 'Parts up to 2 GB'
       },
       {
         title: 'Queue Injection',
         tech: 'standardUploadQueue',
-        details: 'To protect the server from memory exhaustion and stay within Telegram API rate limits, files enter a first-in-first-out bot queue that processes uploads sequentially.',
-        stat: 'Sequential Queueing'
+        details: 'To protect the server from memory exhaustion and stay within Telegram API rate limits, files enter a first-in-first-out bot queue that runs only a few uploads at once.',
+        stat: 'Limited Concurrency'
       },
       {
-        title: 'Bot API Upload',
-        tech: 'Telegraf / HTTP Client',
-        details: 'The backend uses the global Telegram Bot Token to send chunks to the hidden VoidBox Shared Telegram Channel.',
-        stat: 'Bot API Connection'
+        title: 'Bot Upload',
+        tech: 'Shared Bot',
+        details: 'The backend uses the VoidBox bot to send the parts to the hidden shared channel, then deletes the temporary copy.',
+        stat: 'Shared Bot Connection'
       },
       {
         title: 'Database Slug Binding',
-        tech: 'PostgreSQL DB',
-        details: 'Each chunk\'s Telegram file ID is logged. When a user requests a download, the backend retrieves all chunks from the Bot API, stitches them, and streams them as a single file.',
+        tech: 'MongoDB',
+        details: 'Each part\'s Telegram file ID is logged. When someone downloads the file, the backend fetches the parts from Telegram, joins them, and streams them as a single file.',
         stat: 'On-the-fly stitching'
       }
     ]
   },
   'rate-limit': {
-    title: 'Rate Limiting & CPU Protection',
-    description: 'To run smoothly on a 1-vCPU Fly.io backend instance, VoidBox employs token-bucket limits, staggered worker boots, and event-loop cooperative breathing.',
+    title: 'Limits & CPU Protection',
+    description: 'To run smoothly on a small backend server, VoidBox checks upload sizes, moves Telegram uploads off the main thread, and sizes its upload queue to free memory. Transfer speed is not capped.',
     nodes: [
       { id: 'backend', title: 'API Gateway', tech: 'File Size Gatekeeper', icon: 'backend' },
-      { id: 'limiter', title: 'Rate Limiter', tech: 'Token Bucket', icon: 'limiter' },
-      { id: 'worker', title: 'Staggered Workers', tech: 'CPU Management', icon: 'worker' }
+      { id: 'limiter', title: 'Upload Queue', tech: 'Memory-Aware', icon: 'limiter' },
+      { id: 'worker', title: 'Worker Threads', tech: 'CPU Management', icon: 'worker' }
     ],
     steps: [
       {
         title: 'Size Gatekeeping',
         tech: 'Upload Router',
-        details: 'When an upload starts, its size is checked. Files under 500MB bypass the throttle. Files exceeding 500MB are flagged for throttling to protect resources.',
-        stat: '500MB Threshold'
+        details: 'When an upload arrives, its size is checked. Files up to 8 GB are accepted and stored on Telegram in parts of up to 2 GB; larger files are refused.',
+        stat: '8 GB per Upload'
       },
       {
-        title: 'Token Bucket Rate Limiter',
-        tech: 'RateLimiter Class',
-        details: 'Large uploads are throttled to a target speed of 3 MB/s. The limiter computes bytes sent vs elapsed time, inserting tiny sleeps when the transfer gets ahead.',
-        stat: '3 MB/s Throttling'
+        title: 'No Speed Cap',
+        tech: 'Full-Speed Transfers',
+        details: 'Uploads and downloads are not throttled. Speed depends on your connection, the server and Telegram.',
+        stat: 'No Bandwidth Throttle'
       },
       {
-        title: 'Staggered Worker Thread Boots',
+        title: 'Worker Threads',
         tech: 'Upload Scheduling',
-        details: 'Multiple concurrent uploads spawn worker threads staggered by 350ms. This prevents multiple threads from performing peak BigInt & AES calculations at the exact same instant.',
-        stat: '350ms Stagger Delay'
+        details: 'Each Secure upload runs in its own worker thread, and its first parts start 50ms apart so the encryption work does not all land at the same instant.',
+        stat: '50ms Stagger Delay'
       },
       {
-        title: 'Cooperative Event Loop Breathing',
-        tech: 'setTimeout(..., 10) Sleep',
-        details: 'Between uploading chunks, workers trigger a 10ms sleep. This yields CPU control back to Node\'s main event loop, allowing health checks and CORS preflights to execute instantly.',
-        stat: '10ms Loop Breathing'
+        title: 'Memory-Aware Queue',
+        tech: 'standardUploadQueue',
+        details: 'Standard uploads share a bot queue. The server raises or lowers how many run at once based on memory use, so it does not run out of memory.',
+        stat: 'Adaptive Concurrency'
       }
     ]
   }
@@ -545,8 +545,8 @@ const PoliciesPage: React.FC = () => {
           <div className="text-neutral-700 dark:text-neutral-300 space-y-6 max-w-4xl">
             <section className="space-y-4">
               <h2 className="font-serif font-normal text-[32px] leading-[1.1] tracking-[-0.02em] text-neutral-900 dark:text-white">Privacy Policy</h2>
-              <p className="text-xs text-neutral-500 dark:text-neutral-500">Last updated: May 2026</p>
-              
+              <p className="text-xs text-neutral-500 dark:text-neutral-500">Last updated: December 2026</p>
+
               <h3 className="text-lg font-semibold text-neutral-900 dark:text-white pt-2">1. Information Collection & Storage Mechanisms</h3>
               <p>
                 VoidBox is built on a minimal-data philosophy. We collect only what is strictly necessary to run the storage gateway service:
@@ -556,7 +556,7 @@ const PoliciesPage: React.FC = () => {
                   <strong className="text-neutral-900 dark:text-white">Account Details:</strong> Hashed credentials (email and bcrypt password hashes) to authenticate sessions.
                 </li>
                 <li>
-                  <strong className="text-neutral-900 dark:text-white">Encrypted Telegram Sessions:</strong> If you link a Telegram account for Secure Uploads, your session token is encrypted using AES-256-GCM via a hardware-grade environment key and stored in our secure PostgreSQL database. Decrypted keys exist purely in-memory inside independent OS-level worker threads.
+                  <strong className="text-neutral-900 dark:text-white">Telegram Sessions:</strong> If you link a Telegram account for Secure Uploads, its session is stored in our MongoDB database. VoidBox uses it to upload to, read from and clean up your VoidBox Drive channel, so the server can open your Secure files. Unlinking deletes it.
                 </li>
                 <li>
                   <strong className="text-neutral-900 dark:text-white">File Metadata:</strong> We store the name, file size, mime type, and unique URL slug of all uploads, along with Telegram message IDs required to request download streams.
@@ -571,7 +571,7 @@ const PoliciesPage: React.FC = () => {
                     Standard Upload
                   </h4>
                   <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                    Files are split into 19MB chunks and uploaded to a shared VoidBox Telegram storage channel using the system Telegram Bot. While you do not need to link an account, file chunks are processed through shared Bot infrastructure.
+                    Files are uploaded to a shared VoidBox Telegram channel by the VoidBox bot, in parts when they are large. You do not need to link an account; the files sit in VoidBox’s channel, not yours.
                   </p>
                 </div>
                 <div className="p-4 rounded-xl border border-neutral-500/20 dark:border-neutral-500/10 bg-neutral-500/5">
@@ -580,14 +580,14 @@ const PoliciesPage: React.FC = () => {
                     Secure Upload
                   </h4>
                   <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                    Files are encrypted via MTProto client-side protocols (AES-256-IGE) in dedicated worker threads and uploaded into your private, linked Telegram channel (<code className="text-neutral-600 dark:text-neutral-400 font-mono">VoidBox Drive</code>). Files pass through VoidBox’s server on the way; the temporary copy is deleted once the upload to Telegram finishes.
+                    Files are stored in a private channel on your own Telegram (<code className="text-neutral-600 dark:text-neutral-400 font-mono">VoidBox Drive</code>), uploaded with your linked session. VoidBox opens them only for you and people you share them with.
                   </p>
                 </div>
               </div>
 
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-white pt-2">3. Cryptographic Transmission & Safety</h3>
+              <h3 className="text-lg font-semibold text-neutral-900 dark:text-white pt-2">3. How Files Travel</h3>
               <p>
-                All secure uploads bypass standard web APIs. Cryptographic tasks (BigInt, prime verification, AES-IGE) are offloaded to dedicated OS worker threads to guarantee isolated processing environments. Transit security is enforced by Telegram's native MTProto protocol layers.
+                In both modes your file is uploaded to VoidBox’s server and kept as a temporary file until it reaches Telegram; the temporary copy is then deleted. The trip from VoidBox to Telegram is encrypted in transit, mostly by Telegram’s MTProto protocol. This is transport encryption, not end-to-end encryption: VoidBox and Telegram can read stored files.
               </p>
 
               <h3 className="text-lg font-semibold text-neutral-900 dark:text-white pt-2">4. Data Retention and Automatic Expiry</h3>
@@ -602,7 +602,7 @@ const PoliciesPage: React.FC = () => {
 
               <h3 className="text-lg font-semibold text-neutral-950 dark:text-white pt-2">6. User Rights</h3>
               <p>
-                You retain complete governance over your metadata. Unlinking your Telegram account instantly purges the corresponding encrypted session credentials from VoidBox databases. Manual deletion of a file slug initiates immediate cleanup signals to both our Postgres indexes and Telegram cloud storage.
+                You retain complete governance over your metadata. Unlinking your Telegram account deletes its stored session from VoidBox’s database. Deleting a file removes its record from our MongoDB database and its parts from Telegram.
               </p>
             </section>
           </div>
@@ -612,7 +612,7 @@ const PoliciesPage: React.FC = () => {
           <div className="text-neutral-700 dark:text-neutral-300 space-y-6 max-w-4xl">
             <section className="space-y-4">
               <h2 className="font-serif font-normal text-[32px] leading-[1.1] tracking-[-0.02em] text-neutral-900 dark:text-white">Terms of Use</h2>
-              <p className="text-xs text-neutral-500 dark:text-neutral-500">Last updated: May 2026</p>
+              <p className="text-xs text-neutral-500 dark:text-neutral-500">Last updated: December 2026</p>
 
               <h3 className="text-lg font-semibold text-neutral-900 dark:text-white pt-2">1. Gateway Usage & System Limits</h3>
               <p>
@@ -623,10 +623,7 @@ const PoliciesPage: React.FC = () => {
                   <strong className="text-neutral-900 dark:text-white">Size Thresholds:</strong> Uploads are limited to <strong className="text-neutral-900 dark:text-white">8 GB per file</strong> in both modes. Telegram accepts at most 2 GB per file (4 GB with Telegram Premium), so larger files are stored as several parts and joined again when you download them.
                 </li>
                 <li>
-                  <strong className="text-neutral-900 dark:text-white">Bandwidth Throttling:</strong> To ensure server event loop responsiveness, files larger than <strong className="text-neutral-900 dark:text-white">500MB</strong> are automatically rate-limited to a maximum speed of <strong className="text-neutral-900 dark:text-white">3 MB/s</strong>.
-                </li>
-                <li>
-                  <strong className="text-neutral-900 dark:text-white">Concurrent Streams:</strong> Parallel secure uploads are staggered by 350ms to manage peak CPU load.
+                  <strong className="text-neutral-900 dark:text-white">Request Limits:</strong> Transfer speed is not capped, but the number of requests per minute is limited to keep the service stable for everyone.
                 </li>
               </ul>
 
@@ -636,17 +633,17 @@ const PoliciesPage: React.FC = () => {
               </p>
               <ul className="list-disc list-inside space-y-1.5 pl-4 text-sm">
                 <li>Distribute viruses, malware, trojans, or scripts that damage client systems.</li>
-                <li>Automate uploads using tools, scripts, or proxies designed to bypass the 3 MB/s token-bucket limiter or overwhelm backend load balancers.</li>
+                <li>Automate uploads using tools, scripts, or proxies designed to get around request limits or overload the service.</li>
                 <li>Upload copyrighted material without authorization, or store contents violating general platform standards.</li>
               </ul>
 
               <h3 className="text-lg font-semibold text-neutral-900 dark:text-white pt-2">3. Third-Party Infrastructure Disclaimer</h3>
               <p>
-                Because files are committed directly to Telegram cloud storage:
+                Because files are stored on Telegram:
               </p>
               <ul className="list-disc list-inside space-y-1.5 pl-4 text-sm">
                 <li>VoidBox is not liable for data loss arising from Telegram account suspensions, blockages, or service downtime.</li>
-                <li>Users are responsible for ensuring their personal Telegram account credentials and private session strings remain secure.</li>
+                <li>Users are responsible for keeping their Telegram account secure. You can end VoidBox’s access by unlinking, or from Telegram’s list of active sessions.</li>
                 <li>VoidBox is not responsible for files removed by Telegram safety bots or copyright administrators.</li>
               </ul>
 
@@ -1684,9 +1681,9 @@ const PoliciesPage: React.FC = () => {
                         <div className="p-3 rounded-xl border border-neutral-800/80 bg-neutral-900/30">
                           <h5 className="font-bold text-xs text-neutral-400 mb-1 flex items-center gap-1">
                             <Shield size={12} />
-                            Secure Encryption
+                            Telegram Storage
                           </h5>
-                          <p className="text-[10px] text-neutral-400 leading-snug">Designed VoidBox storage leveraging GramJS client sessions & MTProto encryption tunnels.</p>
+                          <p className="text-[10px] text-neutral-400 leading-snug">Designed VoidBox storage on Telegram using GramJS client sessions over MTProto.</p>
                         </div>
                         <div className="p-3 rounded-xl border border-neutral-800/80 bg-neutral-900/30">
                           <h5 className="font-bold text-xs text-neutral-400 mb-1 flex items-center gap-1">
