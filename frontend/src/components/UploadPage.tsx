@@ -747,7 +747,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         </header>
 
         <section className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">
-          <TiltCard bare maxTilt={4} className="min-w-0 [--tc-radius:28px]">
+          <TiltCard bare maxTilt={4} className="min-w-0 self-start !h-auto [--tc-radius:28px]">
             <div
               className={`${panel} rounded-[28px] relative overflow-hidden flex flex-col items-center gap-1 px-4 sm:px-6 pt-6 pb-7 text-center min-w-0`}
               onPointerEnter={() => setFolderOpen(true)}
@@ -950,16 +950,26 @@ const UploadPage: React.FC<UploadPageProps> = ({
                         </span>
                       ) : item.status === 'cancelled' ? 'Cancelled'
                         : item.status === 'processing' ? <CallChip name={item.backendTrace?.at(-1) || 'Waiting for server'} icon="file" status="running" progressOpacity={0} showTimer size={26} />
-                        : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{item.waiting ? ` · ${item.waiting}…` : isThis && uploadStartTime ? ` · ${getUploadSpeedString(item)}${getUploadEtaString(item) ? ` · ${getUploadEtaString(item)}` : ''}` : ''}
-                            {item.resumable && <>{' · '}<button type="button" onClick={() => pauseItem(item.id)} aria-label={`Pause ${item.file.name}`}
-                              className="min-h-[45px] sm:min-h-0 underline underline-offset-2 text-[#8f86e6] dark:text-[#cfc9ff]">Pause</button></>}</>
-                        : item.status === 'paused' ? <>Paused at <span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{' · '}
-                            <button type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Resume ${item.file.name}`}
-                              className="min-h-[45px] sm:min-h-0 underline underline-offset-2 text-[#8f86e6] dark:text-[#cfc9ff] disabled:opacity-50">Resume</button></>
+                        : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{item.waiting ? ` · ${item.waiting}…` : isThis && uploadStartTime ? ` · ${getUploadSpeedString(item)}${getUploadEtaString(item) ? ` · ${getUploadEtaString(item)}` : ''}` : ''}</>
+                        : item.status === 'paused' ? <>Paused at <span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}</>
                         : 'Waiting'}
                       {warning && <span className="block text-[11.5px] text-black/45 dark:text-white/45 whitespace-normal">{warning.msg}</span>}
                     </span>
-                    <div className="col-start-3 row-start-1 sm:col-start-auto sm:row-start-auto">{item.status !== 'done' && !failed && (
+                    <div className="col-start-3 row-start-1 sm:col-start-auto sm:row-start-auto flex items-center gap-1.5">
+                      {/* Pause / Resume sit next to Cancel as buttons (they were links inside the status text). */}
+                      {item.status === 'uploading' && item.resumable && (
+                        <IconAction type="button" onClick={() => pauseItem(item.id)} aria-label={`Pause ${item.file.name}`} title="Pause"
+                          className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.1]">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
+                        </IconAction>
+                      )}
+                      {item.status === 'paused' && (
+                        <IconAction type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Resume ${item.file.name}`} title="Resume"
+                          className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-[#cfc9ff]/20 text-[#6d61d8] dark:text-[#e2deff] hover:bg-[#cfc9ff]/30 disabled:opacity-50">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+                        </IconAction>
+                      )}
+                      {item.status !== 'done' && !failed && (
                       <IconAction type="button" onClick={() => removeItem(item.id)} aria-label={item.status === 'uploading' || item.status === 'processing' ? `Cancel ${item.file.name}` : `Remove ${item.file.name}`}
                         className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.1]"><X size={15} /></IconAction>
                     )}</div>
