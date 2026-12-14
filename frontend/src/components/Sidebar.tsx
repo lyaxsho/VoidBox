@@ -233,7 +233,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       {/* Opening: the solid surface appears at once (and the glass blur switches off, see index.css),
           so nothing has to re-blur the page on every frame of the width animation. */}
       <span aria-hidden="true" className={`pointer-events-none absolute inset-0 rounded-[28px] bg-white dark:bg-[#0b0b0d] transition-opacity ${overlay ? 'opacity-100 duration-0' : 'opacity-0 duration-200'}`} />
-      <div className="relative h-full flex flex-col py-6 px-2.5">
+      <div className="relative h-full flex flex-col py-6 px-2.5 overflow-y-auto overflow-x-hidden [scrollbar-width:none]">
         <div className="relative h-[112px] shrink-0 mb-4">
           <Link to={user ? '/dashboard' : '/'} aria-label="VoidBox home" onPointerEnter={() => setLogoLive(true)} onPointerLeave={() => setLogoLive(false)} onFocus={() => setLogoLive(true)} onBlur={() => setLogoLive(false)} className={`absolute top-0 ${collapsed ? 'left-2 w-10 h-10' : 'left-[42px] w-36 h-28'}`}>
             <span aria-hidden={!collapsed} className={`absolute left-0 top-0 vb-sidebar-label ${collapsed ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
@@ -281,7 +281,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         {user && (
           // Takes the leftover height and scrolls inside it, so many folders never push the storage
           // card, Notifications or the account out of the sidebar.
-          <div {...(collapsed ? { inert: '' } : {})} aria-hidden={collapsed} className={`vb-sidebar-label w-[220px] flex-1 min-h-0 flex flex-col ${collapsed ? 'opacity-0 pointer-events-none -translate-x-2' : 'opacity-100 translate-x-0'}`}>
+          <div {...(collapsed ? { inert: '' } : {})} aria-hidden={collapsed} className={`vb-sidebar-label w-[220px] flex-1 min-h-[148px] overflow-hidden flex flex-col ${collapsed ? 'opacity-0 pointer-events-none -translate-x-2' : 'opacity-100 translate-x-0'}`}>
             <div className="h-px shrink-0 bg-black/[0.07] dark:bg-white/[0.08] mx-3 my-4" />
             <div className="flex shrink-0 items-center px-3.5 pb-1.5">
               <span className="text-xs text-black/45 dark:text-white/40">Folders</span>
