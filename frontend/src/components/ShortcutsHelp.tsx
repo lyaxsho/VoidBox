@@ -17,7 +17,8 @@ const GROUPS: Array<{ title: string; rows: Row[] }> = [
   {
     title: 'Go to',
     rows: [
-      [['G', 'L'], 'My Drops'],
+      [['G', 'D'], 'My Drops'],
+      [['G', 'L'], 'Links'],
       [['G', 'U'], 'Upload'],
       [['G', 'T'], 'Notes'],
       [['G', 'H'], 'Home'],

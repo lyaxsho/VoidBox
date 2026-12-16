@@ -531,3 +531,50 @@ export async function fetchSharedWithMe(): Promise<any[]> {
   if (!res.ok) throw new Error('Could not load drops shared with you.');
   return (await res.json()).files || [];
 }
+
+// ── Share links (Phase 5) ───────────────────────────────────────────────────────────────────
+export type LinkState = 'active' | 'expired' | 'revoked' | 'limit';
+export interface ShareLink {
+  id: string; token: string; slug: string; label: string; url_path: string; has_password: boolean;
+  expires_at: string | null; revoked_at: string | null; max_downloads: number | null; downloads: number;
+  created_at: string; last_used_at: string | null; state: LinkState;
+  file?: { name: string; mimetype?: string; size?: number; trashed?: boolean } | null;
+}
+export interface NewLinkInput { label?: string; expires_in_days?: number; expires_at?: string; password?: string | null; max_downloads?: number | null }
+
+async function jsonReq<T>(path: string, init?: RequestInit, fallback = 'Request failed.'): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, { headers: jsonAuthHeaders(), ...init });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || fallback), { status: res.status, data });
+  return data as T;
+}
+export const linkUrl = (token: string) => new URL('/s/' + token, window.location.origin).href;
+export const listDropLinks = (slug: string) => jsonReq<{ links: ShareLink[] }>(`/mydrops/${encodeURIComponent(slug)}/links`).then((r) => r.links);
+export const listAllLinks = () => jsonReq<{ links: ShareLink[] }>('/links').then((r) => r.links);
+export const createLink = (slug: string, body: NewLinkInput) =>
+  jsonReq<ShareLink>(`/mydrops/${encodeURIComponent(slug)}/links`, { method: 'POST', body: JSON.stringify(body), headers: { ...jsonAuthHeaders(), 'Idempotency-Key': crypto.randomUUID() } as any }, 'Could not create the link.');
+export const editLink = (id: string, patch: NewLinkInput & { revoked?: boolean }) =>
+  jsonReq<ShareLink>(`/links/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }, 'Could not change the link.');
+export const revokeLink = (id: string) => jsonReq<ShareLink>(`/links/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Could not revoke the link.');
+export const revokeLinks = (ids: string[]) => jsonReq<{ revoked: number }>('/links/revoke', { method: 'POST', body: JSON.stringify({ ids }) }, 'Could not revoke the links.');
+
+// Public side (/s/:token): no auth needed; the owner's own token rides along so their downloads don't count.
+export interface PublicLink { label: string; needs_password: boolean; unlocked: boolean; expires_at: string | null; downloads_left: number | null; name: string; size: number; mimetype?: string; download_path: string }
+export const openPublicLink = (token: string, grant?: string) =>
+  jsonReq<PublicLink>(`/s/${encodeURIComponent(token)}`, { credentials: 'include', headers: { ...jsonAuthHeaders(), ...(grant && { 'X-Link-Grant': grant }) } as any });
+export const unlockPublicLink = (token: string, password: string) =>
+  jsonReq<{ grant: string | null; expires_at: string | null }>(`/s/${encodeURIComponent(token)}/unlock`, { method: 'POST', credentials: 'include', body: JSON.stringify({ password }) });
+export function publicLinkDownloadUrl(token: string, opts: { grant?: string | null; preview?: boolean } = {}) {
+  const q = new URLSearchParams();
+  if (opts.grant) q.set('grant', opts.grant);
+  if (opts.preview) q.set('preview', '1');
+  const s = q.toString();
+  return `${BASE_URL}/s/${encodeURIComponent(token)}/download${s ? '?' + s : ''}`;
+}
+
+// ── Personal access tokens (Settings → Developer) ────────────────────────────────────────────
+export interface ApiTokenInfo { id: string; name: string; prefix: string; scopes: string[]; created_at: string; last_used_at: string | null; expires_at: string | null; revoked_at: string | null }
+export const listTokens = () => jsonReq<{ tokens: ApiTokenInfo[]; scopes: string[] }>('/tokens');
+export const createToken = (body: { name: string; scopes: string[]; expires_days?: number }) =>
+  jsonReq<ApiTokenInfo & { token: string }>('/tokens', { method: 'POST', body: JSON.stringify(body) }, 'Could not create the token.');
+export const revokeToken = (id: string) => jsonReq<{ success: boolean }>(`/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Could not revoke the token.');

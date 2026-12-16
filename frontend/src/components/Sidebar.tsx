@@ -5,7 +5,7 @@ import { User } from '../hooks/useAuth';
 import { PageType } from '../types';
 import { usePendingPage } from '../hooks/usePendingPage';
 import WarmTooltip from './approved/WarmTooltip/WarmTooltip';
-import { Bell, ChevronLeft, ChevronRight, FileText, FolderOpen, Home, Image as ImageIcon, Info, LogIn, Moon, Sun, Trash2, Upload } from './icons';
+import { Bell, ChevronLeft, ChevronRight, FileText, FolderOpen, Home, Image as ImageIcon, Info, LinkIcon, LogIn, Moon, Sun, Trash2, Upload } from './icons';
 
 /**
  * Desktop sidebar: a glass "spine" over the page.
@@ -87,6 +87,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { id: 'library', href: '/library', label: 'My Drops', desc: 'Browse your collection', icon: FolderOpen },
     { id: 'text', href: '/text', label: 'Notes', desc: 'Capture a thought', icon: FileText, hint: 'N' },
     { id: 'media', href: '/media', label: 'Media', desc: 'Explore your media', icon: ImageIcon, hint: 'M' },
+    { id: 'links', href: '/links', label: 'Links', desc: 'Your shared links', icon: LinkIcon },
     { id: 'trash', label: 'Trash', desc: 'Recently deleted items', icon: Trash2 },
   ] : [
     { id: 'home', href: '/', label: 'Home', desc: 'Welcome to VoidBox', icon: Home },
@@ -294,7 +295,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             return it.href ? (
               <Link key={it.id} to={it.href} ref={(el) => { itemRefs.current[i] = el; }} {...common}
                 aria-current={active ? 'page' : undefined}
-                onClick={() => { if (it.id !== 'links') setPending(it.id as PageType); }}>{inner}</Link>
+                onClick={() => setPending(it.id as PageType)}>{inner}</Link>
             ) : (
               // Trash: a pop-up over the current page, so a button, not a link.
               <button key={it.id} type="button" ref={(el) => { itemRefs.current[i] = el; }} {...common}

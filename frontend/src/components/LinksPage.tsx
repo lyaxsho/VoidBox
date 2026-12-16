@@ -1,0 +1,99 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import './modals.css';
+import { Search } from './icons';
+import { editLink, linkUrl, listAllLinks, revokeLink, revokeLinks, type ShareLink } from '../lib/api';
+import { LinkRow, copyText } from './ShareLinks';
+import { openShareDialog } from './ShareDialog';
+import { useToast } from './Toast';
+
+type Filter = 'all' | 'active' | 'expired' | 'revoked' | 'limit' | 'password';
+const FILTERS: [Filter, string][] = [['all', 'All'], ['active', 'Active'], ['expired', 'Expired'], ['revoked', 'Revoked'], ['limit', 'Limit reached'], ['password', 'Password']];
+const match = (l: ShareLink, f: Filter) => f === 'all' || (f === 'password' ? l.has_password : l.state === f);
+
+/** Every share link I made, across drops (docs/links-mockups §2). Sidebar "Links", g l. */
+export default function LinksPage() {
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [links, setLinks] = useState<ShareLink[] | null>(null);
+  const [error, setError] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [q, setQ] = useState('');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const load = () => listAllLinks().then((l) => { setLinks(l); setError(''); }, (e) => setError(e.message));
+  useEffect(() => { void load(); }, []);
+  const put = (l: ShareLink) => setLinks((cur) => cur?.map((x) => x.id === l.id ? { ...l, file: x.file } : x) ?? null);
+
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return (links ?? []).filter((l) => match(l, filter) && (!s || [l.file?.name, l.label, l.token].some((v) => v?.toLowerCase().includes(s))))
+      .sort((a, b) => (b.last_used_at ?? b.created_at).localeCompare(a.last_used_at ?? a.created_at));
+  }, [links, filter, q]);
+  const toggle = (id: string) => setPicked((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
+
+  const revoke = async (l: ShareLink) => {
+    try { put(await revokeLink(l.id)); toast.success('Link revoked.'); } catch (e: any) { toast.error(e.message); }
+  };
+  const undo = async (l: ShareLink) => { try { put(await editLink(l.id, { revoked: false } as any)); } catch (e: any) { toast.error(e.message); } };
+  const bulkRevoke = async () => {
+    const ids = [...picked].filter((id) => links?.find((l) => l.id === id)?.state !== 'revoked');
+    if (!ids.length || !window.confirm(`Revoke ${ids.length} link${ids.length === 1 ? '' : 's'}? People using them will see “This link was turned off”.`)) return;
+    try { const r = await revokeLinks(ids); toast.success(`${r.revoked} link${r.revoked === 1 ? '' : 's'} revoked.`); setPicked(new Set()); void load(); }
+    catch (e: any) { toast.error(e.message); }
+  };
+  const bulkCopy = async () => {
+    const urls = (links ?? []).filter((l) => picked.has(l.id) && l.state === 'active').map((l) => linkUrl(l.token));
+    if (urls.length && await copyText(urls.join('\n'))) toast.success(`${urls.length} link${urls.length === 1 ? '' : 's'} copied.`);
+  };
+  const count = (f: Filter) => (links ?? []).filter((l) => match(l, f)).length;
+
+  return (
+    <section className="vbm px-5 sm:px-8 xl:px-12 py-8 xl:py-10 text-black dark:text-white">
+      <div className="max-w-[1080px] mx-auto">
+        <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Links</h1>
+        <p className="mt-2 text-[15px] text-black/55 dark:text-white/55">
+          {links ? `${count('active')} active of ${links.length}. Each drop’s Default link lives in its Share dialog.` : 'Every share link you made, across all your drops.'}
+        </p>
+        <div className="mt-6 flex flex-wrap items-center gap-2">
+          {FILTERS.map(([f, t]) => (
+            <button key={f} type="button" onClick={() => setFilter(f)} aria-pressed={filter === f}
+              className={`h-9 px-3.5 rounded-full text-[13px] border ${filter === f ? 'bg-black text-white dark:bg-white dark:text-black border-transparent' : 'border-black/10 dark:border-white/12 text-black/65 dark:text-white/65'}`}>
+              {t} <span className="opacity-60 tabular">{links ? count(f) : ''}</span>
+            </button>
+          ))}
+          <label className="vbm-field !h-9 ml-auto w-full sm:w-[260px]"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search file, label or token" aria-label="Search links" /></label>
+        </div>
+        {picked.size > 0 && (
+          <div className="mt-4 flex items-center gap-2 text-[13px]">
+            <span className="text-black/60 dark:text-white/60">{picked.size} selected</span>
+            <button type="button" className="vbm-btn sm" onClick={bulkCopy}>Copy links</button>
+            <button type="button" className="vbm-btn sm vbl-danger" onClick={bulkRevoke}>Revoke</button>
+            <button type="button" className="vbm-text" onClick={() => setPicked(new Set())}>Clear</button>
+          </div>
+        )}
+        <div className="vbl-card mt-5">
+          {error ? <p className="text-[14px]">{error} <button type="button" className="vbm-text" onClick={() => void load()}>Retry</button></p>
+            : !links ? <p role="status" className="vbm-sub">Loading links…</p>
+            : !shown.length ? (
+              <div className="py-10 text-center">
+                <p className="font-serif text-[26px]">{links.length ? 'Nothing here.' : 'No links yet.'}</p>
+                <p className="vbm-sub mt-1">{links.length ? 'Try another filter.' : 'Open a drop’s Share dialog and choose New link to make one.'}</p>
+              </div>
+            ) : (
+              <ul className="vbl-list !mt-0">
+                {shown.map((l) => (
+                  <LinkRow key={l.id} link={l} onRevoke={() => revoke(l)} onUndo={() => undo(l)}
+                    lead={<input type="checkbox" className="flex-none accent-[#b9b1f5]" checked={picked.has(l.id)} onChange={() => toggle(l.id)} aria-label={`Select ${l.label || l.token}`} />}
+                    extra={<>
+                      <button type="button" className="vbl-chip accent max-w-[240px] truncate" title="Open this drop’s Share dialog"
+                        onClick={() => l.file && openShareDialog({ slug: l.slug, name: l.file.name })}>{l.file?.name ?? 'Deleted drop'}{l.file?.trashed ? ' · in Trash' : ''}</button>
+                      {l.file && !l.file.trashed && <button type="button" className="vbm-text !h-6 !text-[12px]" onClick={() => navigate(`/file/${l.slug}`)}>Open drop</button>}
+                    </>} />
+                ))}
+              </ul>
+            )}
+        </div>
+      </div>
+    </section>
+  );
+}

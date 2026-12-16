@@ -1,0 +1,178 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Check, Copy, Eye, Globe, LinkIcon, Lock, Plus } from './icons';
+import { FieldError } from './ModalKit';
+import { createLink, editLink, linkUrl, listDropLinks, revokeLink, type NewLinkInput, type ShareLink } from '../lib/api';
+import { useToast } from './Toast';
+
+/** "in 3 d", "2 h ago" style, short. */
+export function shortWhen(iso: string | null, now = Date.now()): string {
+  if (!iso) return 'never';
+  const ms = new Date(iso).getTime() - now;
+  const a = Math.abs(ms);
+  const [n, u] = a < 3600e3 ? [Math.max(1, Math.round(a / 60e3)), 'min'] : a < 864e5 ? [Math.round(a / 3600e3), 'h'] : [Math.round(a / 864e5), 'd'];
+  return ms >= 0 ? `in ${n} ${u}` : `${n} ${u} ago`;
+}
+export const STATE_LABEL: Record<ShareLink['state'], string> = { active: 'Active', expired: 'Expired', revoked: 'Revoked', limit: 'Limit reached' };
+
+export async function copyText(text: string) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
+}
+
+const PRESETS: [string, number | null][] = [['Never', 0], ['1 day', 1], ['7 days', 7], ['30 days', 30], ['Custom', null]];
+
+/** New / edit form (inline, no second modal). */
+export function LinkForm({ initial, busy, onSubmit, onCancel, submitLabel }: {
+  initial?: ShareLink; busy?: boolean; submitLabel: string;
+  onSubmit: (body: NewLinkInput) => void; onCancel: () => void;
+}) {
+  const [label, setLabel] = useState(initial?.label ?? '');
+  const [preset, setPreset] = useState<number | null | 'keep'>(initial ? 'keep' : 7);
+  const [custom, setCustom] = useState('');
+  const [pwOn, setPwOn] = useState(!!initial?.has_password);
+  const [pw, setPw] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [max, setMax] = useState(initial?.max_downloads ? String(initial.max_downloads) : '');
+  const [err, setErr] = useState('');
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const body: NewLinkInput = { label };
+    if (preset === null) {
+      const d = new Date(custom);
+      if (!custom || isNaN(d.getTime()) || d.getTime() <= Date.now()) return setErr('Pick a date in the future.');
+      body.expires_at = d.toISOString();
+    } else if (preset !== 'keep') body.expires_in_days = preset;
+    if (pwOn && (pw || !initial?.has_password)) {
+      if (pw.length < 4) return setErr('Password needs at least 4 characters.');
+      body.password = pw;
+    } else if (!pwOn && initial?.has_password) body.password = null;
+    if (max) {
+      const n = Number(max);
+      if (!Number.isInteger(n) || n < 1) return setErr('Max downloads must be a whole number.');
+      body.max_downloads = n;
+    } else if (initial?.max_downloads) body.max_downloads = null;
+    setErr('');
+    onSubmit(body);
+  };
+  return (
+    <form className="vbl-form" onSubmit={submit}>
+      <label className="vbm-label" htmlFor="vbl-label">Label (optional)</label>
+      <div className="vbm-field"><input id="vbl-label" value={label} maxLength={60} placeholder="e.g. Client review" onChange={(e) => setLabel(e.target.value)} autoFocus /></div>
+      <span className="vbm-label mt-3">Expires</span>
+      <div className="vbl-seg" role="radiogroup" aria-label="Expires">
+        {initial && <button type="button" role="radio" aria-checked={preset === 'keep'} className={preset === 'keep' ? 'on' : ''} onClick={() => setPreset('keep')}>Keep · {shortWhen(initial.expires_at)}</button>}
+        {PRESETS.map(([t, d]) => (
+          <button key={t} type="button" role="radio" aria-checked={preset === d} className={preset === d ? 'on' : ''} onClick={() => setPreset(d)}>{t}</button>
+        ))}
+      </div>
+      {preset === null && <div className="vbm-field mt-2"><input type="datetime-local" aria-label="Custom expiry" value={custom} onChange={(e) => setCustom(e.target.value)} /></div>}
+      <label className="vbl-check mt-3"><input type="checkbox" checked={pwOn} onChange={(e) => setPwOn(e.target.checked)} />Require a password</label>
+      {pwOn && (
+        <div className="vbm-field mt-2"><Lock size={16} />
+          <input type={showPw ? 'text' : 'password'} aria-label="Link password" autoComplete="new-password" value={pw} maxLength={128}
+            placeholder={initial?.has_password ? 'Leave empty to keep the current password' : 'At least 4 characters'} onChange={(e) => setPw(e.target.value)} />
+          <button type="button" className="vbl-icon" aria-label={showPw ? 'Hide password' : 'Show password'} onClick={() => setShowPw((s) => !s)}><Eye size={16} /></button>
+        </div>
+      )}
+      <label className="vbm-label mt-3" htmlFor="vbl-max">Max downloads (optional)</label>
+      <div className="vbm-field"><input id="vbl-max" inputMode="numeric" value={max} placeholder="No limit" onChange={(e) => setMax(e.target.value.replace(/\D/g, ''))} /></div>
+      {err && <FieldError>{err}</FieldError>}
+      <div className="mt-3.5 flex justify-end gap-2">
+        <button type="button" className="vbm-btn sm" onClick={onCancel}>Cancel</button>
+        <button type="submit" className="vbm-btn sm vbl-go" disabled={busy}>{busy ? 'Saving…' : submitLabel}</button>
+      </div>
+    </form>
+  );
+}
+
+/** One link row: label, token, lock, chips, Copy, Edit, Revoke / Undo. */
+export function LinkRow({ link, onEdit, onRevoke, onUndo, extra, lead }: {
+  link: ShareLink; lead?: React.ReactNode; onEdit?: () => void; onRevoke?: () => void; onUndo?: () => void; extra?: React.ReactNode;
+}) {
+  const [copied, setCopied] = useState(false);
+  const t = useRef<number>();
+  useEffect(() => () => window.clearTimeout(t.current), []);
+  const soon = link.expires_at && link.state === 'active' && new Date(link.expires_at).getTime() - Date.now() < 864e5;
+  const copy = async () => { await copyText(linkUrl(link.token)); setCopied(true); window.clearTimeout(t.current); t.current = window.setTimeout(() => setCopied(false), 1500); };
+  return (
+    <li className={'vbl-row' + (link.state !== 'active' ? ' ended' : '')}>
+      {lead}
+      <span className="vbl-ic">{link.has_password ? <Lock size={15} /> : <LinkIcon size={15} />}</span>
+      <span className="vbm-row-t min-w-0">
+        <span className="vbm-row-t1 truncate">{link.label || 'Untitled link'} <span className="vbl-tok">/s/{link.token.slice(0, 6)}…</span></span>
+        <span className="vbl-chips">
+          {link.state !== 'active' ? <span className="vbl-chip">{STATE_LABEL[link.state]}</span>
+            : <span className={'vbl-chip' + (soon ? ' warn' : '')}>{link.expires_at ? `Expires ${shortWhen(link.expires_at)}` : 'No expiry'}</span>}
+          <span className="vbl-chip">{link.max_downloads ? `${link.downloads}/${link.max_downloads} downloads` : `${link.downloads} download${link.downloads === 1 ? '' : 's'}`}</span>
+          <span className="vbm-row-t2">{link.last_used_at ? `Used ${shortWhen(link.last_used_at)}` : 'Not used yet'}</span>
+          {extra}
+        </span>
+      </span>
+      <span className="vbl-acts">
+        {link.state === 'revoked' ? (onUndo && <button type="button" className="vbm-text" onClick={onUndo}>Undo</button>) : (<>
+          <button type="button" className={'vbm-btn sm' + (copied ? ' vbm-btn-ok' : '')} onClick={copy} aria-label={`Copy link ${link.label || link.token.slice(0, 6)}`}>
+            {copied ? <Check size={14} /> : <Copy size={14} />}{copied ? 'Copied' : 'Copy'}
+          </button>
+          {onEdit && <button type="button" className="vbm-text" onClick={onEdit}>Edit</button>}
+          {onRevoke && <button type="button" className="vbm-text vbl-danger" onClick={onRevoke}>Revoke</button>}
+        </>)}
+      </span>
+    </li>
+  );
+}
+
+/** The share dialog's Links part: the drop's Default link + its independent share links. */
+export function ShareLinksSection({ slug, access, onCopyDefault, defaultCopied }: {
+  slug: string; access: 'restricted' | 'link'; onCopyDefault: () => void; defaultCopied: boolean;
+}) {
+  const toast = useToast();
+  const [links, setLinks] = useState<ShareLink[] | null>(null);
+  const [mode, setMode] = useState<null | 'new' | string>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    listDropLinks(slug).then((l) => { if (live) setLinks(l.filter((x) => x.state !== 'revoked')); }, () => { if (live) setLinks([]); });
+    return () => { live = false; };
+  }, [slug]);
+  const put = (l: ShareLink) => setLinks((cur) => cur ? (cur.some((x) => x.id === l.id) ? cur.map((x) => x.id === l.id ? l : x) : [l, ...cur]) : [l]);
+  const create = async (body: NewLinkInput) => {
+    setBusy(true);
+    try {
+      const l = await createLink(slug, body);
+      put(l); setMode(null);
+      const ok = await copyText(linkUrl(l.token));
+      toast.success(ok ? 'Link created and copied.' : 'Link created.');
+    } catch (e: any) { toast.error(e.message); } finally { setBusy(false); }
+  };
+  const save = async (id: string, body: NewLinkInput) => {
+    setBusy(true);
+    try { put(await editLink(id, body)); setMode(null); toast.success('Link saved.'); } catch (e: any) { toast.error(e.message); } finally { setBusy(false); }
+  };
+  const revoke = async (l: ShareLink) => {
+    put({ ...l, state: 'revoked' });
+    try { put(await revokeLink(l.id)); toast.success('Link revoked. People using it now see “This link was turned off”.'); }
+    catch (e: any) { put(l); toast.error(e.message); }
+  };
+  const undo = async (l: ShareLink) => { try { put(await editLink(l.id, { revoked: false } as any)); } catch (e: any) { toast.error(e.message); } };
+
+  return (
+    <>
+      <div className="mt-[18px] flex items-center justify-between">
+        <span className="vbm-label !mb-0">Links</span>
+        {mode !== 'new' && <button type="button" className="vbm-text inline-flex items-center gap-1" onClick={() => setMode('new')}><Plus size={14} />New link</button>}
+      </div>
+      <p className="vbm-row-t2 mt-1">Anyone who has one of these links can open this drop, even when access is Restricted.</p>
+      {mode === 'new' && <LinkForm busy={busy} submitLabel="Create link" onSubmit={create} onCancel={() => setMode(null)} />}
+      <ul className="vbl-list">
+        <li className="vbl-row">
+          <span className="vbl-ic">{access === 'link' ? <Globe size={15} /> : <Lock size={15} />}</span>
+          <span className="vbm-row-t min-w-0"><span className="vbm-row-t1">Default link</span><span className="vbm-row-t2">Follows General access</span></span>
+          <span className="vbl-acts"><button type="button" className={'vbm-btn sm' + (defaultCopied ? ' vbm-btn-ok' : '')} onClick={onCopyDefault}>
+            {defaultCopied ? <Check size={14} /> : <Copy size={14} />}{defaultCopied ? 'Copied' : 'Copy'}</button></span>
+        </li>
+        {links === null ? <li className="vbm-row-t2 py-2" role="status">Loading links…</li> : links.map((l) => mode === l.id
+          ? <li key={l.id}><LinkForm initial={l} busy={busy} submitLabel="Save" onSubmit={(b) => save(l.id, b)} onCancel={() => setMode(null)} /></li>
+          : <LinkRow key={l.id} link={l} onEdit={() => setMode(l.id)} onRevoke={() => revoke(l)} onUndo={() => undo(l)} />)}
+      </ul>
+    </>
+  );
+}

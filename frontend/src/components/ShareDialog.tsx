@@ -2,9 +2,10 @@ import { startTransition, useEffect, useRef, useState, type KeyboardEvent } from
 import Modal from './Modal';
 import { CloseButton, FieldError, ModalPanel } from './ModalKit';
 import { PrimaryAction } from './approved/controls';
-import { Check, ChevronDown, Globe, LinkIcon, Lock, ShieldCheck, Users, X } from './icons';
+import { ChevronDown, Globe, Lock, ShieldCheck, Users, X } from './icons';
 import { getShare, updateShare, type ShareAccess, type ShareState } from '../lib/api';
 import { useToast } from './Toast';
+import { ShareLinksSection } from './ShareLinks';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -187,14 +188,13 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
             </span>
           </div>
 
+          <ShareLinksSection slug={slug} access={state.access} onCopyDefault={copy} defaultCopied={copied} />
+
           {storageMode === 'secure' && (
             <p className="vbm-note mt-3.5"><ShieldCheck size={16} /><span>This drop stays in your private Telegram channel. People you share it with open it through VoidBox’s server, which reads it with your linked session.</span></p>
           )}
 
-          <div className="mt-5 flex items-center justify-between gap-3">
-            <button type="button" className={'vbm-btn' + (copied ? ' vbm-btn-ok' : '')} onClick={copy}>
-              {copied ? <><Check size={15} />Link copied</> : <><LinkIcon size={15} />Copy link</>}
-            </button>
+          <div className="mt-5 flex items-center justify-end gap-3">
             <PrimaryAction type="button" className="vbm-primary-auto" onClick={onClose}>Done</PrimaryAction>
           </div>
         </>)}
