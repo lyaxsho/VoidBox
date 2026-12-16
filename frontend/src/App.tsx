@@ -144,7 +144,6 @@ function App() {
   const reducedMotion = useReducedMotion();
   const [selectedFile, setSelectedFile] = useState<FileItem | undefined>();
   const [showLoginModal, setShowLoginModal] = useState(false);
-  const toggleRef = useRef<HTMLButtonElement>(null);
   const { files, setUserFiles, fetchUserFiles, fetchIfStale, error: filesError, loading: filesLoading, hasFetched: filesFetched, updateFile } = useUserFiles();
   // Folder being viewed in My Drops: /library?folder=<folder id> (lib/folders.ts).
   const tree = useFolders();
@@ -162,7 +161,7 @@ function App() {
   // A file is being dragged over the window (Upload page folder reacts to it).
   const [pageDragging, setPageDragging] = useState(false);
   const [dragLabel, setDragLabel] = useState('Drop to upload');
-  // Desktop sidebar: full (248px) or icon rail (76px). Remembered; '[' toggles.
+  // Desktop sidebar: expanded panel or collapsed spine. Remembered; '[' toggles.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('voidbox-sidebar-collapsed') !== '0');
   // First-load weight: these mount the first time they're needed and then stay mounted.
   const [uploadWanted, setUploadWanted] = useState(false);
@@ -194,7 +193,7 @@ function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (e.key !== '[' || e.ctrlKey || e.metaKey || e.altKey || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      if (e.key !== '[' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
       toggleSidebar();
     };
     window.addEventListener('keydown', onKey);
@@ -672,24 +671,16 @@ function App() {
             <div className="hidden lg:block">
               <Sidebar
                 currentPage={navPage}
-                onPageChange={handlePageChange}
-                onSignOut={user ? handleSignOut : undefined}
                 theme={theme}
                 user={user}
                 triggerLoginModal={triggerLoginModal}
                 toggleTheme={toggleTheme}
-                toggleRef={toggleRef}
                 setProfileOpen={setProfileOpen}
-                profileOpen={profileOpen}
-                onLinkTelegram={user ? () => setShowLinkTelegram(true) : undefined}
                 unreadNotificationsCount={unreadNotificationsCount}
                 onNotificationClick={() => setShowNotifications(true)}
-                files={files}
                 collapsed={sidebarCollapsed}
                 onToggleCollapse={toggleSidebar}
                 activeFolder={currentPage === 'library' ? activeFolder : null}
-                onOpenFolder={openFolder}
-                onNewFolder={() => (user ? navigate(activeFolder && currentPage === 'library' ? `/library?folder=${encodeURIComponent(activeFolder)}&new=1` : '/library?new=1') : triggerLoginModal())}
               />
             </div>
 
@@ -700,7 +691,7 @@ function App() {
               onSignIn={triggerLoginModal}
             />
 
-            <main id="main-content" tabIndex={-1} className={`vb-sidebar-main ${sidebarCollapsed ? 'lg:ml-[100px]' : 'lg:ml-[272px]'} pt-[76px] lg:pt-0 pb-28 lg:pb-0 flex-1 min-w-0`}>
+            <main id="main-content" tabIndex={-1} className={`lg:ml-[var(--vb-side,188px)] pt-[76px] lg:pt-0 pb-28 lg:pb-0 flex-1 min-w-0`}>
               {/* Outside <Routes>: opening a file preview used to unmount the Upload page and kill running uploads. */}
               <div style={{ display: knownPage && currentPage === 'upload' ? 'block' : 'none' }}>
                 {(uploadWanted || !!user || currentPage === 'upload') && <Suspense fallback={currentPage === 'upload' ? <BootSplash /> : null}><UploadPage
