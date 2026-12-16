@@ -6,18 +6,21 @@ import { AccessBadge, openShareDialog } from './ShareDialog';
 import React, { memo, useState } from 'react';
 import { useStableActions } from '../lib/useStableActions';
 import type { FileItem } from '../types';
-import { File as FileIcon, FileText, Film, Music, Archive, Code, Lock, Globe, Star, MoreHorizontal, Link as LinkIcon, Download, Trash2, FolderOpen, Check, Image, Eye, ArrowRight, UserPlus, Pencil } from './icons';
+import { useFolders } from '../lib/folders';
+import { File as FileIcon, FileText, Film, Music, Archive, Code, Lock, Globe, Star, MoreHorizontal, Link as LinkIcon, Download, Trash2, FolderOpen, Image, Eye, ArrowRight, UserPlus, Pencil } from './icons';
 
 interface Props {
   files: FileItem[];
-  folders: string[];
+  /** @deprecated unused: folders come from lib/folders.ts. */
+  folders?: string[];
   selectMode: boolean;
   selected: Set<string>;
   onToggleSelect: (slug: string) => void;
   onOpen: (f: FileItem) => void;
   onPreview: (f: FileItem) => void;
   onStar: (f: FileItem) => void;
-  onMove: (f: FileItem, folder: string) => void;
+  /** Opens the Move dialog (folder tree) for this drop. */
+  onMove: (f: FileItem) => void;
   onCopyLink: (f: FileItem) => void;
   onDownload: (f: FileItem) => void;
   onDelete: (f: FileItem) => void;
@@ -78,37 +81,23 @@ export function expiryLabel(iso?: string | null): { text: string; urgent: boolea
   return { text: `in ${Math.round(h / 24)} days`, urgent: false };
 }
 
-const RowMenu: React.FC<{ file: FileItem; folders: string[]; onClose: () => void; anchor: HTMLButtonElement } & Pick<Props, 'onOpen' | 'onPreview' | 'onStar' | 'onMove' | 'onCopyLink' | 'onDownload' | 'onDelete' | 'onRename'>> = ({ file, folders, onClose, anchor, onOpen, onPreview, onStar, onMove, onCopyLink, onDownload, onDelete, onRename }) => {
-  const [moving, setMoving] = useState(false);
+const RowMenu: React.FC<{ file: FileItem; onClose: () => void; anchor: HTMLButtonElement } & Pick<Props, 'onOpen' | 'onPreview' | 'onStar' | 'onMove' | 'onCopyLink' | 'onDownload' | 'onDelete' | 'onRename'>> = ({ file, onClose, anchor, onOpen, onPreview, onStar, onMove, onCopyLink, onDownload, onDelete, onRename }) => {
   const item = dropActionClass;
   const run = (fn: () => void) => () => { fn(); onClose(); };
   return (
     <DropActionsPopup anchor={anchor} close={onClose}>
-      {!moving ? (
         <>
           <button role="menuitem" className={item} onClick={run(() => onPreview(file))}><Eye size={15} />Quick preview <kbd aria-hidden="true" className="ml-auto text-xs opacity-60">Space</kbd></button>
           <button role="menuitem" className={item} onClick={run(() => onOpen(file))}><ArrowRight size={15} />Open</button>
           {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => onStar(file))}><Star size={16} />{file.starred ? 'Remove star' : 'Star'}</button>}
           {!file.shared_with_me && onRename && <button role="menuitem" className={item} onClick={run(() => onRename(file))}><Pencil size={16} />Rename</button>}
-          {!file.shared_with_me && <button role="menuitem" className={item} onClick={() => setMoving(true)}><FolderOpen size={16} />Move to folder</button>}
+          {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => onMove(file))}><FolderOpen size={16} />Move to…</button>}
           {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => openShareDialog({ slug: file.slug || file.id, name: file.name, storage_mode: file.storage_mode }))}><UserPlus size={16} />Share…</button>}
           <button role="menuitem" className={item} onClick={run(() => onCopyLink(file))}><LinkIcon size={16} />Copy link</button>
           <button role="menuitem" className={item} onClick={run(() => onDownload(file))}><Download size={16} />Download</button>
           {!file.shared_with_me && <div className="h-px my-1 bg-black/[0.07] dark:bg-white/[0.08]" />}
           {!file.shared_with_me && <button role="menuitem" className={`${item} !text-danger`} onClick={run(() => onDelete(file))}><Trash2 size={16} />Move to Trash</button>}
         </>
-      ) : (
-        <>
-          <button role="menuitem" className={item} onClick={run(() => onMove(file, ''))}>
-            {!file.folder ? <Check size={16} /> : <span className="w-4" />}No folder
-          </button>
-          {folders.map((name) => (
-            <button key={name} role="menuitem" className={item} onClick={run(() => onMove(file, name))}>
-              {file.folder === name ? <Check size={16} /> : <span className="w-4" />}<span className="truncate">{name}</span>
-            </button>
-          ))}
-        </>
-      )}
     </DropActionsPopup>
   );
 };
@@ -118,7 +107,7 @@ type RowActions = {
   open: (f: FileItem) => void;
   preview: (f: FileItem) => void;
   star: (f: FileItem) => void;
-  move: (f: FileItem, folder: string) => void;
+  move: (f: FileItem) => void;
   copyLink: (f: FileItem) => void;
   download: (f: FileItem) => void;
   remove: (f: FileItem) => void;
@@ -128,8 +117,8 @@ type RowActions = {
 };
 
 /** One row. Memoized: selecting or starring a file re-renders only that row, not the whole list. */
-const DropRow = memo(function DropRow({ f, isSel, selectMode, menuAnchor, folders, canRename, actions }: {
-  f: FileItem; isSel: boolean; selectMode: boolean; menuAnchor: HTMLButtonElement | null; folders: string[]; canRename: boolean; actions: RowActions;
+const DropRow = memo(function DropRow({ f, isSel, selectMode, menuAnchor, folderName, folderPath, canRename, actions }: {
+  f: FileItem; isSel: boolean; selectMode: boolean; menuAnchor: HTMLButtonElement | null; folderName?: string; folderPath?: string; canRename: boolean; actions: RowActions;
 }) {
   const slug = f.slug || f.id;
   const { label, Icon } = fileKind(f);
@@ -160,8 +149,8 @@ const DropRow = memo(function DropRow({ f, isSel, selectMode, menuAnchor, folder
               onClick={(e) => { e.stopPropagation(); openOrSelect(e); }}>{f.name}</button>
             {f.starred && <Star size={13} className="flex-none fill-current text-black dark:text-white" aria-label="Starred" />}
           </span>
-          <span className="text-xs text-neutral-600 dark:text-neutral-400 truncate">
-            {f.shared_with_me ? `Shared by ${f.owner_name || 'someone'}` : f.folder || (f.type === 'note' ? 'Note' : 'No folder')}
+          <span className="text-xs text-neutral-600 dark:text-neutral-400 truncate" title={folderPath}>
+            {f.shared_with_me ? `Shared by ${f.owner_name || 'someone'}` : folderName || (f.type === 'note' ? 'Note' : 'My Drops')}
             <span className="md:hidden"> · {dropSize(f)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
           </span>
         </span>
@@ -191,7 +180,7 @@ const DropRow = memo(function DropRow({ f, isSel, selectMode, menuAnchor, folder
           <MoreHorizontal size={18} />
         </IconAction>
         {menuAnchor && (
-          <RowMenu file={f} folders={folders} anchor={menuAnchor} onClose={actions.closeMenu} onOpen={actions.open}
+          <RowMenu file={f} anchor={menuAnchor} onClose={actions.closeMenu} onOpen={actions.open}
             onPreview={actions.preview} onStar={actions.star} onMove={actions.move} onCopyLink={actions.copyLink} onDownload={actions.download} onDelete={actions.remove} onRename={canRename ? actions.rename : undefined} />
         )}
       </span>
@@ -202,6 +191,7 @@ const DropRow = memo(function DropRow({ f, isSel, selectMode, menuAnchor, folder
 /** Table-like list of drops (desktop); collapses to name + meta on small screens. */
 const DropsList: React.FC<Props> = (p) => {
   const [menu, setMenu] = useState<{ slug: string; anchor: HTMLButtonElement } | null>(null);
+  const tree = useFolders();
   const actions = useStableActions<RowActions>({
     toggleSelect: p.onToggleSelect, open: p.onOpen, preview: p.onPreview, star: p.onStar, move: p.onMove,
     copyLink: p.onCopyLink, download: p.onDownload, remove: p.onDelete, rename: (f) => p.onRename?.(f),
@@ -217,7 +207,9 @@ const DropsList: React.FC<Props> = (p) => {
         <VaultRows items={p.files} rowKey={f => f.slug || f.id} render={f => {
           const slug = f.slug || f.id;
           return <DropRow key={slug} f={f} isSel={p.selected.has(slug)} selectMode={p.selectMode}
-            menuAnchor={menu?.slug === slug ? menu.anchor : null} folders={p.folders} canRename={!!p.onRename} actions={actions} />;
+            menuAnchor={menu?.slug === slug ? menu.anchor : null}
+            folderName={f.folder_id ? tree.byId.get(f.folder_id)?.name : undefined}
+            folderPath={f.folder_id ? ['My Drops', ...tree.pathTo(f.folder_id).map((x) => x.name)].join(' / ') : undefined} canRename={!!p.onRename} actions={actions} />;
         }} />
       </div>
     </div>

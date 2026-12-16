@@ -1,0 +1,171 @@
+/**
+ * folders.ts — the folder tree (nested folders), shared by every screen.
+ *
+ * Server: backend/src/folders.ts + extract.ts. Folders are a flat list with parent_id; this module
+ * keeps one cached copy, lets components subscribe (useFolders), and wraps every folder call.
+ * A drop's folder is UserFile.folder_id (null / missing = top level, "My Drops").
+ */
+import { useSyncExternalStore } from 'react';
+import { BASE_URL, authHeader, getDownloadToken } from './api';
+
+export interface FolderNode {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  created_at: string;
+  /** Drops directly inside (not in subfolders), not trashed. */
+  drops: number;
+  bytes: number;
+  subfolders: number;
+}
+
+export class FolderApiError extends Error {
+  constructor(message: string, public status: number, public code?: string, public body?: any) { super(message); }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method,
+    headers: { ...authHeader(), ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new FolderApiError(data?.error || `Request failed (${res.status})`, res.status, data?.code, data);
+  return data as T;
+}
+
+// ── Store ──────────────────────────────────────────────────────────────────────────────────────
+
+type State = { folders: FolderNode[]; loaded: boolean; loading: boolean; error: string | null };
+let state: State = { folders: [], loaded: false, loading: false, error: null };
+const listeners = new Set<() => void>();
+const emit = (next: Partial<State>) => { state = { ...state, ...next }; listeners.forEach((l) => l()); };
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
+
+let inflight: Promise<FolderNode[]> | null = null;
+/** Fetch the tree (deduplicated: callers in the same moment share one request). */
+export function refreshFolders(): Promise<FolderNode[]> {
+  if (inflight) return inflight;
+  if (!authHeader().Authorization) { emit({ folders: [], loaded: true }); return Promise.resolve([]); }
+  emit({ loading: true });
+  inflight = call<{ folders: FolderNode[] }>('GET', '/folders')
+    .then((r) => { emit({ folders: r.folders, loaded: true, loading: false, error: null }); return r.folders; })
+    .catch((e) => { emit({ loading: false, error: e.message }); throw e; })
+    .finally(() => { inflight = null; });
+  return inflight;
+}
+/** Sign-out: forget everything. */
+export function clearFolders() { emit({ folders: [], loaded: false, loading: false, error: null }); }
+
+export function getFoldersSnapshot(): FolderNode[] { return state.folders; }
+
+/** Helpers over a folder list (pure: usable with any snapshot). */
+export function folderHelpers(folders: FolderNode[]) {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const kids = new Map<string | null, FolderNode[]>();
+  for (const f of folders) { const k = kids.get(f.parent_id) ?? []; k.push(f); kids.set(f.parent_id, k); }
+  for (const list of kids.values()) list.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  /** Root → folder (inclusive). Unknown id → []. */
+  const pathTo = (id: string | null | undefined): FolderNode[] => {
+    const out: FolderNode[] = [];
+    for (let f = id ? byId.get(id) : undefined, guard = 0; f && guard < 200; f = f.parent_id ? byId.get(f.parent_id) : undefined, guard++) out.unshift(f);
+    return out;
+  };
+  /** The folder and everything below it. */
+  const descendants = (id: string): Set<string> => {
+    const out = new Set<string>([id]);
+    const stack = [id];
+    while (stack.length) for (const c of kids.get(stack.pop()!) ?? []) { out.add(c.id); stack.push(c.id); }
+    return out;
+  };
+  /** "/muj/Sem 5/Labs" ↔ id (case-insensitive), for the Ctrl+L path bar. */
+  const pathString = (id: string | null | undefined) => '/' + pathTo(id).map((f) => f.name).join('/');
+  const resolvePath = (p: string): FolderNode | null | undefined => {
+    const parts = p.split('/').map((s) => s.trim()).filter(Boolean);
+    let parent: string | null = null; let node: FolderNode | null = null;
+    for (const part of parts) {
+      node = (kids.get(parent) ?? []).find((f) => f.name.toLowerCase() === part.toLowerCase()) ?? null;
+      if (!node) return undefined; // no such path
+      parent = node.id;
+    }
+    return node; // null = top level
+  };
+  return { byId, children: (parentId: string | null) => kids.get(parentId) ?? [], pathTo, descendants, pathString, resolvePath };
+}
+
+/** Subscribe to the folder tree. Loads it on first use. */
+export function useFolders() {
+  const snap = useSyncExternalStore(subscribe, () => state, () => state);
+  if (!snap.loaded && !snap.loading && !inflight && authHeader().Authorization) void refreshFolders().catch(() => {});
+  return { ...snap, ...folderHelpers(snap.folders), refresh: refreshFolders };
+}
+
+// ── Calls ──────────────────────────────────────────────────────────────────────────────────────
+
+export type OnConflict = 'error' | 'keep_both' | 'reuse';
+export async function createFolder(name: string, parentId: string | null, onConflict: OnConflict = 'error') {
+  const r = await call<{ folder: { id: string; parent_id: string | null; name: string }; reused?: boolean }>('POST', '/folders', { name, parent_id: parentId, on_conflict: onConflict });
+  void refreshFolders().catch(() => {});
+  return r.folder;
+}
+export async function renameFolder(id: string, name: string) {
+  const r = await call<{ folder: { id: string; name: string } }>('PATCH', `/folders/${encodeURIComponent(id)}`, { name });
+  void refreshFolders().catch(() => {});
+  return r.folder;
+}
+/** Move a folder under another (null = top level). Throws code 'cycle' or 'exists'. */
+export async function moveFolder(id: string, parentId: string | null) {
+  const r = await call<{ folder: { id: string } }>('PATCH', `/folders/${encodeURIComponent(id)}`, { parent_id: parentId });
+  void refreshFolders().catch(() => {});
+  return r.folder;
+}
+/** Delete a folder and its subfolders; every drop inside goes to Trash (undo with the operation id). */
+export async function deleteFolder(id: string) {
+  const r = await call<{ folders_deleted: number; trashed: number; operation: string }>('DELETE', `/folders/${encodeURIComponent(id)}`);
+  void refreshFolders().catch(() => {});
+  return r;
+}
+
+export type TreeMode = 'check' | 'keep_both' | 'merge';
+export interface TreeCheck { exists: boolean; existing: { id: string; name: string } | null; suggested: string }
+export interface TreeResult { root_id: string; root_name: string; map: Record<string, string>; existing: Record<string, string[]> }
+/** Folder upload: `dirs` are paths relative to the picked folder ("Day 1", "Day 1/Raw"). */
+export function checkFolderTree(parentId: string | null, root: string) {
+  return call<TreeCheck>('POST', '/folders/tree', { parent_id: parentId, root, dirs: [], mode: 'check' });
+}
+export async function createFolderTree(parentId: string | null, root: string, dirs: string[], mode: 'keep_both' | 'merge') {
+  const r = await call<TreeResult>('POST', '/folders/tree', { parent_id: parentId, root, dirs, mode });
+  void refreshFolders().catch(() => {});
+  return r;
+}
+
+/** Folder as a streamed ZIP (download-only token in the URL, like file downloads). */
+export function folderZipUrl(id: string): string {
+  const t = getDownloadToken();
+  return `${BASE_URL}/folders/${encodeURIComponent(id)}/zip${t ? `?token=${encodeURIComponent(t)}` : ''}`;
+}
+
+/** Move a drop to a folder (null = top level). */
+export function moveDropToFolder(slug: string, folderId: string | null) {
+  return call<{ file: any }>('PATCH', `/mydrops/${encodeURIComponent(slug)}`, { folder_id: folderId });
+}
+
+// ── Archives ───────────────────────────────────────────────────────────────────────────────────
+
+export const EXTRACTABLE = /\.(zip|tar|tar\.gz|tgz)$/i;
+export interface ExtractJob {
+  id: string; slug: string; archive: string; kind: 'zip' | 'tar' | 'tgz';
+  state: 'running' | 'done' | 'failed';
+  folder_id: string | null; folder_name: string | null;
+  total: number | null; done: number; bytes: number;
+  skipped: { path: string; reason: string }[]; skipped_count: number;
+  error?: string; limit_reached?: boolean;
+}
+/** Start extracting a ZIP/TAR/TAR.GZ drop into `destFolderId` (null = top level). */
+export async function extractArchive(slug: string, destFolderId: string | null, newFolder: boolean) {
+  const r = await call<{ job: ExtractJob }>('POST', `/mydrops/${encodeURIComponent(slug)}/extract`, { dest_folder_id: destFolderId, new_folder: newFolder });
+  return r.job;
+}
+export async function getExtractJob(id: string) {
+  return (await call<{ job: ExtractJob }>('GET', `/extract-jobs/${encodeURIComponent(id)}`)).job;
+}

@@ -40,6 +40,8 @@ import BootSplash from './components/BootSplash';
 import { Bell } from './components/icons';
 import { BASE_URL } from './lib/api';
 import RouteMetadata from './components/RouteMetadata';
+import { useFolders, createFolder, refreshFolders, clearFolders } from './lib/folders';
+import { folderErrorMessage } from './lib/folderCopy';
 import Modal from './components/Modal';
 
 const PoliciesPage = lazy(() => import('./components/PoliciesPage'));
@@ -51,25 +53,37 @@ const ChangePasswordPage = lazy(() => import('./components/ChangePasswordPage'))
 const FilePreviewPage = lazy(() => import('./components/FilePreviewPage'));
 const ShortcutsHelp = lazy(() => import('./components/ShortcutsHelp'));
 
-function PublicFilePreview({ theme, user, files, folders, updateFile, refresh }: {
+function PublicFilePreview({ theme, user, files, updateFile, refresh }: {
   theme: 'dark' | 'light';
   user: ReturnType<typeof useAuth>['user'];
   files: FileItem[];
-  folders: string[];
   updateFile: ReturnType<typeof useUserFiles>['updateFile'];
   refresh: () => void;
 }) {
   const { slug } = useParams();
   const navigate = useNavigate();
-  const ownedFile = user ? files.find((file) => (file.slug || file.id) === slug) : undefined;
+  const tree = useFolders();
+  // FilePreviewPage still speaks folder strings: give it the folder's path ("muj/Sem 5") and map back.
+  const pathOf = (id?: string | null) => tree.pathString(id ?? null).slice(1);
+  const folders = tree.folders.map((f) => pathOf(f.id)).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  const owned = user ? files.find((file) => (file.slug || file.id) === slug) : undefined;
+  const ownedFile = owned ? { ...owned, folder: pathOf(owned.folder_id) } : undefined;
+  const update: typeof updateFile = (s, patch) => {
+    if (!('folder' in patch)) return updateFile(s, patch);
+    const { folder, ...rest } = patch;
+    const hit = folder ? tree.resolvePath(folder) : null;
+    if (hit === undefined) return Promise.reject(new Error('The selected folder no longer exists.'));
+    return updateFile(s, { ...rest, folder_id: hit?.id ?? null });
+  };
+  const openFolder = (path: string) => { const hit = tree.resolvePath(path); navigate(hit ? `/library?folder=${encodeURIComponent(hit.id)}` : '/library'); };
   return (
     <Suspense fallback={<PreviewSkeleton />}>
     <FilePreviewPage
       key={`${slug}:${user?.id ?? ''}`}
       file={ownedFile ?? { id: slug!, name: '', type: 'file', uploadedAt: new Date(), slug }}
       onPageChange={() => navigate(user ? '/library' : '/')}
-      onOpenFolder={ownedFile ? (folder) => navigate(`/library?folder=${encodeURIComponent(folder)}`) : undefined}
-      onUpdateFile={ownedFile ? updateFile : undefined}
+      onOpenFolder={ownedFile ? openFolder : undefined}
+      onUpdateFile={ownedFile ? update : undefined}
       folders={folders}
       onRefresh={refresh}
       theme={theme}
@@ -128,10 +142,20 @@ function App() {
   const [selectedFile, setSelectedFile] = useState<FileItem | undefined>();
   const [showLoginModal, setShowLoginModal] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const { files, setUserFiles, fetchUserFiles, fetchIfStale, error: filesError, loading: filesLoading, hasFetched: filesFetched, updateFile, createFolder, renameFolder, deleteFolder } = useUserFiles();
-  // Folder being viewed in My Drops (?folder=Name), and folders created this session
-  const activeFolder = new URLSearchParams(location.search).get('folder');
-  const [extraFolders, setExtraFolders] = useState<string[]>([]);
+  const { files, setUserFiles, fetchUserFiles, fetchIfStale, error: filesError, loading: filesLoading, hasFetched: filesFetched, updateFile } = useUserFiles();
+  // Folder being viewed in My Drops: /library?folder=<folder id> (lib/folders.ts).
+  const tree = useFolders();
+  const folderParam = new URLSearchParams(location.search).get('folder');
+  const activeFolder = folderParam && (tree.byId.has(folderParam) || !tree.loaded) ? folderParam : null;
+  // Old links used the folder NAME: send them to the top-level folder of that name, else to My Drops.
+  useEffect(() => {
+    if (!folderParam || !tree.loaded || tree.byId.has(folderParam) || !location.pathname.startsWith('/library')) return;
+    const byName = tree.children(null).find((f) => f.name.toLowerCase() === folderParam.toLowerCase());
+    navigate(byName ? `/library?folder=${encodeURIComponent(byName.id)}` : '/library', { replace: true });
+  }, [folderParam, tree.loaded, tree.byId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openFolder = useCallback((id: string | null) => navigate(id ? `/library?folder=${encodeURIComponent(id)}` : '/library'), [navigate]);
+  // The Upload page still lists top-level folders by name (the server resolves a name to its folder).
+  const folderNames = tree.children(null).map((f) => f.name);
   // A file is being dragged over the window (Upload page folder reacts to it).
   const [pageDragging, setPageDragging] = useState(false);
   const [dragLabel, setDragLabel] = useState('Drop to upload');
@@ -189,11 +213,9 @@ function App() {
     verifyLinkCode,
     verifyLink2FA,
     changeName,
-    syncFolders,
     requestPasswordChange,
     signOut,
   } = useAuth();
-  const folderNames = [...new Set([...(user?.folders ?? []), ...extraFolders, ...files.flatMap((file) => file.folder ? [file.folder] : [])])].sort((a, b) => a.localeCompare(b));
   const [showLinkTelegram, setShowLinkTelegram] = useState(false);
   const { theme, toggleTheme: baseToggleTheme } = useTheme();
   // Add profileOpen state to App
@@ -332,6 +354,7 @@ function App() {
   const handleSignOut = async () => {
     await signOut();
     setUserFiles([]);
+    clearFolders();
     setProfileOpen(false);
     navigate('/');
   };
@@ -480,7 +503,7 @@ function App() {
 
   // Signed-out visitors at / get the cinematic landing (full-bleed, no app chrome).
   // Folders are created inline (Windows-style), no dialog.
-  const createFolderInline = async (name: string) => { const updated = await createFolder(name); setExtraFolders(updated); return updated; };
+  const createFolderInline = async (name: string) => { await createFolder(name, null); return (await refreshFolders()).filter((f) => !f.parent_id).map((f) => f.name); };
 
   const showLanding = location.pathname === '/' || (!user && location.pathname === '/dashboard');
 
@@ -492,11 +515,10 @@ function App() {
             <DashboardPage
               userId={user.id}
               files={files}
-              folders={[...(user.folders || []), ...extraFolders]}
               firstName={user.first_name}
               onPageChange={handlePageChange}
               onOpenFile={handleFileSelect}
-              onOpenFolder={(name) => navigate(`/library?folder=${encodeURIComponent(name)}`)}
+              onOpenFolder={openFolder}
               onNewFolder={() => navigate('/library?new=1')}
               loadError={filesError}
               retrying={filesLoading}
@@ -520,21 +542,7 @@ function App() {
             user={user}
             fetchUserFiles={fetchUserFiles}
             activeFolder={activeFolder}
-            folders={folderNames}
-            onOpenFolder={name => navigate('/library?folder=' + encodeURIComponent(name))}
-            onRenameFolder={async (from, name) => {
-              const updated = await renameFolder(from, name);
-              setExtraFolders(updated);
-              syncFolders(updated);
-            }}
-            onDeleteFolder={async name => {
-              const updated = await deleteFolder(name);
-              setExtraFolders(updated);
-              syncFolders(updated);
-            }}
-            onClearFolder={() => navigate('/library')}
-            onNewFolder={() => navigate('/library?new=1')}
-            onCreateFolder={createFolderInline}
+            onOpenFolder={openFolder}
             onUpdateFile={updateFile}
             filesLoading={filesLoading}
             filesFetched={filesFetched}
@@ -670,12 +678,11 @@ function App() {
                 unreadNotificationsCount={unreadNotificationsCount}
                 onNotificationClick={() => setShowNotifications(true)}
                 files={files}
-                folders={extraFolders}
                 collapsed={sidebarCollapsed}
                 onToggleCollapse={toggleSidebar}
                 activeFolder={currentPage === 'library' ? activeFolder : null}
-                onOpenFolder={(name) => navigate(`/library?folder=${encodeURIComponent(name)}`)}
-                onNewFolder={() => (user ? navigate('/library?new=1') : triggerLoginModal())}
+                onOpenFolder={openFolder}
+                onNewFolder={() => (user ? navigate(activeFolder && currentPage === 'library' ? `/library?folder=${encodeURIComponent(activeFolder)}&new=1` : '/library?new=1') : triggerLoginModal())}
               />
             </div>
 
@@ -707,7 +714,7 @@ function App() {
                 /></Suspense>}
               </div>
               <Routes>
-                <Route path="/file/:slug" element={<PublicFilePreview theme={theme} user={user} files={files} folders={folderNames} updateFile={updateFile} refresh={() => { if (user) void fetchUserFiles(user.id).catch(() => {}); }} />} />
+                <Route path="/file/:slug" element={<PublicFilePreview theme={theme} user={user} files={files} updateFile={updateFile} refresh={() => { if (user) void fetchUserFiles(user.id).catch(() => {}); }} />} />
                 <Route path="*" element={
                   <>
                     {(!knownPage || currentPage !== 'upload') && (
@@ -767,11 +774,10 @@ function App() {
         onClose={() => setNewFolderOpen(false)}
         onCreate={async (name) => {
           try {
-            const folders = await createFolder(name);
-            setExtraFolders(folders);
-            navigate(`/library?folder=${encodeURIComponent(name)}`);
-          } catch (e: any) {
-            toast.error(e?.message || 'Could not create the folder');
+            const folder = await createFolder(name, null);
+            openFolder(folder.id);
+          } catch (e: unknown) {
+            toast.error(folderErrorMessage(e, name));
           }
         }}
       /></Suspense>}

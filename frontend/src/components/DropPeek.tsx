@@ -7,6 +7,7 @@ import { IconAction } from './approved/controls';
 import { openShareDialog } from './ShareDialog';
 import { motion } from 'framer-motion';
 import type { FileItem } from '../types';
+import { useFolders } from '../lib/folders';
 import { X, Download, Link as LinkIcon, Star, ArrowRight, UserPlus } from './icons';
 
 import { dropSize, fileKind, relativeTime, expiryLabel } from './DropsList';
@@ -68,13 +69,14 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
     }
     return () => request.abort();
   }, [file.content, file.size, file.type, isText, kindWord, slug, thumbnail]);
+  const folderPath = useFolders().pathTo(file.folder_id ?? null).map((f) => f.name).join(' / ');
   const rows: [string, string][] = [
     ['Type', file.type === 'note' ? 'Note' : `${label.toUpperCase()} ${kindWord}`],
     ['Size', dropSize(file)],
     ['Uploaded', relativeTime(file.created_at || file.uploadedAt)],
     ['Stored', file.storage_mode === 'secure' ? 'Secure' : 'Standard'],
     ['Expires', exp.text],
-    ['Folder', file.folder || 'None'],
+    ['Folder', folderPath || 'My Drops'],
   ];
   const isAudio = kindWord === 'audio';
   const maxW = Math.min(560, view.w * 0.92 - 40), maxH = Math.min(view.h * 0.56, 420);

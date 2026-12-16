@@ -1,20 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileItem } from '../types';
+import { useFolders, type FolderNode } from '../lib/folders';
+import { countLabel } from '../lib/folderCopy';
 import { Search, FolderOpen, X } from './icons';
 import { dropSize, fileKind } from './DropsList';
 
 interface Props {
   files: FileItem[];
-  folders: string[];
+  /** @deprecated unused: folders come from lib/folders.ts. */
+  folders?: string[];
   onOpenFile: (f: FileItem) => void;
-  onOpenFolder: (name: string) => void;
+  /** Folder id. */
+  onOpenFolder: (id: string) => void;
   onSeeAll: () => void;
 }
 
-type Hit = { kind: 'folder'; name: string } | { kind: 'file'; file: FileItem };
+type Hit = { kind: 'folder'; folder: FolderNode } | { kind: 'file'; file: FileItem };
 
 /** Dashboard search: results appear in place, nothing navigates until you pick one. */
-export default function DashboardSearch({ files, folders, onOpenFile, onOpenFolder, onSeeAll }: Props) {
+export default function DashboardSearch({ files, onOpenFile, onOpenFolder, onSeeAll }: Props) {
+  const tree = useFolders();
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
@@ -35,14 +40,14 @@ export default function DashboardSearch({ files, folders, onOpenFile, onOpenFold
   const hits = useMemo<Hit[]>(() => {
     const term = q.trim().toLowerCase();
     if (!term) return [];
-    const fh: Hit[] = folders.filter((n) => n.toLowerCase().includes(term)).slice(0, 3).map((name) => ({ kind: 'folder', name }));
+    const fh: Hit[] = tree.folders.filter((f) => f.name.toLowerCase().includes(term)).slice(0, 3).map((folder) => ({ kind: 'folder', folder }));
     const files_: Hit[] = files
-      .filter((f) => [f.name, f.folder, ...(f.tags ?? [])].some((v) => v?.toLowerCase().includes(term)))
+      .filter((f) => [f.name, f.folder_id ? tree.byId.get(f.folder_id)?.name : '', ...(f.tags ?? [])].some((v) => v?.toLowerCase().includes(term)))
       .slice(0, 8 - fh.length).map((file) => ({ kind: 'file', file }));
     return [...fh, ...files_];
-  }, [q, files, folders]);
+  }, [q, files, tree]);
 
-  const pick = (h: Hit) => { setOpen(false); if (h.kind === 'folder') onOpenFolder(h.name); else onOpenFile(h.file); };
+  const pick = (h: Hit) => { setOpen(false); if (h.kind === 'folder') onOpenFolder(h.folder.id); else onOpenFile(h.file); };
   const showList = open && q.trim().length > 0;
 
   return (
@@ -69,8 +74,11 @@ export default function DashboardSearch({ files, folders, onOpenFile, onOpenFold
           {hits.length === 0 ? (
             <p className="px-3 py-3 text-[13.5px] text-black/55 dark:text-white/55">No drops match “{q.trim()}”.</p>
           ) : hits.map((h, i) => {
-            const label = h.kind === 'folder' ? h.name : h.file.name || 'Untitled note';
-            const meta = h.kind === 'folder' ? `${files.filter((f) => f.folder === h.name).length} drops` : `${dropSize(h.file)}${h.file.folder ? ` · ${h.file.folder}` : ''}`;
+            const label = h.kind === 'folder' ? h.folder.name : h.file.name || 'Untitled note';
+            const inFolder = h.kind === 'file' && h.file.folder_id ? tree.byId.get(h.file.folder_id)?.name : undefined;
+            const meta = h.kind === 'folder'
+              ? [tree.pathTo(h.folder.parent_id).map((f) => f.name).join(' / '), countLabel(h.folder.subfolders, h.folder.drops)].filter(Boolean).join(' · ')
+              : `${dropSize(h.file)}${inFolder ? ` · ${inFolder}` : ''}`;
             const Icon = h.kind === 'folder' ? FolderOpen : fileKind(h.file).Icon;
             return (
               <button key={h.kind + label + i} type="button" role="option" aria-selected={i === active}

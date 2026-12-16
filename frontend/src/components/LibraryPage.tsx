@@ -3,7 +3,7 @@ import Folder from './approved/Folder/Folder';
 import TiltedCard from './approved/TiltedCard/TiltedCard';
 import PixelCard from './approved/PixelCard/PixelCard';
 import { createPortal } from 'react-dom';
-import { useLibraryDrag } from '../hooks/useLibraryDrag';
+import { useLibraryDrag, type DragItems } from '../hooks/useLibraryDrag';
 import { useReducedMotion } from 'framer-motion';
 import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
 import { CardLighting, VaultRows, WhileHovered, useRenderBatches } from './VaultSurfaces';
@@ -21,8 +21,12 @@ import DropsList, { fileKind } from './DropsList';
 import DropPeek from './DropPeek';
 import FolderPeek from './FolderPeek';
 import InlineFolderName from './InlineFolderName';
-import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText } from './icons';
+import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove } from './icons';
 import MoveDialog from './MoveDialog';
+import { FolderBreadcrumb, FolderPathBar, MobileFolderHeader } from './FolderNav';
+import { useFolders, createFolder, renameFolder, moveFolder, deleteFolder, folderZipUrl, type FolderNode } from '../lib/folders';
+import { countLabel, folderErrorMessage, subtreeTotals } from '../lib/folderCopy';
+import { useFolderStars } from '../hooks/useFolderStars';
 import { FileItem, PageType } from '../types';
 import { shareOrCopy, getDownloadUrl, TEXT_THUMB, fetchSharedWithMe, getDownloadToken, BASE_URL } from '../lib/api';
 import { openShareDialog } from './ShareDialog';
@@ -220,16 +224,11 @@ interface LibraryPageProps {
   filesError?: string | null;
   filesLoading?: boolean;
   filesFetched?: boolean;
+  /** Folder being viewed (id from lib/folders.ts); null = My Drops (top level). */
   activeFolder?: string | null;
-  folders?: string[];
-  onRenameFolder: (from: string, name: string) => Promise<void>;
-  onDeleteFolder: (name: string) => Promise<void>;
-  onOpenFolder: (name: string) => void;
-  onClearFolder?: () => void;
-  onNewFolder?: () => void;
-  /** Creates a folder by name (inline, no dialog). */
-  onCreateFolder?: (name: string) => Promise<unknown>;
-  onUpdateFile?: (slug: string, patch: Partial<Pick<FileItem, 'folder' | 'starred' | 'tags' | 'name'>>) => Promise<void>;
+  /** Open a folder (null = My Drops). */
+  onOpenFolder: (id: string | null) => void;
+  onUpdateFile?: (slug: string, patch: Partial<Pick<FileItem, 'folder_id' | 'starred' | 'tags' | 'name'>>) => Promise<void>;
 }
 
 const SkeletonCard: React.FC = () => (
@@ -435,6 +434,20 @@ function SortMenu({ sortKey, sortDir, onChoose }: { sortKey: SortKey; sortDir: '
   );
 }
 
+/** ≤ 640 px (Tailwind `sm` and below): phone layouts. */
+function useIsPhone() {
+  const query = '(max-width: 639.98px)';
+  const [phone, setPhone] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia?.(query);
+    if (!mq) return;
+    const on = () => setPhone(mq.matches);
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, []);
+  return phone;
+}
+
 const LibraryPage: React.FC<LibraryPageProps> = ({
   files,
   onPageChange,
@@ -446,16 +459,13 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   fetchIfStale,
   filesError,
   activeFolder = null,
-  folders = [],
   onOpenFolder,
-  onRenameFolder,
-  onDeleteFolder,
-  onNewFolder,
-  onCreateFolder,
-  onClearFolder,
   onUpdateFile,
 }) => {
   const toast = useToast();
+  const tree = useFolders();
+  const stars = useFolderStars(user?.id, tree.folders, tree.loaded);
+  const isPhone = useIsPhone();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [isTouch, setIsTouch] = useState(false);
   // Thumbnail aspect ratio per drop: phone grid tiles take the shape of their thumbnail (masonry).
@@ -604,50 +614,62 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     setSelectedSlugs(new Set(visible.map((f) => f.slug || f.id)));
   };
   const clearSelection = () => { setSelectedSlugs(new Set()); setSelectedFolders(new Set()); };
-  const toggleFolderSelected = (name: string) => setSelectedFolders(previous => {
+  const toggleFolderSelected = (id: string) => setSelectedFolders(previous => {
     const next = new Set(previous);
-    if (next.has(name)) next.delete(name); else next.add(name);
+    if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
   const reducedMotion = useReducedMotion();
+  /** Folder whose name is being edited in place (Rename / F2). */
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
-  const [starredFolders, setStarredFolders] = useState<string[]>([]);
-  const folderStarsKey = `voidbox-folder-stars:${user?.id ?? ''}`;
-  useEffect(() => {
-    try {
-      const saved: unknown = JSON.parse(localStorage.getItem(folderStarsKey) ?? '[]');
-      setStarredFolders(Array.isArray(saved) ? saved.filter(value => typeof value === 'string') : []);
-    } catch {
-      setStarredFolders([]);
-    }
-  }, [folderStarsKey]);
-  const saveFolderStars = (names: string[]) => {
-    localStorage.setItem(folderStarsKey, JSON.stringify(names));
-    setStarredFolders(names);
-  };
+  const [pathEditing, setPathEditing] = useState(false);
+  // Deleting folders: everything inside goes to Trash. Undo restores both.
   const handleDeleteFolders = async () => {
     setBulkDeleting(true);
-    const deleted: string[] = [];
+    const done: string[] = [];
     try {
-      for (const name of deletingFolders) {
-        await onDeleteFolder(name);
-        deleted.push(name);
+      for (const id of deletingFolders) {
+        const node = tree.byId.get(id);
+        if (!node) continue;
+        const ids = tree.descendants(id);
+        const r = await deleteFolder(id);
+        done.push(...ids);
+        // Undo restores the trash operation: the drops and (server side) the folders, same ids.
+        setUndo({ operation: r.operation, count: r.trashed, expiresAt: Date.now() + 10000, label: `“${node.name}” moved to Trash` });
+        if (activeFolder && ids.has(activeFolder)) onOpenFolder(node.parent_id);
       }
-      toast.success(`${deleted.length} ${deleted.length === 1 ? 'folder' : 'folders'} deleted. Files kept in My Drops.`);
       setDeletingFolders([]);
+      if (user?.id) void fetchUserFiles(user.id);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not delete folders');
-      setDeletingFolders(current => current.filter(name => !deleted.includes(name)));
+      setDeletingFolders(current => current.filter(id => !done.includes(id)));
     } finally {
-      setSelectedFolders(current => new Set([...current].filter(name => !deleted.includes(name))));
-      saveFolderStars(starredFolders.filter(name => !deleted.includes(name)));
+      setSelectedFolders(current => new Set([...current].filter(id => !done.includes(id))));
+      stars.remove(done);
       setBulkDeleting(false);
     }
+  };
+  const downloadFolderZip = (id: string) => {
+    const node = tree.byId.get(id);
+    if (!node) return;
+    const t = subtreeTotals(tree.folders, id);
+    const a = document.createElement('a');
+    a.href = folderZipUrl(id);
+    a.download = `${node.name}.zip`;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast.info(`Downloading ${node.name}.zip · ${formatBytes(t.bytes)} · ${t.drops} ${t.drops === 1 ? 'file' : 'files'}`, 5000);
+  };
+  const commitFolderRename = async (id: string, name: string) => {
+    try { await renameFolder(id, name); }
+    catch (e) { throw new Error(folderErrorMessage(e, name)); }
   };
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
   const [showTrash, setShowTrash] = useState(false);
   const [discard, setDiscard] = useState<{id: string; name: string} | null>(null);
-  const [undo, setUndo] = useState<{ operation: string; count: number; expiresAt: number } | null>(null);
+  const [undo, setUndo] = useState<{ operation: string; count: number; expiresAt: number; label?: string } | null>(null);
   useEffect(() => {
     const raw = sessionStorage.getItem('voidbox-trash-undo');
     if (!raw) return;
@@ -678,27 +700,80 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     }
   };
 
-  const moveFiles = async (slugs: string[], folder: string) => {
+  const folderName = (id: string | null) => (id ? tree.byId.get(id)?.name ?? 'folder' : 'My Drops');
+  /** Move drops and folders into `target` (null = My Drops). Throws with a readable message. */
+  const moveItems = async (slugs: string[], folderIds: string[], target: string | null) => {
     if (!onUpdateFile) return;
-    const moving = files.filter(file => slugs.includes(file.slug || file.id) && (file.folder || '') !== folder);
-    if (!moving.length) return;
-    const results = await Promise.allSettled(moving.map(file => onUpdateFile(file.slug || file.id, { folder })));
-    const failed = results.filter(result => result.status === 'rejected').length;
-    const moved = moving.length - failed;
-    if (moved) toast.success(`${moved} ${moved === 1 ? 'file' : 'files'} moved to ${folder || 'My Drops'}`);
-    if (failed) throw new Error(`${failed} ${failed === 1 ? 'file could' : 'files could'} not be moved`);
+    const moving = files.filter(file => slugs.includes(file.slug || file.id) && (file.folder_id ?? null) !== target);
+    const movingFolders = folderIds.filter(id => (tree.byId.get(id)?.parent_id ?? null) !== target && id !== target);
+    if (!moving.length && !movingFolders.length) return;
+    const results = await Promise.allSettled([
+      ...moving.map(file => onUpdateFile(file.slug || file.id, { folder_id: target })),
+      ...movingFolders.map(id => moveFolder(id, target)),
+    ]);
+    const failed = results.filter(result => result.status === 'rejected') as PromiseRejectedResult[];
+    const moved = results.length - failed.length;
+    if (moved) toast.success(`${moved} ${moved === 1 ? 'item' : 'items'} moved to ${folderName(target)}`);
+    if (failed.length) throw new Error(failed.length === 1 ? folderErrorMessage(failed[0].reason) : `${failed.length} items could not be moved`);
   };
-  const dragCount = useLibraryDrag(selectedSlugs, async (slugs, destination) => {
+  function dropVerdict(items: DragItems, target: string): true | false | string {
+    if (target === '__more__') return false;
+    const to = target || null;
+    for (const id of items.folders) {
+      if (to && tree.descendants(id).has(to)) return to === id ? 'Can’t move into itself' : 'Can’t move into its own subfolder';
+    }
+    return true;
+  }
+  const drag = useLibraryDrag(selectedSlugs, async (slugs, destination, folderIds) => {
     if ('trash' in destination) {
-      await moveToTrash(slugs, true);
+      if (slugs.length) await moveToTrash(slugs, true);
+      if (folderIds.length) setDeletingFolders(folderIds);
       return;
     }
-    await moveFiles(slugs, destination.folder).catch(error => toast.error(error.message));
+    await moveItems(slugs, folderIds, destination.folder || null).catch(error => toast.error(error.message));
+  }, {
+    selectedFolders,
+    accept: (items, target) => dropVerdict(items, target),
   });
+  const dragCount = drag.count;
   // Rename (one file) and Move to… (one or many), from the ⋯ menu, the selection bar or F2.
   const [renamingFile, setRenamingFile] = useState<FileItem | null>(null);
-  const [movingSlugs, setMovingSlugs] = useState<string[] | null>(null);
+  const [moving, setMoving] = useState<{ slugs: string[]; folders: string[] } | null>(null);
+  const setMovingSlugs = (slugs: string[] | null) => setMoving(slugs ? { slugs, folders: [] } : null);
   const [newMenu, setNewMenu] = useState<HTMLButtonElement | null>(null);
+  /** Title, subtitle, current folder and disabled rows for the Move dialog (mockup section 6). */
+  const moveDialogText = () => {
+    const slugs = moving?.slugs ?? [];
+    const folderIds = moving?.folders ?? [];
+    const drops = files.filter(f => slugs.includes(f.slug || f.id));
+    const homes = new Set<string | null>([...drops.map(f => f.folder_id ?? null), ...folderIds.map(id => tree.byId.get(id)?.parent_id ?? null)]);
+    const currentId = homes.size === 1 ? [...homes][0] : undefined;
+    const disabledIds = new Set<string>();
+    for (const id of folderIds) for (const d of tree.descendants(id)) disabledIds.add(d);
+    const n = slugs.length + folderIds.length;
+    let title = `Move ${n} items`;
+    let subtitle = currentId !== undefined ? `From ${folderName(currentId)}` : undefined;
+    if (n === 1 && drops[0]) { title = `Move “${drops[0].name}”`; subtitle = `Currently in ${folderName(drops[0].folder_id ?? null)}`; }
+    else if (n === 1 && folderIds[0]) {
+      const node = tree.byId.get(folderIds[0]);
+      const t = subtreeTotals(tree.folders, folderIds[0]);
+      title = `Move “${node?.name ?? 'folder'}”`;
+      subtitle = `Folder · ${countLabel(t.folders, t.drops)} · currently in ${folderName(node?.parent_id ?? null)}`;
+    }
+    return { title, subtitle, currentId, disabledIds };
+  };
+  /** Folder ⋯ menu: Open, Rename, Move, Download as ZIP, Star, then Delete in red (mockup section 4). */
+  const folderMenuItems = (node: FolderNode) => ([
+    ['Open', FolderOpen, () => onOpenFolder(node.id), 'Enter'],
+    ['Rename', Pencil, () => setRenamingFolder(node.id), 'F2'],
+    ['Move to…', FolderMove, () => setMoving({ slugs: [], folders: [node.id] })],
+    ['Download as ZIP', Download, () => downloadFolderZip(node.id)],
+    [stars.isStarred(node.id) ? 'Remove star' : 'Star', Star, () => stars.toggle(node.id)],
+    [selectedFolders.has(node.id) ? 'Deselect' : 'Select', CheckSquare, () => toggleFolderSelected(node.id)],
+    ['Delete', Trash2, () => setDeletingFolders([node.id]), 'Del', true],
+  ] as [string, React.ComponentType<{ size: number }>, () => void, string?, boolean?][]);
+  /** "+ New → Upload folder": the Upload page opens the folder picker for this folder. */
+  const uploadFolderHere = () => { window.dispatchEvent(new CustomEvent('vb-upload-folder', { detail: { folderId: activeFolder } })); };
   const renameFile = async (file: FileItem, name: string) => {
     if (!onUpdateFile || name === file.name) return;
     await onUpdateFile(file.slug || file.id, { name });
@@ -720,6 +795,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     if (!user?.id) return;
     const data = await trashRequest<{ restored: number }>('/restore', selection);
     if ('operation' in selection) setUndo(current => current?.operation === selection.operation ? null : current);
+    // A deleted folder's Undo brings its folders back too (server side, same ids).
+    if ('operation' in selection) void tree.refresh().catch(() => {});
     toast.info(data.restored ? 'Restored from Trash' : 'No matching files in Trash');
     void fetchUserFiles(user.id);
   };
@@ -771,6 +848,19 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Ctrl+L / Cmd+L: type a folder path (not while typing in a field or with a dialog open).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'l') return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.closest('input, textarea, select, [contenteditable="true"]') || t.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
+      e.preventDefault();
+      setPathEditing(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   // `/` focuses the search input (unless user is already typing somewhere)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -803,8 +893,14 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
 
   const WEEK = 7 * 86_400_000;
   // Memoized: the grid and its tiles only redo work when the list itself changes.
-  const scoped = useMemo(() => filter === 'shared' ? (sharedFiles ?? []) : activeFolder ? files.filter((f) => f.folder === activeFolder) : files,
-    [filter, sharedFiles, activeFolder, files]);
+  // A typed search (and, at the top level, a filter chip) looks through every folder; otherwise only
+  // the drops directly in the folder being viewed.
+  const searchAll = !!searchInput.trim() || (!activeFolder && filter !== 'all');
+  const scoped = useMemo(() => filter === 'shared' ? (sharedFiles ?? []) : searchAll ? files : files.filter((f) => (f.folder_id ?? null) === activeFolder),
+    [filter, sharedFiles, activeFolder, files, searchAll]);
+  const childFolders = useMemo(() => [...tree.children(activeFolder)]
+    .sort((a, b) => Number(stars.isStarred(b.id)) - Number(stars.isStarred(a.id))), [tree, activeFolder, stars]);
+  const hereDrops = useMemo(() => files.filter((f) => (f.folder_id ?? null) === activeFolder && !(f.expiry_at && new Date(f.expiry_at).getTime() <= Date.now())).length, [files, activeFolder]);
   const expiringSoon = useMemo(() => scoped.filter((f) => f.expiry_at && new Date(f.expiry_at).getTime() - Date.now() < WEEK && new Date(f.expiry_at).getTime() > Date.now()).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [scoped, minute]);
@@ -826,7 +922,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       if (filter === 'notes' && file.type !== 'note') return false;
       if (filter === 'starred' && !file.starred) return false;
       if (filter === 'expiring' && !(file.expiry_at && new Date(file.expiry_at).getTime() - Date.now() < WEEK)) return false;
-      if (search && ![file.name, file.folder, ...(file.tags ?? [])].some((value) => value?.toLowerCase().includes(search))) return false;
+      if (search && ![file.name, file.folder_id ? tree.byId.get(file.folder_id)?.name : '', ...(file.tags ?? [])].some((value) => value?.toLowerCase().includes(search))) return false;
       if (file.expiry_at && new Date(file.expiry_at).getTime() <= Date.now()) return false;
       return true;
     })
@@ -839,7 +935,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       return sortDir === 'asc' ? cmp : -cmp;
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scoped, filter, search, sortKey, sortDir, minute]);
+  }, [scoped, filter, search, sortKey, sortDir, minute, tree]);
   shortcutState.current = { selectMode, selectedSlugs, filteredFiles };
   handleBulkDeleteRef.current = handleBulkDelete;
 
@@ -894,7 +990,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [filteredFiles, peek, selectedSlugs]);
   useEffect(() => {
-    if (peek && activeFolder && files.find(f => (f.slug || f.id) === (peek.slug || peek.id))?.folder !== activeFolder) setPeek(null);
+    if (peek && activeFolder && !searchAll && (files.find(f => (f.slug || f.id) === (peek.slug || peek.id))?.folder_id ?? null) !== activeFolder) setPeek(null);
     else if (peek && !files.some((f) => (f.slug || f.id) === (peek.slug || peek.id))) setPeek(null);
     else if (peek) setPeek(files.find((f) => (f.slug || f.id) === (peek.slug || peek.id)) || null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -956,10 +1052,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   });
   const listActions = useStableActions({
     star: (f: FileItem) => { void onUpdateFile?.(f.slug || f.id, { starred: !f.starred }).catch((e) => toast.error(e.message)); },
-    move: (f: FileItem, folder: string) => { void onUpdateFile?.(f.slug || f.id, { folder }).then(() => toast.success(folder ? `Moved to ${folder}` : 'Removed from folder')).catch((e) => toast.error(e.message)); },
+    move: (f: FileItem) => setMovingSlugs([f.slug || f.id]),
     rename: (f: FileItem) => setRenamingFile(f),
   });
-  const listFolders = useMemo(() => Array.from(new Set([...folders, ...files.map((f) => f.folder || '').filter(Boolean)])).sort(), [folders, files]);
   // First screen at once, the rest as the user scrolls toward it. Restarts on another filter/view/sort.
   const batches = useRenderBatches(filteredFiles.length, `${filter}|${viewMode}|${activeFolder}|${sortKey}|${sortDir}`);
   const shownFiles = useMemo(() => filteredFiles.slice(0, batches.count), [filteredFiles, batches.count]);
@@ -979,13 +1074,13 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       {peekFolder && !peek && (
         <motion.div
           key="quick-look-folder"
-          role="dialog" aria-modal="true" aria-label={`Quick Look: folder ${peekFolder}`}
+          role="dialog" aria-modal="true" aria-label={`Quick Look: folder ${tree.byId.get(peekFolder)?.name ?? ''}`}
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
           className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/45 backdrop-blur-[10px]"
           onClick={() => setPeekFolder(null)}
         >
-          <FolderPeek name={peekFolder} files={files.filter((f) => f.folder === peekFolder)}
+          <FolderPeek name={tree.byId.get(peekFolder)?.name ?? 'Folder'} files={files.filter((f) => f.folder_id === peekFolder)}
             onClose={() => setPeekFolder(null)}
             onOpenFolder={() => { const n = peekFolder; setPeekFolder(null); onOpenFolder?.(n); }}
             onPeekFile={(f) => { setPeekFolder(null); setPeek(f); }} />
@@ -1022,31 +1117,17 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       animate={{ opacity: 1, y: 0 }}
       className="min-h-screen px-5 md:px-12 pt-6 md:pt-9 bg-white dark:bg-black"
     >
-      {renamingFolder !== null && createPortal(
-        <NewFolderDialog open initialName={renamingFolder} onClose={() => setRenamingFolder(null)}
-          onCreate={async name => {
-            if (name === renamingFolder) return;
-            if (folders.includes(name)) throw new Error('A folder with that name already exists.');
-            await onRenameFolder(renamingFolder, name);
-            if (starredFolders.includes(renamingFolder)) {
-              saveFolderStars(starredFolders.map(folder => folder === renamingFolder ? name : folder));
-            }
-          }} />, document.body)}
       {renamingFile && createPortal(
         <NewFolderDialog open initialName={renamingFile.name} title="Rename" submitLabel="Rename" maxLength={200} selectBaseName
           onClose={() => setRenamingFile(null)} onCreate={name => renameFile(renamingFile, name)} />, document.body)}
-      {createPortal(
-        <MoveDialog open={!!movingSlugs} count={movingSlugs?.length ?? 0}
-          folders={Array.from(new Set([...folders, ...files.map(f => f.folder || '').filter(Boolean)])).sort()}
-          current={(() => { const set = new Set(files.filter(f => movingSlugs?.includes(f.slug || f.id)).map(f => f.folder || '')); return set.size === 1 ? [...set][0] : undefined; })()}
-          onClose={() => setMovingSlugs(null)}
-          onMove={async folder => { await moveFiles(movingSlugs ?? [], folder); setSelectedSlugs(new Set()); }} />, document.body)}
+      {createPortal(<MoveDialog open={!!moving} {...moveDialogText()} onClose={() => setMoving(null)}
+          onMove={async target => { await moveItems(moving?.slugs ?? [], moving?.folders ?? [], target); clearSelection(); }} />, document.body)}
       {showTrash && <TrashPanel close={() => setShowTrash(false)} restore={restore} />}
       {(dragCount > 0 || discard) && createPortal(
         <div className="vb-drop-dock" aria-label="Drop destinations">
           {dragCount > 0 && <div className="vb-drop-folders">
-            {activeFolder && <div data-drop-folder="">My Drops</div>}
-            {folders.filter(name => name !== activeFolder).map(name => <div key={name} data-drop-folder={name}><FolderOpen size={15} />{name}</div>)}
+            {activeFolder && <div data-drop-folder="" data-drop-label="My Drops">My Drops</div>}
+            {tree.children(null).filter(f => f.id !== activeFolder).map(f => <div key={f.id} data-drop-folder={f.id} data-drop-label={f.name}><FolderOpen size={15} />{f.name}</div>)}
           </div>}
           {dragCount > 0 && <div data-drop-trash="" className="vb-drop-bin"><Trash2 size={18} /> Drop into Trash</div>}
           {discard && <div className="vb-shredder-stage" aria-hidden="true">
@@ -1057,7 +1138,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
         </div>, document.body)}
       {undo && <aside className="vb-glass fixed bottom-24 lg:bottom-6 right-6 z-[100001] flex items-center gap-3 rounded-full py-2 pl-4 pr-2 text-sm text-black dark:text-white">
         <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-black/[0.07] dark:bg-white/[0.12]" aria-hidden="true"><Trash2 size={14} /></span>
-        <span role="status">{undo.count === 1 ? 'File moved to Trash' : `${undo.count} files moved to Trash`}</span>
+        <span role="status">{undo.label ?? (undo.count === 1 ? 'File moved to Trash' : `${undo.count} files moved to Trash`)}</span>
         <FuseButton key={undo.operation} startArmed size="sm" fuseColor="#cfc9ff" undoWindow={Math.max(1, undo.expiresAt - Date.now())} pauseOnHover={false}
           onUndo={() => void restore({ operation: undo.operation }).catch(error => { toast.error(error.message); setUndo(null); })}
           onFuseEnd={() => setUndo(current => current?.operation === undo.operation ? null : current)} />
@@ -1084,15 +1165,23 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       <div className="max-w-[1180px] mx-auto">
         <header className="flex flex-wrap items-end gap-3 sm:gap-3.5 mb-3 sm:mb-5">
           <div className="flex flex-col gap-1 sm:gap-2 flex-[1_1_380px] min-w-0">
-            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center whitespace-pre text-[14px] text-black/50 dark:text-white/52">
-              <button type="button" onClick={() => onPageChange('home')} className="py-2 -my-2 hover:text-black dark:hover:text-white">Home</button>
-              <span aria-hidden="true"> / </span>
-              {activeFolder ? <><button type="button" onClick={onClearFolder} className="py-2 -my-2 hover:text-black dark:hover:text-white">My Drops</button><span aria-hidden="true"> / </span><span aria-current="page" className="min-w-0 truncate" title={activeFolder}>{activeFolder}</span></> : <span aria-current="page">My Drops</span>}
-            </nav>
-            <div className="flex min-w-0 items-center gap-3.5">
-              <h1 title={activeFolder || undefined} className="min-w-0 font-serif font-normal text-[36px] sm:text-[44px] md:text-[56px] leading-none truncate tracking-[-0.025em] text-black dark:text-white">{activeFolder || 'My Drops'}</h1>
+            {pathEditing ? (
+              <FolderPathBar currentId={activeFolder} onCancel={() => setPathEditing(false)}
+                onGo={(id) => { setPathEditing(false); onOpenFolder(id); }} />
+            ) : (
+              <div className={activeFolder ? 'max-sm:hidden' : ''}>
+                <FolderBreadcrumb currentId={activeFolder} onOpen={onOpenFolder} onHome={() => onPageChange('home')}
+                  onEditPath={() => setPathEditing(true)} dragOver={drag.over} dragging={dragCount > 0} />
+              </div>
+            )}
+            {activeFolder && !pathEditing && <MobileFolderHeader currentId={activeFolder} onOpen={onOpenFolder}
+              onEditPath={() => setPathEditing(true)} countText={countLabel(childFolders.length, hereDrops)} />}
+            <div className={`flex min-w-0 items-center gap-3.5 ${activeFolder ? 'max-sm:hidden' : ''}`}>
+              <h1 title={activeFolder ? folderName(activeFolder) : undefined} className="min-w-0 font-serif font-normal text-[36px] sm:text-[44px] md:text-[56px] leading-none truncate tracking-[-0.025em] text-black dark:text-white">{activeFolder ? folderName(activeFolder) : 'My Drops'}</h1>
               {(filesFetched && !(filesError && files.length === 0)) || filter === 'shared'
-                ? <span className="shrink-0 whitespace-nowrap text-[13px] px-[11px] py-1 rounded-full border border-black/15 dark:border-white/14 tabular">{scoped.length} {scoped.length === 1 ? 'drop' : 'drops'}</span>
+                ? <span className="shrink-0 whitespace-nowrap text-[13px] px-[11px] py-1 rounded-full border border-black/15 dark:border-white/14 tabular">
+                    {searchAll || filter === 'shared' ? `${filteredFiles.length} ${filteredFiles.length === 1 ? 'drop' : 'drops'}` : countLabel(childFolders.length, hereDrops)}
+                  </span>
                 : <span className="h-[26px] w-16 rounded-full bg-black/[0.05] dark:bg-white/[0.06] animate-pulse" aria-hidden="true" />}
             </div>
             <p className="hidden sm:block text-[15px] text-black/52 dark:text-white/52">
@@ -1123,11 +1212,13 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
           {newMenu && <DropActionsPopup anchor={newMenu} close={() => setNewMenu(null)}>
             {([
               ['Upload files', Upload, () => onPageChange('upload')],
+              ['Upload folder', FolderUp, uploadFolderHere],
               ['New note', FileText, () => onPageChange('text')],
-              ...((onCreateFolder || onNewFolder) ? [['New folder', FolderPlus, () => (onCreateFolder ? setDraftFolder(true) : onNewFolder?.())]] : []),
+              ['New folder', FolderPlus, () => setDraftFolder(true)],
             ] as [string, React.ComponentType<{ size: number }>, () => void][]).map(([label, Glyph, run]) => (
               <button key={label} role="menuitem" type="button" className={dropActionClass} onClick={() => { setNewMenu(null); run(); }}>
                 <Glyph size={15} />{label}
+                {label === 'Upload folder' && <span className="ml-auto rounded-full bg-[#5d52c4]/[0.12] px-[7px] py-px text-[10.5px] font-medium uppercase tracking-[0.06em] text-[#5d52c4] dark:bg-[#cfc9ff]/[0.14] dark:text-[#cfc9ff]">New</span>}
               </button>
             ))}
           </DropActionsPopup>}
@@ -1181,10 +1272,11 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                 return <>
                   {selectedSlugs.size > 0 && <button type="button" className={btn} onClick={downloadSelected} aria-label="Download" title="Download"><Download size={16} /><span className={label}>Download</span></button>}
                   {one && !one.shared_with_me && <button type="button" className={btn} onClick={() => openShareDialog({ slug: one.slug || one.id, name: one.name, storage_mode: one.storage_mode })} aria-label="Share" title="Share"><UserPlus size={16} /><span className={label}>Share</span></button>}
-                  {selectedSlugs.size > 0 && onUpdateFile && <button type="button" className={btn} onClick={() => setMovingSlugs([...selectedSlugs])} aria-label="Move to folder" title="Move to folder"><FolderOpen size={16} /><span className={label}>Move</span></button>}
+                  {(selectedSlugs.size > 0 || selectedFolders.size > 0) && onUpdateFile && <button type="button" className={btn} onClick={() => setMoving({ slugs: [...selectedSlugs], folders: [...selectedFolders] })} aria-label="Move to folder" title="Move to folder"><FolderOpen size={16} /><span className={label}>Move</span></button>}
                   {selectedSlugs.size > 0 && onUpdateFile && <button type="button" className={btn} onClick={starSelected} aria-label="Star" title="Star"><Star size={16} /><span className={label}>Star</span></button>}
                   {one && onUpdateFile && !one.shared_with_me && <button type="button" className={btn} onClick={() => setRenamingFile(one)} aria-label="Rename (F2)" title="Rename (F2)"><Pencil size={16} /><span className={label}>Rename</span></button>}
                   {selectedSlugs.size > 0 && <button type="button" disabled={bulkDeleting} className={`${btn} text-danger hover:!bg-red-500/15`} onClick={() => void handleBulkDelete()} aria-label="Move to Trash (Delete)" title="Move to Trash (Delete)"><Trash2 size={16} /><span className={label}>Trash</span></button>}
+                  {selectedFolders.size === 1 && selectedSlugs.size === 0 && <button type="button" className={btn} onClick={() => downloadFolderZip([...selectedFolders][0])} aria-label="Download as ZIP" title="Download as ZIP"><Download size={16} /><span className={label}>Download</span></button>}
                   {selectedFolders.size > 0 && <button type="button" disabled={bulkDeleting} className={`${btn} text-danger hover:!bg-red-500/15`} onClick={() => setDeletingFolders([...selectedFolders])} aria-label={`Delete ${selectedFolders.size} folders`}><Trash2 size={16} /><span className={label}>Delete folders</span></button>}
                   <button type="button" className={`${btn} hidden sm:flex`} onClick={() => selectAllVisible(filteredFiles)} title="Select all (Ctrl+A)">All</button>
                 </>;
@@ -1195,66 +1287,83 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
 
         <div className="flex gap-5 items-start">
         <div className="flex-1 min-w-0">
-        {((!activeFolder && !searchInput.trim() && filter === 'all' && folders.length > 0) || draftFolder) && (
+        {((!searchAll && filter === 'all' && childFolders.length > 0) || draftFolder) && (
           <section aria-labelledby="my-drops-folders" className="mb-6">
             <div className="mb-3 flex items-center justify-between gap-3">
               <h2 id="my-drops-folders" className="font-serif text-2xl">Folders</h2>
-              {(onCreateFolder || onNewFolder) && <button type="button" className="vb-glass-pill px-4 py-2 text-sm" onClick={() => (onCreateFolder ? setDraftFolder(true) : onNewFolder?.())}>New folder</button>}
+              <button type="button" className="vb-glass-pill px-4 py-2 text-sm" onClick={() => setDraftFolder(true)}>New folder</button>
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-              {draftFolder && onCreateFolder && (
-                <div className="flex min-h-[174px] items-center gap-4 rounded-2xl border border-[#cfc9ff]/50 bg-black/[0.025] dark:bg-white/[0.025] px-5">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3 2xl:grid-cols-4">
+              {draftFolder && (
+                <div className="col-span-2 sm:col-span-1 flex min-h-[120px] sm:min-h-[174px] items-center gap-4 rounded-2xl border border-[#cfc9ff]/50 bg-black/[0.025] dark:bg-white/[0.025] px-5">
                   <FolderOpen size={34} className="shrink-0 opacity-70" />
-                  <InlineFolderName className="flex-1 min-w-0" existing={folders} onCreate={onCreateFolder}
+                  <InlineFolderName className="flex-1 min-w-0" existing={childFolders.map(f => f.name)}
+                    onCreate={async name => { try { await createFolder(name, activeFolder); } catch (e) { throw new Error(folderErrorMessage(e, name)); } }}
                     onDone={() => setDraftFolder(false)} />
                 </div>
               )}
-              {[...folders].sort((a, b) => Number(starredFolders.includes(b)) - Number(starredFolders.includes(a))).map(name => {
-                const starred = starredFolders.includes(name);
-                const folderMenu = 'folder:' + name;
-                const contents = files.filter(file => file.folder === name);
+              {childFolders.map(node => {
+                const id = node.id;
+                const name = node.name;
+                const starred = stars.isStarred(id);
+                const folderMenu = 'folder:' + id;
+                const contents = files.filter(file => file.folder_id === id);
+                const over = drag.over === id && dragCount > 0;
+                const overOk = over && !!drag.items && dropVerdict(drag.items, id) === true;
                 return (
-                  <motion.div key={name} initial={reducedMotion ? false : { opacity: 0, y: 5 }}
+                  <motion.div key={id} initial={reducedMotion ? false : { opacity: 0, y: 5 }}
                     animate={{ opacity: 1, y: 0 }} whileHover={reducedMotion ? undefined : { y: -2 }}
-                    whileTap={reducedMotion ? undefined : { scale: 0.99 }} data-drop-folder={name} data-folder-peek={name} className={`relative isolate min-w-0 rounded-2xl ${menuFor === folderMenu ? 'z-40' : ''}`}
-                    onMouseEnter={() => setPreviewFolder(name)} onMouseLeave={() => setPreviewFolder(null)}>
+                    whileTap={reducedMotion ? undefined : { scale: 0.99 }} data-drop-folder={id} data-drop-label={name} data-drag-folder={id} data-drop-name={name} data-folder-peek={id}
+                    className={`vb-folder-card relative isolate min-w-0 rounded-2xl ${menuFor === folderMenu ? 'z-40' : ''}`}
+                    onMouseEnter={() => setPreviewFolder(id)} onMouseLeave={() => setPreviewFolder(null)}>
                     <CardPixels />
                     <CardLighting />
                     {starred && <StarBorder as="div" aria-hidden="true" className="vb-pin-border"
                       radius={16} color="#e2e2e2" trailColor="#8c8c8c" backgroundColor="transparent"
                       borderColor="var(--vb-pinned-edge)" glow={0.25} sparkle={false} />}
-                    <div aria-hidden="true" {...{ inert: '' }} className="pointer-events-none absolute inset-y-0 left-5 z-[3] flex w-36 items-center justify-center overflow-visible">
-                      <Folder size={0.45} variant="matte" color="#aaa1bc" paperColor="#ece6f5" tilt={0} intro={false}
-                        draggable={false} zoomOnClick={false} open={previewFolder === name && !reducedMotion && contents.length > 0}
+                    <div aria-hidden="true" {...{ inert: '' }} className={`vb-folder-art pointer-events-none absolute z-[3] flex items-center justify-center overflow-visible ${isPhone ? 'left-3 top-3 h-14 w-20' : 'inset-y-0 left-5 w-36'}`}>
+                      <Folder size={isPhone ? 0.26 : 0.45} variant="matte" color="#aaa1bc" paperColor="#ece6f5" tilt={0} intro={false}
+                        draggable={false} zoomOnClick={false} open={(overOk || (previewFolder === id && contents.length > 0)) && !reducedMotion}
                         items={contents.slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))} />
                     </div>
-                    <button type="button" aria-pressed={selectedFolders.has(name)} onClick={event => {
-                      if (event.ctrlKey || event.metaKey || selectMode) toggleFolderSelected(name); else onOpenFolder(name);
-                    }} onFocus={() => setPreviewFolder(name)} onBlur={() => setPreviewFolder(null)}
-                      className={`flex min-h-[174px] w-full flex-col justify-center gap-1 rounded-2xl border bg-black/[0.025] pl-40 pr-4 pt-8 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.06] ${selectedFolders.has(name) ? 'border-[#cfc9ff] ring-1 ring-[#cfc9ff]/40' : 'border-black/10 dark:border-white/10'}`}>
-                      <strong className="max-w-full truncate text-sm font-medium">{name}</strong>
-                      <span className="text-xs text-neutral-600 dark:text-neutral-400">{contents.length} {contents.length === 1 ? 'drop' : 'drops'}</span>
+                    {renamingFolder === id ? (
+                      <div className="vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-center gap-1 rounded-2xl border border-[#cfc9ff]/50 bg-black/[0.025] pl-3 pr-3 pt-[76px] sm:pl-40 sm:pr-4 sm:pt-8 dark:bg-white/[0.025]">
+                        <InlineFolderName initial={name} label="Folder name" existing={tree.children(node.parent_id).filter(f => f.id !== id).map(f => f.name)}
+                          onCreate={newName => commitFolderRename(id, newName)} onDone={() => setRenamingFolder(null)} />
+                      </div>
+                    ) : (
+                    <button type="button" data-drop-handle="" aria-pressed={selectedFolders.has(id)} onClick={event => {
+                      if (event.ctrlKey || event.metaKey || selectMode) toggleFolderSelected(id); else onOpenFolder(id);
+                    }} onFocus={() => setPreviewFolder(id)} onBlur={() => setPreviewFolder(null)}
+                      onKeyDown={event => { if (event.key === 'F2') { event.preventDefault(); setRenamingFolder(id); } else if (event.key === 'Delete') { event.preventDefault(); setDeletingFolders([id]); } }}
+                      className={`vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-end sm:justify-center gap-0.5 sm:gap-1 rounded-2xl border bg-black/[0.025] pb-3 pl-3 pr-3 pt-[76px] sm:pb-0 sm:pl-40 sm:pr-4 sm:pt-8 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.06] ${selectedFolders.has(id) ? 'border-[#cfc9ff] ring-1 ring-[#cfc9ff]/40' : 'border-black/10 dark:border-white/10'}`}>
+                      <strong className="max-w-full truncate text-[13.5px] sm:text-sm font-medium">{name}</strong>
+                      <span className="text-[11.5px] sm:text-xs text-neutral-600 dark:text-neutral-400">{countLabel(node.subfolders, node.drops)}</span>
+                      {overOk && <span className="mt-1 hidden items-center gap-1.5 text-[12px] font-medium text-[#5d52c4] dark:text-[#cfc9ff] sm:flex"><FolderMove size={14} />Move {dragCount === 1 ? '1 item' : `${dragCount} items`} into {name}</span>}
                     </button>
-                    <div className="absolute right-2 top-2 z-[4] flex gap-1" data-tile-menu>
-                      {selectMode && <button type="button" aria-label={`Select folder ${name}`} aria-pressed={selectedFolders.has(name)}
-                        onClick={() => toggleFolderSelected(name)} className={`grid size-8 place-items-center rounded-lg border ${selectedFolders.has(name) ? 'bg-[#cfc9ff] text-black border-transparent' : 'border-black/20 dark:border-white/20'}`}>
-                        {selectedFolders.has(name) && <Check size={15} />}
+                    )}
+                    <div className="absolute right-1.5 top-1.5 sm:right-2 sm:top-2 z-[4] flex gap-1" data-tile-menu>
+                      {selectMode && <button type="button" aria-label={`Select folder ${name}`} aria-pressed={selectedFolders.has(id)}
+                        onClick={() => toggleFolderSelected(id)} className={`grid size-8 place-items-center rounded-lg border ${selectedFolders.has(id) ? 'bg-[#cfc9ff] text-black border-transparent' : 'border-black/20 dark:border-white/20'}`}>
+                        {selectedFolders.has(id) && <Check size={15} />}
                       </button>}
                       <button type="button" aria-label={starred ? `Unstar folder ${name}` : `Star folder ${name}`} aria-pressed={starred}
-                        className="grid size-8 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
-                        onClick={() => saveFolderStars(starred ? starredFolders.filter(folder => folder !== name) : [...starredFolders, name])}>
+                        className="hidden sm:grid size-8 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+                        onClick={() => stars.toggle(id)}>
                         <Star size={16} className={starred ? 'fill-current text-[#a198d5] dark:text-[#e2deff]' : ''} />
                       </button>
                       <button type="button" aria-label={`More actions for folder ${name}`} aria-haspopup="menu" aria-expanded={menuFor === folderMenu}
                         className="grid size-8 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
                         onClick={event => toggleMenu(folderMenu, event.currentTarget)}><MoreHorizontal size={17} /></button>
                       {actionMenu?.key === folderMenu && <DropActionsPopup anchor={actionMenu.anchor} close={() => setActionMenu(null)}>
-                        <button role="menuitem" type="button" className={dropActionClass}
-                          onClick={() => { setActionMenu(null); setRenamingFolder(name); }}><Pencil size={15} />Rename folder</button>
-                        <button role="menuitem" type="button" className={dropActionClass}
-                          onClick={() => { setActionMenu(null); toggleFolderSelected(name); }}><CheckSquare size={15} />Select folder</button>
-                        <button role="menuitem" type="button" className={dropActionClass + ' !text-danger'}
-                          onClick={() => { setActionMenu(null); setDeletingFolders([name]); }}><Trash2 size={15} />Delete folder</button>
+                        {folderMenuItems(node).map(([label, Glyph, run, kbd, danger]) => (
+                          <React.Fragment key={label}>
+                            {danger && <div className="mx-1 my-1 h-px bg-black/[0.07] dark:bg-white/[0.08]" />}
+                            <button role="menuitem" type="button" className={dropActionClass + (danger ? ' !text-danger' : '')}
+                              onClick={() => { setActionMenu(null); run(); }}><Glyph size={15} />{label}
+                              {kbd && <kbd aria-hidden="true" className="ml-auto font-sans text-[11px] opacity-55">{kbd}</kbd>}</button>
+                          </React.Fragment>
+                        ))}
                       </DropActionsPopup>}
                     </div>
                   </motion.div>
@@ -1316,6 +1425,21 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                 </motion.button>
               )}
             </motion.div>
+          ) : filteredFiles.length === 0 && activeFolder ? (
+            childFolders.length > 0 || draftFolder ? null : (
+            <motion.div key="empty-folder" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
+              className="flex flex-col items-center gap-2 rounded-[22px] border border-dashed border-black/15 px-5 py-12 text-center dark:border-white/[0.14]">
+              <div aria-hidden="true" {...{ inert: '' }} className="pointer-events-none mb-1.5 flex h-24 w-32 items-center justify-center">
+                <Folder size={0.4} variant="matte" color="#aaa1bc" paperColor="#ece6f5" tilt={0} intro={false} draggable={false} zoomOnClick={false} items={[]} />
+              </div>
+              <h3 className="font-serif text-[28px] font-normal">This folder is empty</h3>
+              <p className="max-w-[360px] text-[13.5px] text-black/55 dark:text-white/55">Drop files or a whole folder here, or start with one of these.</p>
+              <div className="mt-2.5 flex flex-wrap justify-center gap-2">
+                <PrimaryAction type="button" onClick={() => onPageChange('upload')}><span className="flex items-center gap-1.5"><Upload size={16} />Upload files</span></PrimaryAction>
+                <button type="button" onClick={uploadFolderHere} className="inline-flex h-10 items-center gap-2 rounded-xl border border-black/15 px-3.5 text-[13.5px] font-medium hover:bg-black/[0.04] dark:border-white/[0.14] dark:hover:bg-white/[0.06]"><FolderUp size={16} />Upload folder</button>
+                <button type="button" onClick={() => setDraftFolder(true)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-black/15 px-3.5 text-[13.5px] font-medium hover:bg-black/[0.04] dark:border-white/[0.14] dark:hover:bg-white/[0.06]"><FolderPlus size={16} />New folder</button>
+              </div>
+            </motion.div>)
           ) : filteredFiles.length === 0 ? (
             <motion.div
               key="empty"
@@ -1389,7 +1513,6 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
             <motion.div key="list" className="flex items-start gap-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }}>
               <div className="min-w-0 flex-1"><DropsList
                 files={shownFiles}
-                folders={listFolders}
                 selectMode={selectMode}
                 selected={selectedSlugs}
                 onToggleSelect={toggleSelected}
@@ -1417,18 +1540,25 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
         </div>
       </div>
       {quickPreview}
-      {deletingFolders.length > 0 && (
-        <div role="dialog" aria-modal="true" aria-label="Delete folders" className="fixed inset-0 z-50 flex items-center justify-center vb-scrim p-6" onClick={() => !bulkDeleting && setDeletingFolders([])}>
+      {deletingFolders.length > 0 && (() => {
+        const nodes = deletingFolders.map(id => tree.byId.get(id)).filter((n): n is FolderNode => !!n);
+        const totals = nodes.reduce((acc, n) => { const t = subtreeTotals(tree.folders, n.id); return { folders: acc.folders + t.folders, drops: acc.drops + t.drops }; }, { folders: 0, drops: 0 });
+        const parts = [totals.folders ? `${totals.folders} ${totals.folders === 1 ? 'folder' : 'folders'}` : '', totals.drops ? `${totals.drops} ${totals.drops === 1 ? 'drop' : 'drops'}` : ''].filter(Boolean).join(', ');
+        const who = nodes.length === 1 ? `“${nodes[0].name}” and everything in it` : `${nodes.length} folders and everything in them`;
+        return (
+        <div role="dialog" aria-modal="true" aria-label="Delete folders" className="fixed inset-0 z-50 flex items-center justify-center vb-scrim p-6" onClick={() => !bulkDeleting && setDeletingFolders([])}
+          onKeyDown={event => { if (event.key === 'Escape' && !bulkDeleting) setDeletingFolders([]); }}>
           <div className="vb-drop-surface w-full max-w-md rounded-2xl p-8 text-center" onClick={event => event.stopPropagation()}>
-            <h2 className="mb-3 font-serif text-3xl">Delete {deletingFolders.length === 1 ? 'folder' : `${deletingFolders.length} folders`}?</h2>
-            <p className="mb-6 text-sm text-black/60 dark:text-white/60">{deletingFolders.join(', ')}. Files inside will stay in My Drops.</p>
+            <h2 className="mb-3 font-serif text-3xl">Delete {nodes.length === 1 ? 'folder' : `${nodes.length} folders`}?</h2>
+            <p className="mb-6 text-sm text-black/60 dark:text-white/60">{who}{parts ? ` (${parts})` : ''} go to Trash. You can restore them for 30 days.</p>
             <div className="flex justify-center gap-3">
-              <button type="button" disabled={bulkDeleting} onClick={() => setDeletingFolders([])} className="vb-glass-pill px-5 py-2">Cancel</button>
-              <button type="button" disabled={bulkDeleting} onClick={() => void handleDeleteFolders()} className="h-10 rounded-full bg-red-500/15 px-5 font-medium text-danger hover:bg-red-500/25 disabled:opacity-50">Delete {deletingFolders.length === 1 ? 'folder' : 'folders'}</button>
+              <button type="button" autoFocus disabled={bulkDeleting} onClick={() => setDeletingFolders([])} className="vb-glass-pill px-5 py-2">Cancel</button>
+              <button type="button" disabled={bulkDeleting} onClick={() => void handleDeleteFolders()} className="h-10 rounded-full bg-red-500/15 px-5 font-medium text-danger hover:bg-red-500/25 disabled:opacity-50">Delete {nodes.length === 1 ? 'folder' : 'folders'}</button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </motion.div>
   );
 };

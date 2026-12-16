@@ -16,7 +16,10 @@ export interface FileItem {
   /** Background upload status — undefined means 'done' (legacy records) */
   tg_upload_status?: 'pending' | 'uploading' | 'done' | 'failed';
   bg_upload_id?: string;
-  /** Organisation */
+  /** Organisation: folder id (lib/folders.ts); null / missing = top level ("My Drops"). */
+  folder_id?: string | null;
+  /** @deprecated Old flat folder name. The server now files drops by folder_id; App fills this with
+   *  the folder's path ("muj/Sem 5") only for screens that still read a string (FilePreviewPage). */
   folder?: string;
   starred?: boolean;
   tags?: string[];

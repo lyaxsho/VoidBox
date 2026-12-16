@@ -116,3 +116,17 @@ export const VolumeX = wrap(I.SoundOff);
 export const X = wrap(I.Xmark);
 export const XCircle = wrap(I.XmarkCircle);
 export const Zap = wrap(I.Flash);
+
+/** Drawn in the same stroke as the set (Iconoir has no folder-upload / folder-move glyphs). */
+function drawn(paths: string[]) {
+  const Drawn = ({ size = 20, strokeWidth = STROKE, ...rest }: IconProps) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth}
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...rest}>
+      {paths.map((d) => <path key={d} d={d} />)}
+    </svg>
+  );
+  return Drawn;
+}
+const FOLDER_D = 'M3.5 7.5a2 2 0 012-2h4l2 2.2h7a2 2 0 012 2V18a2 2 0 01-2 2h-13a2 2 0 01-2-2z';
+export const FolderUp = drawn([FOLDER_D, 'M12 16.5v-6M9.3 13L12 10.3 14.7 13']);
+export const FolderMove = drawn([FOLDER_D, 'M9 14h6M13 11.5l2.5 2.5-2.5 2.5']);

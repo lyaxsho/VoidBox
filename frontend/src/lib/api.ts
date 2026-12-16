@@ -189,7 +189,10 @@ export async function uploadFile(
     user_id?: string;
     upload_id?: string;
     thumbnail?: string;
+    /** @deprecated top-level folder by name (old flat folders); use folder_id. */
     folder?: string;
+    /** Folder id (lib/folders.ts); omit or '' for the top level. */
+    folder_id?: string | null;
     notes?: string;
     /** Who can open it: 'restricted' (default) or 'link'. */
     access?: 'restricted' | 'link';
@@ -205,7 +208,8 @@ export async function uploadFile(
     if (options?.user_id) formData.append('user_id', options.user_id);
     if (options?.upload_id) formData.append('upload_id', options.upload_id);
     if (options?.thumbnail) formData.append('thumbnail', options.thumbnail);
-    if (options?.folder) formData.append('folder', options.folder);
+    if (options?.folder_id) formData.append('folder_id', options.folder_id);
+    else if (options?.folder) formData.append('folder', options.folder);
     if (options?.notes) formData.append('notes', options.notes);
     if (options?.access) formData.append('access', options.access);
 

@@ -5,7 +5,8 @@ import React, { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import Glass from './Glass';
 import { motion } from 'framer-motion';
-import { Home, Upload, FileText, FolderOpen, LogOut, Bell, Info, Plus, User as UserIcon, ChevronLeft, ChevronRight } from './icons';
+import { Home, Upload, FileText, FolderOpen, LogOut, Bell, Info, Plus, User as UserIcon, ChevronLeft, ChevronRight, ChevronDown } from './icons';
+import { useFolders } from '../lib/folders';
 import type { FileItem } from '../types';
 import { User } from '../hooks/useAuth';
 import { PageType } from '../types';
@@ -34,9 +35,12 @@ interface SidebarProps {
   unreadNotificationsCount?: number;
   onNotificationClick?: () => void;
   files?: FileItem[];
+  /** @deprecated unused: the folder tree comes from lib/folders.ts. */
   folders?: string[];
+  /** Folder id being viewed in My Drops. */
   activeFolder?: string | null;
-  onOpenFolder?: (name: string) => void;
+  /** Folder id. */
+  onOpenFolder?: (id: string) => void;
   onNewFolder?: () => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
@@ -66,7 +70,6 @@ const Sidebar: React.FC<SidebarProps> = ({
   unreadNotificationsCount = 0,
   onNotificationClick,
   files = [],
-  folders = [],
   activeFolder = null,
   onOpenFolder,
   onNewFolder,
@@ -75,6 +78,13 @@ const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const [shownPage, setPending] = usePendingPage(currentPage);
   const reduce = useReducedMotion();
+  const tree = useFolders();
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    if (!activeFolder) return;
+    const up = tree.pathTo(activeFolder).slice(0, -1).map((f) => f.id);
+    if (up.some((id) => !expanded.has(id))) setExpanded((s) => new Set([...s, ...up]));
+  }, [activeFolder, tree.folders]); // eslint-disable-line react-hooks/exhaustive-deps
   // The logo is rendered with MetallicPaint wherever WebGL2 runs; the plain wordmark is the fallback.
   const [metal] = useState(() => !reduce && typeof document !== 'undefined' && !!document.createElement('canvas').getContext('webgl2'));
   // Rail mode (not pinned): hover or keyboard focus slides the full sidebar over the page.
@@ -181,8 +191,35 @@ const Sidebar: React.FC<SidebarProps> = ({
     );
   }
 
-  const folderNames = Array.from(new Set([...folders, ...(user?.folders || []), ...files.map((f) => f.folder || '').filter(Boolean)])).sort();
-  const folderCount = (name: string) => files.filter((f) => f.folder === name).length;
+  // Folder tree: top level, each expandable. The path to the open folder starts expanded.
+  const folderRows = (parentId: string | null, depth: number): React.ReactNode[] => tree.children(parentId).flatMap((f) => {
+    const active = activeFolder === f.id;
+    const kids = tree.children(f.id).length > 0;
+    const open = expanded.has(f.id);
+    const row = (
+      <div key={f.id} className="relative flex shrink-0 items-center">
+        {kids ? (
+          <button type="button" aria-label={open ? `Collapse ${f.name}` : `Expand ${f.name}`} aria-expanded={open}
+            onClick={() => setExpanded((s) => { const n = new Set(s); if (n.has(f.id)) n.delete(f.id); else n.add(f.id); return n; })}
+            className="absolute z-[1] grid size-6 place-items-center rounded-md text-black/45 hover:text-black dark:text-white/45 dark:hover:text-white" style={{ left: 6 + depth * 14 }}>
+            {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </button>
+        ) : null}
+        <button type="button" data-drop-folder={f.id} data-drop-label={f.name} onClick={() => onOpenFolder?.(f.id)}
+          aria-current={active ? 'page' : undefined} title={tree.pathString(f.id).slice(1)}
+          className={`vb-side-folder relative flex min-w-0 flex-1 items-center gap-2.5 h-9 pr-3.5 rounded-xl text-[14px] ${active ? 'text-black dark:text-white' : 'text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white'}`}
+          style={{ paddingLeft: 32 + depth * 14 }}>
+          {active && (
+            <motion.span layoutId="vb-side-lens" className="absolute inset-0 rounded-xl bg-black/[0.06] dark:bg-white/[0.09]" transition={{ type: 'spring', stiffness: 520, damping: 42 }} />
+          )}
+          <span className="relative w-2 h-2 shrink-0 rounded-[3px] border border-current opacity-70" />
+          <span className="relative truncate">{f.name}</span>
+          <span className="relative ml-auto text-xs tabular text-neutral-600 dark:text-neutral-400">{f.drops || ''}</span>
+        </button>
+      </div>
+    );
+    return [row, ...(kids && open ? folderRows(f.id, depth + 1) : [])];
+  });
   const initials = `${(user?.first_name?.[0] ?? '').toUpperCase()}${(user?.last_name?.[0] ?? '').toUpperCase()}` || 'V';
 
   function navRow(id: PageType, href: string, Icon: typeof Home, label: string, hint?: string) {
@@ -295,31 +332,12 @@ const Sidebar: React.FC<SidebarProps> = ({
               </IconAction>
             </div>
             <div className="flex flex-col gap-0.5 overflow-y-auto overscroll-contain min-h-0 flex-1 -mx-1 px-1 pb-2 [scrollbar-width:thin]">
-              {folderNames.length === 0 && (
+              {tree.loaded && tree.children(null).length === 0 && (
                 <button type="button" onClick={onNewFolder} className="text-left text-[13px] text-black/45 dark:text-white/40 px-3.5 py-2 rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.05]">
                   Group drops into folders
                 </button>
               )}
-              {folderNames.map((name) => {
-                const active = activeFolder === name;
-                return (
-                  <button
-                    key={name}
-                    type="button"
-                    data-drop-folder={name}
-                    onClick={() => onOpenFolder?.(name)}
-                    aria-current={active ? 'page' : undefined}
-                    className={`relative flex shrink-0 items-center gap-3 h-9 px-3.5 rounded-xl text-[14px] ${active ? 'text-black dark:text-white' : 'text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white'}`}
-                  >
-                    {active && (
-                      <motion.span layoutId="vb-side-lens" className="absolute inset-0 rounded-xl bg-black/[0.06] dark:bg-white/[0.09]" transition={{ type: 'spring', stiffness: 520, damping: 42 }} />
-                    )}
-                    <span className="relative w-2 h-2 shrink-0 rounded-[3px] border border-current opacity-70" />
-                    <span className="relative truncate">{name}</span>
-                    <span className="relative ml-auto text-xs tabular text-neutral-600 dark:text-neutral-400">{folderCount(name)}</span>
-                  </button>
-                );
-              })}
+              {folderRows(null, 0)}
             </div>
           </div>
         )}

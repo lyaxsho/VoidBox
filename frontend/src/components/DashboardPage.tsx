@@ -11,15 +11,20 @@ import { FolderOpen, FileText, Zap, Upload, Plus } from './icons';
 import { dropSize, fileKind, formatSize, relativeTime } from './DropsList';
 import { TiltCard } from './physics/TiltCard';
 import DashboardSearch from './DashboardSearch';
+import { useFolders } from '../lib/folders';
+import { useFolderStars } from '../hooks/useFolderStars';
+import { countLabel, subtreeTotals } from '../lib/folderCopy';
 
 interface Props {
   files: FileItem[];
-  folders: string[];
+  /** @deprecated unused: folders come from lib/folders.ts. */
+  folders?: string[];
   firstName?: string;
   userId: string;
   onPageChange: (page: PageType) => void;
   onOpenFile: (f: FileItem) => void;
-  onOpenFolder: (name: string) => void;
+  /** Folder id. */
+  onOpenFolder: (id: string) => void;
   onNewFolder: () => void;
   /** The drops list failed to load: show Retry instead of zeros. */
   loadError?: string | null;
@@ -54,14 +59,11 @@ const BUCKET_COLOR: Record<Bucket, string> = {
 const panel = 'rounded-[22px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]';
 
 /** Signed-in home: what is in the vault right now, at a glance. All numbers come from the user's drops. */
-const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onPageChange, onOpenFile, onOpenFolder, onNewFolder, loadError, onRetry, retrying }) => {
+const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange, onOpenFile, onOpenFolder, onNewFolder, loadError, onRetry, retrying }) => {
   const reduce = useReducedMotion();
-  const pinned = useMemo(() => {
-    try {
-      const saved: unknown = JSON.parse(localStorage.getItem(`voidbox-folder-stars:${userId}`) || '[]');
-      return new Set(Array.isArray(saved) ? saved.filter(name => typeof name === 'string') : []);
-    } catch { return new Set<string>(); }
-  }, [userId]);
+  const tree = useFolders();
+  const stars = useFolderStars(userId, tree.folders, tree.loaded);
+  const pinned = useMemo(() => new Set(stars.starred), [stars.starred]);
   const [hoverFolder, setHoverFolder] = React.useState<string | null>(null);
   const live = useMemo(() => files.filter((f) => !f.expiry_at || new Date(f.expiry_at).getTime() > Date.now()), [files]);
   const stats = useMemo(() => {
@@ -77,16 +79,17 @@ const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onP
       const bytes = live.filter((f) => created(f) >= start && created(f) < start + DAY).reduce((s, f) => s + (f.size || 0), 0);
       return { label: new Intl.DateTimeFormat('en', { weekday: 'short' }).format(new Date(start)), bytes, today: i === 6 };
     });
-    const folderNames = Array.from(new Set([...folders, ...live.map((f) => f.folder || '').filter(Boolean)]));
-    const topFolders = folderNames
-      .map((name) => ({ name, count: live.filter((f) => f.folder === name).length }))
-      .sort((a, b) => b.count - a.count)
+    // Starred folders first, then the fullest (drops anywhere inside).
+    const totals = (id: string) => subtreeTotals(tree.folders, id);
+    const topFolders = tree.folders
+      .map((f) => { const t = totals(f.id); return { id: f.id, name: f.name, folders: f.subfolders, count: t.drops, pinned: pinned.has(f.id) }; })
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.count - a.count)
       .slice(0, 3);
     const recent = [...live].sort((a, b) => created(b) - created(a)).slice(0, 4);
     return {
       drops: live.length,
       notes: live.filter((f) => f.type === 'note').length,
-      folders: folderNames.length,
+      folders: tree.folders.length,
       weekCount: week.length,
       weekBytes: week.reduce((s, f) => s + (f.size || 0), 0),
       total,
@@ -95,7 +98,7 @@ const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onP
       topFolders,
       recent,
     };
-  }, [live, folders]);
+  }, [live, tree, pinned]);
 
   const maxDay = Math.max(1, ...stats.days.map((d) => d.bytes));
   const C = 2 * Math.PI * 68;
@@ -124,7 +127,7 @@ const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onP
             <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Your vault, organized.</h1>
             <p className="text-[16px] text-black/55 dark:text-white/55">Files, notes and links, kept on Telegram.</p>
           </div>
-          <DashboardSearch files={files} folders={folders} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onSeeAll={() => onPageChange('library')} />
+          <DashboardSearch files={files} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onSeeAll={() => onPageChange('library')} />
           <button type="button" onClick={() => onPageChange('upload')} className="h-12 px-5 rounded-2xl flex items-center gap-2.5 text-[14.5px] font-semibold text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_10px_30px_-10px_rgba(185,177,245,0.6)] hover:brightness-105 active:translate-y-px">
             <Upload size={17} /> Upload
           </button>
@@ -205,20 +208,20 @@ const DashboardPage: React.FC<Props> = ({ files, folders, firstName, userId, onP
           <div className="flex items-baseline"><h2 className="font-serif font-normal text-[26px]">Folders</h2><button type="button" onClick={() => onPageChange('library')} className="ml-auto text-[14px] text-black/55 dark:text-white/55 hover:text-black dark:hover:text-white">Open My Drops</button></div>
           <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
             {stats.topFolders.map((f) => (
-              <div key={f.name} className="relative isolate h-[118px] overflow-hidden rounded-[22px]" onMouseEnter={() => setHoverFolder(f.name)} onMouseLeave={() => setHoverFolder(null)} onFocus={() => setHoverFolder(f.name)} onBlur={() => setHoverFolder(null)}>
+              <div key={f.id} className="relative isolate h-[118px] overflow-hidden rounded-[22px]" onMouseEnter={() => setHoverFolder(f.id)} onMouseLeave={() => setHoverFolder(null)} onFocus={() => setHoverFolder(f.id)} onBlur={() => setHoverFolder(null)}>
                 <CardLighting radius={22} />
-                {pinned.has(f.name) && <StarBorder as="div" className="vb-pin-border" aria-hidden="true"
+                {pinned.has(f.id) && <StarBorder as="div" className="vb-pin-border" aria-hidden="true"
                   color="#e2e2e2" trailColor="#8c8c8c" radius={22} borderColor="var(--vb-pinned-edge)"
                   backgroundColor="transparent" glow={0.25} sparkle={false} />}
                 <span className="absolute z-10 right-6 top-5 pointer-events-none" aria-hidden="true" {...{ inert: '' }}>
-                  <Folder size={0.3} variant="matte" items={live.filter(file => file.folder === f.name).slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))}
-                    open={hoverFolder === f.name && !reduce} tilt={0} intro={false} draggable={false} zoomOnClick={false} color="#aca4bd" />
+                  <Folder size={0.3} variant="matte" items={live.filter(file => file.folder_id === f.id).slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))}
+                    open={hoverFolder === f.id && !reduce} tilt={0} intro={false} draggable={false} zoomOnClick={false} color="#aca4bd" />
                 </span>
-              <button type="button" onClick={() => onOpenFolder(f.name)} className={`${panel} group relative overflow-hidden h-full w-full p-5 flex flex-col justify-end gap-1 text-left`}>
+              <button type="button" onClick={() => onOpenFolder(f.id)} className={`${panel} group relative overflow-hidden h-full w-full p-5 flex flex-col justify-end gap-1 text-left`}>
                 <svg aria-hidden="true" viewBox="0 0 300 118" preserveAspectRatio="none" className="absolute inset-0 w-full h-full opacity-60 group-hover:opacity-100 transition-opacity duration-500"><path d="M120 118 C 170 60, 230 40, 300 50" fill="none" className="stroke-black/30 dark:stroke-[#e6e2ff]/60" /><path d="M130 118 C 180 70, 236 52, 300 62" fill="none" className="stroke-black/15 dark:stroke-[#e6e2ff]/30" /></svg>
 
                 <strong className="relative font-medium text-[16px] truncate">{f.name}</strong>
-                <span className="relative text-[13px] text-black/50 dark:text-white/50">{f.count} {f.count === 1 ? 'item' : 'items'}</span>
+                <span className="relative text-[13px] text-black/50 dark:text-white/50">{countLabel(f.folders, f.count)}</span>
               </button>
               </div>
             ))}

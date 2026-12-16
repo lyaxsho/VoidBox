@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { FileItem } from '../types';
 import { BASE_URL, getDownloadToken } from '../lib/api';
+import { refreshFolders } from '../lib/folders';
 
 export function useUserFiles() {
   const [files, setFiles] = useState<FileItem[]>([]);
@@ -56,6 +57,8 @@ export function useUserFiles() {
       });
       setFiles(list);
       setError(null);
+      // Every mutation (upload, trash, restore, extract) reloads this list: keep folder counts in step.
+      void refreshFolders().catch(() => {});
       fetchedAt.current = Date.now();
     } catch (err) {
       setError(!navigator.onLine ? 'You’re offline.' : err instanceof Error && !/fetch/i.test(err.message) ? err.message : 'Couldn’t reach VoidBox.');
@@ -72,39 +75,22 @@ export function useUserFiles() {
   };
 
   /** Apply the server-confirmed update without rolling back edits to other drops. */
-  const updateFile = async (slug: string, patch: Partial<Pick<FileItem, 'folder' | 'starred' | 'tags' | 'name'>>) => {
+  const updateFile = async (slug: string, patch: Partial<Pick<FileItem, 'folder' | 'folder_id' | 'starred' | 'tags' | 'name'>>) => {
     const res = await fetch(`${BASE_URL}/mydrops/${encodeURIComponent(slug)}`, { method: 'PATCH', headers: authHeaders(), body: JSON.stringify(patch) });
     if (!res.ok) {
       throw new Error((await res.json().catch(() => ({}))).error || 'Could not update the drop');
     }
     const { file } = await res.json();
-    setFiles((prev) => prev.map((current) => ((current.slug || current.id) === slug ? { ...current, name: file.name ?? current.name, folder: file.folder, starred: file.starred, tags: file.tags } : current)));
+    setFiles((prev) => prev.map((current) => ((current.slug || current.id) === slug ? { ...current, name: file.name ?? current.name, folder_id: file.folder_id ?? null, starred: file.starred, tags: file.tags } : current)));
+    // Folder counts (sidebar, cards) change when a drop moves.
+    if ('folder_id' in patch || 'folder' in patch) void refreshFolders().catch(() => {});
   };
 
-  const createFolder = async (name: string): Promise<string[]> => {
-    const res = await fetch(`${BASE_URL}/folders`, { method: 'POST', headers: authHeaders(), body: JSON.stringify({ name }) });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Could not create the folder');
-    return data.folders || [];
+  /** Patch drops locally after a server-side move (lib/folders.ts moveDropToFolder). */
+  const patchLocal = (slugs: string[], patch: Partial<FileItem>) => {
+    const set = new Set(slugs);
+    setFiles((prev) => prev.map((f) => (set.has(f.slug || f.id) ? { ...f, ...patch } : f)));
   };
 
-  const renameFolder = async (from: string, name: string): Promise<string[]> => {
-    const res = await fetch(`${BASE_URL}/folders/${encodeURIComponent(from)}`, {
-      method: 'PATCH', headers: authHeaders(), body: JSON.stringify({ name }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Could not rename the folder');
-    setFiles(current => current.map(file => file.folder === from ? { ...file, folder: name } : file));
-    return data.folders;
-  };
-
-  const deleteFolder = async (name: string): Promise<string[]> => {
-    const res = await fetch(`${BASE_URL}/folders/${encodeURIComponent(name)}`, { method: 'DELETE', headers: authHeaders() });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Could not delete the folder');
-    setFiles(current => current.map(file => file.folder === name ? { ...file, folder: '' } : file));
-    return data.folders || [];
-  };
-
-  return { renameFolder, deleteFolder, files, setUserFiles, fetchUserFiles, fetchIfStale, error, loading, hasFetched, updateFile, createFolder };
+  return { files, setUserFiles, fetchUserFiles, fetchIfStale, error, loading, hasFetched, updateFile, patchLocal };
 }
