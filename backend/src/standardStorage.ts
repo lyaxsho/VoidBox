@@ -24,14 +24,15 @@ export function assertStandardAvailable() {
 export async function uploadViaStandardQueue(
   fileOrPath: Buffer | string,
   filename: string,
-  mimetype: string
+  mimetype: string,
+  caption?: string,
 ): Promise<TelegramFileInfo> {
   assertStandardAvailable();
   const buffer = typeof fileOrPath === 'string'
     ? await fs.readFile(fileOrPath)
     : fileOrPath;
   return standardUploadQueue.enqueue(() =>
-    sendFileToSharedChannel(buffer, filename, mimetype)
+    sendFileToSharedChannel(buffer, filename, mimetype, 3, caption)
   );
 }
 
@@ -44,7 +45,11 @@ export async function uploadChunkedViaQueue(
   fileOrPath: Buffer | string,
   filename: string,
   fileSize: number,
-  onChunk: (chunkIndex: number, totalChunks: number, tgInfo: TelegramFileInfo) => Promise<void>
+  onChunk: (chunkIndex: number, totalChunks: number, tgInfo: TelegramFileInfo) => Promise<void>,
+  /** Chunks already stored (a resumed push): not sent again. */
+  skip: Set<number> = new Set(),
+  /** Caption for each chunk (self-describing message, see uploadIntegrity.buildCaption). */
+  captionFor?: (chunkIndex: number) => string,
 ): Promise<void> {
   assertStandardAvailable();
   const isPath = typeof fileOrPath === 'string';
@@ -58,13 +63,16 @@ export async function uploadChunkedViaQueue(
 
   try {
     const promises: Promise<void>[] = [];
+    let aborted = false; // one chunk failed: chunks still queued don't start
     for (let i = 0; i < totalChunks; i++) {
       const chunkIndex = i;
+      if (skip.has(chunkIndex)) continue;
       const start = chunkIndex * STANDARD_CHUNK_SIZE;
       const chunkSize = Math.min(STANDARD_CHUNK_SIZE, size - start);
 
       promises.push(
         standardUploadQueue.enqueue(async () => {
+          if (aborted) throw new Error('aborted');
           let chunk: Buffer;
           if (fileHandle) {
             chunk = Buffer.alloc(chunkSize);
@@ -77,14 +85,17 @@ export async function uploadChunkedViaQueue(
           }
 
           const chunkFilename = `chunk_${chunkIndex}_${filename}`;
-          const tgInfo = await sendFileToSharedChannel(chunk, chunkFilename, 'application/octet-stream');
+          const tgInfo = await sendFileToSharedChannel(chunk, chunkFilename, 'application/octet-stream', 3, captionFor?.(chunkIndex));
           await onChunk(chunkIndex, totalChunks, tgInfo);
-        })
+        }).catch((err) => { aborted = true; throw err; })
       );
     }
 
-    // Wait for all chunks to upload
-    await Promise.all(promises);
+    // Let every chunk settle before failing: a chunk still in flight must not land after a retry started.
+    const settled = await Promise.allSettled(promises);
+    const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected' && (r.reason as any)?.message !== 'aborted')
+      ?? settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) throw failed.reason;
   } finally {
     if (fileHandle) {
       await fileHandle.close();

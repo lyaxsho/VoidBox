@@ -33,6 +33,18 @@ export interface IFile extends Document {
     access?: 'restricted' | 'link';
     /** Lowercase emails the owner shared the drop with. */
     shared_with?: string[];
+    /** SHA-256 (hex) of the whole file, set before it is pushed to Telegram. Unset on older drops. */
+    sha256?: string;
+    /** The push plan: byte range + SHA-256 of every Telegram part. Kept until the push is done, so a
+     *  restart resumes from the parts already confirmed (FileChunk rows) instead of starting over. */
+    part_plan?: { offset: number; size: number; sha256: string }[];
+    /** Random name the bytes are sent to Telegram under (the real name never goes to the shared bot). */
+    tg_filename?: string;
+    /** Push attempts so far (retries after network/rate-limit errors, and restarts). */
+    push_attempts?: number;
+    /** Last push error and its kind (see classifyUploadError in uploadIntegrity.ts). */
+    upload_error?: string;
+    upload_error_kind?: string;
 }
 
 const fileSchema = new Schema<IFile>({
@@ -57,6 +69,12 @@ const fileSchema = new Schema<IFile>({
     channel_id: { type: Number },
     access: { type: String, enum: ['restricted', 'link'] },
     shared_with: { type: [String], default: undefined, index: true },
+    sha256: { type: String },
+    part_plan: { type: [{ _id: false, offset: Number, size: Number, sha256: String }], default: undefined },
+    tg_filename: { type: String },
+    push_attempts: { type: Number },
+    upload_error: { type: String },
+    upload_error_kind: { type: String },
 });
 
 export const File = mongoose.model<IFile>('File', fileSchema);
@@ -157,6 +175,8 @@ export interface IUserFile extends Document {
     folder?: string;
     starred?: boolean;
     tags?: string[];
+    /** Copy of File.sha256 for per-user duplicate lookups. */
+    sha256?: string;
 }
 
 const userFileSchema = new Schema<IUserFile>({
@@ -177,9 +197,11 @@ const userFileSchema = new Schema<IUserFile>({
     folder: { type: String, default: '' },
     starred: { type: Boolean, default: false },
     tags: { type: [String], default: [] },
+    sha256: { type: String },
 });
 
 userFileSchema.index({ user_id: 1, created_at: -1 });
+userFileSchema.index({ user_id: 1, sha256: 1, size: 1 }, { partialFilterExpression: { sha256: { $exists: true } } });
 export const UserFile = mongoose.model<IUserFile>('UserFile', userFileSchema);
 
 export interface IFileChunk extends Document {
@@ -188,6 +210,8 @@ export interface IFileChunk extends Document {
     telegram_file_id: string;
     telegram_message_id: string;
     size: number;
+    /** SHA-256 of this part's bytes (unset on older drops). */
+    sha256?: string;
 }
 
 const fileChunkSchema = new Schema<IFileChunk>({
@@ -196,6 +220,7 @@ const fileChunkSchema = new Schema<IFileChunk>({
     telegram_file_id: { type: String, default: '' },
     telegram_message_id: { type: String, required: true },
     size: { type: Number, required: true },
+    sha256: { type: String },
 });
 fileChunkSchema.index({ file_slug: 1, chunk_index: 1 }, { unique: true });
 

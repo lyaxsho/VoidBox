@@ -11,9 +11,10 @@ import {
   downloadParts,
   deleteMessage,
 } from './telegram.js';
-import { acquireClient, releaseClient, invalidateClient, secureMaxBytes, MAX_UPLOAD_BYTES, TELEGRAM_FILE_MAX } from './telegramPool.js';
-import { isBotMtprotoConfigured, botChannelId, botSessionString, getBotClient } from './botMtproto.js';
-import { uploadPartsInWorker, splitParts } from './secureUpload.js';
+import { acquireClient, releaseClient, invalidateClient, MAX_UPLOAD_BYTES, TELEGRAM_FILE_MAX } from './telegramPool.js';
+import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto.js';
+import { splitParts } from './secureUpload.js';
+import { startPush } from './telegramPush.js';
 import {
   streamBotFileToResponse,
   downloadBotFileBuffer,
@@ -33,8 +34,8 @@ import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MA
 import { sendShareInvite } from './email.js';
 import { getTracks, subtitleFile, subtitleStatus, streamConverted, dropMedia } from './media.js';
 import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, type IUser } from './models.js';
-import { initUploadProgress, updateUploadProgress, markUploadDone, markUploadFailed, getUploadProgress } from './uploadProgressStore.js';
-import { registerBgUpload, completeBgUpload, failBgUpload, getBgUpload } from './bgUploadStore.js';
+import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
+import { registerBgUpload } from './bgUploadStore.js';
 import crypto from 'crypto';
 import { registerSseClient, unregisterSseClient } from './sse.js';
 import path from 'path';
@@ -189,23 +190,8 @@ router.get('/limits', (_req, res) => {
   res.json({ maxUploadBytes: MAX_UPLOAD_BYTES, telegramPartBytes: TELEGRAM_FILE_MAX });
 });
 
-/**
- * A new upload whose Telegram step failed must not stay in the owner's vault as a normal drop.
- * Its vault entry and temp copy go now. The File row stays 'failed' for a while so the uploader's
- * poll of GET /file/:slug can see what happened, then it goes too. The app retries by sending the
- * file again, so nothing else needs the temp copy.
- */
-const FAILED_UPLOAD_KEEP_MS = 10 * 60 * 1000;
-export async function discardFailedUpload(slug: string, tempPath: string | undefined, uploadId: string, error: string) {
-  markUploadFailed(uploadId, error.slice(0, 300));
-  await File.updateOne({ slug }, { tg_upload_status: 'failed', $unset: { bg_upload_id: '', temp_file_path: '' } }).catch(() => {});
-  await Promise.allSettled([
-    UserFile.deleteMany({ slug }),
-    FileChunk.deleteMany({ file_slug: slug }),
-    tempPath ? fs.unlink(tempPath) : Promise.resolve(),
-  ]);
-  setTimeout(() => { File.deleteOne({ slug, tg_upload_status: 'failed' }).catch(() => {}); }, FAILED_UPLOAD_KEEP_MS).unref?.();
-}
+// Failed pushes: discardFailedUpload lives in telegramPush.ts (it also deletes parts already sent).
+export { discardFailedUpload } from './telegramPush.js';
 
 /** Largest upload this account may send now (also checked when a resumable session starts). */
 export function uploadMaxBytes(secure: boolean): number {
@@ -326,10 +312,6 @@ export async function handleUpload(req: Request, res: Response) {
     if (!tempPath) {
       return res.status(400).json({ error: 'Temp file path missing — cannot use worker upload.' });
     }
-    // One Telegram file per part: 2000 MiB, or 4000 MiB when the linked account has Premium.
-    const secureParts = splitParts(size, await secureMaxBytes(effectiveSession!));
-    const multiPart = secureParts.length > 1;
-
     try {
       // 1. Create DB records immediately with status='pending'
       await File.create({ access,
@@ -342,7 +324,7 @@ export async function handleUpload(req: Request, res: Response) {
         bg_upload_id: uploadId,
         download_count: 0,
         channel_id: effectiveChannelId,
-        ...(multiPart && { is_chunked: true, total_chunks: secureParts.length, part_transport: 'mtproto' }),
+        tg_filename: uniqueName,
         ...(expiry_at && { expiry_at }),
       });
       await UserFile.create({
@@ -376,44 +358,9 @@ export async function handleUpload(req: Request, res: Response) {
       file: { name, size, mimetype, created_at: new Date().toISOString(), download_count: 0, expiry_at: expiry_at ?? null },
     });
 
-    // 4. Fire-and-forget background Telegram upload
+    // 4. Background push to Telegram (telegramPush.ts: hashes, resumable parts, retries).
     console.log(`[bg-upload] starting secure upload | slug=${slug} | size=${(size/1024/1024).toFixed(1)}MB`);
-    setImmediate(async () => {
-      try {
-        await File.updateOne({ slug }, { tg_upload_status: 'uploading' });
-        const stored = await uploadPartsInWorker({
-          sessionStr: effectiveSession!,
-          channelId: effectiveChannelId!,
-          filePath: tempPath,
-          filename: uniqueName,
-          mimetype,
-          fileSize: size,
-          uploadId,
-          parts: secureParts,
-        });
-        if (multiPart) {
-          await FileChunk.insertMany(stored.map((p, i) => ({
-            file_slug: slug, chunk_index: i, telegram_file_id: p.file_id, telegram_message_id: p.message_id, size: p.size,
-          })));
-        }
-        const tgInfo = stored[0];
-        await File.updateOne({ slug }, {
-          ...(multiPart ? {} : { telegram_file_id: tgInfo.file_id, telegram_message_id: tgInfo.message_id }),
-          tg_upload_status: 'done',
-          $unset: { temp_file_path: '', bg_upload_id: '' },
-        });
-        markUploadDone(uploadId);
-        completeBgUpload(slug);
-        console.log(`[bg-upload] secure upload done | slug=${slug} | msg_id=${tgInfo.message_id}`);
-        // Clean up temp file now that it's safely on Telegram
-        fs.unlink(tempPath).catch(err => console.error(`[bg-upload] temp cleanup error: ${err?.message}`));
-      } catch (err: any) {
-        const msg = err?.message || String(err);
-        console.error(`[bg-upload] secure upload FAILED | slug=${slug} | error=${msg}`);
-        failBgUpload(slug);
-        await discardFailedUpload(slug, tempPath, uploadId, msg);
-      }
-    });
+    startPush(slug, { session: effectiveSession! });
 
     return;
   }
@@ -497,10 +444,9 @@ export async function handleUpload(req: Request, res: Response) {
   }
 
   // Standard storage: the shared bot over MTProto (≤2000 MiB parts) when configured, else Bot API chunks.
+  // telegramPush.ts makes the part plan; the counts here are only for the first progress numbers.
   const viaMtproto = isBotMtprotoConfigured();
-  const mtParts = viaMtproto ? splitParts(size, TELEGRAM_FILE_MAX) : [];
-  const totalChunks = viaMtproto ? mtParts.length : size > STANDARD_CHUNK_SIZE ? Math.ceil(size / STANDARD_CHUNK_SIZE) : 1;
-  const isChunked = viaMtproto || size > STANDARD_CHUNK_SIZE;
+  const totalChunks = viaMtproto ? splitParts(size, TELEGRAM_FILE_MAX).length : size > STANDARD_CHUNK_SIZE ? Math.ceil(size / STANDARD_CHUNK_SIZE) : 1;
 
   try {
     // Create DB records immediately
@@ -509,10 +455,9 @@ export async function handleUpload(req: Request, res: Response) {
       telegram_file_id: '',
       telegram_message_id: '',
       storage_mode,
-      is_chunked: isChunked,
-      ...(isChunked && { total_chunks: totalChunks }),
-      ...(viaMtproto && { part_transport: 'mtproto' }),
       tg_upload_status: 'pending',
+      tg_filename: uniqueName,
+      ...(viaMtproto && { part_transport: 'mtproto' }),
       temp_file_path: tempPath,
       bg_upload_id: uploadId,
       download_count: 0,
@@ -548,67 +493,9 @@ export async function handleUpload(req: Request, res: Response) {
     file: { name, size, mimetype, created_at: new Date().toISOString(), download_count: 0, expiry_at: expiry_at ?? null },
   });
 
-  // Fire-and-forget background Bot API upload
-  console.log(`[bg-upload] starting standard upload | slug=${slug} | size=${(size/1024/1024).toFixed(1)}MB | chunked=${isChunked}`);
-  setImmediate(async () => {
-    try {
-      await File.updateOne({ slug }, { tg_upload_status: 'uploading' });
-
-      if (viaMtproto) {
-        const stored = await uploadPartsInWorker({
-          sessionStr: await botSessionString(),
-          channelId: botChannelId(),
-          filePath: tempPath,
-          filename: uniqueName,
-          mimetype,
-          fileSize: size,
-          uploadId,
-          parts: mtParts,
-        });
-        await FileChunk.insertMany(stored.map((p, i) => ({
-          file_slug: slug, chunk_index: i, telegram_file_id: p.file_id, telegram_message_id: p.message_id, size: p.size,
-        })));
-        await File.updateOne({ slug }, { tg_upload_status: 'done', $unset: { temp_file_path: '', bg_upload_id: '' } });
-      } else if (isChunked) {
-        await uploadChunkedViaQueue(uploadSource, uniqueName, size, async (chunkIndex, _total, tgInfo) => {
-          const chunkBytes = Math.min(STANDARD_CHUNK_SIZE, size - chunkIndex * STANDARD_CHUNK_SIZE);
-          updateUploadProgress(uploadId, chunkBytes);
-          console.log(`[bg-upload] chunk ${chunkIndex + 1}/${totalChunks} | slug=${slug}`);
-          await FileChunk.create({
-            file_slug: slug,
-            chunk_index: chunkIndex,
-            telegram_file_id: tgInfo.file_id,
-            telegram_message_id: tgInfo.message_id,
-            size: chunkBytes,
-          });
-        });
-        await File.updateOne({ slug }, {
-          tg_upload_status: 'done',
-          $unset: { temp_file_path: '', bg_upload_id: '' },
-        });
-      } else {
-        const tgInfo = await uploadViaStandardQueue(uploadSource, uniqueName, mimetype);
-        if (!tgInfo?.file_id) throw new Error('Upload did not return a file_id.');
-        updateUploadProgress(uploadId, size);
-        await File.updateOne({ slug }, {
-          telegram_file_id: tgInfo.file_id,
-          telegram_message_id: tgInfo.message_id,
-          tg_upload_status: 'done',
-          $unset: { temp_file_path: '', bg_upload_id: '' },
-        });
-      }
-
-      markUploadDone(uploadId);
-      completeBgUpload(slug);
-      console.log(`[bg-upload] standard upload done | slug=${slug}`);
-      fs.unlink(tempPath).catch(err => console.error(`[bg-upload] temp cleanup error: ${err?.message}`));
-    } catch (err: any) {
-      const msg = err?.message || String(err);
-      console.error(`[bg-upload] standard upload FAILED | slug=${slug} | error=${msg}`);
-      failBgUpload(slug);
-      await discardFailedUpload(slug, tempPath, uploadId, msg);
-    }
-  });
+  // Background push to Telegram (telegramPush.ts: hashes, resumable parts, retries).
+  console.log(`[bg-upload] starting standard upload | slug=${slug} | size=${(size/1024/1024).toFixed(1)}MB`);
+  startPush(slug);
 }
 router.post('/upload', handleUpload);
 
@@ -641,6 +528,8 @@ router.get('/file/:slug', async (req, res) => {
       tg_upload_status: file.tg_upload_status ?? 'done',
       bg_upload_id: file.bg_upload_id,
       channel_id: file.channel_id,
+      sha256: file.sha256 ?? null,
+      ...(file.upload_error_kind && { upload_error_kind: file.upload_error_kind }),
     });
   } catch (err) {
     console.error('File info error:', err);

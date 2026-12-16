@@ -188,13 +188,13 @@ app.get('/api/queue-stats', requireAdmin, (req, res) => {
 connectDB()
   .then(async () => {
     if (!isDev) startFleetTelemetry();
-    // Background uploads live in this process only: any still "pending"/"uploading" at boot died with
-    // the last process (deploy, crash). They are discarded like any failed upload (gone from My Drops);
-    // ones whose bytes came from a resumable session that survived on disk can be completed again.
+    // Pushes to Telegram still "pending"/"uploading" at boot were cut off by the last process (deploy,
+    // crash). If their temp file survived they continue from the last part Telegram confirmed; if not,
+    // they are discarded like any failed upload (a resumable session with all its bytes can be completed again).
     const stuck = await recoverInterruptedUploads()
       .catch((err) => { console.error('[boot] could not clean up interrupted uploads:', err); return null; });
-    if (stuck?.discarded || stuck?.resumable) {
-      console.warn(`[boot] uploads interrupted by the last restart: ${stuck.discarded} discarded, ${stuck.resumable} kept resumable`);
+    if (stuck?.discarded || stuck?.resumable || stuck?.resumed) {
+      console.warn(`[boot] uploads interrupted by the last restart: ${stuck.resumed} resumed from the last stored part, ${stuck.discarded} discarded, ${stuck.resumable} kept resumable`);
     }
     const onListening = () => {
       console.log(`VoidBox backend listening on port ${PORT}`);

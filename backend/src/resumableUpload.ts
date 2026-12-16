@@ -24,7 +24,8 @@ import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import rateLimit from 'express-rate-limit';
 import { extractAuth } from './jwtAuth.js';
-import { resolveSecureMode, uploadMaxBytes, handleUpload, discardFailedUpload } from './routes.js';
+import { resolveSecureMode, uploadMaxBytes, handleUpload } from './routes.js';
+import { discardFailedUpload, resumeInterruptedPushes } from './telegramPush.js';
 import { File, UserFile, FileChunk } from './models.js';
 import { getActiveTempPaths } from './bgUploadStore.js';
 
@@ -186,23 +187,41 @@ router.put('/upload/resumable/:id', chunkLimiter, async (req: Request, res: Resp
   if (offset !== have) { req.resume(); return res.status(409).json({ error: 'Offset mismatch.', offset: have }); }
   if (offset + length > s.size) { req.resume(); return res.status(400).json({ error: 'Chunk goes past the end of the file.' }); }
 
+  // Optional end-to-end check of this chunk: the app sends the SHA-256 of the bytes it read.
+  const wantHash = typeof req.headers['x-chunk-sha256'] === 'string' ? req.headers['x-chunk-sha256'].toLowerCase() : '';
+  if (wantHash && !/^[0-9a-f]{64}$/.test(wantHash)) { req.resume(); return res.status(400).json({ error: 'Bad X-Chunk-SHA256.' }); }
+  const hasher = wantHash ? crypto.createHash('sha256') : null;
   let written = 0;
   const counter = new Transform({
     transform(chunk: Buffer, _enc, cb) {
       written += chunk.length;
       if (written > length) return cb(new Error('Body longer than Content-Length'));
+      hasher?.update(chunk);
       cb(null, chunk);
     },
   });
-  const done = pipeline(req, counter, fsSync.createWriteStream(partPath(s.id), { flags: 'a' }));
-  const entry = { req, done: done.then(() => undefined) };
+  // The hash check (and cutting off a bad chunk) happens inside `done`, so a PUT that replaces this one
+  // (it awaits previous.done) never starts appending before the file is back at a known length.
+  let badChunk = false;
+  const done = pipeline(req, counter, fsSync.createWriteStream(partPath(s.id), { flags: 'a' }))
+    .then(() => undefined, () => undefined) // dropped/replaced: whatever reached the disk counts (unless hashed)
+    .then(async () => {
+      if (!hasher) return;
+      if (written === length && hasher.digest('hex') === wantHash) return;
+      // Damaged (or, with a hash, a partial chunk we can't check): keep only what was confirmed before it.
+      badChunk = written === length;
+      await fs.truncate(partPath(s.id), offset).catch(() => {});
+    });
+  const entry = { req, done };
   writers.set(s.id, entry);
   try {
     await done;
-  } catch {
-    // Connection dropped or replaced. Whatever reached the disk counts; the app asks for the offset again.
   } finally {
     if (writers.get(s.id) === entry) writers.delete(s.id);
+  }
+  if (badChunk) {
+    if (!res.headersSent && !res.destroyed) res.status(422).json({ error: 'Chunk failed its integrity check.', code: 'integrity', offset });
+    return;
   }
   const now = await receivedBytes(s.id);
   if (!res.headersSent && !res.destroyed) res.json({ offset: now ?? 0 });
@@ -301,16 +320,19 @@ export async function cleanupResumableSessions(now = Date.now()): Promise<number
 }
 
 /**
- * Boot: background uploads run in this process only, so any drop still pending/uploading (or left
- * failed) died with the last process. They leave My Drops like every other failed upload. If the
+ * Boot: a push still pending/uploading was cut off by the last process. If its temp file is intact it
+ * resumes from the last confirmed part (telegramPush.ts). The rest (and drops left failed) leave My
+ * Drops like every other failed upload. If the
  * bytes came from a resumable session and are still on disk, the session reopens with every byte
  * received: the app's Retry only has to call complete again.
  */
-export async function recoverInterruptedUploads(): Promise<{ discarded: number; resumable: number }> {
+export async function recoverInterruptedUploads(): Promise<{ discarded: number; resumable: number; resumed: number }> {
   const stuck = await File.find({ tg_upload_status: { $in: ['pending', 'uploading', 'failed'] } })
-    .select('slug temp_file_path').lean();
+    .select('slug temp_file_path size bg_upload_id tg_upload_status').lean() as Array<{ slug: string; temp_file_path?: string; size?: number; bg_upload_id?: string; tg_upload_status?: string }>;
+  // Pushes whose bytes are still on disk continue from the last part Telegram confirmed (telegramPush.ts).
+  const { resumed, notResumed } = await resumeInterruptedPushes(stuck.filter((f) => f.tg_upload_status !== 'failed'));
   let discarded = 0, resumable = 0;
-  for (const f of stuck as Array<{ slug: string; temp_file_path?: string }>) {
+  for (const f of [...notResumed, ...stuck.filter((f) => f.tg_upload_status === 'failed')]) {
     const tp = f.temp_file_path;
     const inResumable = tp && path.resolve(path.dirname(tp)) === path.resolve(RESUMABLE_DIR);
     const session = inResumable ? await readSession(path.basename(tp!, '.part')) : null;
@@ -324,5 +346,5 @@ export async function recoverInterruptedUploads(): Promise<{ discarded: number; 
       discarded++;
     }
   }
-  return { discarded, resumable };
+  return { discarded, resumable, resumed: resumed.length };
 }

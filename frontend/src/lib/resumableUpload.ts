@@ -87,7 +87,19 @@ function isTransient(err: any): boolean {
   if (err?.isAbort) return false;
   if (err?.isNetworkError) return true;
   const s = err?.status;
-  return s === 408 || s === 429 || (typeof s === 'number' && s >= 500 && s !== 501 && s !== 507);
+  // 422 = the chunk arrived damaged (failed its SHA-256 check): the server dropped it, send it again.
+  return s === 408 || s === 422 || s === 429 || (typeof s === 'number' && s >= 500 && s !== 501 && s !== 507);
+}
+
+/** SHA-256 (hex) of a chunk, so the server can check the bytes it got. Null where WebCrypto is missing. */
+async function chunkSha256(blob: Blob): Promise<string | null> {
+  try {
+    if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+    const d = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+    return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return null;
+  }
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -111,7 +123,7 @@ function whenOnline(signal?: AbortSignal): Promise<void> {
 }
 
 /** PUT one chunk at `offset`; reports absolute bytes on the server side of the wire. Resolves with the new offset. */
-function putChunk(id: string, offset: number, blob: Blob, onBytes: (n: number) => void, signal?: AbortSignal): Promise<number> {
+function putChunk(id: string, offset: number, blob: Blob, onBytes: (n: number) => void, signal?: AbortSignal, sha256?: string | null): Promise<number> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(abortError(signal));
     const xhr = new XMLHttpRequest();
@@ -140,6 +152,7 @@ function putChunk(id: string, offset: number, blob: Blob, onBytes: (n: number) =
     xhr.open('PUT', `${BASE_URL}/upload/resumable/${encodeURIComponent(id)}?offset=${offset}`);
     for (const [k, v] of Object.entries(authHeaders())) xhr.setRequestHeader(k, v);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    if (sha256) xhr.setRequestHeader('X-Chunk-SHA256', sha256);
     arm();
     xhr.send(blob);
   });
@@ -220,8 +233,8 @@ export async function uploadResumable(file: File, opts: ResumableOptions): Promi
 
   while (offset < file.size) {
     try {
-      const next = await putChunk(id, offset, file.slice(offset, Math.min(file.size, offset + chunkBytes)),
-        (n) => { opts.onProgress?.(n, file.size); }, signal);
+      const blob = file.slice(offset, Math.min(file.size, offset + chunkBytes));
+      const next = await putChunk(id, offset, blob, (n) => { opts.onProgress?.(n, file.size); }, signal, await chunkSha256(blob));
       if (failures || next > offset) opts.onWaiting?.(null);
       failures = 0;
       offset = next;

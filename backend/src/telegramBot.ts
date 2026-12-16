@@ -6,7 +6,9 @@ import { TelegramFileInfo } from './types.js';
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHANNEL_ID = process.env.TELEGRAM_CHANNEL_ID;
 
-const API_URL = BOT_TOKEN ? `https://api.telegram.org/bot${BOT_TOKEN}` : '';
+// TELEGRAM_BOT_API_BASE: a self-hosted Bot API server (or a fake one in tests). Default: Telegram's.
+const API_BASE = (process.env.TELEGRAM_BOT_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '');
+const API_URL = BOT_TOKEN ? `${API_BASE}/bot${BOT_TOKEN}` : '';
 
 export function isStandardStorageConfigured(): boolean {
   return Boolean(BOT_TOKEN && CHANNEL_ID);
@@ -43,6 +45,7 @@ export async function sendFileToSharedChannel(
   filename: string,
   mimetype: string,
   maxRetries = 3,
+  caption?: string,
 ): Promise<TelegramFileInfo> {
   assertBotConfigured();
 
@@ -65,7 +68,7 @@ export async function sendFileToSharedChannel(
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const result = await postToTelegram(fileBuffer, filename, mimetype, endpoint, fileField);
+      const result = await postToTelegram(fileBuffer, filename, mimetype, endpoint, fileField, caption);
       return result; // ← success, return immediately
     } catch (error: unknown) {
       lastError = error;
@@ -89,7 +92,7 @@ export async function sendFileToSharedChannel(
         fileField = 'document';
         console.warn('[telegram] sendPhoto failed, falling back to sendDocument');
         try {
-          const result = await postToTelegram(fileBuffer, filename, mimetype, endpoint, fileField);
+          const result = await postToTelegram(fileBuffer, filename, mimetype, endpoint, fileField, caption);
           return result;
         } catch (fallbackErr: unknown) {
           const fbStatus = (fallbackErr as any)?.response?.status;
@@ -120,9 +123,11 @@ async function postToTelegram(
   mimetype: string,
   endpoint: string,
   fileField: string,
+  caption?: string,
 ): Promise<TelegramFileInfo> {
   const formData = new FormData();
   formData.append('chat_id', CHANNEL_ID!);
+  if (caption) formData.append('caption', caption);
   formData.append(fileField, fileBuffer, { filename, contentType: mimetype });
   const res = await axios.post(`${API_URL}/${endpoint}`, formData, {
     headers: formData.getHeaders(),
@@ -221,7 +226,7 @@ export async function pipeSlice(url: string, from: number, to: number, res: Resp
 export async function streamBotFileToResponse(fileId: string, res: Response, options: StandardStreamOptions): Promise<void> {
   assertBotConfigured();
   const filePath = await getBotFilePath(fileId);
-  const downloadUrl = `https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`;
+  const downloadUrl = `${API_BASE}/file/bot${BOT_TOKEN}/${filePath}`;
   const { start, end } = writeStreamHeaders(res, options);
   await pipeSlice(downloadUrl, start, end, res);
   res.end();
@@ -230,7 +235,7 @@ export async function streamBotFileToResponse(fileId: string, res: Response, opt
 export async function downloadBotFileBuffer(fileId: string): Promise<Buffer> {
   assertBotConfigured();
   const filePath = await getBotFilePath(fileId);
-  const downloadUrl = `https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`;
+  const downloadUrl = `${API_BASE}/file/bot${BOT_TOKEN}/${filePath}`;
   const tgRes = await axios.get(downloadUrl, { responseType: 'arraybuffer' });
   return Buffer.from(tgRes.data);
 }
@@ -266,7 +271,7 @@ export async function streamChunkedBotFileToResponse(
     const chunkEnd = chunkStart + size - 1;
     if (chunkEnd >= start) {
       const filePath = await getBotFilePath(chunks[i].telegram_file_id);
-      const downloadUrl = `https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`;
+      const downloadUrl = `${API_BASE}/file/bot${BOT_TOKEN}/${filePath}`;
       await pipeSlice(downloadUrl, Math.max(start, chunkStart) - chunkStart, Math.min(end, chunkEnd) - chunkStart, res);
     }
     chunkStart += size;
@@ -282,7 +287,7 @@ export async function downloadChunkedBotFileBuffer(
   const buffers: Buffer[] = [];
   for (const chunk of chunks) {
     const filePath = await getBotFilePath(chunk.telegram_file_id);
-    const downloadUrl = `https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`;
+    const downloadUrl = `${API_BASE}/file/bot${BOT_TOKEN}/${filePath}`;
     const tgRes = await axios.get(downloadUrl, { responseType: 'arraybuffer' });
     buffers.push(Buffer.from(tgRes.data));
   }

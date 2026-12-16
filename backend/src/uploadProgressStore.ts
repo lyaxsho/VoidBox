@@ -9,6 +9,10 @@ export interface UploadProgressEntry {
   /** Set when the storage step failed; the drop was discarded and the app should offer Retry. */
   failed?: boolean;
   error?: string;
+  /** network | rate_limit | telegram_rejected | integrity | storage_full | source_gone | auth | unknown */
+  errorKind?: string;
+  /** Set while a failed attempt waits to be tried again (the drop is kept). */
+  retrying?: { kind: string; attempt: number; nextAt: number };
 }
 
 const store = new Map<string, UploadProgressEntry>();
@@ -41,16 +45,22 @@ export function markUploadDone(uploadId: string): void {
   if (entry) entry.done = true;
 }
 
-export function markUploadFailed(uploadId: string, error: string): void {
+export function markUploadFailed(uploadId: string, error: string, kind?: string): void {
   const entry = store.get(uploadId);
   // This text is served by the public progress endpoint: never let a token-bearing error through.
-  if (entry) { entry.failed = true; entry.error = redact(error); }
+  if (entry) { entry.failed = true; entry.error = redact(error); entry.errorKind = kind; delete entry.retrying; }
+}
+
+export function setUploadRetrying(uploadId: string, kind: string, attempt: number, nextAt: number): void {
+  const entry = store.get(uploadId);
+  if (entry) entry.retrying = { kind, attempt, nextAt };
 }
 
 export function setUploadProgressBytes(uploadId: string, processedBytes: number): void {
   const entry = store.get(uploadId);
   if (!entry) return;
   entry.processedBytes = processedBytes;
+  delete entry.retrying; // bytes moving again
 }
 
 export function getUploadProgress(uploadId: string): UploadProgressEntry | null {
