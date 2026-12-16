@@ -170,11 +170,9 @@ const MoveDialog: React.FC<Props> = ({ open, title, subtitle, currentId, disable
   useEffect(() => {
     if (!open) return;
     setError(''); setBusy(false); setCreating(false);
-    // Start on the parent of where the items are (the likeliest destination), when it can be picked.
-    if (currentId === undefined) { setTarget(undefined); return; }
-    const parent = currentId === null ? undefined : (tree.byId.get(currentId)?.parent_id ?? null);
-    setTarget(parent !== undefined && !(parent && disabled.has(parent)) ? parent : undefined);
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Nothing picked at first: "Move here" stays off until the user chooses somewhere else.
+    setTarget(undefined);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !creating) { e.stopPropagation(); onClose(); } };
@@ -183,7 +181,10 @@ const MoveDialog: React.FC<Props> = ({ open, title, subtitle, currentId, disable
   }, [open, onClose, creating]);
 
   const where = target === undefined ? '' : ['My Drops', ...tree.pathTo(target).map((f) => f.name)].join(' / ');
-  const canMove = target !== undefined && !busy && !(currentId !== undefined && target === currentId) &&!(target && disabled.has(target));
+  const isHere = target !== undefined && currentId !== undefined && (target ?? null) === (currentId ?? null);
+  const canMove = target !== undefined && !busy && !creating && !isHere && !(target && disabled.has(target));
+  // "New folder here" with nothing picked creates at the top level; if it's cancelled, unpick again.
+  const forcedRoot = useRef(false);
   const go = async () => {
     if (!canMove) return;
     setBusy(true); setError('');
@@ -211,13 +212,14 @@ const MoveDialog: React.FC<Props> = ({ open, title, subtitle, currentId, disable
                   {subtitle && <small className="mt-1 block font-sans text-[13px] tracking-normal text-black/58 dark:text-white/58">{subtitle}</small>}
                 </h2>
                 <FolderTreePicker className="mt-3.5 max-h-[46dvh] overflow-y-auto" value={target} onChange={setTarget}
-                  currentId={currentId} disabledIds={disabled} creating={creating} onCreateDone={() => setCreating(false)} />
+                  currentId={currentId} disabledIds={disabled} creating={creating}
+                  onCreateDone={() => { setCreating(false); if (forcedRoot.current) setTarget((t) => (t === null ? undefined : t)); forcedRoot.current = false; }} />
                 <p className="mt-3 min-h-[19px] text-[12.5px] text-black/58 dark:text-white/58">
-                  {target !== undefined && <>Moving to <b className="font-medium text-black dark:text-white">{where}</b></>}
+                  {target !== undefined && !isHere && <>Moving to <b className="font-medium text-black dark:text-white">{where}</b></>}
                 </p>
                 {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
                 <div className="mt-4 flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center">
-                  <button type="button" className={ghost} disabled={creating || busy} onClick={() => { if (target === undefined) setTarget(null); setCreating(true); }}>
+                  <button type="button" className={ghost} disabled={creating || busy} onClick={() => { if (target === undefined) { forcedRoot.current = true; setTarget(null); } setCreating(true); }}>
                     <FolderPlus size={16} />New folder here
                   </button>
                   <span className="hidden flex-1 sm:block" />
