@@ -674,7 +674,14 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     catch (e) { throw new Error(folderErrorMessage(e, name)); }
   };
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
-  const [showTrash, setShowTrash] = useState(false);
+  // Trash opens as a panel: /library?trash=1 (the sidebar's Trash item) opens it too.
+  const [showTrash, setShowTrash] = useState(() => new URLSearchParams(window.location.search).get('trash') === '1');
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('trash') !== '1') return;
+    setShowTrash(true);
+    const url = new URL(window.location.href); url.searchParams.delete('trash');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search);
+  });
   const [discard, setDiscard] = useState<{id: string; name: string} | null>(null);
   const [undo, setUndo] = useState<{ operation: string; count: number; expiresAt: number; label?: string } | null>(null);
   useEffect(() => {
