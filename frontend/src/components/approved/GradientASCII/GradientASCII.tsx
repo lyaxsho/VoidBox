@@ -891,7 +891,13 @@ const GradientASCII = ({
       wake();
     };
 
-    const resizeObserver = new ResizeObserver(resize);
+    // Coalesce size changes (sidebar tween / window drag): the canvas stretches via CSS meanwhile;
+    // reallocating a full-page WebGL canvas every frame dropped frames.
+    let resizeTimer = 0;
+    const resizeObserver = new ResizeObserver(() => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(resize, 120);
+    });
     resizeObserver.observe(container);
     const intersection = new IntersectionObserver(entries => {
       visible = entries.some(entry => entry.isIntersecting);
@@ -912,6 +918,7 @@ const GradientASCII = ({
       disposed = true;
       cancelAnimationFrame(raf);
       wakeRef.current = null;
+      window.clearTimeout(resizeTimer);
       resizeObserver.disconnect();
       intersection.disconnect();
       window.removeEventListener('pointermove', onPointerMove);

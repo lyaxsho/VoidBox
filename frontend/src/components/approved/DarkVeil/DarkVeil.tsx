@@ -551,7 +551,15 @@ export const DarkVeil = ({
       wake();
     };
 
-    const resizeObserver = new ResizeObserver(resize);
+    // Coalesce size changes: while the box is resizing (the sidebar tween changes the page width
+    // every frame, or a window drag) the canvas just stretches via CSS; the buffers are
+    // reallocated and redrawn once the size has held for a moment. Reallocating a full-page
+    // WebGL canvas per frame was what made the sidebar animation drop frames.
+    let resizeTimer = 0;
+    const resizeObserver = new ResizeObserver(() => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(resize, 120);
+    });
     resizeObserver.observe(container);
     const intersection = new IntersectionObserver(entries => {
       visible = entries.some(entry => entry.isIntersecting);
@@ -583,6 +591,7 @@ export const DarkVeil = ({
     return () => {
       cancelAnimationFrame(raf);
       wakeRef.current = null;
+      window.clearTimeout(resizeTimer);
       resizeObserver.disconnect();
       intersection.disconnect();
       window.removeEventListener('pointermove', onPointerMove);

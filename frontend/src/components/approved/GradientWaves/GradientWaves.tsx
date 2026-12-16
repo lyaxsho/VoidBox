@@ -651,7 +651,12 @@ export default function GradientWaves({
       wake();
     });
     visibility.observe(container);
-    const sizes = new ResizeObserver(measure);
+    // Coalesce size changes (sidebar tween / window drag); the canvas stretches via CSS meanwhile.
+    let measureTimer = 0;
+    const sizes = new ResizeObserver(() => {
+      window.clearTimeout(measureTimer);
+      measureTimer = window.setTimeout(measure, 120);
+    });
     sizes.observe(container);
     measure();
     document.addEventListener('visibilitychange', wake);
@@ -665,6 +670,7 @@ export default function GradientWaves({
       wakeRef.current = null;
       document.removeEventListener('visibilitychange', wake);
       visibility.disconnect();
+      window.clearTimeout(measureTimer);
       sizes.disconnect();
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerdown', onDown);
