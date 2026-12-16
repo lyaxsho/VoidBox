@@ -43,6 +43,7 @@ const { json } = pkg;
 const UPLOAD_TEMP_DIR_PATH = process.env.UPLOAD_TEMP_DIR || path.join(os.tmpdir(), 'voidbox_uploads');
 import router, { isMediaRead } from './routes.js';
 import resumableRouter, { recoverInterruptedUploads } from './resumableUpload.js';
+import tokensRouter, { patAuth } from './apiTokens.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
 import { connectDB } from './db.js';
@@ -88,6 +89,8 @@ app.use(fileUpload({
 // A multipart file lands on disk before any route runs. Delete it when the request ends unless
 // the upload handler handed it to a background upload (401, 413, 429, aborted, wrong route...).
 app.use(sweepRequestTempFiles);
+// Personal access tokens (vbp_…): checked + scoped here, then routes see the owner's short-lived JWT.
+app.use('/api', patAuth);
 
 // Timeout for all requests:
 // - Upload / Download endpoints: 2h (covers large file transfers; Telegram stream runs in background)
@@ -156,6 +159,7 @@ app.use('/api/auth/resend-verification', emailCodeSendLimiter);
 
 app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api/tokens', tokensRouter);
 app.use('/api', resumableRouter);
 app.use('/api', router);
 
