@@ -59,6 +59,21 @@ export function startPush(slug: string, opts: { session?: string } = {}): void {
   });
 }
 
+/**
+ * At most PUSH_CONCURRENCY pushes run at once (default 3); the rest wait as 'pending'. A folder of
+ * 500 files or an extracted archive would otherwise start 500 Telegram uploads (and worker threads)
+ * together on a 1 GB server.
+ */
+const MAX_PUSHES = Math.max(1, parseInt(process.env.PUSH_CONCURRENCY || '3', 10) || 3);
+let activePushes = 0;
+const pushWaiters: (() => void)[] = [];
+async function withPushSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activePushes >= MAX_PUSHES) await new Promise<void>((r) => pushWaiters.push(r));
+  activePushes++;
+  try { return await fn(); } finally { activePushes--; pushWaiters.shift()?.(); }
+}
+export function pushQueueStats() { return { active: activePushes, waiting: pushWaiters.length, max: MAX_PUSHES }; }
+
 export function isPushRunning(slug: string): boolean {
   return running.has(slug);
 }
@@ -110,11 +125,16 @@ async function runPush(slug: string): Promise<void> {
     const tempPath: string | undefined = file.temp_file_path;
     const uploadId: string = file.bg_upload_id || '';
     const attempt = (file.push_attempts ?? 0) + 1;
-    await File.updateOne({ slug }, { tg_upload_status: 'uploading', push_attempts: attempt });
+    await File.updateOne({ slug }, { push_attempts: attempt });
 
     try {
       if (!tempPath) throw Object.assign(new Error('The uploaded bytes are gone from the server.'), { code: 'ENOENT' });
-      await pushOnce(file, tempPath, uploadId, attempt);
+      // The slot is held per attempt: a push sleeping in retry backoff doesn't block the queue.
+      await withPushSlot(async () => {
+        // 'uploading' only once it really starts; queued pushes stay 'pending'.
+        await File.updateOne({ slug, tg_upload_status: { $in: ['pending', 'uploading'] } }, { tg_upload_status: 'uploading' });
+        return pushOnce(file, tempPath, uploadId, attempt);
+      });
       return;
     } catch (err: any) {
       if (err instanceof DropRemoved) return abandonPush(snap!);
