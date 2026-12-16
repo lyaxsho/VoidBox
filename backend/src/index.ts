@@ -45,6 +45,7 @@ import router, { isMediaRead } from './routes.js';
 import resumableRouter, { recoverInterruptedUploads } from './resumableUpload.js';
 import tokensRouter, { patAuth } from './apiTokens.js';
 import foldersRouter, { migrateLegacyFolders, isInternalRead } from './folders.js';
+import extractRouter from './extract.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
 import { connectDB } from './db.js';
@@ -163,6 +164,7 @@ app.use('/api/admin', adminRouter);
 app.use('/api/tokens', tokensRouter);
 app.use('/api', resumableRouter);
 app.use('/api', foldersRouter);
+app.use('/api', extractRouter);
 app.use('/api', router);
 
 app.get('/', (req, res) => {
