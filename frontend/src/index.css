@@ -601,8 +601,8 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
 /* Logo: the serif mark on the rail, the wordmark once open. */
 .vb-spine-logo { position: absolute; left: 12px; top: 18px; width: 48px; height: 48px; border-radius: 14px; }
 .vb-spine-mark { position: absolute; inset: 0; display: grid; place-items: center; font-size: 28px; line-height: 1; color: var(--sp-ink); }
-.vb-spine-word { position: absolute; left: -16px; top: -4px; width: 80px; height: 80px; max-width: none; object-fit: contain; opacity: 0; pointer-events: none; }
-.vb-spine.is-wide .vb-spine-word { left: 0; }
+/* 96 px wordmark centred in the 222 px panel: left = (panel - 96) / 2 - 12 (logo link offset), moved by a transform. */
+.vb-spine-word { position: absolute; left: -24px; top: -10px; width: 96px; height: 96px; max-width: none; object-fit: contain; opacity: 0; pointer-events: none; }
 /* Toggle: inside the rail under the logo, top right of the panel once open. */
 .vb-spine-toggle { position: absolute; z-index: 5; left: 20px; top: 78px; }
 

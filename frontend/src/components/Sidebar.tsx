@@ -136,7 +136,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     if (markRef.current) markRef.current.style.opacity = String(Math.max(0, 1 - t * 2.5));
     if (wordRef.current) {
       wordRef.current.style.opacity = String(Math.min(1, Math.max(0, t * 2.5 - 1.5)));
-      wordRef.current.style.transform = `translateX(${(75 * t).toFixed(2)}px)`;
+      wordRef.current.style.transform = `translateX(${(75 * t).toFixed(2)}px)`; // (222-72)/2
       wordRef.current.style.pointerEvents = t > 0.9 ? 'auto' : 'none';
     }
     root.style.width = `${edge + 2}px`;
