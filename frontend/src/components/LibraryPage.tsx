@@ -6,6 +6,7 @@ import Folder from './approved/Folder/Folder';
 import TiltedCard from './approved/TiltedCard/TiltedCard';
 import PixelCard from './approved/PixelCard/PixelCard';
 import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useLibraryDrag, type DragItems } from '../hooks/useLibraryDrag';
 import { useReducedMotion } from 'framer-motion';
 import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
@@ -674,14 +675,17 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     catch (e) { throw new Error(folderErrorMessage(e, name)); }
   };
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
-  // Trash opens as a panel: /library?trash=1 (the sidebar's Trash item) opens it too.
-  const [showTrash, setShowTrash] = useState(() => new URLSearchParams(window.location.search).get('trash') === '1');
-  useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('trash') !== '1') return;
-    setShowTrash(true);
-    const url = new URL(window.location.href); url.searchParams.delete('trash');
-    window.history.replaceState(window.history.state, '', url.pathname + url.search);
-  });
+  // Trash is a panel kept in the URL (/library?trash=1): the sidebar's Trash item opens it from any
+  // page, including My Drops itself, and Back closes it.
+  const trashLocation = useLocation();
+  const trashNavigate = useNavigate();
+  const showTrash = new URLSearchParams(trashLocation.search).get('trash') === '1';
+  const setShowTrash = (open: boolean) => {
+    const params = new URLSearchParams(trashLocation.search);
+    if (open) params.set('trash', '1'); else params.delete('trash');
+    const query = params.toString();
+    trashNavigate(trashLocation.pathname + (query ? `?${query}` : ''), { replace: !open });
+  };
   const [discard, setDiscard] = useState<{id: string; name: string} | null>(null);
   const [undo, setUndo] = useState<{ operation: string; count: number; expiresAt: number; label?: string } | null>(null);
   useEffect(() => {

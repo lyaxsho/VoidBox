@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { Glass } from './Glass';
 import { User } from '../hooks/useAuth';
 import { PageType } from '../types';
 import { usePendingPage } from '../hooks/usePendingPage';
@@ -18,6 +19,20 @@ import { Bell, ChevronLeft, ChevronRight, FileText, FolderOpen, Home, Image as I
  */
 
 type Icon = typeof Home;
+
+/** Filled glyphs for the open page (evenodd: inner detail is cut out, not drawn over). */
+const SOLID: Record<string, string> = {
+  home: 'M3 10 12 3l9 7v11h-6v-6H9v6H3z',
+  upload: 'M12 2.5 6.5 8h3.75v8h3.5V8h3.75zM4 15.5h2.5V19h11v-3.5H20v6H4z',
+  library: 'M2.5 5.5A1.5 1.5 0 0 1 4 4h5.6L12 6.5h8A1.5 1.5 0 0 1 21.5 8v10.5A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5z',
+  text: 'M5 2.5h14A1.5 1.5 0 0 1 20.5 4v16a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 20V4A1.5 1.5 0 0 1 5 2.5zM8 7.25v1.5h8v-1.5zM8 11.25v1.5h8v-1.5zM8 15.25v1.5h5.5v-1.5z',
+  media: 'M3.5 3.5h17a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1h-17a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1zM16 6.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5 18l4.5-5.2 3.6 3.7 2.1-2.2L19 18z',
+  trash: 'M9 2.5h6v2h5v2H4v-2h5zM5.5 8h13l-1 12.6a1.5 1.5 0 0 1-1.5 1.4H8a1.5 1.5 0 0 1-1.5-1.4zM9.75 11v7h1.5v-7zM12.75 11v7h1.5v-7z',
+  policies: 'M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zM11.2 10.5v6.5h1.6v-6.5zM12 6.8a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z',
+};
+const Solid = ({ id }: { id: string }) => (
+  <svg viewBox="0 0 24 24" width={20} height={20} aria-hidden="true" className="vb-spine-ic"><path d={SOLID[id]} fill="currentColor" fillRule="evenodd" /></svg>
+);
 interface NavItem { id: PageType | 'trash' | 'links'; href: string; label: string; desc: string; icon: Icon; hint?: string }
 
 const STEP = 52;        // nav pitch
@@ -35,6 +50,11 @@ function shape(a: number, H: number) {
   const curves = `C${edge - f * 0.6} 0 ${w} ${h * 0.47} ${w} ${h} V${H - h} C${w} ${H - h * 0.47} ${edge - f * 0.6} ${H} ${edge} ${H}`;
   return { t, w, edge, rim: `M${edge} 0 ${curves}`, d: `M0 0 H${edge} ${curves} H0 Z` };
 }
+
+/** Hover lens: VoidBox liquid glass. Always mounted so its refraction map is ready. */
+const Lens = ({ radius }: { radius: number }) => (
+  <Glass as="span" aria-hidden="true" radius={radius} bezel={12} strength={36} className="vb-spine-glass-lens" />
+);
 
 interface SidebarProps {
   currentPage: PageType;
@@ -56,6 +76,8 @@ const Sidebar: React.FC<SidebarProps> = ({
   unreadNotificationsCount = 0, onNotificationClick, collapsed = true, onToggleCollapse,
 }) => {
   const [shownPage, setPending] = usePendingPage(currentPage);
+  const location = useLocation();
+  const trashOpen = currentPage === 'library' && new URLSearchParams(location.search).get('trash') === '1';
   const expanded = !collapsed;
 
   const items: NavItem[] = user ? [
@@ -139,9 +161,8 @@ const Sidebar: React.FC<SidebarProps> = ({
   const [hot, setHot] = useState(-1);
 
   const show = (i: number, y: number) => {
-    if (wide || expanded) return;
     setHot(i);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (wide || expanded || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     itemRefs.current.forEach((el, j) => {
       if (!el) return;
       const dist = j * STEP + CENTER - y;
@@ -155,6 +176,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     itemRefs.current.forEach((el) => { if (el) el.style.transform = ''; });
   };
   useEffect(() => { reset(); }, [expanded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [footHot, setFootHot] = useState<string | null>(null);
 
   const onNavMove = (e: React.PointerEvent) => {
     if (e.pointerType === 'touch') return;
@@ -169,13 +191,14 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const name = user ? ([user.first_name, user.last_name].filter(Boolean).join(' ') || user.email) : '';
   const initials = user ? (`${(user.first_name?.[0] ?? '').toUpperCase()}${(user.last_name?.[0] ?? '').toUpperCase()}` || (user.email?.[0] ?? 'V').toUpperCase()) : '';
-  const hotItem = hot >= 0 ? items[hot] : null;
+  const hotItem = hot >= 0 && !wide && !expanded ? items[hot] : null;
   const svgRef = (i: number) => (el: SVGSVGElement | null) => { svgRefs.current[i] = el; };
   const shapeRef = (i: number) => (el: SVGPathElement | null) => { shapeRefs.current[i] = el; };
 
   const footRow = (Icon: Icon, label: string, onClick: (() => void) | undefined, extra?: React.ReactNode) => (
-    <button type="button" className="vb-spine-item vb-spine-static" onClick={onClick} aria-label={label} title={wide ? undefined : label}>
-      <span className="vb-spine-lens" aria-hidden="true" />
+    <button type="button" className={`vb-spine-item vb-spine-static ${footHot === label ? 'is-hot' : ''}`} onClick={onClick} aria-label={label} title={wide ? undefined : label}
+      onPointerEnter={() => setFootHot(label)} onPointerLeave={() => setFootHot(null)}>
+      <Lens radius={wide ? 14 : 16} />
       <Icon size={20} className="vb-spine-ic" />{extra}
       <span className="vb-spine-perm" aria-hidden="true">{label.replace(/,.*/, '')}</span>
     </button>
@@ -244,7 +267,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       <nav ref={navRef} aria-label="Main" className="vb-spine-nav" style={{ height: items.length * STEP }}
         onPointerMove={onNavMove} onPointerLeave={reset}>
         {items.map((it, i) => {
-          const active = shownPage === it.id;
+          const active = it.id === 'trash' ? trashOpen : shownPage === it.id && !(it.id === 'library' && trashOpen);
           const Icon = it.icon;
           return (
             <Link key={it.id} to={it.href} ref={(el) => { itemRefs.current[i] = el; }}
@@ -255,8 +278,8 @@ const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => { if (it.id !== 'trash' && it.id !== 'links') setPending(it.id as PageType); }}
               onFocus={() => show(i, i * STEP + CENTER)}
               onBlur={reset}>
-              <span className="vb-spine-lens" aria-hidden="true" />
-              <Icon size={20} className="vb-spine-ic" />
+              <Lens radius={wide ? 14 : 16} />
+              {active && SOLID[it.id] ? <Solid id={it.id} /> : <Icon size={20} className="vb-spine-ic" />}
               <span className="vb-spine-perm" aria-hidden={!wide}>{it.label}</span>
               {it.hint && <kbd className="vb-spine-kbd" aria-hidden="true">{it.hint}</kbd>}
             </Link>
@@ -264,7 +287,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      <div className={`vb-spine-label vb-glass-pill ${hotItem ? 'show' : ''}`} aria-hidden="true" style={{ top: NAV_TOP + Math.max(0, hot) * STEP + CENTER }}>
+      <div className={`vb-spine-label ${hotItem ? 'show' : ''}`} aria-hidden="true" style={{ top: NAV_TOP + Math.max(0, hot) * STEP + CENTER }}>
         {hotItem && (
           <React.Fragment key={hot}>
             <strong>{[...hotItem.label].map((c, j) => <span key={j} style={{ animationDelay: `${j * 19}ms` }}>{c === ' ' ? ' ' : c}</span>)}</strong>
@@ -278,7 +301,8 @@ const Sidebar: React.FC<SidebarProps> = ({
           <>
             {onNotificationClick && footRow(Bell, unreadNotificationsCount ? `Notifications, ${unreadNotificationsCount} unread` : 'Notifications', onNotificationClick,
               unreadNotificationsCount > 0 ? <i className="vb-spine-dot" /> : null)}
-            <button type="button" className="vb-spine-account" onClick={() => setProfileOpen?.(true)} aria-haspopup="dialog" aria-label="Account and settings" title={wide ? undefined : 'Account and settings'}>
+            <button type="button" className={`vb-spine-account ${footHot === 'account' ? 'is-hot' : ''}`} onPointerEnter={() => setFootHot('account')} onPointerLeave={() => setFootHot(null)} onClick={() => setProfileOpen?.(true)} aria-haspopup="dialog" aria-label="Account and settings" title={wide ? undefined : 'Account and settings'}>
+              <Lens radius={wide ? 14 : 16} />
               {user.photo_url ? <img src={user.photo_url} alt="" className="vb-spine-avatar object-cover" /> : <span className="vb-spine-avatar">{initials}</span>}
               <span className="vb-spine-who" aria-hidden="true">
                 <span>{name}</span>
