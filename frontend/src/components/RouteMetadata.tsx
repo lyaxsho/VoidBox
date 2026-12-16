@@ -16,6 +16,8 @@ const pages: Record<string, { title: string; description: string; publicPath?: s
   },
   '/library': { title: 'My Drops | VoidBox', description: 'Find and organise files and notes in your vault.' },
   '/media': { title: 'Media | VoidBox', description: 'Every photo and video in your vault, by upload month.' },
+  '/links': { title: 'Links | VoidBox', description: 'Every share link you made, across your drops.' },
+  '/settings/developer': { title: 'Developer | VoidBox', description: 'Access tokens and API docs.' },
   '/upload': { title: 'Upload Files | VoidBox', description: 'Choose where to store your files and when their links expire.' },
   '/text': { title: 'Write a Note | VoidBox', description: 'Create a note and share it by link.' },
   '/preview': { title: 'File Preview | VoidBox', description: 'View or download a VoidBox file.' },
@@ -29,6 +31,7 @@ export default function RouteMetadata({ pathname }: { pathname: string }) {
   useEffect(() => {
     const page = Object.prototype.hasOwnProperty.call(pages, pathname) ? pages[pathname] : /^\/file\/[^/]+$/.test(pathname)
       ? pages['/preview']
+      : /^\/s\/[^/]+$/.test(pathname) ? { title: 'Shared file | VoidBox', description: 'A file shared with you through VoidBox.' }
       : { title: 'Page Not Found | VoidBox', description: 'The requested VoidBox page could not be found.' };
     document.title = page.title;
 

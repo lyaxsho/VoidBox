@@ -4,7 +4,8 @@ import JellyRadio from './approved/JellyRadio/JellyRadio';
 import Modal from './Modal';
 import { PrimaryAction } from './approved/controls';
 import { CloseButton, FieldError, ModalPanel } from './ModalKit';
-import { Bell, Calendar, KeyRound, LogOut, Moon, Send, Sun } from './icons';
+import { Bell, Calendar, Code, KeyRound, LogOut, Moon, Send, Sun } from './icons';
+import { Link as RouterLink } from 'react-router-dom';
 import { useToast } from './Toast';
 
 interface ProfileMenuProps {
@@ -288,6 +289,10 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
             </div>
           </section>
         )}
+
+        <RouterLink to="/settings/developer" onClick={onClose} className="vbm-chip mt-4 !h-12 no-underline text-inherit">
+          <Code size={16} /><span>Developer<small className="block vbm-row-t2 leading-tight">Access tokens and API docs</small></span>
+        </RouterLink>
 
         <div className="vbm-signout">
           <span className="vbm-sub">Signed in on this device</span>

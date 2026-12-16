@@ -10,6 +10,9 @@ const DashboardPage = lazy(() => import('./components/DashboardPage'));
 const UploadPage = lazy(() => import('./components/UploadPage'));
 const TextDropPage = lazy(() => import('./components/TextDropPage'));
 const LibraryPage = lazy(() => import('./components/LibraryPage'));
+const LinksPage = lazy(() => import('./components/LinksPage'));
+const DeveloperPage = lazy(() => import('./components/DeveloperPage'));
+const PublicLinkPage = lazy(() => import('./components/PublicLinkPage'));
 const MediaPage = lazy(() => import('./components/MediaPage'));
 const LoginPage = lazy(() => import('./components/LoginPage'));
 // Link Telegram: preloaded once the account is known to be unlinked, and rendered directly (no
@@ -102,6 +105,8 @@ const PAGE_PATHS: Record<PageType, string> = {
   text: '/text',
   library: '/library',
   media: '/media',
+  links: '/links',
+  developer: '/settings/developer',
   preview: '/preview',
   policies: '/policies',
 };
@@ -111,6 +116,8 @@ function pathToPage(pathname: string): PageType {
   if (pathname.startsWith('/text')) return 'text';
   if (pathname.startsWith('/library')) return 'library';
   if (pathname.startsWith('/media')) return 'media';
+  if (pathname.startsWith('/links')) return 'links';
+  if (pathname.startsWith('/settings/developer')) return 'developer';
   if (pathname.startsWith('/file/')) return 'library';
   if (pathname.startsWith('/preview')) return 'preview';
   if (pathname.startsWith('/policies')) return 'policies';
@@ -476,7 +483,7 @@ function App() {
         return;
       }
       if (Date.now() - lastG < 1000) {
-        const map: Record<string, string> = { l: '/library', m: '/media', u: '/upload', t: '/text', h: '/', p: '/policies' };
+        const map: Record<string, string> = { d: '/library', l: '/links', m: '/media', u: '/upload', t: '/text', h: '/', p: '/policies' };
         const dest = map[e.key.toLowerCase()];
         if (dest) {
           e.preventDefault();
@@ -560,6 +567,12 @@ function App() {
       case 'media':
         if (!user) return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
         return <MediaPage onOpenFile={handleFileSelect} />;
+      case 'links':
+        if (!user) return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
+        return <LinksPage />;
+      case 'developer':
+        if (!user) return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
+        return <DeveloperPage />;
       case 'preview':
         if (!selectedFile) {
           return <div className="p-8 text-center text-neutral-500">No file selected for preview.</div>;
@@ -584,6 +597,7 @@ function App() {
         <Route path="/verify-email" element={<main id="main-content" tabIndex={-1}><Suspense fallback={<p role="status" className="p-8">Loading…</p>}> <VerifyEmailPage /> </Suspense></main>} />
         <Route path="/magic-link" element={<main id="main-content" tabIndex={-1}><Suspense fallback={<p role="status" className="p-8">Loading…</p>}> <MagicLinkPage /> </Suspense></main>} />
         <Route path="/change-password" element={<main id="main-content" tabIndex={-1}><Suspense fallback={<p role="status" className="p-8">Loading…</p>}> <ChangePasswordPage /> </Suspense></main>} />
+        <Route path="/s/:token" element={<Suspense fallback={<BootSplash />}><PublicLinkPage /></Suspense>} />
         <Route path="/admin" element={<main id="main-content" tabIndex={-1}><Suspense fallback={<p role="status" className="p-8">Loading…</p>}> <AdminPage currentUser={user} /> </Suspense></main>} />
         <Route path="*" element={
           <>
