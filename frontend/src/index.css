@@ -574,7 +574,7 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
   --sp-ink: #fff; --sp-icon: #a3a3a3; --sp-muted: rgba(255, 255, 255, .5); --sp-hover: rgba(255, 255, 255, .06);
   --sp-glass: rgba(14, 14, 15, .66); --sp-sheen: rgba(255, 255, 255, .07);
   --sp-inset: rgba(0, 0, 0, .6); --sp-cast1: rgba(0, 0, 0, .6); --sp-cast2: rgba(0, 0, 0, .45);
-  --sp-avatar: rgba(255, 255, 255, .1); --sp-halo: rgba(0, 0, 0, .85);
+  --sp-avatar: rgba(255, 255, 255, .1); --sp-halo: rgba(0, 0, 0, .95);
 }
 /* The app shell is zoomed to .9: fill the real viewport height. */
 .vb-app-zoom .vb-spine { height: calc(100vh / .9); height: calc(100dvh / .9); }
@@ -622,17 +622,13 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
 .vb-spine-perm, .vb-spine-kbd { display: none; }
 .vb-spine-dot { position: absolute; top: 11px; left: 27px; width: 6px; height: 6px; border-radius: 50%; background: #cfc9ff; }
 
-/* Hover label: no box. A soft blur rises behind the text only, its edge masked to nothing. */
+/* Hover label: no box, no backdrop patch; the letters carry their own halo. */
 .vb-spine-label {
   position: absolute; left: calc(var(--panel) + 14px); top: 0; z-index: 6; transform: translateY(-50%);
   padding: 6px 10px; pointer-events: none; white-space: nowrap; color: var(--sp-ink);
   opacity: 0; transition: opacity 160ms, top 230ms cubic-bezier(.2, .8, .2, 1);
-  text-shadow: 0 0 14px var(--sp-halo), 0 0 3px var(--sp-halo);
-}
-.vb-spine-label::before {
-  content: ''; position: absolute; inset: -14px -30px; z-index: -1;
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-  -webkit-mask-image: radial-gradient(closest-side, #000 35%, transparent); mask-image: radial-gradient(closest-side, #000 35%, transparent);
+  /* Readable over any page with no box or patch: a soft halo that follows the letters and fades out. */
+  text-shadow: 0 0 2px var(--sp-halo), 0 0 6px var(--sp-halo), 0 0 12px var(--sp-halo), 0 0 12px var(--sp-halo), 0 0 22px var(--sp-halo), 0 0 22px var(--sp-halo), 0 0 34px var(--sp-halo);
 }
 .vb-spine-label.show { opacity: 1; }
 .vb-spine-label strong { display: block; font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
