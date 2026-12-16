@@ -691,7 +691,7 @@ function App() {
               onSignIn={triggerLoginModal}
             />
 
-            <main id="main-content" tabIndex={-1} className={`lg:ml-[var(--vb-side,188px)] pt-[76px] lg:pt-0 pb-28 lg:pb-0 flex-1 min-w-0`}>
+            <main id="main-content" tabIndex={-1} className={`lg:ml-[var(--vb-side,72px)] pt-[76px] lg:pt-0 pb-28 lg:pb-0 flex-1 min-w-0`}>
               {/* Outside <Routes>: opening a file preview used to unmount the Upload page and kill running uploads. */}
               <div style={{ display: knownPage && currentPage === 'upload' ? 'block' : 'none' }}>
                 {(uploadWanted || !!user || currentPage === 'upload') && <Suspense fallback={currentPage === 'upload' ? <BootSplash /> : null}><UploadPage

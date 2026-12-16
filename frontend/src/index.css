@@ -409,7 +409,7 @@ button, a, [role='button'], input, textarea, select {
 .vb-specular.specular-button:disabled { opacity: .5; cursor: not-allowed; }
 .vb-atmosphere { position: absolute; inset: 0; pointer-events: none; z-index: -1; }
 /* Desktop: the backdrop runs on under the sidebar spine, so the spine's curves show page, not a seam. */
-@media (min-width: 1024px) { .vb-app-zoom .vb-atmosphere { left: calc(-1 * var(--vb-side, 188px)); } }
+@media (min-width: 1024px) { .vb-app-zoom .vb-atmosphere { left: calc(-1 * var(--vb-side, 72px)); } }
 .vb-atmosphere-fibers { opacity: .25; background: radial-gradient(ellipse at 80% 30%, #75707d54, transparent 68%); }
 .dark .vb-atmosphere-fibers { opacity: .52; }
 .vb-atmosphere-veil { opacity: .12; }
@@ -559,109 +559,118 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
 :root { --vb-hold-bg: rgba(0, 0, 0, .06); --vb-hold-ink: #18181b; }
 .dark { --vb-hold-bg: rgba(255, 255, 255, .07); --vb-hold-ink: #f4f4f5; }
 
-/* ── Desktop sidebar: sculpted spine (Sidebar.tsx, mockup voidbox-sidebar-v7.html) ── */
+/* ── Desktop sidebar: glass spine over the page (Sidebar.tsx). Motion and shape from the v7 study;
+   material, ink, active lens and buttons are VoidBox's own. ── */
 .vb-spine {
-  --panel: 72px; --toggle: 90px;
-  --sp-ink: #e9e9ed; --sp-icon: #8e8e98; --sp-hot: #fff; --sp-active: #c7baf5; --sp-muted: #a1a1aa;
-  --sp-s1: #242428; --sp-s2: #161619; --sp-line: #414147; --sp-ring: #b8b1cb;
-  --sp-row: rgba(255, 255, 255, .043); --sp-btn: rgba(255, 255, 255, .035); --sp-btn-hover: rgba(255, 255, 255, .086); --sp-btn-line: rgba(255, 255, 255, .094);
-  --sp-lift: rgba(0, 0, 0, .6); --sp-lift2: rgba(0, 0, 0, .4); --sp-inset: rgba(0, 0, 0, .55);
+  --t: 0; --panel: 72px;
+  --sp-ink: #000; --sp-icon: #525252; --sp-muted: rgba(0, 0, 0, .5); --sp-hover: rgba(0, 0, 0, .04);
+  --sp-glass: rgba(255, 255, 255, .62); --sp-sheen: rgba(255, 255, 255, .55);
+  --sp-edge: var(--vb-line-strong); --sp-inset: rgba(0, 0, 0, .1); --sp-cast1: rgba(0, 0, 0, .12); --sp-cast2: rgba(0, 0, 0, .08);
+  --sp-lens: linear-gradient(to bottom, rgba(0, 0, 0, .08), rgba(0, 0, 0, .03));
+  --sp-lens-edge: inset 0 1px 0 rgba(255, 255, 255, .9), 0 0 0 1px rgba(0, 0, 0, .06);
+  --sp-avatar: rgba(0, 0, 0, .07);
   position: fixed; left: 0; top: 0; z-index: 20; width: 190px; height: 100vh; height: 100dvh;
-  color: var(--sp-icon); isolation: isolate;
+  color: var(--sp-icon); isolation: isolate; pointer-events: none;
+}
+.dark .vb-spine {
+  --sp-ink: #fff; --sp-icon: #a3a3a3; --sp-muted: rgba(255, 255, 255, .5); --sp-hover: rgba(255, 255, 255, .06);
+  --sp-glass: rgba(14, 14, 15, .66); --sp-sheen: rgba(255, 255, 255, .07);
+  --sp-inset: rgba(0, 0, 0, .6); --sp-cast1: rgba(0, 0, 0, .6); --sp-cast2: rgba(0, 0, 0, .45);
+  --sp-lens: linear-gradient(to bottom, rgba(255, 255, 255, .12), rgba(255, 255, 255, .05));
+  --sp-lens-edge: inset 0 1px 0 rgba(255, 255, 255, .18), 0 0 0 1px rgba(255, 255, 255, .08);
+  --sp-avatar: rgba(255, 255, 255, .1);
 }
 /* The app shell is zoomed to .9: fill the real viewport height. */
 .vb-app-zoom .vb-spine { height: calc(100vh / .9); height: calc(100dvh / .9); }
-html:not(.dark) .vb-spine {
-  --sp-ink: #16161a; --sp-icon: #74747e; --sp-hot: #0b0b0d; --sp-active: #6a58d4; --sp-muted: #6b6b75;
-  --sp-s1: #fbfbfc; --sp-s2: #ededf1; --sp-line: #d7d7de; --sp-ring: #8f86b3;
-  --sp-row: rgba(0, 0, 0, .045); --sp-btn: rgba(0, 0, 0, .03); --sp-btn-hover: rgba(0, 0, 0, .07); --sp-btn-line: rgba(0, 0, 0, .1);
-  --sp-lift: rgba(24, 22, 48, .16); --sp-lift2: rgba(24, 22, 48, .1); --sp-inset: rgba(24, 22, 48, .14);
+.vb-spine > * { pointer-events: auto; }
+/* The rail itself is hoverable; the flared curves let clicks through to the page underneath. */
+.vb-spine::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: var(--panel); pointer-events: auto; }
+.vb-spine > svg, .vb-spine-glass { position: absolute; left: 0; top: 0; max-width: none; overflow: visible; pointer-events: none; }
+.vb-spine-glass {
+  inset: 0; width: 100%; height: 100%;
+  background: linear-gradient(100deg, var(--sp-sheen), transparent 38%), var(--sp-glass);
+  -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%);
 }
-/* Lifted (hovered, focused, expanded): the spine casts onto the page. Idle: the page sits above it. */
-.vb-spine-svg {
-  position: absolute; left: 0; top: 0; max-width: none; overflow: visible; pointer-events: none; z-index: -1;
-  filter: drop-shadow(9px 2px 9px transparent) drop-shadow(22px 5px 25px transparent);
-  transition: filter 320ms var(--vb-ease);
-}
-.vb-spine[data-engaged] .vb-spine-svg { filter: drop-shadow(9px 2px 9px var(--sp-lift)) drop-shadow(22px 5px 25px var(--sp-lift2)); }
-.vb-spine-s1 { stop-color: var(--sp-s1); }
-.vb-spine-s2 { stop-color: var(--sp-s2); }
-.vb-spine-shape { stroke: var(--sp-line); stroke-width: 1; }
-.vb-spine-inset path { stroke: var(--sp-inset); }
+/* Shadow swap. Idle: the page is on top, its shadow falls inside the spine's edge.
+   Hovered, keyboard focused or expanded: the spine lifts and casts onto the page. */
+.vb-spine-lift { opacity: 0; transition: opacity 320ms var(--vb-ease); }
+.vb-spine[data-engaged] .vb-spine-lift { opacity: 1; }
+.vb-spine-cast1 { fill: var(--sp-cast1); }
+.vb-spine-cast2 { fill: var(--sp-cast2); }
 .vb-spine-inset { opacity: 1; transition: opacity 320ms var(--vb-ease); }
+.vb-spine-inset path { stroke: var(--sp-inset); }
 .vb-spine[data-engaged] .vb-spine-inset { opacity: 0; }
+.vb-spine-edge { stroke: var(--sp-edge); stroke-width: 1; }
 
-.vb-spine-logo {
-  position: absolute; left: 27px; top: 31px; color: var(--sp-ink);
-  font: italic 700 26px/1 'Playfair Display', Georgia, serif; letter-spacing: -.12em;
-  border-radius: 8px;
-}
-.vb-spine-toggle {
-  position: absolute; z-index: 5; top: 23px; left: var(--toggle); width: 30px; height: 30px;
-  display: grid; place-items: center; font-size: 15px; line-height: 1;
-  border: 1px solid var(--sp-btn-line); border-radius: 9px; background: var(--sp-btn); color: var(--sp-ink);
-  opacity: .8; transition: background-color 180ms ease, opacity 180ms ease;
-}
-.vb-spine-toggle:hover { background: var(--sp-btn-hover); opacity: 1; }
+/* Logo: the serif mark on the rail, the wordmark once open. */
+.vb-spine-logo { position: absolute; left: 12px; top: 18px; width: 48px; height: 48px; border-radius: 14px; }
+.vb-spine-mark { position: absolute; inset: 0; display: grid; place-items: center; font-size: 28px; line-height: 1; color: var(--sp-ink); opacity: calc(1 - var(--t) * 2.5); }
+.vb-spine-word { position: absolute; left: 2px; top: -4px; width: 80px; height: 80px; max-width: none; object-fit: contain; opacity: calc(var(--t) * 2.5 - 1.5); pointer-events: none; }
+.vb-spine.is-wide .vb-spine-logo { width: 84px; }
+/* Toggle: inside the rail under the logo, top right of the panel once open. */
+.vb-spine-toggle { position: absolute; z-index: 5; left: calc(20px + var(--t) * 158px); top: calc(78px - var(--t) * 52px); }
 
-.vb-spine-nav { position: absolute; left: 11px; top: 130px; width: 50px; z-index: 3; }
+.vb-spine-nav { position: absolute; left: 12px; top: 140px; width: 48px; z-index: 3; }
 .vb-spine-item {
-  position: absolute; left: 0; width: 50px; height: 44px; display: grid; place-items: center;
-  border: 0; border-radius: 12px; background: none; color: var(--sp-icon); outline: none;
-  transition: transform 200ms cubic-bezier(.2, .8, .2, 1), color 200ms, background-color 160ms;
+  position: absolute; left: 0; width: 48px; height: 44px; display: grid; place-items: center;
+  border: 0; border-radius: 14px; background: none; color: var(--sp-icon); font-size: 14.5px;
+  transition: transform 200ms cubic-bezier(.2, .8, .2, 1), color var(--vb-fast) ease, background-color var(--vb-fast) ease;
 }
-.vb-spine-item svg { width: 21px; height: 21px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.vb-spine-item:hover { color: var(--sp-hot); }
-.vb-spine-item[aria-current="page"] { color: var(--sp-active); }
-.vb-spine-item.is-hot { color: var(--sp-hot); }
-.vb-spine-item.is-hot::before {
-  content: ''; position: absolute; inset: 6px 9px; border: 1px solid var(--sp-ring); border-radius: 12px;
-  animation: vb-spine-ring 250ms both;
-}
-.vb-spine :focus-visible { outline: 1px solid #aaa; outline-offset: 0; }
-html:not(.dark) .vb-spine :focus-visible { outline-color: #555; }
-.vb-spine-perm { display: none; position: absolute; left: 54px; white-space: nowrap; font-size: 14px; font-weight: 500; letter-spacing: -.01em; }
+.vb-spine-item:hover, .vb-spine-item.is-hot, .vb-spine-item[aria-current="page"] { color: var(--sp-ink); }
+.vb-spine-ic, .vb-spine-perm, .vb-spine-kbd { position: relative; }
+.vb-spine-lens { position: absolute; inset: 0; border-radius: inherit; background: var(--sp-lens); box-shadow: var(--sp-lens-edge); opacity: 0; transition: opacity var(--vb-fast) ease; }
+.vb-spine-item[aria-current="page"] .vb-spine-lens { opacity: 1; }
+.vb-spine-item.is-hot .vb-spine-lens { opacity: 1; animation: vb-spine-ring 250ms var(--vb-ease) both; }
+.vb-spine-perm, .vb-spine-kbd { display: none; }
+.vb-spine-dot { position: absolute; top: 11px; left: 27px; width: 6px; height: 6px; border-radius: 50%; background: #cfc9ff; }
 
-.vb-spine-label {
-  position: absolute; left: 94px; top: 0; z-index: 5; pointer-events: none; white-space: nowrap; color: var(--sp-ink);
+/* Hover label: a glass chip beside the rail; the title types itself out. */
+.vb-spine-label.vb-glass-pill {
+  position: absolute; left: calc(var(--panel) + 12px); top: 0; z-index: 6; transform: translateY(-50%);
+  padding: 8px 14px 9px; border-radius: 14px; pointer-events: none; white-space: nowrap; color: var(--sp-ink);
   opacity: 0; transition: opacity 160ms, top 230ms cubic-bezier(.2, .8, .2, 1);
 }
 .vb-spine-label.show { opacity: 1; }
-.vb-spine-label strong { font-size: 18px; font-weight: 550; letter-spacing: -.6px; }
-.vb-spine-label strong span { display: inline-block; opacity: 0; transform: translateY(7px); animation: vb-spine-reveal 260ms forwards; }
-.vb-spine-label small { display: block; margin-top: 4px; max-width: 150px; white-space: normal; font-size: 10px; color: var(--sp-muted); animation: vb-spine-reveal 350ms 120ms both; }
+.vb-spine-label strong { display: block; font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+.vb-spine-label strong span { display: inline-block; opacity: 0; transform: translateY(6px); animation: vb-spine-reveal 260ms forwards; }
+.vb-spine-label small { display: block; margin-top: 1px; font-size: 12px; color: var(--sp-muted); animation: vb-spine-reveal 350ms 120ms both; }
 
-.vb-spine-foot { position: absolute; left: 11px; bottom: 24px; z-index: 3; display: flex; flex-direction: column; gap: 10px; }
+.vb-spine-foot { position: absolute; left: 12px; bottom: 18px; z-index: 3; display: flex; flex-direction: column; gap: 6px; }
 .vb-spine-static { position: relative; }
-.vb-spine-dot { position: absolute; top: 11px; left: 29px; width: 6px; height: 6px; border-radius: 50%; background: var(--sp-active); }
 .vb-spine-account {
-  position: relative; display: flex; align-items: center; gap: 13px; width: 50px; height: 50px; padding: 0 8px;
-  border: 0; border-radius: 12px; background: none; text-align: left; color: var(--sp-ink);
-  transition: background-color 160ms;
+  position: relative; display: flex; align-items: center; gap: 12px; width: 48px; height: 48px; padding: 0 8px;
+  border: 0; border-radius: 14px; background: none; text-align: left; color: var(--sp-ink);
+  transition: background-color var(--vb-fast) ease;
 }
+.vb-spine-account:hover { background: var(--sp-hover); }
 .vb-spine-avatar {
-  flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; object-fit: cover;
-  background: #a2b9b2; color: #263b35; font-size: 11px; font-weight: 500;
+  flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--sp-avatar); color: var(--sp-ink); font-size: 11px; font-weight: 600;
 }
-.vb-spine-who { min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; transition: opacity 180ms; }
-.vb-spine-who small { display: block; color: var(--sp-muted); font-size: 12px; }
+.vb-spine-who { display: none; min-width: 0; flex-direction: column; }
+.vb-spine-who > span, .vb-spine-who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vb-spine-who > span { font-size: 13.5px; }
+.vb-spine-who small { font-size: 12px; color: var(--sp-muted); }
 
-/* Expanded: compact panel with permanent labels. */
-.vb-spine.is-wide .vb-spine-nav { width: 205px; }
-.vb-spine.is-wide .vb-spine-item { width: 205px; display: flex; align-items: center; padding-left: 14px; text-align: left; }
-.vb-spine.is-wide .vb-spine-item:is(:hover, [aria-current="page"]) { background: var(--sp-row); }
-.vb-spine.is-wide .vb-spine-item.is-hot::before, .vb-spine.is-wide .vb-spine-label { display: none; }
-.vb-spine.is-wide .vb-spine-perm { display: block; animation: vb-spine-reveal 220ms both; }
-.vb-spine.is-wide .vb-spine-account { width: 205px; }
-.vb-spine.is-wide .vb-spine-account:hover { background: var(--sp-row); }
-.vb-spine.is-wide .vb-spine-who { opacity: 1; }
-.vb-spine.is-wide .vb-spine-dot { left: 27px; }
+/* Expanded: the app's own sidebar rows (lens for the open page, shortcut hints). */
+.vb-spine.is-wide .vb-spine-nav { width: 198px; }
+.vb-spine.is-wide .vb-spine-item { width: 198px; display: flex; align-items: center; gap: 14px; padding: 0 12px 0 14px; text-align: left; }
+.vb-spine.is-wide .vb-spine-item:not([aria-current="page"]):hover { background: var(--sp-hover); }
+.vb-spine.is-wide .vb-spine-item.is-hot .vb-spine-lens { animation: none; }
+.vb-spine.is-wide .vb-spine-label { display: none; }
+.vb-spine.is-wide .vb-spine-perm { display: block; white-space: nowrap; animation: vb-spine-reveal 220ms both; }
+.vb-spine.is-wide .vb-spine-kbd {
+  display: block; margin-left: auto; padding: 0 6px; font: 11px/18px inherit; font-family: inherit;
+  color: var(--sp-muted); border: 1px solid var(--vb-line); border-radius: 6px; animation: vb-spine-reveal 220ms both;
+}
+.vb-spine.is-wide .vb-spine-account { width: 198px; }
+.vb-spine.is-wide .vb-spine-who { display: flex; animation: vb-spine-reveal 220ms both; }
+.vb-spine.is-wide .vb-spine-dot { left: 26px; }
 
-@keyframes vb-spine-reveal { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes vb-spine-reveal { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes vb-spine-ring { from { transform: scale(.75); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .vb-spine *, .vb-spine *::before { animation-duration: 0s !important; transition-duration: 0s !important; }
-  .vb-spine-svg { transition: none; }
   .vb-spine-item { transform: none !important; }
 }
 
