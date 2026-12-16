@@ -94,6 +94,8 @@ function runWorker(opts: SecureUploadOptions): Promise<StoredPartInfo[]> {
         if (opts.uploadId) {
           setUploadProgressBytes(opts.uploadId, (opts.baseBytes ?? 0) + msg.bytes);
         }
+      } else if (msg.type === 'log') {
+        console.log(`[upload-worker] ${opts.job ?? ''} ${msg.message}`);
       } else if (msg.type === 'part') {
         if (opts.onPart) {
           recorded = recorded.then(() => opts.onPart!(msg.index, msg.info, !!msg.reconciled)).catch((e) => { recordError = e; });

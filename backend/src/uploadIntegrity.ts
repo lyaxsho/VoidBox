@@ -137,6 +137,8 @@ export function classifyUploadError(err: unknown): { kind: UploadErrorKind; retr
   if (e?.kind === 'integrity' || e instanceof IntegrityError) return { kind: 'integrity', retryable: false };
   const code = String(e?.code ?? '');
   const msg = String(e?.errorMessage ?? e?.message ?? e ?? '');
+  // Telegram stored different bytes than we sent (message already deleted): send the part again.
+  if (/REMOTE_HASH_MISMATCH|PART_NOT_SAVED/.test(msg)) return { kind: 'integrity', retryable: true };
   const status = Number(e?.response?.status ?? e?.status ?? 0);
   if (code === 'ENOSPC' || /ENOSPC|no space left/i.test(msg)) return { kind: 'storage_full', retryable: false };
   if (code === 'ENOENT' || /ENOENT/.test(msg)) return { kind: 'source_gone', retryable: false };

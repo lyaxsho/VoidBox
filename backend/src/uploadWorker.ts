@@ -38,7 +38,7 @@ import './logRedact.js'; // the worker has its own console: scrub it too
 import { patchGramJsCrypto } from './wasmIge.js';
 patchGramJsCrypto();
 
-import { TelegramClient, Api } from 'telegram';
+import { TelegramClient, Api, utils } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { ConnectionTCPObfuscated } from 'telegram/network/connection/index.js';
 import bigInt from 'big-integer';
@@ -273,11 +273,13 @@ async function run() {
           let retries = 5;
           while (retries > 0) {
             try {
-              await sender.send(
+              const saved = await sender.send(
                 isLarge
                   ? new Api.upload.SaveBigFilePart({ fileId, filePart: currentPart, fileTotalParts: partCount, bytes: actualChunk })
                   : new Api.upload.SaveFilePart({ fileId, filePart: currentPart, bytes: actualChunk })
               );
+              // Telegram answers boolTrue; anything else means the piece was not stored: send it again.
+              if (saved === false) throw new Error(`PART_NOT_SAVED ${currentPart}`);
               break;
             } catch (err: any) {
               retries--;
@@ -308,7 +310,56 @@ async function run() {
       ? new Api.InputFileBig({ id: fileId, parts: partCount, name })
       : new Api.InputFile({ id: fileId, parts: partCount, name, md5Checksum: '' });
     const sent = await publish(inputFile, part, name);
+    await verifyStored(Number(sent.message_id), part);
     return { file_id: sent.file_id, message_id: sent.message_id, file_unique_id: sent.file_id, size: rangeSize };
+  }
+
+  /**
+   * Compare what Telegram stored with the temp file, without downloading it: upload.getFileHashes
+   * gives the SHA-256 of every 128 KB block of the stored document. A mismatch deletes the message
+   * and fails the part (the push sends it again). Skipped where Telegram offers no hashes.
+   */
+  async function verifyStored(messageId: number, part: WorkerPart) {
+    if (process.env.UPLOAD_VERIFY_REMOTE === 'off') return;
+    const got: any = await client.invoke(new Api.channels.GetMessages({ channel: inputPeer, id: [new Api.InputMessageID({ id: messageId })] }));
+    const media = got?.messages?.[0]?.media;
+    if (!media?.document) return;
+    const info = utils.getFileInfo(media);
+    const STEP = 1024 * 1024; // one call covers 8 x 128 KB
+    let next = 0; let checked = 0; let mismatch: string | null = null; let unsupported = false;
+    const fh = await fs.open(fileOrPath, 'r');
+    try {
+      await Promise.all(Array.from({ length: 6 }, async () => {
+        const local = Buffer.alloc(STEP);
+        while (!mismatch && !unsupported && next * STEP < part.size) {
+          const off = next++ * STEP;
+          let hashes: any[] = [];
+          for (let a = 0; a < 3; a++) {
+            try { hashes = await client.invoke(new Api.upload.GetFileHashes({ location: info.location, offset: bigInt(off) }), info.dcId); break; }
+            catch (err: any) {
+              if (/METHOD_INVALID|LOCATION_INVALID|NOT_SUPPORTED/.test(err?.errorMessage || '')) { unsupported = true; return; }
+              if (a === 2) throw err;
+              await new Promise(r => setTimeout(r, 1000 * (a + 1)));
+            }
+          }
+          for (const h of hashes) {
+            const o = Number(h.offset); if (o < off || o >= off + STEP || o >= part.size) continue;
+            const len = Math.min(h.limit, part.size - o);
+            const { bytesRead } = await fh.read(local, 0, len, part.offset + o);
+            const mine = crypto.createHash('sha256').update(local.subarray(0, bytesRead)).digest();
+            if (!mine.equals(Buffer.from(h.hash))) { mismatch = `block at ${o}`; return; }
+            checked++;
+          }
+        }
+      }));
+    } finally {
+      await fh.close().catch(() => {});
+    }
+    if (mismatch) {
+      await client.invoke(new Api.channels.DeleteMessages({ channel: inputPeer, id: [messageId] })).catch(() => {});
+      throw new Error(`REMOTE_HASH_MISMATCH part ${part.index} ${mismatch}`);
+    }
+    if (!unsupported) parentPort!.postMessage({ type: 'log', message: `part ${part.index} verified against Telegram (${checked} blocks)` });
   }
 
   try {
