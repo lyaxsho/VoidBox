@@ -19,7 +19,9 @@ import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPrese
 import { formatSize } from './DropsList';
 
 const PdfPreview = lazy(() => import('./PdfPreview'));
-import { ArchiveView, CsvView, DocxView, FontView, HeicView, Note, SheetView, SniffView } from './FileViewers';
+import { ArchiveView, CsvView, DocxView, FontView, HeicView, Note, SheetView, SniffView, TarView } from './FileViewers';
+import { ExtractDialog, isExtractable, type ArchiveSummary } from './ExtractDialog';
+import { useNavigate } from 'react-router-dom';
 import { ZIP_LIKE } from '../lib/zipList';
 const CodeBlock = lazy(() => import('./CodeBlock'));
 
@@ -158,6 +160,7 @@ function previewKind(info: { name?: string; mimetype?: string } | null | undefin
   if (ext === 'xlsx' || ext === 'xlsm') return 'xlsx';
   if (/^(csv|tsv)$/.test(ext) || mime === 'text/csv') return 'csv';
   if (/^(ttf|otf|woff2?)$/.test(ext) || mime.startsWith('font/')) return 'font';
+  if (/\.(tar|tar\.gz|tgz)$/i.test(info.name || '')) return 'tar';
   if (mime === 'application/zip' || mime === 'application/x-zip-compressed' || ZIP_LIKE.test(info.name || '')) return 'archive';
   return 'other';
 }
@@ -252,6 +255,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const isSecure = fileInfo?.storage_mode === 'secure';
   // Sharing (Drive-style): the server says who this visitor is to the drop and who can open it.
   const isOwner = fileInfo?.role === 'owner';
+  // Extract (owner only, .zip / .tar / .tar.gz / .tgz): the dialog, and what the ZIP list says it would create.
+  const navigate = useNavigate();
+  const [extractOpen, setExtractOpen] = useState(false);
+  const [archiveSummary, setArchiveSummary] = useState<ArchiveSummary | null>(null);
   const [shareOverride, setShareOverride] = useState<{ access: 'restricted' | 'link'; count: number } | null>(null);
   const shareAccess: 'restricted' | 'link' = shareOverride?.access ?? fileInfo?.access ?? (isSecure ? 'restricted' : 'link');
   const sharedCount = shareOverride?.count ?? fileInfo?.shared_count ?? 0;
@@ -723,6 +730,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   // Preview rendering
   const tooLargeToPreview = fileInfo ? fileInfo.size > previewLimit(fileInfo.mimetype, fileInfo.name) : false;
   const kind = previewKind(fileInfo);
+  const canExtract = isOwner && !isChannelMismatch && isExtractable(fileInfo?.name || file.name);
   const streamUrl = getDownloadUrl((file as any).slug || file.id, { preview: true });
   let preview: React.ReactNode = null;
   const slug = (file as any).slug || file.id;
@@ -754,7 +762,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   } else if (kind === 'font') {
     preview = <FontView url={streamUrl} name={fileInfo.name} />;
   } else if (kind === 'archive') {
-    preview = <ArchiveView url={streamUrl} size={fileInfo.size} fallback={zipFallback} />;
+    preview = <ArchiveView url={streamUrl} size={fileInfo.size} fallback={zipFallback} name={fileInfo.name}
+      onExtract={canExtract ? () => setExtractOpen(true) : undefined} onSummary={setArchiveSummary} />;
+  } else if (kind === 'tar') {
+    preview = <TarView name={fileInfo.name} size={fileInfo.size} onExtract={canExtract ? () => setExtractOpen(true) : undefined} />;
   } else if (fileInfo?.mimetype?.startsWith('image/')) {
     // The cached blob URL can be revoked under us; retry once from the server before giving up.
     const direct = getDownloadUrl(slug, { preview: true });
@@ -960,6 +971,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const moreMenu = (
     <MoreMenu onCopyLink={copyLink} onShowQR={() => setShowQR(true)}
       onRename={canEdit ? () => setRenaming(true) : undefined}
+      onExtract={canExtract ? () => setExtractOpen(true) : undefined}
       folders={folders} folder={file.folder}
       onMove={canEdit ? (folder) => void saveDetails(() => onUpdateFile!(slug, { folder })) : undefined}
       onTrash={canEdit ? () => void moveToTrash() : undefined}
@@ -1379,6 +1391,11 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
           </div>
         )}
       </AnimatePresence>,
+      document.body
+    )}
+    {canExtract && createPortal(
+      <ExtractDialog open={extractOpen} onClose={() => setExtractOpen(false)} slug={slug} name={fileName} size={fileInfo?.size ?? file.size ?? 0}
+        folderId={file.folder_id ?? null} summary={/\.zip$/i.test(fileName) ? archiveSummary : null} navigate={navigate} onRefresh={onRefresh} />,
       document.body
     )}
     </>

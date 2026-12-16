@@ -4,6 +4,7 @@ import PulseHeart from './approved/PulseHeart/PulseHeart';
 import { IconAction } from './approved/controls';
 import { LiquidGlass } from './VaultSurfaces';
 import { ArrowLeft, Link as LinkIcon, QrCode, Copy, Pencil, Trash2 as Trash, Plus, X, Check } from './icons';
+import { ExtractIcon } from './ExtractDialog';
 
 /** Shared header, action row and tabs for every preview page (video and all other types). */
 
@@ -40,7 +41,9 @@ export function useDismiss(open: boolean, onClose: (reason: 'escape' | 'outside'
 export function PreviewHeader(p: {
   backLabel: string;
   onBack: () => void;
+  /** Folder path of the file ("muj/Sem 5", no leading slash); '' / undefined = top level. */
   folder?: string;
+  /** Called with a path prefix ("muj" or "muj/Sem 5"). */
   onOpenFolder?: (folder: string) => void;
   fileName: string;
   canStar: boolean;
@@ -57,10 +60,14 @@ export function PreviewHeader(p: {
       <IconAction type="button" onClick={p.onBack} aria-label={`Back to ${p.backLabel}`} className={`${ib} !rounded-full flex-none`}><ArrowLeft size={17} /></IconAction>
       <nav aria-label="Breadcrumb" className="min-w-0 flex-1 flex items-center gap-2 sm:gap-3.5 text-[15px]">
         <button type="button" onClick={p.onBack} className={`${muted} hover:text-black dark:hover:text-white whitespace-nowrap`}>{p.backLabel}</button>
-        {p.folder && p.onOpenFolder && <>
-          <span className={muted} aria-hidden="true">/</span>
-          <button type="button" onClick={() => p.onOpenFolder!(p.folder!)} className={`${muted} hover:text-black dark:hover:text-white truncate min-w-0`}>{p.folder}</button>
-        </>}
+        {/* `folder` is the folder's path ("muj/Sem 5"): one crumb per level, each opens that level. */}
+        {p.folder && p.onOpenFolder && p.folder.split('/').filter(Boolean).map((name, i, parts) => (
+          <React.Fragment key={i}>
+            <span className={`${muted} ${i < parts.length - 1 ? 'max-sm:hidden' : ''}`} aria-hidden="true">/</span>
+            <button type="button" onClick={() => p.onOpenFolder!(parts.slice(0, i + 1).join('/'))}
+              className={`${muted} hover:text-black dark:hover:text-white truncate min-w-0 ${i < parts.length - 1 ? 'max-sm:hidden' : ''}`}>{name}</button>
+          </React.Fragment>
+        ))}
         {/* Phones show the name as the page title below; the crumb only crowds the bar. */}
         <span className={`${muted} max-sm:hidden`} aria-hidden="true">/</span>
         <strong className="font-medium truncate min-w-0 max-sm:hidden" aria-current="page">{p.fileName}</strong>
@@ -83,6 +90,8 @@ export function MoreMenu(p: {
   onCopyLink: () => void;
   onShowQR: () => void;
   onRename?: () => void;
+  /** Owner, .zip / .tar / .tar.gz / .tgz: opens the Extract dialog. */
+  onExtract?: () => void;
   folders?: string[];
   folder?: string;
   onMove?: (folder: string) => void;
@@ -106,6 +115,7 @@ export function MoreMenu(p: {
             <button role="menuitem" type="button" onClick={pick(p.onCopyLink)} className={item}><Copy size={15} /> Copy link</button>
             <button role="menuitem" type="button" onClick={pick(p.onShowQR)} className={item}><QrCode size={15} /> QR code</button>
             {p.onRename && <button role="menuitem" type="button" onClick={pick(p.onRename)} className={item}><Pencil size={15} /> Rename</button>}
+            {p.onExtract && <button role="menuitem" type="button" onClick={pick(p.onExtract)} className={item}><ExtractIcon size={15} /> Extract…</button>}
             {p.onMove && (
               <label className="block px-3 pt-2 pb-1.5 text-[12px] text-black/55 dark:text-white/55">Move to folder
                 <select aria-label="Move to folder" className="vb-field mt-1 !h-9 !text-[13px]" disabled={p.saving} value={p.folder ?? ''}

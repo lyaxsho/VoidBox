@@ -5,6 +5,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { listZip, type ZipEntry } from '../lib/zipList';
 import { Archive, ChevronDown, ChevronRight, Code, File as FileIcon, FileText, Film, FolderOpen, Image as ImageIcon, Music, Search } from './icons';
 import { formatSize } from './DropsList';
+import { ExtractIcon, summarizeZip, type ArchiveSummary } from './ExtractDialog';
 
 const card = 'mx-auto w-full max-w-3xl mb-6 rounded-2xl border border-black/10 dark:border-white/10 overflow-hidden bg-white text-black dark:bg-[#0b0b0d] dark:text-white';
 const bar = 'flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-black/10 dark:border-white/10 text-xs text-black/60 dark:text-white/60';
@@ -96,7 +97,13 @@ function TreeRows({ node, depth, open, toggle }: { node: TreeNode; depth: number
   })}</>;
 }
 
-export function ArchiveView({ url, size, fallback }: { url: string; size: number; fallback?: () => Promise<string[]> }) {
+const extractBtn = 'inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#a89de9]/50 bg-[#cfc9ff]/[0.14] px-2.5 py-1 text-[12px] font-medium text-[#4b40b0] hover:bg-[#cfc9ff]/[0.24] dark:text-[#e2deff]';
+
+/** ZIP contents. `onExtract` (owner only) adds the Extract button; `onSummary` reports what extracting would create. */
+export function ArchiveView({ url, size, fallback, name = '', onExtract, onSummary }: {
+  url: string; size: number; fallback?: () => Promise<string[]>;
+  name?: string; onExtract?: () => void; onSummary?: (s: ArchiveSummary) => void;
+}) {
   const [entries, setEntries] = useState<ZipEntry[] | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -117,6 +124,8 @@ export function ArchiveView({ url, size, fallback }: { url: string; size: number
     return () => request.abort();
   }, [url, size, fallback]);
   const tree = useMemo(() => entries && buildTree(entries), [entries]);
+  // Sizes from the server fallback are unknown (0): no summary then, the dialog shows the archive size.
+  useEffect(() => { if (entries && onSummary && entries.some((e) => e.size > 0 || e.compressed > 0)) onSummary(summarizeZip(entries, name)); }, [entries]); // eslint-disable-line react-hooks/exhaustive-deps
   // Open the first level by default when it is a single wrapper folder.
   useEffect(() => {
     if (!tree) return;
@@ -141,6 +150,7 @@ export function ArchiveView({ url, size, fallback }: { url: string; size: number
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find in archive" aria-label="Find in archive"
             className="w-[9rem] bg-transparent text-[12px] text-black dark:text-white outline-none placeholder:text-black/40 dark:placeholder:text-white/40" />
         </label>
+        {onExtract && <button type="button" onClick={onExtract} className={extractBtn}><ExtractIcon size={14} />Extract</button>}
       </div>
       <ul className="max-h-[60vh] overflow-auto py-1">
         {matches ? (matches.length ? matches.map((e) => {
@@ -156,6 +166,29 @@ export function ArchiveView({ url, size, fallback }: { url: string; size: number
           : files.length ? <TreeRows node={tree} depth={0} open={open} toggle={(path) => setOpen((prev) => { const next = new Set(prev); if (next.has(path)) next.delete(path); else next.add(path); return next; })} />
           : <li className="px-4 py-6 text-center text-sm text-black/50 dark:text-white/50">This archive is empty.</li>}
       </ul>
+    </div>
+  );
+}
+
+/** TAR / TAR.GZ: read start to end only, so there is no list up front (Phase 3 mockup, TAR state). */
+export function TarView({ name, size, onExtract }: { name: string; size: number; onExtract?: () => void }) {
+  const kind = /\.tar$/i.test(name) ? 'TAR' : 'TAR.GZ';
+  return (
+    <div className={card}>
+      <div className={bar}>
+        <Archive size={14} />
+        <span className="font-semibold uppercase tracking-wider">Archive</span>
+        <span>·</span>
+        <span>{kind} · {formatSize(size)}</span>
+        {onExtract && <button type="button" onClick={onExtract} className={`${extractBtn} ml-auto`}><ExtractIcon size={14} />Extract</button>}
+      </div>
+      <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+        <Archive size={30} className="text-[#a198d5] dark:text-[#cfc9ff]" />
+        <p className="max-w-full truncate text-[14px] font-medium" title={name}>{name}</p>
+        <p className="max-w-sm text-[13px] text-black/55 dark:text-white/55">
+          {kind} archives are read start to end, so the contents are counted while extracting.{onExtract ? '' : ' Download it to open it.'}
+        </p>
+      </div>
     </div>
   );
 }
