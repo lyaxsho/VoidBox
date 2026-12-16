@@ -24,8 +24,18 @@ export interface SecureUploadOptions {
   fileSize: number;
   uploadId?: string;
   concurrency?: number;
-  /** Byte ranges stored as separate Telegram files (multi-part). Default: the whole file. */
-  parts?: { offset: number; size: number }[];
+  /** Byte ranges stored as separate Telegram files (multi-part). Default: the whole file.
+   *  `index` is the part's place in the full plan (a resumed push sends only the missing parts). */
+  parts?: { index?: number; offset: number; size: number; caption?: string; name?: string }[];
+  /** Unique id of the upload (drop slug): seeds Telegram random_id + caption lookups. */
+  job?: string;
+  totalParts?: number;
+  /** Adopt parts of this job already in the channel (sent before a restart) instead of resending. */
+  reconcile?: boolean;
+  /** Bytes already stored by earlier runs (progress starts there). */
+  baseBytes?: number;
+  /** Called as soon as each part is stored, so the caller can record it before the next one. */
+  onPart?: (index: number, info: StoredPartInfo, reconciled: boolean) => Promise<void> | void;
 }
 
 export type StoredPartInfo = TelegramFileInfo & { size: number };
@@ -68,25 +78,40 @@ function runWorker(opts: SecureUploadOptions): Promise<StoredPartInfo[]> {
         fileSize: opts.fileSize,
         concurrency,
         parts: opts.parts,
+        job: opts.job,
+        totalParts: opts.totalParts,
+        reconcile: opts.reconcile,
       },
     });
 
+    // Part records are written in order; 'done' waits for the last one.
+    let recorded: Promise<void> = Promise.resolve();
+    let recordError: unknown = null;
+    // Always end the thread once it answered (a GramJS client left open would keep it alive).
+    const end = () => { worker.terminate().catch(() => {}); };
     worker.on('message', (msg: any) => {
       if (msg.type === 'progress') {
         if (opts.uploadId) {
-          setUploadProgressBytes(opts.uploadId, msg.bytes);
+          setUploadProgressBytes(opts.uploadId, (opts.baseBytes ?? 0) + msg.bytes);
+        }
+      } else if (msg.type === 'part') {
+        if (opts.onPart) {
+          recorded = recorded.then(() => opts.onPart!(msg.index, msg.info, !!msg.reconciled)).catch((e) => { recordError = e; });
         }
       } else if (msg.type === 'done') {
-        resolve((msg.parts ?? [msg.result]) as StoredPartInfo[]);
+        recorded.then(() => recordError ? reject(recordError) : resolve((msg.parts ?? [msg.result]) as StoredPartInfo[])).finally(end);
       } else if (msg.type === 'error') {
-        reject(new Error(msg.message));
+        const e: any = new Error(msg.message);
+        if (msg.code) e.code = msg.code;
+        recorded.finally(() => { reject(e); end(); });
       }
     });
 
-    worker.on('error', reject);
+    // 8: records already sent still land before the caller sees the failure.
+    worker.on('error', (err) => { recorded.finally(() => reject(err)); });
     worker.on('exit', (code) => {
       if (code !== 0) {
-        reject(new Error(`Upload worker exited with code ${code}`));
+        recorded.finally(() => reject(new Error(`Upload worker exited with code ${code}`)));
       }
     });
   });

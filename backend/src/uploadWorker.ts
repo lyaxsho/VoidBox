@@ -22,9 +22,14 @@
  * This is better than 6 MB/s for 400 MB then 1.5 MB/s for 1 GB.
  *
  * Messages to parent:
- *   { type: 'progress', bytes: number }
- *   { type: 'done',     result: TelegramFileInfo }
- *   { type: 'error',    message: string }
+ *   { type: 'progress', bytes: number }            bytes sent in this run
+ *   { type: 'part',     index, info, reconciled? }  one part is stored (record it now: a restart
+ *                                                   resumes after the last recorded part)
+ *   { type: 'done',     result, parts }
+ *   { type: 'error',    message, code? }
+ *
+ * Every part is posted with messages.sendMedia and a random_id derived from (job, part), so a send
+ * that is retried after an unknown outcome cannot post the part twice (TDrive's StableRandomID).
  */
 
 import { parentPort, workerData } from 'worker_threads';
@@ -46,11 +51,19 @@ interface WorkerInput {
   mimetype: string;
   fileSize: number;
   concurrency: number;
-  /** Byte ranges of the temp file, each stored as its own Telegram file. Default: whole file. */
-  parts?: { offset: number; size: number }[];
+  /** Byte ranges of the temp file still to send, each stored as its own Telegram file. Default: whole file. */
+  parts?: WorkerPart[];
+  /** Unique id of this upload (the drop slug): seeds random_id and the caption marker. */
+  job?: string;
+  /** Total number of parts in the plan (parts may be a subset when resuming). */
+  totalParts?: number;
+  /** Look through recent channel messages for parts of this job sent before a restart (user sessions only). */
+  reconcile?: boolean;
 }
 
-const { sessionStr, channelId, fileOrPath, filename, fileSize, concurrency, parts: partList } =
+interface WorkerPart { index?: number; offset: number; size: number; caption?: string; name?: string }
+
+const { sessionStr, channelId, fileOrPath, filename, mimetype, fileSize, concurrency, parts: partList, job, totalParts, reconcile } =
   workerData as WorkerInput;
 
 /** Parts in flight on each connection (SECURE_UPLOAD_INFLIGHT, default 2). */
@@ -121,13 +134,117 @@ async function run() {
     return sender;
   }));
 
-  const ranges = partList?.length ? partList : [{ offset: 0, size: fileSize }];
+  const ranges: WorkerPart[] = (partList?.length ? partList : [{ offset: 0, size: fileSize }])
+    .map((p, i) => ({ ...p, index: p.index ?? i }));
+  const total = totalParts ?? ranges.length;
+  const { stableRandomId, parseCaption } = await import('./uploadIntegrity.js');
+
+  /** messages.sendMedia result → { message id, document id } for the message our random_id made. */
+  function readSent(updates: any, randomId: bigint): { message_id: string; file_id: string } | null {
+    const list: any[] = updates?.updates ?? (updates?.update ? [updates.update] : []);
+    const idUpd = list.find((u) => u?.className === 'UpdateMessageID' && String(u.randomId) === String(randomId));
+    const newMsgs = list.filter((u) => u?.className === 'UpdateNewChannelMessage' || u?.className === 'UpdateNewMessage');
+    const msg = (idUpd ? newMsgs.find((u) => u.message?.id === idUpd.id) : newMsgs[0])?.message;
+    const id = idUpd?.id ?? msg?.id;
+    if (!id) return null;
+    const media = msg?.media;
+    const docId = media?.document ? String(media.document.id) : media?.photo ? String(media.photo.id) : '';
+    return { message_id: String(id), file_id: docId };
+  }
+
+  /** Our parts already in the channel (caption marker s=<job>): index → stored info. Users only; bots can't read history. */
+  async function findSentParts(limit = 200): Promise<Map<number, { message_id: string; file_id: string; size: number }>> {
+    const found = new Map<number, { message_id: string; file_id: string; size: number }>();
+    if (!job) return found;
+    const msgs: any[] = await client.getMessages(inputPeer, { limit });
+    for (const m of msgs) {
+      const c = parseCaption(m?.message);
+      if (!c || c.slug !== job || found.has(c.index)) continue;
+      const media = m.media;
+      const docId = media?.document ? String(media.document.id) : media?.photo ? String(media.photo.id) : '';
+      const size = Number(media?.document?.size ?? c.partSize);
+      found.set(c.index, { message_id: String(m.id), file_id: docId, size });
+    }
+    return found;
+  }
+
+  /** Post the uploaded file once. Retries reuse the same random_id; a duplicate means it already went out. */
+  async function publish(inputFile: any, part: WorkerPart, name: string) {
+    const step = `part:${part.index}`;
+    const randomId = job ? stableRandomId(job, step) : BigInt.asIntN(64, crypto.randomBytes(8).readBigInt64BE()) & 0x7fffffffffffffffn;
+    const media = new Api.InputMediaUploadedDocument({
+      file: inputFile,
+      mimeType: total > 1 ? 'application/octet-stream' : (mimetype || 'application/octet-stream'),
+      attributes: [new Api.DocumentAttributeFilename({ fileName: name })],
+      forceFile: true,
+    });
+    let lastErr: any;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const updates = await client.invoke(new Api.messages.SendMedia({
+          peer: inputPeer, media, message: part.caption ?? '', randomId: bigInt(randomId.toString()),
+        }));
+        const sent = readSent(updates, randomId);
+        if (sent) return sent;
+        // Sent, but the answer didn't say which message: look it up by caption.
+        if (job && !isBot) { const got = (await findSentParts().catch(() => new Map())).get(part.index!); if (got) return got; }
+        throw new Error('Telegram did not return the stored message.');
+      } catch (err: any) {
+        lastErr = err;
+        const m = String(err?.errorMessage ?? err?.message ?? '');
+        if (/RANDOM_ID_DUPLICATE/.test(m)) {
+          // An earlier attempt did post it. Users can find it in history; a bot cannot, so it posts a fresh copy.
+          if (job && !isBot) { const got = (await findSentParts()).get(part.index!); if (got) return got; }
+          // Bots can't read history: the first copy stays in the channel unrecorded (logged, not deleted).
+          console.warn(`[upload-worker] RANDOM_ID_DUPLICATE without history access: posting part ${part.index} of ${job} again`);
+          return publishFresh(inputFile, part, name);
+        }
+        const secs = typeof err?.seconds === 'number' ? err.seconds : Number(/FLOOD_WAIT_(\d+)/.exec(m)?.[1]);
+        const transient = Number.isFinite(secs) && secs > 0
+          || /TIMEOUT|Not connected|disconnect|ECONNRESET|RPC_CALL_FAIL|-500/i.test(m);
+        if (!transient) throw err;
+        await new Promise(r => setTimeout(r, Number.isFinite(secs) && secs > 0 ? Math.min(secs, 60) * 1000 : 2000 * (attempt + 1)));
+      }
+    }
+    throw lastErr;
+  }
+
+  async function publishFresh(inputFile: any, part: WorkerPart, name: string) {
+    const randomId = BigInt.asIntN(64, crypto.randomBytes(8).readBigInt64BE()) & 0x7fffffffffffffffn;
+    const updates = await client.invoke(new Api.messages.SendMedia({
+      peer: inputPeer,
+      media: new Api.InputMediaUploadedDocument({
+        file: inputFile, mimeType: 'application/octet-stream',
+        attributes: [new Api.DocumentAttributeFilename({ fileName: name })], forceFile: true,
+      }),
+      message: part.caption ?? '', randomId: bigInt(randomId.toString()),
+    }));
+    const sent = readSent(updates, randomId);
+    if (!sent) throw new Error('Telegram did not return the stored message.');
+    return sent;
+  }
+
+  const isBot = Boolean((await client.getMe().catch(() => null) as any)?.bot);
+  let todo = ranges;
+  if (reconcile && job && !isBot) {
+    // Parts that went out before a restart but were never recorded: adopt them instead of resending.
+    const already = await findSentParts().catch(() => new Map());
+    for (const r of ranges) {
+      const got = already.get(r.index!);
+      if (got && got.size === r.size) {
+        parentPort!.postMessage({ type: 'part', index: r.index, info: { ...got, file_unique_id: got.file_id, size: r.size }, reconciled: true });
+      }
+    }
+    todo = ranges.filter((r) => { const got = already.get(r.index!); return !(got && got.size === r.size); });
+  }
   const fileHandle = await fs.open(fileOrPath, 'r');
   let uploadedBytes = 0;
   const results: { file_id: string; message_id: string; file_unique_id: string; size: number }[] = [];
 
   /** Upload one byte range of the temp file as one Telegram document. */
-  async function uploadRange(base: number, rangeSize: number, name: string) {
+  async function uploadRange(part: WorkerPart, name: string) {
+    const base = part.offset;
+    const rangeSize = part.size;
     const isLarge = rangeSize > 10 * 1024 * 1024;
     const partSize = 512 * 1024; // 512 KB: fewest round-trips
     const partCount = Math.ceil(rangeSize / partSize);
@@ -190,28 +307,28 @@ async function run() {
     const inputFile = isLarge
       ? new Api.InputFileBig({ id: fileId, parts: partCount, name })
       : new Api.InputFile({ id: fileId, parts: partCount, name, md5Checksum: '' });
-    const result: any = await client.sendFile(inputPeer, { file: inputFile, forceDocument: true });
-    const media = result?.media;
-    const docId = media?.document ? String(media.document.id) : media?.photo ? String(media.photo.id) : '';
-    return { file_id: docId, message_id: String(result?.id || result?.message?.id), file_unique_id: docId, size: rangeSize };
+    const sent = await publish(inputFile, part, name);
+    return { file_id: sent.file_id, message_id: sent.message_id, file_unique_id: sent.file_id, size: rangeSize };
   }
 
   try {
-    for (let i = 0; i < ranges.length; i++) {
-      const name = ranges.length === 1 ? filename : `${filename}.part${String(i + 1).padStart(3, '0')}`;
-      results.push(await uploadRange(ranges[i].offset, ranges[i].size, name));
+    for (const part of todo) {
+      const name = part.name ?? (total === 1 ? filename : `${filename}.part${String(part.index! + 1).padStart(3, '0')}`);
+      const info = await uploadRange(part, name);
+      results.push(info);
+      parentPort!.postMessage({ type: 'part', index: part.index, info });
     }
   } finally {
     await fileHandle.close().catch(() => {});
     for (const sender of senders) {
       try { await sender.disconnect(); } catch {}
     }
+    await client.disconnect().catch(() => {});
   }
-  await client.disconnect();
 
   parentPort!.postMessage({ type: 'done', result: results[0], parts: results });
 }
 
 run().catch(err => {
-  parentPort!.postMessage({ type: 'error', message: err?.message || String(err) });
+  parentPort!.postMessage({ type: 'error', message: err?.errorMessage || err?.message || String(err), code: err?.code });
 });
