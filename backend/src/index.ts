@@ -46,6 +46,9 @@ import resumableRouter, { recoverInterruptedUploads } from './resumableUpload.js
 import tokensRouter, { patAuth } from './apiTokens.js';
 import foldersRouter, { migrateLegacyFolders, isInternalRead } from './folders.js';
 import extractRouter from './extract.js';
+import shareLinksRouter from './shareLinks.js';
+import openapiRouter from './openapi.js';
+import { idempotency } from './idempotency.js';
 import { mediaLibraryRouter } from './mediaLibrary.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
@@ -94,6 +97,7 @@ app.use(fileUpload({
 app.use(sweepRequestTempFiles);
 // Personal access tokens (vbp_…): checked + scoped here, then routes see the owner's short-lived JWT.
 app.use('/api', patAuth);
+app.use('/api', idempotency);
 
 // Timeout for all requests:
 // - Upload / Download endpoints: 2h (covers large file transfers; Telegram stream runs in background)
@@ -120,7 +124,8 @@ app.use(rateLimit({
     // Resumable chunks (one file = many PUTs) have their own per-minute limiter in resumableUpload.ts;
     // starting and completing a resumable upload still count here, like one POST /upload.
     const resumableChunk = req.method === 'PUT' && apiPath.startsWith('/upload/resumable/');
-    return url.includes('/upload-progress/') || url.includes('/mydrops') || resumableChunk || isMediaRead(req.method, apiPath) || isInternalRead(req);
+    const linkBytes = req.method === 'GET' && /^\/s\/[0-9a-f]{32}\/download$/.test(apiPath); // own per-minute limiter
+    return url.includes('/upload-progress/') || url.includes('/mydrops') || resumableChunk || linkBytes || isMediaRead(req.method, apiPath) || isInternalRead(req);
   },
 }));
 
@@ -167,6 +172,8 @@ app.use('/api', resumableRouter);
 app.use('/api', foldersRouter);
 app.use('/api', extractRouter);
 app.use('/api', mediaLibraryRouter);
+app.use('/api', shareLinksRouter);
+app.use('/api', openapiRouter);
 app.use('/api', router);
 
 app.get('/', (req, res) => {
