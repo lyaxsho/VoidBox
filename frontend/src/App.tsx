@@ -35,6 +35,8 @@ import { useToast } from './components/Toast';
 // Only needed after a tap: loaded on first open, then kept (so their close animations still play).
 const NotificationPanel = lazy(() => import('./components/NotificationPanel'));
 const NewFolderDialog = lazy(() => import('./components/NewFolderDialog'));
+const TrashPanel = lazy(() => import('./components/TrashPanel'));
+import { trashRequest } from './lib/trash';
 import { ShareHost } from './components/ShareDialog';
 import PreviewSkeleton from './components/PreviewSkeleton';
 import BootSplash from './components/BootSplash';
@@ -167,6 +169,8 @@ function App() {
   const [uploadWanted, setUploadWanted] = useState(false);
   const [notifWanted, setNotifWanted] = useState(false);
   const [folderDialogWanted, setFolderDialogWanted] = useState(false);
+  // Trash is its own pop-up over whatever page is open (sidebar Trash item).
+  const [trashOpen, setTrashOpen] = useState(false);
   const toggleSidebar = () => setSidebarCollapsed((c) => { localStorage.setItem('voidbox-sidebar-collapsed', c ? '0' : '1'); return !c; });
   // Phones: switching tabs waited on a network fetch for each page's code the first time. Once the
   // app is idle, fetch what the visitor will open next: the vault pages when signed in, the sign-in
@@ -680,6 +684,8 @@ function App() {
                 onNotificationClick={() => setShowNotifications(true)}
                 collapsed={sidebarCollapsed}
                 onToggleCollapse={toggleSidebar}
+                trashOpen={trashOpen}
+                onOpenTrash={() => (user ? setTrashOpen(true) : triggerLoginModal())}
                 activeFolder={currentPage === 'library' ? activeFolder : null}
               />
             </div>
@@ -767,6 +773,11 @@ function App() {
       </Routes>
       {user && <ShareHost onChanged={(slug, state) => setUserFiles(files.map((f) => (f.slug || f.id) === slug
         ? { ...f, access: state.access, shared_count: state.people.length } : f))} />}
+      {user && trashOpen && <Suspense fallback={null}><TrashPanel close={() => setTrashOpen(false)} restore={async (selection) => {
+        const data = await trashRequest<{ restored: number }>('/restore', selection);
+        toast.info(data.restored ? 'Restored from Trash' : 'No matching files in Trash');
+        void fetchUserFiles(user.id).catch(() => {});
+      }} /></Suspense>}
       {(newFolderOpen || folderDialogWanted) && <Suspense fallback={null}><NewFolderDialog
         open={newFolderOpen}
         onClose={() => setNewFolderOpen(false)}

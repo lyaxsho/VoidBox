@@ -613,12 +613,12 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
   border: 0; border-radius: 14px; background: none; color: var(--sp-icon); font-size: 14.5px;
   transition: transform 200ms cubic-bezier(.2, .8, .2, 1), color var(--vb-fast) ease, background-color var(--vb-fast) ease;
 }
-.vb-spine-item:hover, .vb-spine-item.is-hot, .vb-spine-item[aria-current="page"] { color: var(--sp-ink); }
+.vb-spine-item:hover, .vb-spine-item.is-hot, .vb-spine-item[aria-current] { color: var(--sp-ink); }
 .vb-spine-ic, .vb-spine-perm, .vb-spine-kbd { position: relative; }
 /* Hover: a lens of VoidBox liquid glass (the app's own clear tint and rim). The open page gets a filled glyph, no box. */
 .vb-spine .vb-spine-glass-lens { position: absolute; inset: 0; z-index: 0; visibility: hidden; opacity: 0; }
 .vb-spine .is-hot > .vb-spine-glass-lens { visibility: visible; opacity: 1; animation: vb-spine-ring 250ms var(--vb-ease) both; }
-.vb-spine-item[aria-current="page"] { color: var(--sp-ink); }
+.vb-spine-item[aria-current] { color: var(--sp-ink); }
 .vb-spine-perm, .vb-spine-kbd { display: none; }
 .vb-spine-dot { position: absolute; top: 11px; left: 27px; width: 6px; height: 6px; border-radius: 50%; background: #cfc9ff; }
 

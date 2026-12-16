@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Glass } from './Glass';
 import { User } from '../hooks/useAuth';
 import { PageType } from '../types';
@@ -33,7 +33,7 @@ const SOLID: Record<string, string> = {
 const Solid = ({ id }: { id: string }) => (
   <svg viewBox="0 0 24 24" width={20} height={20} aria-hidden="true" className="vb-spine-ic"><path d={SOLID[id]} fill="currentColor" fillRule="evenodd" /></svg>
 );
-interface NavItem { id: PageType | 'trash' | 'links'; href: string; label: string; desc: string; icon: Icon; hint?: string }
+interface NavItem { id: PageType | 'trash' | 'links'; href?: string; label: string; desc: string; icon: Icon; hint?: string }
 
 const STEP = 52;        // nav pitch
 const CENTER = 22;      // icon centre inside a 44 px item
@@ -69,15 +69,16 @@ interface SidebarProps {
   activeFolder?: string | null;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  /** Trash is a pop-up over the current page, not a route. */
+  trashOpen?: boolean;
+  onOpenTrash?: () => void;
 }
 
 const Sidebar: React.FC<SidebarProps> = ({
   currentPage, theme, user, triggerLoginModal, toggleTheme, setProfileOpen,
-  unreadNotificationsCount = 0, onNotificationClick, collapsed = true, onToggleCollapse,
+  unreadNotificationsCount = 0, onNotificationClick, collapsed = true, onToggleCollapse, trashOpen = false, onOpenTrash,
 }) => {
   const [shownPage, setPending] = usePendingPage(currentPage);
-  const location = useLocation();
-  const trashOpen = currentPage === 'library' && new URLSearchParams(location.search).get('trash') === '1';
   const expanded = !collapsed;
 
   const items: NavItem[] = user ? [
@@ -86,7 +87,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { id: 'library', href: '/library', label: 'My Drops', desc: 'Browse your collection', icon: FolderOpen },
     { id: 'text', href: '/text', label: 'Notes', desc: 'Capture a thought', icon: FileText, hint: 'N' },
     { id: 'media', href: '/media', label: 'Media', desc: 'Explore your media', icon: ImageIcon, hint: 'M' },
-    { id: 'trash', href: '/library?trash=1', label: 'Trash', desc: 'Recently deleted items', icon: Trash2 },
+    { id: 'trash', label: 'Trash', desc: 'Recently deleted items', icon: Trash2 },
   ] : [
     { id: 'home', href: '/', label: 'Home', desc: 'Welcome to VoidBox', icon: Home },
     { id: 'upload', href: '/upload', label: 'Upload', desc: 'Drop a file, get a link', icon: Upload },
@@ -157,7 +158,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   // ---- dock magnification + label chip ----
   const navRef = useRef<HTMLElement>(null);
-  const itemRefs = useRef<(HTMLAnchorElement | null)[]>([]);
+  const itemRefs = useRef<(HTMLElement | null)[]>([]);
   const [hot, setHot] = useState(-1);
 
   const show = (i: number, y: number) => {
@@ -267,23 +268,32 @@ const Sidebar: React.FC<SidebarProps> = ({
       <nav ref={navRef} aria-label="Main" className="vb-spine-nav" style={{ height: items.length * STEP }}
         onPointerMove={onNavMove} onPointerLeave={reset}>
         {items.map((it, i) => {
-          const active = it.id === 'trash' ? trashOpen : shownPage === it.id && !(it.id === 'library' && trashOpen);
+          const active = it.id === 'trash' ? trashOpen : shownPage === it.id && !trashOpen;
           const Icon = it.icon;
-          return (
-            <Link key={it.id} to={it.href} ref={(el) => { itemRefs.current[i] = el; }}
-              className={`vb-spine-item ${hot === i ? 'is-hot' : ''}`}
-              style={{ top: i * STEP }}
-              aria-current={active ? 'page' : undefined}
-              aria-label={wide ? undefined : it.label}
-              onClick={() => { if (it.id !== 'trash' && it.id !== 'links') setPending(it.id as PageType); }}
-              onFocus={() => show(i, i * STEP + CENTER)}
-              onBlur={reset}>
-              <Lens radius={wide ? 14 : 16} />
-              {active && SOLID[it.id] ? <Solid id={it.id} /> : <Icon size={20} className="vb-spine-ic" />}
-              <span className="vb-spine-perm" aria-hidden={!wide}>{it.label}</span>
-              {it.hint && <kbd className="vb-spine-kbd" aria-hidden="true">{it.hint}</kbd>}
-            </Link>
-          );
+            const common = {
+              className: `vb-spine-item ${hot === i ? 'is-hot' : ''}`,
+              style: { top: i * STEP },
+              'aria-label': wide ? undefined : it.label,
+              onFocus: () => show(i, i * STEP + CENTER),
+              onBlur: reset,
+            };
+            const inner = (
+              <>
+                <Lens radius={wide ? 14 : 16} />
+                {active && SOLID[it.id] ? <Solid id={it.id} /> : <Icon size={20} className="vb-spine-ic" />}
+                <span className="vb-spine-perm" aria-hidden={!wide}>{it.label}</span>
+                {it.hint && <kbd className="vb-spine-kbd" aria-hidden="true">{it.hint}</kbd>}
+              </>
+            );
+            return it.href ? (
+              <Link key={it.id} to={it.href} ref={(el) => { itemRefs.current[i] = el; }} {...common}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => { if (it.id !== 'links') setPending(it.id as PageType); }}>{inner}</Link>
+            ) : (
+              // Trash: a pop-up over the current page, so a button, not a link.
+              <button key={it.id} type="button" ref={(el) => { itemRefs.current[i] = el; }} {...common}
+                aria-current={active ? 'true' : undefined} aria-haspopup="dialog" onClick={onOpenTrash}>{inner}</button>
+            );
         })}
       </nav>
 
