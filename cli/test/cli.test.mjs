@@ -77,7 +77,7 @@ test('ls --json envelope and filters', async () => {
   assert.equal(env.command, 'ls');
   assert.equal(env.data.files.length, 1);
   assert.equal((await authed(['ls', '--json', '--search', 'zzz'])).stdout.includes('"files":[]'), true);
-  const human = await authed(['ls']);
+  const human = await authed(['ls', '--plain']);
   assert.match(human.stdout, /SLUG\s+NAME\s+SIZE/);
 });
 
@@ -155,4 +155,13 @@ test('usage errors exit 2; commands manifest lists put', async () => {
   assert.equal((await authed(['nonsense'])).code, 2);
   const m = JSON.parse((await run(['commands', '--json'])).stdout);
   assert.ok(m.data.commands.some((c) => c.name === 'put' && c.flags.some((x) => x.name === 'no-wait')));
+});
+
+test('share --expires parsing', async () => {
+  const { parseExpires } = await import('../src/commands/share.mjs');
+  assert.deepEqual(parseExpires('never'), { expires_in_days: 0 });
+  assert.deepEqual(parseExpires('7d'), { expires_in_days: 7 });
+  assert.deepEqual(parseExpires('2w'), { expires_in_days: 14 });
+  assert.equal(parseExpires('24h').expires_in_days, 1);
+  assert.throws(() => parseExpires('soon'));
 });

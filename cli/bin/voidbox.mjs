@@ -6,11 +6,12 @@ import { resolveConfig } from '../src/config.mjs';
 import { CliError, EXIT, usageError, printOk, printError } from '../src/output.mjs';
 
 const argv = process.argv.slice(2);
-const json = argv.includes('--json');
+// --json, or stdout piped/redirected (agents, scripts); --plain forces the table.
+const json = argv.includes('--json') || (!process.stdout.isTTY && !argv.includes('--plain'));
 const name = argv.find((a) => !a.startsWith('-'));
 
 function help() {
-  const lines = ['voidbox <command> [options]  (add --json for machine-readable output)', ''];
+  const lines = ['voidbox <command> [options]  (JSON when piped or with --json; --plain for tables)', ''];
   for (const [n, c] of Object.entries(registry)) lines.push(`  ${c.usage.padEnd(66)} ${c.summary}`);
   return lines.join('\n');
 }
@@ -27,7 +28,7 @@ async function main() {
   let parsed;
   try {
     parsed = parseArgs({ args: argv.filter((a, i) => !(a === name && i === argv.indexOf(name))), allowPositionals: true,
-      options: { json: { type: 'boolean' }, ...cmd.options } });
+      options: { json: { type: 'boolean' }, plain: { type: 'boolean' }, ...cmd.options } });
   } catch (e) { throw usageError(e.message, `usage: voidbox ${cmd.usage}`); }
 
   const cfg = resolveConfig();
