@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import Glass from './Glass';
-import { Home, Upload, FileText, FolderOpen, LogIn, Info } from './icons';
+import { Home, Upload, FileText, FolderOpen, LogIn, Info , Image as ImageIcon } from './icons';
 import { PageType } from '../types';
 import { usePendingPage } from '../hooks/usePendingPage';
 
@@ -15,6 +15,7 @@ interface Props {
 const TABS: Array<{ id: PageType; icon: React.ComponentType<any>; label: string }> = [
   { id: 'home', icon: Home, label: 'Home' },
   { id: 'library', icon: FolderOpen, label: 'Drops' },
+  { id: 'media', icon: ImageIcon, label: 'Media' },
   { id: 'upload', icon: Upload, label: 'Upload' },
   { id: 'text', icon: FileText, label: 'Notes' },
   { id: 'policies', icon: LogIn, label: 'Sign in' },
@@ -33,7 +34,7 @@ const MobileBottomNav: React.FC<Props> = ({ currentPage: routePage, onPageChange
       style={{ bottom: 'calc(env(safe-area-inset-bottom) + 10px)' }}
     >
       <div className="flex items-stretch justify-around px-1.5 py-1.5">
-        {TABS.map((tab) => {
+        {TABS.filter((tab) => isSignedIn || tab.id !== 'media').map((tab) => {
           const isAuthSlot = tab.id === 'policies';
           const Icon = isAuthSlot ? (isSignedIn ? Info : LogIn) : tab.icon;
           const label = isAuthSlot ? (isSignedIn ? 'Info' : 'Sign in') : tab.label;

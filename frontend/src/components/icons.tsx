@@ -130,3 +130,9 @@ function drawn(paths: string[]) {
 const FOLDER_D = 'M3.5 7.5a2 2 0 012-2h4l2 2.2h7a2 2 0 012 2V18a2 2 0 01-2 2h-13a2 2 0 01-2-2z';
 export const FolderUp = drawn([FOLDER_D, 'M12 16.5v-6M9.3 13L12 10.3 14.7 13']);
 export const FolderMove = drawn([FOLDER_D, 'M9 14h6M13 11.5l2.5 2.5-2.5 2.5']);
+export const Play = wrap(I.Play);
+export const Pause = wrap(I.Pause);
+export const Shuffle = wrap(I.Shuffle);
+export const Repeat = wrap(I.Repeat);
+export const ZoomIn = wrap(I.ZoomIn);
+export const ZoomOut = wrap(I.ZoomOut);

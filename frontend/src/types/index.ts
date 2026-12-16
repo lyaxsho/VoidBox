@@ -39,5 +39,5 @@ export interface AppState {
   selectedFile?: FileItem;
 }
 
-export type PageType = 'home' | 'upload' | 'text' | 'library' | 'preview' | 'policies';
+export type PageType = 'home' | 'upload' | 'text' | 'library' | 'media' | 'preview' | 'policies';
 export interface MediaMeta { w?: number; h?: number; dur?: number; vc?: string; ac?: string; ch?: number; hdr?: boolean; fps?: number; br?: number; err?: boolean }

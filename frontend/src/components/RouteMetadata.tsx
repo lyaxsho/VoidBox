@@ -15,6 +15,7 @@ const pages: Record<string, { title: string; description: string; publicPath?: s
     publicPath: '/policies',
   },
   '/library': { title: 'My Drops | VoidBox', description: 'Find and organise files and notes in your vault.' },
+  '/media': { title: 'Media | VoidBox', description: 'Every photo and video in your vault, by upload month.' },
   '/upload': { title: 'Upload Files | VoidBox', description: 'Choose where to store your files and when their links expire.' },
   '/text': { title: 'Write a Note | VoidBox', description: 'Create a note and share it by link.' },
   '/preview': { title: 'File Preview | VoidBox', description: 'View or download a VoidBox file.' },

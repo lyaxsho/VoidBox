@@ -5,7 +5,7 @@ import React, { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import Glass from './Glass';
 import { motion } from 'framer-motion';
-import { Home, Upload, FileText, FolderOpen, LogOut, Bell, Info, Plus, User as UserIcon, ChevronLeft, ChevronRight, ChevronDown } from './icons';
+import { Home, Upload, FileText, FolderOpen, LogOut, Bell, Info, Plus, User as UserIcon, ChevronLeft, ChevronRight, ChevronDown , Image as ImageIcon } from './icons';
 import { useFolders } from '../lib/folders';
 import type { FileItem } from '../types';
 import { User } from '../hooks/useAuth';
@@ -312,6 +312,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           {navRow('upload', '/upload', Upload, 'Upload', 'U')}
           {navRow('text', '/text', FileText, 'Notes', 'N')}
           {navRow('library', '/library', FolderOpen, 'My Drops')}
+          {user && navRow('media', '/media', ImageIcon, 'Media', 'M')}
           {navRow('policies', '/policies', Info, 'About')}
         </nav>
 
