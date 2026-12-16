@@ -179,6 +179,8 @@ export interface IUserFile extends Document {
     tags?: string[];
     /** Copy of File.sha256 for per-user duplicate lookups. */
     sha256?: string;
+    /** Video metadata from one ffprobe (mediaLibrary.ts): w,h,dur,vc,ac,ch,hdr,fps,br; {err:true} if unreadable. */
+    media?: Record<string, unknown>;
 }
 
 const userFileSchema = new Schema<IUserFile>({
@@ -201,6 +203,7 @@ const userFileSchema = new Schema<IUserFile>({
     starred: { type: Boolean, default: false },
     tags: { type: [String], default: [] },
     sha256: { type: String },
+    media: { type: Schema.Types.Mixed },
 });
 
 userFileSchema.index({ user_id: 1, created_at: -1 });

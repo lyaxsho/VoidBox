@@ -33,6 +33,7 @@ import { extractAuth, usesSecureStorage, signDownloadToken } from './jwtAuth.js'
 import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Role } from './sharing.js';
 import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MAX_SOURCE } from './videoPreview.js';
 import { sendShareInvite } from './email.js';
+import { queueProbes } from './mediaLibrary.js';
 import { getTracks, subtitleFile, subtitleStatus, streamConverted, dropMedia } from './media.js';
 import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, type IUser } from './models.js';
 import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
@@ -1075,6 +1076,7 @@ router.get('/mydrops', mydropsLimiter, async (req, res) => {
       { $project: { fileMeta: 0 } },
       { $sort: { created_at: -1 } },
     ]);
+    queueProbes(files);
     res.json({ files });
   } catch (err) {
     console.error('mydrops fetch error:', err);
