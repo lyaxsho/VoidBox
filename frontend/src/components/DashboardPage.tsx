@@ -128,10 +128,15 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
             <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Your vault, organized.</h1>
             <p className="text-[16px] text-black/55 dark:text-white/55">Files, notes and links, kept on Telegram.</p>
           </div>
-          <DashboardSearch files={files} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onSeeAll={() => onPageChange('library')} />
-          <button type="button" onClick={() => onPageChange('upload')} className="h-12 px-5 rounded-2xl flex items-center gap-2.5 text-[14.5px] font-semibold text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_10px_30px_-10px_rgba(185,177,245,0.6)] hover:brightness-105 active:translate-y-px">
+          {/* Search and Upload stay on one row at every width: the search takes what the button leaves. */}
+          <div className="flex w-full sm:w-auto items-start gap-3">
+          <div className="flex-1 min-w-0 sm:flex-none [&>div]:w-full sm:[&>div]:w-[300px]">
+            <DashboardSearch files={files} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onSeeAll={() => onPageChange('library')} />
+          </div>
+          <button type="button" onClick={() => onPageChange('upload')} className="shrink-0 h-12 px-5 rounded-2xl flex items-center gap-2.5 text-[14.5px] font-semibold text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_10px_30px_-10px_rgba(185,177,245,0.6)] hover:brightness-105 active:translate-y-px">
             <Upload size={17} /> Upload
           </button>
+          </div>
         </header>
 
         {loadError && files.length === 0 && (
@@ -162,8 +167,9 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
         <section className="grid lg:grid-cols-2 gap-4">
           <div className={`${panel} p-6 flex flex-col gap-4`}>
             <div className="flex"><strong className="font-medium text-[17px]">Storage</strong><span className="ml-auto text-[13px] text-black/50 dark:text-white/50">No limit</span></div>
-            <div className="flex items-center gap-10 flex-wrap">
-              <svg width="170" height="170" viewBox="0 0 170 170" role="img" aria-label={`${formatSize(stats.total)} stored across ${stats.drops} drops`}>
+            {/* Ring and legend stay side by side: the ring shrinks on phones instead of wrapping. */}
+            <div className="flex items-center gap-5 sm:gap-10">
+              <svg width="170" height="170" className="w-[112px] h-[112px] min-[400px]:w-[132px] min-[400px]:h-[132px] sm:w-[170px] sm:h-[170px] shrink-0" viewBox="0 0 170 170" role="img" aria-label={`${formatSize(stats.total)} stored across ${stats.drops} drops`}>
                 <circle cx="85" cy="85" r="68" fill="none" className="stroke-black/[0.08] dark:stroke-white/[0.07]" strokeWidth="12" />
                 {arcs.map((a) => (
                   <motion.circle
@@ -175,12 +181,12 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                 <text x="85" y="84" textAnchor="middle" className="fill-black dark:fill-white" fontSize="22" fontWeight="500">{formatSize(stats.total)}</text>
                 <text x="85" y="106" textAnchor="middle" className="fill-black/50 dark:fill-white/50" fontSize="12.5">{stats.drops} drops</text>
               </svg>
-              <div className="flex-1 min-w-[180px] grid grid-cols-[14px_1fr_auto] gap-x-2.5 gap-y-3 items-center text-[14px]">
+              <div className="flex-1 min-w-0 grid grid-cols-[14px_1fr_auto] gap-x-2.5 gap-y-3 items-center text-[13px] sm:text-[14px]">
                 {stats.buckets.map(({ b, bytes }) => (
                   <React.Fragment key={b}>
                     <span className="w-[9px] h-[9px] rounded-full border border-black/20 dark:border-white/20" style={{ background: BUCKET_COLOR[b] }} />
-                    <span className="text-black/70 dark:text-white/75">{b}</span>
-                    <span className="tabular">{formatSize(bytes)}</span>
+                    <span className="min-w-0 leading-snug text-black/70 dark:text-white/75">{b}</span>
+                    <span className="tabular whitespace-nowrap text-right">{formatSize(bytes)}</span>
                   </React.Fragment>
                 ))}
               </div>
