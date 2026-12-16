@@ -181,7 +181,12 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const onNavMove = (e: React.PointerEvent) => {
     if (e.pointerType === 'touch') return;
-    const y = e.clientY - (navRef.current?.getBoundingClientRect().top ?? 0);
+    const nav = navRef.current;
+    if (!nav) return;
+    // The app shell is CSS-zoomed: convert the pointer from screen px into the rail's own px.
+    const rect = nav.getBoundingClientRect();
+    const scale = nav.offsetHeight ? rect.height / nav.offsetHeight : 1;
+    const y = (e.clientY - rect.top) / scale;
     show(Math.max(0, Math.min(items.length - 1, Math.round((y - CENTER) / STEP))), y);
   };
 
@@ -216,6 +221,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       onFocus={(e) => { if ((e.target as HTMLElement).matches(':focus-visible')) setFocusIn(true); }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setFocusIn(false); }}
     >
+      <span className={`vb-spine-scrim ${hotItem ? 'show' : ''}`} aria-hidden="true" />
       {/* Lifted: the shape's shadow, drawn only outside the shape, falls on the page. */}
       <svg ref={svgRef(0)} className="vb-spine-lift" aria-hidden="true">
         <defs>

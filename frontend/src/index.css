@@ -566,7 +566,7 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
   --sp-ink: #000; --sp-icon: #525252; --sp-muted: rgba(0, 0, 0, .5); --sp-hover: rgba(0, 0, 0, .04);
   --sp-glass: rgba(255, 255, 255, .62); --sp-sheen: rgba(255, 255, 255, .55);
   --sp-edge: var(--vb-line-strong); --sp-inset: rgba(0, 0, 0, .1); --sp-cast1: rgba(0, 0, 0, .12); --sp-cast2: rgba(0, 0, 0, .08);
-  --sp-avatar: rgba(0, 0, 0, .07); --sp-halo: rgba(255, 255, 255, .9);
+  --sp-avatar: rgba(0, 0, 0, .07); --sp-scrim: rgba(255, 255, 255, .62);
   position: fixed; left: 0; top: 0; z-index: 20; width: 190px; height: 100vh; height: 100dvh;
   color: var(--sp-icon); isolation: isolate; pointer-events: none;
 }
@@ -574,7 +574,7 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
   --sp-ink: #fff; --sp-icon: #a3a3a3; --sp-muted: rgba(255, 255, 255, .5); --sp-hover: rgba(255, 255, 255, .06);
   --sp-glass: rgba(14, 14, 15, .66); --sp-sheen: rgba(255, 255, 255, .07);
   --sp-inset: rgba(0, 0, 0, .6); --sp-cast1: rgba(0, 0, 0, .6); --sp-cast2: rgba(0, 0, 0, .45);
-  --sp-avatar: rgba(255, 255, 255, .1); --sp-halo: rgba(0, 0, 0, .95);
+  --sp-avatar: rgba(255, 255, 255, .1); --sp-scrim: rgba(0, 0, 0, .55);
 }
 /* The app shell is zoomed to .9: fill the real viewport height. */
 .vb-app-zoom .vb-spine { height: calc(100vh / .9); height: calc(100dvh / .9); }
@@ -622,14 +622,20 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
 .vb-spine-perm, .vb-spine-kbd { display: none; }
 .vb-spine-dot { position: absolute; top: 11px; left: 27px; width: 6px; height: 6px; border-radius: 50%; background: #cfc9ff; }
 
-/* Hover label: no box, no backdrop patch; the letters carry their own halo. */
+/* Hover label: no box. */
 .vb-spine-label {
   position: absolute; left: calc(var(--panel) + 14px); top: 0; z-index: 6; transform: translateY(-50%);
   padding: 6px 10px; pointer-events: none; white-space: nowrap; color: var(--sp-ink);
   opacity: 0; transition: opacity 160ms, top 230ms cubic-bezier(.2, .8, .2, 1);
   /* Readable over any page with no box or patch: a soft halo that follows the letters and fades out. */
-  text-shadow: 0 0 2px var(--sp-halo), 0 0 6px var(--sp-halo), 0 0 12px var(--sp-halo), 0 0 12px var(--sp-halo), 0 0 22px var(--sp-halo), 0 0 22px var(--sp-halo), 0 0 34px var(--sp-halo);
 }
+/* While a label shows, the whole page falls back into shadow: no shape, just the app dimmed under the spine. */
+.vb-spine .vb-spine-scrim {
+  position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: -2; pointer-events: none;
+  background: var(--sp-scrim); opacity: 0; transition: opacity 220ms var(--vb-ease);
+}
+.vb-app-zoom .vb-spine .vb-spine-scrim { width: calc(100vw / .9); height: calc(100vh / .9); }
+.vb-spine .vb-spine-scrim.show { opacity: 1; }
 .vb-spine-label.show { opacity: 1; }
 .vb-spine-label strong { display: block; font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
 .vb-spine-label strong span { display: inline-block; opacity: 0; transform: translateY(6px); animation: vb-spine-reveal 260ms forwards; }
