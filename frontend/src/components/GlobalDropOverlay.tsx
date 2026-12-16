@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import UploadFolder from './UploadFolder';
+import { grabDroppedEntries } from '../lib/folderUpload';
 
 interface Props {
   onFiles: (files: File[]) => void;
@@ -62,7 +63,16 @@ const GlobalDropOverlay: React.FC<Props> = ({ onFiles, hideVisual = false, onDra
       e.preventDefault();
       dragCounter.current = 0;
       setActive(false);
-      const files = Array.from(e.dataTransfer?.files || []);
+      // Folders: read their entries now (the DataTransfer empties once this handler returns) and hand them to
+      // the Upload page ('vb-folder-drop'; it sets detail.handled). Loose files dropped alongside go the usual way.
+      const grabbed = grabDroppedEntries(e.dataTransfer);
+      if (grabbed) {
+        const detail: { dirs: unknown[]; handled?: boolean } = { dirs: grabbed.dirs };
+        window.dispatchEvent(new CustomEvent('vb-folder-drop', { detail }));
+        if (grabbed.files.length > 0) onFiles(grabbed.files);
+        if (detail.handled) return;
+      }
+      const files = grabbed ? [] : Array.from(e.dataTransfer?.files || []);
       if (files.length > 0) onFiles(files);
     };
 

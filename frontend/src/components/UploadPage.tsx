@@ -9,7 +9,10 @@ import JellyRadio from './approved/JellyRadio/JellyRadio';
 import StatusMark from './approved/StatusMark/StatusMark';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { File as FileIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users } from './icons';
+import { File as FileIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check } from './icons';
+import FolderClashDialog, { type ClashChoice } from './FolderClashDialog';
+import { useFolders, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
+import { collectFromEntries, collectFromRelativePaths, cleanDir, cleanSegment, numberedName, folderItemCount, MAX_FOLDER_ITEMS, type CollectedFolder } from '../lib/folderUpload';
 import UploadFolder from './UploadFolder';
 import { TiltCard } from './physics/TiltCard';
 import { PageType } from '../types';
@@ -82,12 +85,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
   onSetSecureUpload,
   onRequestLinkTelegram,
   pendingDropFiles,
-  folders = [],
   onConsumePendingDrop,
   pageDragging = false,
   dragLabel = 'Drop to upload',
   onNewFolder,
-  onCreateFolder,
 }) => {
   const toast = useToast();
   const secureEnabled = Boolean(user?.secure_upload_enabled);
@@ -113,6 +114,28 @@ const UploadPage: React.FC<UploadPageProps> = ({
     slug?: string;
     error?: string;
     uploadDurationMs?: number; // total time taken for a completed upload
+    /** Part of a folder upload (FolderGroup.id). */
+    groupId?: string;
+    /** Directory inside that folder ('' = its root), as cleaned for the server. */
+    dir?: string;
+    /** Folder the drop goes into (folder uploads); single files use "Store in" at upload time. */
+    folderId?: string | null;
+  }
+  /** One folder upload: a grouped row in the queue; its files are ordinary queue items with groupId. */
+  interface FolderGroup {
+    id: string;
+    name: string;
+    state: 'preparing' | 'ready' | 'too_many' | 'failed';
+    fileCount: number;
+    bytes: number;
+    /** Directories that hold files, root ('') first: one sub-row each. */
+    dirs: string[];
+    skipped: string[];
+    /** Merge + Skip: files left out because the name was already there. */
+    duplicates: number;
+    itemCount: number;
+    capped?: boolean;
+    error?: string;
   }
   const [queue, setQueue] = useState<QueueItem[]>([]);
   // Latest queue for the upload loop, which runs across renders.
@@ -136,6 +159,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   useEffect(() => {
     if (!user) {
       setQueue([]);
+      setGroups([]);
       setIsUploading(false);
       cancelRemainingRef.current = false;
       setCurrentUploadId('');
@@ -157,7 +181,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const taggedSlugs = useRef<Set<string>>(new Set());
   const [showNoteInput, setShowNoteInput] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<ExpiryPreset['value']>('none');
-  const [folder, setFolder] = useState('');
+  // "Store in": a folder id from the tree (null = My Drops). Folder uploads land inside it too.
+  const [targetId, setTargetId] = useState<string | null>(null);
+  const tree = useFolders();
   const [folderOpen, setFolderOpen] = useState(false);
   const reduce = useReducedMotion();
   const [folderDrag, setFolderDrag] = useState(false);
@@ -169,7 +195,31 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const [customExpiryDate, setCustomExpiryDate] = useState('');
 
   const invalidExpiry = selectedPreset === 'custom' && !(new Date(customExpiryDate).getTime() > Date.now());
-  const selectedFolder = user && folders.includes(folder) ? folder : '';
+  // A folder deleted meanwhile falls back to My Drops (only once the tree is known).
+  const target = user && targetId && (!tree.loaded || tree.byId.has(targetId)) ? targetId : null;
+  const targetName = (id: string | null) => (id ? tree.byId.get(id)?.name ?? 'this folder' : 'My Drops');
+  const folderOptions = (() => {
+    const out: { value: string; label: string }[] = [{ value: '', label: 'My Drops' }];
+    const walk = (parent: string | null, path: string[]) => {
+      for (const f of tree.children(parent) as FolderNode[]) {
+        const p = [...path, f.name];
+        out.push({ value: f.id, label: p.join(' / ') });
+        if (path.length < 40) walk(f.id, p);
+      }
+    };
+    walk(null, []);
+    return out;
+  })();
+  const [groups, setGroups] = useState<FolderGroup[]>([]);
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const [skippedOpen, setSkippedOpen] = useState<Set<string>>(new Set());
+  const toggleIn = (set: Set<string>, id: string) => { const n = new Set(set); if (n.has(id)) n.delete(id); else n.add(id); return n; };
+  const [clash, setClash] = useState<null | { name: string; where: string; suggested: string; others: number; resolve: (c: ClashChoice | null) => void }>(null);
+  /** Set by "+ New → Upload folder" when the browser may have blocked the picker: the button glows. */
+  const [pickFolderHint, setPickFolderHint] = useState(false);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  /** The upload loop is running (read synchronously by folder uploads that join a run). */
+  const uploadingRef = useRef(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const thumbnails = useRef(new WeakMap<File, Promise<string | undefined>>());
@@ -178,6 +228,18 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const updateItem = (id: string, patch: Partial<QueueItem>) => {
     setQueue((q) => q.map((it) => (it.id === id ? { ...it, ...patch } : it)));
   };
+
+  const newItem = (file: File, extra?: Partial<QueueItem>): QueueItem => ({
+    id: crypto.randomUUID(),
+    file,
+    status: 'pending',
+    progress: 0,
+    uploadedBytes: 0,
+    totalBytes: file.size,
+    uploadId: crypto.randomUUID(),
+    ...extra,
+  });
+  const thumbable = (file: File) => /^(image|video|text)\//.test(file.type) || /\.(pdf|txt|md|csv|json|log|ya?ml|js|jsx|ts|tsx|py|css|html?|sh|sql)$/i.test(file.name);
 
   const enqueueFiles = (files: File[]) => {
     // Same cap for both modes: big files are stored on Telegram in parts. The server is the authority.
@@ -189,15 +251,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         toast.error(`${file.name}: exceeds ${limitLabel} limit`);
         continue;
       }
-      items.push({
-        id: crypto.randomUUID(),
-        file,
-        status: 'pending',
-        progress: 0,
-        uploadedBytes: 0,
-        totalBytes: file.size,
-        uploadId: crypto.randomUUID(),
-      });
+      items.push(newItem(file));
     }
     for (const item of items) {
       if (!/^(image|video|text)\//.test(item.file.type) && !/\.(pdf|txt|md|csv|json|log|ya?ml|js|jsx|ts|tsx|py|css|html?|sh|sql)$/i.test(item.file.name)) continue;
@@ -254,8 +308,177 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const [retryTick, setRetryTick] = useState(0);
 
   const clearFinished = () => {
-    setQueue((q) => q.filter((it) => it.status !== 'done' && it.status !== 'cancelled'));
+    const left = queue.filter((it) => it.status !== 'done' && it.status !== 'cancelled');
+    setQueue(left);
+    // A folder row goes once none of its files are left (or it never started: too many items, failed).
+    setGroups((gs) => gs.filter((g) => g.state === 'preparing' || (g.state === 'ready' && left.some((it) => it.groupId === g.id))));
   };
+
+  // ── Folder uploads ────────────────────────────────────────────────────────
+  /** Upload these items now: they join a running upload, or start one of their own. */
+  const startRun = (ids: string[]) => {
+    if (!ids.length) return;
+    if (uploadingRef.current) {
+      for (const id of ids) { runOnly.current?.add(id); triedRef.current.delete(id); }
+    } else {
+      runOnly.current = new Set(ids);
+      setRetryTick((t) => t + 1);
+    }
+  };
+  /** Retry / Resume many rows at once (a folder's failed or paused files). */
+  const requeue = (ids: Set<string>) => {
+    const reset = (it: QueueItem): QueueItem => ids.has(it.id)
+      ? { ...it, status: 'pending', error: undefined, waiting: undefined, slug: undefined, backendTrace: undefined, uploadId: crypto.randomUUID(),
+          ...(it.resumable ? {} : { progress: 0, uploadedBytes: 0 }) }
+      : it;
+    queueRef.current = queueRef.current.map(reset);
+    setQueue((q) => q.map(reset));
+    startRun([...ids]);
+  };
+  const groupItems = (groupId: string) => queueRef.current.filter((it) => it.groupId === groupId);
+  const pauseGroup = (groupId: string) => {
+    const items = groupItems(groupId);
+    const waiting = new Set(items.filter((it) => it.status === 'pending').map((it) => it.id));
+    queueRef.current = queueRef.current.map((it) => (waiting.has(it.id) ? { ...it, status: 'paused' } : it));
+    setQueue((q) => q.map((it) => (waiting.has(it.id) ? { ...it, status: 'paused' } : it)));
+    for (const it of items) if (it.status === 'uploading') pauseItem(it.id);
+  };
+  const resumeGroup = (groupId: string, which: 'paused' | 'error') =>
+    requeue(new Set(groupItems(groupId).filter((it) => it.status === which).map((it) => it.id)));
+  /** Cancel everything not yet stored; a folder that never started is just removed. */
+  const cancelGroup = (groupId: string) => {
+    const items = groupItems(groupId);
+    const unsent = new Set(items.filter((it) => it.status === 'pending' || it.status === 'paused').map((it) => it.id));
+    for (const it of items) {
+      if (it.status === 'paused') void discardResumable(it.file);
+      if (it.status === 'uploading') abortControllersRef.current.get(it.id)?.abort();
+    }
+    const cancel = (it: QueueItem): QueueItem => (unsent.has(it.id) ? { ...it, status: 'cancelled', error: 'Cancelled' } : it);
+    queueRef.current = queueRef.current.map(cancel);
+    setQueue((q) => q.map(cancel));
+  };
+  const dismissGroup = (groupId: string) => {
+    queueRef.current = queueRef.current.filter((it) => it.groupId !== groupId);
+    setQueue((q) => q.filter((it) => it.groupId !== groupId));
+    setGroups((gs) => gs.filter((g) => g.id !== groupId));
+  };
+  const patchGroup = (id: string, patch: Partial<FolderGroup>) => setGroups((gs) => gs.map((g) => (g.id === id ? { ...g, ...patch } : g)));
+
+  /**
+   * Folder upload: drop system files (already done by the collector), stop over 10,000 items, ask about a
+   * name clash, create the whole tree in one call, then queue every file with its folder id and start.
+   */
+  const startFolders = async (list: CollectedFolder[]) => {
+    if (!list.length) return;
+    if (!user) { triggerLoginModal?.(); return; }
+    const parent = target;
+    const where = targetName(parent);
+    const entries = list.map((f) => {
+      const tooMany = Boolean((f as CollectedFolder & { capped?: boolean }).capped) || folderItemCount(f) > MAX_FOLDER_ITEMS;
+      const g: FolderGroup = {
+        id: crypto.randomUUID(), name: cleanSegment(f.name) || 'Folder', state: tooMany ? 'too_many' : 'preparing',
+        fileCount: f.files.length, bytes: f.files.reduce((n, x) => n + x.file.size, 0), dirs: [], skipped: f.skipped,
+        duplicates: 0, itemCount: folderItemCount(f), capped: (f as CollectedFolder & { capped?: boolean }).capped,
+      };
+      return { f, g };
+    });
+    setGroups((gs) => [...gs, ...entries.map((e) => e.g)]);
+    const todo = entries.filter((e) => e.g.state === 'preparing');
+    let checks: Awaited<ReturnType<typeof checkFolderTree>>[];
+    try {
+      checks = await Promise.all(todo.map((e) => checkFolderTree(parent, e.g.name)));
+    } catch (err) {
+      for (const e of todo) patchGroup(e.g.id, { state: 'failed', error: err instanceof Error ? err.message : 'Could not create the folders' });
+      return;
+    }
+    let remembered: ClashChoice | null = null;
+    const clashesLeft = (from: number) => checks.slice(from).filter((c) => c.exists).length;
+    for (let k = 0; k < todo.length; k++) {
+      const { f, g } = todo[k];
+      let choice: ClashChoice = { mode: 'keep_both', dup: 'skip', applyAll: false };
+      if (checks[k].exists) {
+        if (remembered) choice = remembered;
+        else {
+          const answer = await new Promise<ClashChoice | null>((resolve) =>
+            setClash({ name: g.name, where, suggested: checks[k].suggested, others: clashesLeft(k + 1), resolve }));
+          if (!answer) { dismissGroup(g.id); continue; }
+          choice = answer;
+          if (answer.applyAll) remembered = answer;
+        }
+      }
+      try {
+        const made = await createFolderTree(parent, g.name, f.dirs.map(cleanDir).filter(Boolean), choice.mode);
+        const items: QueueItem[] = [];
+        const taken = new Map<string, Set<string>>();
+        let duplicates = 0;
+        for (const { file, dir } of f.files) {
+          const key = cleanDir(dir);
+          let names = taken.get(key);
+          if (!names) { names = new Set((made.existing[key] ?? []).map((n) => n.toLowerCase())); taken.set(key, names); }
+          let upload = file;
+          if (names.has(file.name.toLowerCase())) {
+            if (choice.mode === 'merge' && choice.dup === 'skip') { duplicates++; continue; }
+            upload = new File([file], numberedName(file.name, names), { type: file.type, lastModified: file.lastModified });
+          } else names.add(file.name.toLowerCase());
+          const tooLarge = file.size > maxUploadBytes;
+          items.push(newItem(upload, {
+            groupId: g.id, dir: key, folderId: made.map[key] ?? made.root_id,
+            ...(tooLarge ? { status: 'error' as const, error: 'File is too large' } : {}),
+          }));
+        }
+        const dirs = [...new Set(items.map((it) => it.dir!))].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b, undefined, { numeric: true })));
+        patchGroup(g.id, { state: 'ready', name: made.root_name, dirs, duplicates, fileCount: items.length, bytes: items.reduce((n, it) => n + it.file.size, 0) });
+        queueRef.current = [...queueRef.current, ...items];
+        setQueue((q) => [...q, ...items]);
+        startRun(items.filter((it) => it.status === 'pending').map((it) => it.id));
+        if (!items.length) toast.success(duplicates ? `Every file in ${made.root_name} was already there` : `${made.root_name} created`);
+      } catch (err) {
+        patchGroup(g.id, { state: 'failed', error: err instanceof Error ? err.message : 'Could not create the folders' });
+      }
+    }
+  };
+  const startFoldersRef = useRef(startFolders);
+  startFoldersRef.current = startFolders;
+  const pageChangeRef = useRef(onPageChange);
+  pageChangeRef.current = onPageChange;
+
+  const handleFolderSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (folderInputRef.current) folderInputRef.current.value = '';
+    setPickFolderHint(false);
+    if (files.length) void startFolders(collectFromRelativePaths(files));
+  };
+  const pickFolder = () => { setPickFolderHint(false); folderInputRef.current?.click(); };
+
+  // Folders dropped anywhere (GlobalDropOverlay reads the entries and hands them over).
+  useEffect(() => {
+    const onDrop = (e: Event) => {
+      const detail = (e as CustomEvent<{ dirs: Parameters<typeof collectFromEntries>[0]; handled?: boolean }>).detail;
+      if (!detail?.dirs?.length) return;
+      detail.handled = true;
+      pageChangeRef.current('upload');
+      void collectFromEntries(detail.dirs).then((list) => startFoldersRef.current(list)).catch(() => toast.error('Could not read the dropped folder'));
+    };
+    // My Drops "+ New → Upload folder": open the picker for that folder. The click still carries the user's
+    // gesture, so the picker normally opens; if the browser blocks it, the Upload page shows a glowing button.
+    const onUploadFolder = (e: Event) => {
+      const detail = (e as CustomEvent<{ folderId?: string | null; handled?: boolean }>).detail;
+      if (detail) detail.handled = true;
+      setTargetId(detail?.folderId ?? null);
+      pageChangeRef.current('upload');
+      setPickFolderHint(true);
+      try { folderInputRef.current?.click(); } catch { /* blocked: the hint stays */ }
+    };
+    window.addEventListener('vb-folder-drop', onDrop);
+    window.addEventListener('vb-upload-folder', onUploadFolder);
+    return () => { window.removeEventListener('vb-folder-drop', onDrop); window.removeEventListener('vb-upload-folder', onUploadFolder); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!pickFolderHint) return;
+    const t = setTimeout(() => setPickFolderHint(false), 12_000);
+    return () => clearTimeout(t);
+  }, [pickFolderHint]);
 
   // ── Cancel remaining ──────────────────────────────────────────────────────
   const handleCancelRemaining = () => {
@@ -412,6 +635,13 @@ const UploadPage: React.FC<UploadPageProps> = ({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  /** Folder files refresh My Drops at most every 2 s, not once per file. */
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshDropsSoon = () => {
+    if (refreshTimer.current) return;
+    refreshTimer.current = setTimeout(() => { refreshTimer.current = null; onFileAdd({ name: '', type: 'file', fileType: 'file' }); }, 2000);
+  };
+
   const uploadOne = async (item: QueueItem): Promise<boolean> => {
     setCurrentUploadId(item.uploadId);
     const startMs = Date.now();
@@ -441,10 +671,17 @@ const UploadPage: React.FC<UploadPageProps> = ({
         },
       };
       options.expiry_at = computeExpiryAt(selectedPreset, customExpiryDate);
-      if (selectedFolder) options.folder = selectedFolder;
+      const folderId = item.groupId ? item.folderId ?? null : target;
+      if (folderId) options.folder_id = folderId;
       if (notes.trim()) options.notes = notes.trim();
       if (user?.id) options.user_id = user.id;
-      options.thumbnail = await thumbnails.current.get(item.file);
+      // Folder files make their preview just before they go (thousands at once would queue up first).
+      options.thumbnail = await (thumbnails.current.get(item.file)
+        ?? (item.groupId && thumbable(item.file) ? generateThumbnail(item.file).catch(() => undefined) : undefined));
+      // Resume sessions are keyed by name + size + date: an identical copy in another subfolder must not
+      // pick up the session (and stored result) of the one sent before it.
+      const same = (f: File) => f !== item.file && f.name === item.file.name && f.size === item.file.size && f.lastModified === item.file.lastModified;
+      if (item.groupId && queueRef.current.some((o) => o.id !== item.id && same(o.file) && (o.status === 'done' || o.status === 'processing'))) forgetResumable(item.file);
       const size = item.file.size;
       let response: UploadResponse;
       try {
@@ -453,7 +690,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
           userId: user?.id,
           signal: ac.signal,
           fields: {
-            upload_id: item.uploadId, access: shareAccess, expiry_at: options.expiry_at, folder: options.folder,
+            upload_id: item.uploadId, access: shareAccess, expiry_at: options.expiry_at, folder_id: options.folder_id ?? undefined,
             notes: options.notes, user_id: options.user_id, thumbnail: options.thumbnail,
           },
           onStart: (offset) => updateItem(item.id, { resumable: true, startBytes: offset, uploadedBytes: offset, totalBytes: size,
@@ -475,7 +712,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
         });
       }
       // Server responded 201 — file is accepted. Telegram push runs in background.
-      onFileAdd({
+      if (item.groupId) refreshDropsSoon();
+      else onFileAdd({
         name: response.file.name,
         type: 'file',
         fileType: getFileType(item.file),
@@ -523,6 +761,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const wanted = (it: QueueItem) => it.status === 'pending' && (!runOnly.current || runOnly.current.has(it.id));
     if (!queueRef.current.some(wanted) || invalidExpiry || changingStorage) { runOnly.current = null; return; }
     setIsUploading(true);
+    uploadingRef.current = true;
     cancelRemainingRef.current = false;
 
     // Pick the next waiting item each time, so a Retry pressed mid-run joins this run.
@@ -535,6 +774,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       tried.add(next.id);
       if (await uploadOne(next)) successCount++;
     }
+    uploadingRef.current = false;
     runOnly.current = null;
     setIsUploading(false);
     cancelRemainingRef.current = false;
@@ -592,7 +832,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const doneCount = queue.filter((it) => it.status === 'done').length;
   const failedCount = queue.filter((it) => it.status === 'error').length;
   const activeCount = queue.filter((it) => it.status === 'uploading' || it.status === 'processing').length;
-  const queueEmpty = queue.length === 0;
+  const queueEmpty = queue.length === 0 && groups.length === 0;
+  const singles = queue.filter((it) => !it.groupId);
   // The queue header says what really happened: "2 of 3 uploaded", "1 failed".
   const queueTitle = (() => {
     const failed = failedCount ? ` · ${failedCount} failed` : '';
@@ -732,6 +973,162 @@ const UploadPage: React.FC<UploadPageProps> = ({
     { label: 'Archive', accept: '.zip,.rar,.7z,.tar,.gz', Icon: Archive },
   ];
 
+  // ── Folder upload row (docs/folders-mockups §3) ──────────────────────────
+  const FolderArt = ({ dim }: { dim?: boolean }) => (
+    <svg viewBox="0 0 48 40" className={`w-[38px] h-auto ${dim ? 'opacity-60' : ''}`} aria-hidden="true">
+      <path d="M4 8a4 4 0 0 1 4-4h10l4 5h18a4 4 0 0 1 4 4v19a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z" fill="#b9b1f5" opacity=".55" />
+      <path d="M4 15a4 4 0 0 1 4-4h32a4 4 0 0 1 4 4v17a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z" fill="url(#vbqf)" />
+      <defs><linearGradient id="vbqf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#e2deff" /><stop offset="1" stopColor="#a89de9" /></linearGradient></defs>
+    </svg>
+  );
+  const iconBtn = 'w-10 h-10 rounded-[11px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.1] disabled:opacity-50';
+  const bar = (pct: number, thin?: boolean, bad?: boolean) => (
+    <div className={`${thin ? 'h-[3px] mt-[5px]' : 'h-1.5 mt-2'} rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+      <motion.div className={`h-full rounded-full ${bad ? 'bg-danger' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
+        initial={false} animate={{ width: `${pct}%` }} transition={{ duration: 0.2 }} />
+    </div>
+  );
+  const plural = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  const stored = (it: QueueItem) => it.status === 'done' || it.status === 'processing';
+  const sentOf = (it: QueueItem) => (stored(it) ? it.file.size : it.status === 'cancelled' || it.status === 'error' ? 0 : it.uploadedBytes);
+
+  const renderGroup = (g: FolderGroup) => {
+    const expanded = expandedGroups.has(g.id);
+    const showSkipped = skippedOpen.has(g.id);
+    const skippedNote = g.skipped.length > 0 && (
+      <div className="pl-[70px] pr-4 py-2.5 border-t border-black/[0.06] dark:border-white/[0.06] text-[12.5px] text-black/55 dark:text-white/55">
+        <div className="flex items-center gap-2">
+          <X size={14} aria-hidden="true" />
+          <span className="min-w-0 truncate">{plural(g.skipped.length, 'system file')} skipped ({[...new Set(g.skipped.map((p) => p.split('/').filter(Boolean).pop()))].slice(0, 3).join(', ')})</span>
+          <button type="button" className="ml-auto underline underline-offset-[3px] text-black dark:text-white" aria-expanded={showSkipped}
+            onClick={() => setSkippedOpen((o) => toggleIn(o, g.id))}>{showSkipped ? 'Hide' : 'Show'}</button>
+        </div>
+        {showSkipped && <ul className="mt-1.5 flex flex-col gap-0.5 [overflow-wrap:anywhere]">{g.skipped.map((p) => <li key={p}>{g.name}/{p}</li>)}</ul>}
+      </div>
+    );
+    if (g.state !== 'ready') {
+      const meta = g.state === 'too_many' ? `${g.capped ? 'More than ' + MAX_FOLDER_ITEMS.toLocaleString() : g.itemCount.toLocaleString()} items${g.capped ? '' : ' · ' + formatBytes(g.bytes)}`
+        : g.state === 'failed' ? 'Not uploaded' : `${plural(g.fileCount, 'file')} · ${formatBytes(g.bytes)} · Creating folders…`;
+      return (
+        <div key={g.id} className="border-t border-black/[0.06] dark:border-white/[0.06]">
+          <div className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
+            <FolderArt dim={g.state !== 'preparing'} />
+            <span className="min-w-0"><span className="block text-[14.5px] truncate" title={g.name}>{g.name}</span>
+              <span className="block text-[12.5px] text-black/50 dark:text-white/50 tabular">{meta}</span></span>
+            {g.state !== 'preparing' && <IconAction type="button" onClick={() => dismissGroup(g.id)} aria-label={`Remove ${g.name}`} className={iconBtn}><X size={15} /></IconAction>}
+          </div>
+          {g.state !== 'preparing' && (
+            <div className="pl-[70px] pr-4 pb-4">
+              <p role="alert" className="flex gap-2 items-start rounded-xl px-3 py-2.5 text-[12.5px] text-danger bg-[color-mix(in_srgb,currentColor_8%,transparent)]">
+                <AlertTriangle size={15} className="flex-none mt-0.5" aria-hidden="true" />
+                <span>{g.state === 'too_many'
+                  ? `Too many items. A folder upload can hold up to ${MAX_FOLDER_ITEMS.toLocaleString()}. node_modules and .git were already left out; pick a smaller folder or upload its subfolders one by one.`
+                  : g.error || 'Could not create the folders.'}</span>
+              </p>
+            </div>
+          )}
+          {g.state === 'too_many' && skippedNote}
+        </div>
+      );
+    }
+    const items = queue.filter((it) => it.groupId === g.id);
+    const total = items.reduce((n, it) => n + it.file.size, 0);
+    const sent = items.reduce((n, it) => n + sentOf(it), 0);
+    const count = (st: QueueStatus) => items.filter((it) => it.status === st).length;
+    const done = items.filter(stored).length, failedN = count('error'), pausedN = count('paused'), cancelledN = count('cancelled');
+    const live = items.filter((it) => it.status === 'pending' || it.status === 'uploading').length;
+    const pct = total ? (sent / total) * 100 : items.length && done === items.length ? 100 : 0;
+    const activeIt = items.find((it) => it.status === 'uploading' && it.uploadId === currentUploadId);
+    const speed = activeIt && uploadStartTime && Date.now() - uploadStartTime > 1000 ? sentBytes(activeIt) / ((Date.now() - uploadStartTime) / 1000) : 0;
+    const left = speed > 0 ? (total - sent) / speed : 0;
+    const allDone = items.length > 0 && done === items.length;
+    const meta = [plural(g.fileCount, 'file'), plural(g.dirs.length, 'folder'), formatBytes(total)];
+    if (!allDone && sent > 0) meta.push(`${formatBytes(sent)} done`);
+    if (live && left > 0 && Date.now() - (uploadStartTime ?? 0) > 1500) meta.push(left < 60 ? 'under a minute left' : `about ${formatDuration(left * 1000)} left`);
+    if (activeIt?.waiting) meta.push(`${activeIt.waiting}…`);
+    if (g.duplicates) meta.push(`${plural(g.duplicates, 'file')} already there, skipped`);
+    const end = allDone ? <span className="inline-flex items-center gap-1.5 text-black dark:text-white"><StatusMark size={18} status="done" color="#a095cc" doneColor="#82b495" /> Uploaded</span>
+      : failedN && !live ? <span className="text-danger font-medium">{failedN} failed</span>
+      : pausedN && !live ? <>Paused at <span className="text-black dark:text-white">{Math.round(pct)}%</span></>
+      : !live && cancelledN ? 'Cancelled'
+      : <span className="text-black dark:text-white tabular">{Math.round(pct)}%</span>;
+    return (
+      <div key={g.id} className="border-t border-black/[0.06] dark:border-white/[0.06]">
+        <div className="grid grid-cols-[40px_minmax(0,1fr)] sm:grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3">
+          <FolderArt />
+          <span className="min-w-0">
+            <span className="block text-[14.5px] truncate" title={g.name}>{g.name}</span>
+            <span className="block text-[12.5px] text-black/50 dark:text-white/50 tabular">{meta.join(' · ')}</span>
+            {!allDone && bar(pct, false, failedN > 0 && !live)}
+          </span>
+          <div className="col-start-2 sm:col-start-auto flex items-center gap-1.5 text-[13px] text-black/55 dark:text-white/55">
+            <span className="mr-1">{end}</span>
+            {failedN > 0 && !live && (
+              <button type="button" onClick={() => resumeGroup(g.id, 'error')} disabled={changingStorage || invalidExpiry}
+                className="h-9 px-3 rounded-[11px] inline-flex items-center gap-1.5 text-[13px] font-medium text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] hover:brightness-105 disabled:opacity-50">
+                <RefreshCw size={14} aria-hidden="true" /> Retry
+              </button>
+            )}
+            {live > 0 && (
+              <IconAction type="button" onClick={() => pauseGroup(g.id)} aria-label={`Pause ${g.name}`} title="Pause" className={iconBtn}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
+              </IconAction>
+            )}
+            {pausedN > 0 && !live && (
+              <IconAction type="button" onClick={() => resumeGroup(g.id, 'paused')} disabled={changingStorage || invalidExpiry} aria-label={`Resume ${g.name}`} title="Resume"
+                className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-[#cfc9ff]/20 text-[#6d61d8] dark:text-[#e2deff] hover:bg-[#cfc9ff]/30 disabled:opacity-50">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+              </IconAction>
+            )}
+            <IconAction type="button" onClick={() => setExpandedGroups((o) => toggleIn(o, g.id))} aria-expanded={expanded}
+              aria-label={expanded ? `Hide folders in ${g.name}` : `Show folders in ${g.name}`} className={iconBtn}>
+              {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            </IconAction>
+            {live + pausedN > 0 ? (
+              <IconAction type="button" onClick={() => cancelGroup(g.id)} aria-label={`Cancel ${g.name}`} title="Cancel the rest" className={iconBtn}><X size={15} /></IconAction>
+            ) : !isUploading && (
+              <IconAction type="button" onClick={() => dismissGroup(g.id)} aria-label={`Remove ${g.name} from the list`} title="Remove from list" className={iconBtn}><X size={15} /></IconAction>
+            )}
+          </div>
+        </div>
+        {expanded && (
+          <div className="bg-black/[0.02] dark:bg-white/[0.025]">
+            {g.dirs.map((dir) => {
+              const inDir = items.filter((it) => it.dir === dir);
+              const t = inDir.reduce((n, it) => n + it.file.size, 0);
+              const s2 = inDir.reduce((n, it) => n + sentOf(it), 0);
+              const ok = inDir.length > 0 && inDir.every(stored);
+              const bad = inDir.filter((it) => it.status === 'error').length;
+              const waiting = inDir.every((it) => it.status === 'pending');
+              const started = inDir.some((it) => it.status === 'uploading' || stored(it) || it.uploadedBytes > 0);
+              const p = t ? (s2 / t) * 100 : 0;
+              return (
+                <div key={dir} className="grid grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-3 pl-[70px] pr-4 py-2 border-t border-black/[0.06] dark:border-white/[0.06]">
+                  <FolderOpen size={16} className="opacity-60" />
+                  <span className="min-w-0">
+                    <span className="block text-[13px] truncate" title={dir || g.name}>{dir ? dir.split('/').join(' / ') : g.name}</span>
+                    <span className="block text-[12px] text-black/50 dark:text-white/50 tabular">{plural(inDir.length, 'file')} · {formatBytes(t)}</span>
+                    {!ok && started && !waiting && bar(p, true, bad > 0)}
+                  </span>
+                  <span className="text-[12.5px] text-black/55 dark:text-white/55 tabular">
+                    {ok ? <Check size={16} className="text-[#6d61d8] dark:text-[#cfc9ff]" aria-label="Uploaded" />
+                      : bad ? <span className="text-danger">{bad} failed</span>
+                      : waiting ? 'Waiting'
+                      : inDir.every((it) => it.status === 'paused' || stored(it)) ? 'Paused'
+                      : inDir.every((it) => it.status === 'cancelled' || stored(it)) ? 'Cancelled'
+                      : `${Math.round(p)}%`}
+                  </span>
+                </div>
+              );
+            })}
+            {skippedNote}
+          </div>
+        )}
+        {!expanded && skippedNote}
+      </div>
+    );
+  };
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -763,7 +1160,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 dropKey={dropKey}
                 fileName={pageDragging || folderDrag ? dragLabel : dropName}
                 stack={queue
-                  .filter((it) => it.status !== 'cancelled' && it.status !== 'error')
+                  .filter((it) => it.status !== 'cancelled' && it.status !== 'error' && !it.groupId)
                   .map((it) => {
                     const ext = it.file.name.includes('.') ? it.file.name.split('.').pop()!.toUpperCase() : '';
                     return ext && ext.length <= 5 ? ext : it.file.type.startsWith('image/') ? 'IMG' : 'FILE';
@@ -793,6 +1190,12 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 );
               })()}
               <div className="relative flex flex-wrap justify-center gap-2 mt-4">
+                <button type="button" onClick={pickFolder} disabled={!user}
+                  className={`h-9 px-3.5 rounded-full border text-[13.5px] inline-flex items-center gap-2 disabled:opacity-50 ${pickFolderHint
+                    ? 'border-[#cfc9ff] bg-[#cfc9ff]/20 text-[#5d52c4] dark:text-[#e2deff] shadow-[0_0_0_4px_rgba(207,201,255,0.18)]' + (reduce ? '' : ' animate-pulse')
+                    : 'border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-black/80 dark:text-white/80 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'}`}>
+                  <FolderOpen size={15} /> {pickFolderHint ? 'Choose folder' : 'Upload folder'}
+                </button>
                 {typeChips.map(({ label, accept, Icon }) => (
                   <button key={label} type="button" onClick={() => pickWithAccept(accept)} className="h-9 px-3.5 rounded-full border border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] text-black/80 dark:text-white/80 inline-flex items-center gap-2 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]">
                     <Icon size={15} /> {label}
@@ -846,26 +1249,33 @@ const UploadPage: React.FC<UploadPageProps> = ({
               )}
             </div>
 
-            <div className={`${panel} p-[18px] flex flex-col gap-3`}>
-              <span className="font-medium text-[15.5px]">Organize</span>
-              <div className="grid grid-cols-3 gap-2.5">
-                <div className="relative flex flex-col items-center gap-1.5 px-2 py-3 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-black/[0.02] dark:bg-white/[0.025] text-[13px] text-black/80 dark:text-white/80">
-                  <FolderOpen size={20} />
-                  <GlideSelect ariaLabel="Folder" size="sm" value={selectedFolder} disabled={!user || isUploading}
-                    options={[{ value: '', label: 'No folder' }, ...folders.map((name) => ({ value: name, label: name }))]}
-                    onChange={(value) => setFolder(value)}
+            <div className={`${panel} px-[18px] py-3.5 flex flex-col gap-3`}>
+              <div className="flex items-center gap-3 min-w-0">
+                <FolderOpen size={18} />
+                <span className="font-medium text-[15.5px] whitespace-nowrap">Store in</span>
+                <div className="ml-auto relative min-w-0">
+                  <GlideSelect ariaLabel="Store in" value={target ?? ''} options={folderOptions} disabled={!user || isUploading}
+                    onChange={(value) => setTargetId(value || null)} align="right"
                     surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
                 </div>
+              </div>
+            </div>
+
+            <div className={`${panel} p-[18px] flex flex-col gap-3`}>
+              <span className="font-medium text-[15.5px]">Organize</span>
+              <div className="grid grid-cols-2 gap-2.5">
                 <button type="button" onClick={() => setShowNoteInput((v) => !v)} aria-expanded={showNoteInput} className="flex flex-col items-center gap-2 px-2 py-3.5 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-black/[0.02] dark:bg-white/[0.025] text-[13px] text-black/80 dark:text-white/80 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]">
                   <Tag size={20} /> {uploadTags.length ? `${uploadTags.length} tag${uploadTags.length > 1 ? 's' : ''}` : 'Add tags'}
                 </button>
-                {namingFolder && onCreateFolder ? (
+                {namingFolder && user ? (
                   <div className="flex flex-col items-center justify-center gap-2 px-2 py-2 rounded-2xl border border-[#cfc9ff]/50 bg-black/[0.02] dark:bg-white/[0.025]">
-                    <InlineFolderName existing={folders} onCreate={onCreateFolder}
-                      onDone={(created) => { setNamingFolder(false); if (created) setFolder(created); }} />
+                    {/* Made inside the "Store in" folder, then picked. */}
+                    <InlineFolderName existing={tree.children(target).map((f) => f.name)}
+                      onCreate={async (name) => { const f = await createTreeFolder(name, target); setTargetId(f.id); }}
+                      onDone={() => setNamingFolder(false)} />
                   </div>
                 ) : (
-                  <button type="button" onClick={() => (onCreateFolder ? setNamingFolder(true) : onNewFolder?.())} disabled={!user || isUploading} className="flex flex-col items-center gap-2 px-2 py-3.5 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-black/[0.02] dark:bg-white/[0.025] text-[13px] text-black/80 dark:text-white/80 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] disabled:opacity-50">
+                  <button type="button" onClick={() => (user ? setNamingFolder(true) : onNewFolder?.())} disabled={!user || isUploading} className="flex flex-col items-center gap-2 px-2 py-3.5 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-black/[0.02] dark:bg-white/[0.025] text-[13px] text-black/80 dark:text-white/80 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] disabled:opacity-50">
                     <Plus size={20} /> New folder
                   </button>
                 )}
@@ -886,7 +1296,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
               <strong className="font-medium text-[16px] tabular" aria-live="polite">{queueTitle}</strong>
               {isUploading && totalSpeed > 0 && <span className="text-[13px] text-black/50 dark:text-white/50 tabular">{formatBytes(totalSpeed)}/s</span>}
               <div className="ml-auto flex items-center gap-3">
-                {(doneCount > 0 || queue.some((it) => it.status === 'cancelled')) && !isUploading && <button type="button" onClick={clearFinished} className="text-[13.5px] text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white">Clear finished</button>}
+                {(doneCount > 0 || queue.some((it) => it.status === 'cancelled') || groups.some((g) => g.state === 'too_many' || g.state === 'failed')) && !isUploading && <button type="button" onClick={clearFinished} className="text-[13.5px] text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white">Clear finished</button>}
                 {isUploading && queue.some((it) => it.status === 'pending') && <button type="button" onClick={handleCancelRemaining} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Cancel rest</button>}
                 {!isUploading && pendingCount > 0 && (
                   <PrimaryAction type="button" onClick={handleUpload} disabled={changingStorage || invalidExpiry}
@@ -896,7 +1306,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 )}
               </div>
             </div>
-            <VaultRows items={queue} rowKey={item => item.id} render={item => {
+            {groups.map(renderGroup)}
+            <VaultRows items={singles} rowKey={item => item.id} render={item => {
                 const isThis = currentUploadId === item.uploadId;
                 const warning = isThis ? getUploadWarning(item) : null;
                 const t = (item.file.type || '');
@@ -996,6 +1407,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
         )}
 
         <input ref={fileInputRef} type="file" onChange={handleFileSelect} className="hidden" multiple />
+        <input ref={folderInputRef} type="file" onChange={handleFolderSelect} className="hidden" multiple {...{ webkitdirectory: '', directory: '' }} />
+        {clash && <FolderClashDialog name={clash.name} where={clash.where} suggested={clash.suggested} others={clash.others}
+          onDone={(choice) => { clash.resolve(choice); setClash(null); }} />}
       </div>
     </motion.div>
   );
