@@ -1,5 +1,7 @@
 import { LiquidGlass } from './VaultSurfaces';
 import React, { useEffect, useRef, useState } from 'react';
+import { getPosition, savePosition, fmtTime, refreshPlayback } from '../lib/playback';
+import { codecLabel as mediaCodec, channelsLabel } from './MediaBits';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { FileItem } from '../types';
@@ -184,6 +186,37 @@ const MediaPreview: React.FC<Props> = (p) => {
   controlsRef.current = controlsShown;
   const playingRef = useRef(false);
   playingRef.current = playing;
+  // Resume (Phase 4, option A): jump to the saved spot once, with a "Start over" toast.
+  const savedRef = useRef<number | null>(null);
+  const resumedRef = useRef(false);
+  const [resumeToast, setResumeToast] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    resumedRef.current = false; savedRef.current = null;
+    void getPosition(slug).then((r) => { if (live && r && !r.finished && r.position >= 5) { savedRef.current = r.position; if ((vRef.current?.readyState || 0) >= 1 && vRef.current?.videoWidth) tryResume(); } });
+    return () => { live = false; };
+  }, [slug]);
+  const tryResume = () => {
+    if (resumedRef.current || savedRef.current == null) return;
+    resumedRef.current = true;
+    const at = savedRef.current;
+    seek(at);
+    setResumeToast(at);
+    window.setTimeout(() => setResumeToast((t) => (t === at ? null : t)), 6000);
+  };
+  // Save every 5 s while playing, on pause, and when the page goes away.
+  const totalRef = useRef(0);
+  totalRef.current = totalDur;
+  useEffect(() => {
+    if (!playing) { if (resumedRef.current || savedRef.current == null) savePosition(slug, absTime(), totalRef.current); return; }
+    const id = window.setInterval(() => savePosition(slug, absTime(), totalRef.current), 5000);
+    return () => window.clearInterval(id);
+  }, [playing, slug]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const bye = () => { if (vRef.current && vRef.current.currentTime > 0) savePosition(slug, absTime(), totalRef.current, true); };
+    window.addEventListener('pagehide', bye);
+    return () => { window.removeEventListener('pagehide', bye); bye(); window.setTimeout(() => void refreshPlayback(), 400); };
+  }, [slug]); // eslint-disable-line react-hooks/exhaustive-deps
   const showControls = () => {
     setControlsShown(true);
     window.clearTimeout(hideTimer.current);
@@ -297,6 +330,7 @@ const MediaPreview: React.FC<Props> = (p) => {
               setDims({ w: v.videoWidth, h: v.videoHeight });
               v.volume = volume; v.muted = muted;
               if (resumeRef.current) { resumeRef.current = false; void v.play().catch(() => {}); }
+              if (!resumedRef.current && savedRef.current != null) tryResume();
             }}
             // Containers/codecs the browser can't open at all (AVI, WMV, some MKV) go to the live converter too.
             onError={() => pictureFails()}
@@ -329,6 +363,12 @@ const MediaPreview: React.FC<Props> = (p) => {
             </div>
           )}
           <SubtitleOverlay cues={engine.cues} time={cur} />
+          {resumeToast != null && (
+            <div role="status" className="absolute left-1/2 top-4 z-[4] -translate-x-1/2 flex items-center gap-3 rounded-full border border-white/15 bg-[rgba(12,12,16,.75)] pl-4 pr-1.5 py-1.5 text-[12.5px] text-white backdrop-blur">
+              <span>Resumed at {fmtTime(resumeToast)}</span>
+              <button type="button" className="h-7 rounded-full bg-white px-3 font-semibold text-black" onClick={() => { setResumeToast(null); seek(0); }}>Start over</button>
+            </div>
+          )}
           {menuOpen && (() => {
             const menu = <PlayerMenu engine={{ ...engine, pickAudio: (n, at) => { resumeRef.current = !vRef.current?.paused; engine.pickAudio(n, at); } }}
               rate={rate} onRate={(r) => { setRate(r); if (vRef.current) vRef.current.playbackRate = r; }} onClose={() => { setMenuOpen(false); gearRef.current?.focus(); }} getTime={absTime} focus={menuFocus} />;
@@ -453,6 +493,8 @@ const MediaPreview: React.FC<Props> = (p) => {
               { label: 'Size', value: p.sizeText },
               { label: 'Resolution', value: dims ? `${dims.w} × ${dims.h}` : '—' },
               { label: 'Duration', value: dur ? fmt(dur) : '—' },
+              ...(file.media?.vc ? [{ label: 'Video', value: [mediaCodec(file.media.vc), file.media.hdr ? 'HDR' : 'SDR', file.media.fps ? `${file.media.fps} fps` : ''].filter(Boolean).join(' · ') }] : []),
+              ...(file.media?.ac || engine.tracks?.audio[0] ? [{ label: 'Audio', value: [mediaCodec(file.media?.ac || engine.tracks?.audio[0]?.codec), channelsLabel(file.media?.ch || engine.tracks?.audio[0]?.channels)].filter(Boolean).join(' · ') }] : []),
               { label: 'Stored', value: p.isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel' },
               { label: 'Expires', value: p.expiresText, action: p.onChangeExpiry && <button type="button" onClick={p.onChangeExpiry} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Change</button> },
               ...(p.extraRows ?? []),

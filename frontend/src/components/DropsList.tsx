@@ -1,4 +1,5 @@
 import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
+import { WatchMeter } from './MediaBits';
 import { VaultRows } from './VaultSurfaces';
 import { IconAction } from './approved/controls';
 import SpringCheck from './approved/SpringCheck/SpringCheck';
@@ -153,6 +154,7 @@ const DropRow = memo(function DropRow({ f, isSel, selectMode, menuAnchor, folder
             {f.shared_with_me ? `Shared by ${f.owner_name || 'someone'}` : folderName || (f.type === 'note' ? 'Note' : 'My Drops')}
             <span className="md:hidden"> · {dropSize(f)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
           </span>
+          <WatchMeter file={f} />
         </span>
       </span>
       <span className="hidden md:block"><span className="text-xs px-2.5 py-1 rounded-full border border-black/10 dark:border-white/12 text-black/70 dark:text-white/75">{label}</span></span>

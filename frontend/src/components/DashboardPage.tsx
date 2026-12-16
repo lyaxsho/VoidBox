@@ -1,3 +1,4 @@
+import ContinueWatching from './ContinueWatching';
 import { CardLighting, VaultRows } from './VaultSurfaces';
 import StarBorder from './approved/StarBorder/StarBorder';
 import Folder from './approved/Folder/Folder';
@@ -155,6 +156,8 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
             </motion.div>
           ))}
         </motion.section>
+
+        <ContinueWatching onOpenFile={onOpenFile} />
 
         <section className="grid lg:grid-cols-2 gap-4">
           <div className={`${panel} p-6 flex flex-col gap-4`}>

@@ -1,4 +1,6 @@
 import NewFolderDialog from './NewFolderDialog';
+import { MediaBadges, DropWatchBar } from './MediaBits';
+import { useViewMode } from '../lib/viewMode';
 import Folder from './approved/Folder/Folder';
 import TiltedCard from './approved/TiltedCard/TiltedCard';
 import PixelCard from './approved/PixelCard/PixelCard';
@@ -118,6 +120,7 @@ export function useImageSrc(file: FileItem, kind: string): string | undefined {
 
 const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean; onAspect?: (ratio: number) => void }> = ({ file, kind, tilt, onAspect }) => {
   const imgSrc = useImageSrc(file, kind);
+  const tileExtra = useViewMode()[0] === 'xl';
   const posterAnchor = useRef<HTMLDivElement>(null);
   const [poster, setPoster] = useState<{ slug: string; url: string }>();
   const [failed, setFailed] = useState<string>();
@@ -175,13 +178,15 @@ const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean; onAspec
           ) : thumbnail}
         </div>
         {kind === 'video' && <PlayBadge />}
-        <span className="pointer-events-none absolute bottom-2 left-2 z-[3]">{paper}</span>
+        {kind === 'video' && <><MediaBadges file={file} extra={tileExtra} /><DropWatchBar file={file} /></>}
+        {!(kind === 'video' && file.media?.w) && <span className="pointer-events-none absolute bottom-2 left-2 z-[3]">{paper}</span>}
       </>
     );
   }
   return (
     <div ref={kind === 'video' || docKind ? posterAnchor : undefined} className="absolute inset-0 flex items-center justify-center gap-3 px-3">
       {paper}
+      {kind === 'video' && <><MediaBadges file={file} extra={tileExtra} /><DropWatchBar file={file} /></>}
       {kind === 'note' && <span className="min-w-0 max-w-[65%] line-clamp-2 text-left text-xs text-black/60 dark:text-white/60">
         {file.content || file.notes || 'Open to read this note.'}
       </span>}

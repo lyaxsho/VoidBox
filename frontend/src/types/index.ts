@@ -26,6 +26,8 @@ export interface FileItem {
   /** Sharing (Drive-style): who can open it, and how many people it is shared with. */
   access?: 'restricted' | 'link';
   shared_count?: number;
+  /** Video metadata (backend mediaLibrary.ts): w,h,dur,vc,ac,ch,hdr,fps,br; err = unreadable. */
+  media?: MediaMeta;
   /** Set on drops someone else shared with you (read-only here). */
   shared_with_me?: boolean;
   owner_name?: string | null;
@@ -38,3 +40,4 @@ export interface AppState {
 }
 
 export type PageType = 'home' | 'upload' | 'text' | 'library' | 'preview' | 'policies';
+export interface MediaMeta { w?: number; h?: number; dur?: number; vc?: string; ac?: string; ch?: number; hdr?: boolean; fps?: number; br?: number; err?: boolean }
