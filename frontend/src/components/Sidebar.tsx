@@ -12,7 +12,7 @@ import { Bell, ChevronLeft, ChevronRight, FileText, FolderOpen, Home, Image as I
  * Collapsed, an icon rail sits in a shape whose top and bottom flare out over the page content
  * (the page runs underneath; only the 72 px rail is reserved). Icons magnify like a dock and a
  * label chip types itself out beside the hovered one. Expanding ('[' or the toggle) retracts the
- * curves over 380 ms into a labelled panel; the page margin (--vb-side on <html>) follows each frame.
+ * curves over 380 ms into a labelled panel; the page margin (inline on #main-content) follows each frame.
  * Shadow: idle, the page sits above the spine (inset shadow on the spine); hovered, keyboard
  * focused or expanded, the spine lifts and casts its shadow onto the page.
  * Links (Phase 5) slots into `items`: { id: 'links', href: '/links', label: 'Links', desc: 'Your shared links', icon: LinkIcon }.
@@ -67,8 +67,6 @@ interface SidebarProps {
   onNotificationClick?: () => void;
   /** Folder id being viewed in My Drops (My Drops stays lit inside folders). */
   activeFolder?: string | null;
-  collapsed?: boolean;
-  onToggleCollapse?: () => void;
   /** Trash is a pop-up over the current page, not a route. */
   trashOpen?: boolean;
   onOpenTrash?: () => void;
@@ -76,8 +74,21 @@ interface SidebarProps {
 
 const Sidebar: React.FC<SidebarProps> = ({
   currentPage, theme, user, triggerLoginModal, toggleTheme, setProfileOpen,
-  unreadNotificationsCount = 0, onNotificationClick, collapsed = true, onToggleCollapse, trashOpen = false, onOpenTrash,
+  unreadNotificationsCount = 0, onNotificationClick, trashOpen = false, onOpenTrash,
 }) => {
+  // Expanded state lives here, not in App: toggling re-rendered the whole app on the tween's first
+  // frame. Remembered; '[' toggles.
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('voidbox-sidebar-collapsed') !== '0');
+  const onToggleCollapse = useCallback(() => setCollapsed((c) => { localStorage.setItem('voidbox-sidebar-collapsed', c ? '0' : '1'); return !c; }), []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key !== '[' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      onToggleCollapse();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onToggleCollapse]);
   const [shownPage, setPending] = usePendingPage(currentPage);
   const expanded = !collapsed;
 
@@ -103,17 +114,31 @@ const Sidebar: React.FC<SidebarProps> = ({
   const svgRefs = useRef<(SVGSVGElement | null)[]>([]);
   const shapeRefs = useRef<(SVGPathElement | null)[]>([]);
   const rimRefs = useRef<(SVGPathElement | null)[]>([]);
+  const hitRef = useRef<HTMLSpanElement>(null);
+  const toggleRef = useRef<HTMLSpanElement>(null);
+  const markRef = useRef<HTMLSpanElement>(null);
+  const wordRef = useRef<HTMLImageElement>(null);
   const amount = useRef(expanded ? RANGE : 0);
   const frame = useRef(0);
   const [wide, setWide] = useState(expanded);
 
+  const mainRef = useRef<HTMLElement | null>(null);
+  const desktop = useRef(typeof window !== 'undefined' && matchMedia('(min-width: 1024px)').matches);
   const paint = useCallback((a: number) => {
     const root = rootRef.current;
     if (!root) return;
     const H = Math.max(1, root.clientHeight || window.innerHeight);
     const { t, w, edge, d, rim } = shape(a, H);
-    root.style.setProperty('--t', t.toFixed(4));
-    root.style.setProperty('--panel', `${w}px`);
+    // Only the few things that move are written, straight onto their elements: a custom property
+    // on the <aside> restyled its whole subtree (400+ elements) every frame.
+    if (hitRef.current) hitRef.current.style.width = `${w}px`;
+    if (toggleRef.current) toggleRef.current.style.transform = `translate(${(158 * t).toFixed(2)}px, ${(-52 * t).toFixed(2)}px)`;
+    if (markRef.current) markRef.current.style.opacity = String(Math.max(0, 1 - t * 2.5));
+    if (wordRef.current) {
+      wordRef.current.style.opacity = String(Math.min(1, Math.max(0, t * 2.5 - 1.5)));
+      wordRef.current.style.transform = `translateX(${(75 * t).toFixed(2)}px)`;
+      wordRef.current.style.pointerEvents = t > 0.9 ? 'auto' : 'none';
+    }
     root.style.width = `${edge + 2}px`;
     if (glassRef.current) glassRef.current.style.clipPath = `path('${d}')`;
     svgRefs.current.forEach((svg) => {
@@ -124,18 +149,25 @@ const Sidebar: React.FC<SidebarProps> = ({
     });
     shapeRefs.current.forEach((p) => p?.setAttribute('d', d));
     rimRefs.current.forEach((p) => p?.setAttribute('d', rim));
-    // Only the rail is reserved: the page runs on under the flared curves.
-    document.documentElement.style.setProperty('--vb-side', `${w}px`);
+    // Only the rail is reserved: the page runs on under the flared curves. Written straight onto
+    // <main>: a custom property on <html> restyled the whole document every frame (the old lag).
+    let main = mainRef.current;
+    if (!main?.isConnected) main = mainRef.current = document.getElementById('main-content');
+    if (main) main.style.marginLeft = desktop.current ? `${w}px` : '';
   }, []);
 
   useLayoutEffect(() => {
     paint(amount.current);
     const ro = new ResizeObserver(() => paint(amount.current));
     if (rootRef.current) ro.observe(rootRef.current);
+    const mq = matchMedia('(min-width: 1024px)');
+    const onMq = () => { desktop.current = mq.matches; paint(amount.current); };
+    mq.addEventListener('change', onMq);
     return () => {
       ro.disconnect();
+      mq.removeEventListener('change', onMq);
       cancelAnimationFrame(frame.current);
-      document.documentElement.style.removeProperty('--vb-side');
+      if (mainRef.current) mainRef.current.style.marginLeft = '';
     };
   }, [paint]);
 
@@ -147,12 +179,18 @@ const Sidebar: React.FC<SidebarProps> = ({
     const from = amount.current, to = expanded ? RANGE : 0;
     const start = performance.now();
     const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : DURATION;
+    // While the curves move, the blurred shadow layers sit out: re-rastering their Gaussian blurs
+    // every frame was the remaining frame cost. They fade back in when the shape settles.
+    rootRef.current?.classList.add('is-tweening');
     const tick = (now: number) => {
       const p = duration ? Math.min(1, (now - start) / duration) : 1;
       amount.current = from + (to - from) * (1 - Math.pow(1 - p, 3));
       paint(amount.current);
       if (p < 1) frame.current = requestAnimationFrame(tick);
-      else if (expanded) setWide(true);
+      else {
+        rootRef.current?.classList.remove('is-tweening');
+        if (expanded) setWide(true);
+      }
     };
     frame.current = requestAnimationFrame(tick);
   }, [expanded, paint]);
@@ -222,6 +260,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       onFocus={(e) => { if ((e.target as HTMLElement).matches(':focus-visible')) setFocusIn(true); }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setFocusIn(false); }}
     >
+      <span ref={hitRef} className="vb-spine-hit" aria-hidden="true" />
       <span className={`vb-spine-scrim ${hotItem ? 'show' : ''}`} aria-hidden="true" />
       {/* Lifted: the shape's shadow, drawn only outside the shape, falls on the page. */}
       <svg ref={svgRef(0)} className="vb-spine-lift" aria-hidden="true">
@@ -255,12 +294,12 @@ const Sidebar: React.FC<SidebarProps> = ({
       </svg>
 
       <Link to={user ? '/dashboard' : '/'} className="vb-spine-logo" aria-label="VoidBox home" onClick={() => setPending('home')}>
-        <span className="vb-spine-mark font-serif italic" aria-hidden="true">vb</span>
-        <img className="vb-spine-word" src={theme === 'dark' ? '/voidbox-wordmark-dark.png' : '/voidbox-wordmark-light.png'} alt="" width={384} height={384} />
+        <span ref={markRef} className="vb-spine-mark font-serif italic" aria-hidden="true">vb</span>
+        <img ref={wordRef} className="vb-spine-word" src={theme === 'dark' ? '/voidbox-wordmark-dark.png' : '/voidbox-wordmark-light.png'} alt="" width={384} height={384} />
       </Link>
 
       {onToggleCollapse && (
-        <span className="vb-spine-toggle">
+        <span ref={toggleRef} className="vb-spine-toggle">
           {/* Same tooltip as IconAction, opening to the right so it never leaves the window. */}
           <WarmTooltip content={expanded ? 'Collapse sidebar' : 'Expand sidebar'} shortcut="[" side="right" radius={8} gap={8} popDuration={150} popBlur={1} popScale={0.98}
             longPress={500} surfaceColor="#ded8ee" inkColor="#1a1721" arrow={false} showFuse={false}>

@@ -171,14 +171,12 @@ function App() {
   const [pageDragging, setPageDragging] = useState(false);
   const [dragLabel, setDragLabel] = useState('Drop to upload');
   // Desktop sidebar: expanded panel or collapsed spine. Remembered; '[' toggles.
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('voidbox-sidebar-collapsed') !== '0');
   // First-load weight: these mount the first time they're needed and then stay mounted.
   const [uploadWanted, setUploadWanted] = useState(false);
   const [notifWanted, setNotifWanted] = useState(false);
   const [folderDialogWanted, setFolderDialogWanted] = useState(false);
   // Trash is its own pop-up over whatever page is open (sidebar Trash item).
   const [trashOpen, setTrashOpen] = useState(false);
-  const toggleSidebar = () => setSidebarCollapsed((c) => { localStorage.setItem('voidbox-sidebar-collapsed', c ? '0' : '1'); return !c; });
   // Phones: switching tabs waited on a network fetch for each page's code the first time. Once the
   // app is idle, fetch what the visitor will open next: the vault pages when signed in, the sign-in
   // sheet on the landing (it took ~1 s to appear on tap). Skipped on Save-Data / 2G connections.
@@ -201,15 +199,6 @@ function App() {
     const t = window.setTimeout(load, 2500);
     return () => window.clearTimeout(t);
   }, [signedIn]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (e.key !== '[' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-      toggleSidebar();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const {
     user,
@@ -696,8 +685,6 @@ function App() {
                 setProfileOpen={setProfileOpen}
                 unreadNotificationsCount={unreadNotificationsCount}
                 onNotificationClick={() => setShowNotifications(true)}
-                collapsed={sidebarCollapsed}
-                onToggleCollapse={toggleSidebar}
                 trashOpen={trashOpen}
                 onOpenTrash={() => (user ? setTrashOpen(true) : triggerLoginModal())}
                 activeFolder={currentPage === 'library' ? activeFolder : null}
@@ -711,7 +698,7 @@ function App() {
               onSignIn={triggerLoginModal}
             />
 
-            <main id="main-content" tabIndex={-1} className={`lg:ml-[var(--vb-side,72px)] pt-[76px] lg:pt-0 pb-28 lg:pb-0 flex-1 min-w-0`}>
+            <main id="main-content" tabIndex={-1} className={`lg:ml-[72px] pt-[76px] lg:pt-0 pb-28 lg:pb-0 flex-1 min-w-0`}>
               {/* Outside <Routes>: opening a file preview used to unmount the Upload page and kill running uploads. */}
               <div style={{ display: knownPage && currentPage === 'upload' ? 'block' : 'none' }}>
                 {(uploadWanted || !!user || currentPage === 'upload') && <Suspense fallback={currentPage === 'upload' ? <BootSplash /> : null}><UploadPage

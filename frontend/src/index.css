@@ -409,7 +409,7 @@ button, a, [role='button'], input, textarea, select {
 .vb-specular.specular-button:disabled { opacity: .5; cursor: not-allowed; }
 .vb-atmosphere { position: absolute; inset: 0; pointer-events: none; z-index: -1; }
 /* Desktop: the backdrop runs on under the sidebar spine, so the spine's curves show page, not a seam. */
-@media (min-width: 1024px) { .vb-app-zoom .vb-atmosphere { left: calc(-1 * var(--vb-side, 72px)); } }
+@media (min-width: 1024px) { .vb-app-zoom .vb-atmosphere { left: -240px; } }
 .vb-atmosphere-fibers { opacity: .25; background: radial-gradient(ellipse at 80% 30%, #75707d54, transparent 68%); }
 .dark .vb-atmosphere-fibers { opacity: .52; }
 .vb-atmosphere-veil { opacity: .12; }
@@ -562,7 +562,6 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
 /* ── Desktop sidebar: glass spine over the page (Sidebar.tsx). Motion and shape from the v7 study;
    material, ink, active lens and buttons are VoidBox's own. ── */
 .vb-spine {
-  --t: 0; --panel: 72px;
   --sp-ink: #000; --sp-icon: #525252; --sp-muted: rgba(0, 0, 0, .5); --sp-hover: rgba(0, 0, 0, .04);
   --sp-glass: rgba(255, 255, 255, .62); --sp-sheen: rgba(255, 255, 255, .55);
   --sp-edge: var(--vb-line-strong); --sp-inset: rgba(0, 0, 0, .1); --sp-cast1: rgba(0, 0, 0, .12); --sp-cast2: rgba(0, 0, 0, .08);
@@ -580,7 +579,7 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
 .vb-app-zoom .vb-spine { height: calc(100vh / .9); height: calc(100dvh / .9); }
 .vb-spine > * { pointer-events: auto; }
 /* The rail itself is hoverable; the flared curves let clicks through to the page underneath. */
-.vb-spine::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: var(--panel); pointer-events: auto; }
+.vb-spine-hit { position: absolute; left: 0; top: 0; bottom: 0; width: 72px; }
 .vb-spine > svg, .vb-spine-glass { position: absolute; left: 0; top: 0; max-width: none; overflow: visible; pointer-events: none; }
 .vb-spine-glass {
   inset: 0; width: 100%; height: 100%;
@@ -589,10 +588,11 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
 }
 /* Shadow swap. Idle: the page is on top, its shadow falls inside the spine's edge.
    Hovered, keyboard focused or expanded: the spine lifts and casts onto the page. */
-.vb-spine-lift { opacity: 0; transition: opacity 320ms var(--vb-ease); }
+.vb-spine-lift { opacity: 0; transition: opacity 180ms var(--vb-ease); }
 .vb-spine[data-engaged] .vb-spine-lift { opacity: 1; }
 .vb-spine-cast1 { fill: var(--sp-cast1); }
 .vb-spine-cast2 { fill: var(--sp-cast2); }
+.vb-spine.is-tweening .vb-spine-lift, .vb-spine.is-tweening .vb-spine-inset { visibility: hidden; opacity: 0 !important; transition: none; }
 .vb-spine-inset { opacity: 1; transition: opacity 320ms var(--vb-ease); }
 .vb-spine-inset path { stroke: var(--sp-inset); }
 .vb-spine[data-engaged] .vb-spine-inset { opacity: 0; }
@@ -600,12 +600,11 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
 
 /* Logo: the serif mark on the rail, the wordmark once open. */
 .vb-spine-logo { position: absolute; left: 12px; top: 18px; width: 48px; height: 48px; border-radius: 14px; }
-.vb-spine-mark { position: absolute; inset: 0; display: grid; place-items: center; font-size: 28px; line-height: 1; color: var(--sp-ink); opacity: calc(1 - var(--t) * 2.5); }
-.vb-spine-word { position: absolute; left: calc((var(--panel) - 80px) / 2 - 12px); top: -4px; width: 80px; height: 80px; max-width: none; object-fit: contain; opacity: calc(var(--t) * 2.5 - 1.5); pointer-events: none; }
-.vb-spine.is-wide .vb-spine-logo { left: calc(var(--panel) / 2 - 40px); width: 80px; }
+.vb-spine-mark { position: absolute; inset: 0; display: grid; place-items: center; font-size: 28px; line-height: 1; color: var(--sp-ink); }
+.vb-spine-word { position: absolute; left: -16px; top: -4px; width: 80px; height: 80px; max-width: none; object-fit: contain; opacity: 0; pointer-events: none; }
 .vb-spine.is-wide .vb-spine-word { left: 0; }
 /* Toggle: inside the rail under the logo, top right of the panel once open. */
-.vb-spine-toggle { position: absolute; z-index: 5; left: calc(20px + var(--t) * 158px); top: calc(78px - var(--t) * 52px); }
+.vb-spine-toggle { position: absolute; z-index: 5; left: 20px; top: 78px; }
 
 .vb-spine-nav { position: absolute; left: 12px; top: 140px; width: 48px; z-index: 3; }
 .vb-spine-item {
@@ -624,7 +623,7 @@ input[type=password]:focus-visible, input:not([type]):focus-visible, textarea:fo
 
 /* Hover label: no box. */
 .vb-spine-label {
-  position: absolute; left: calc(var(--panel) + 14px); top: 0; z-index: 6; transform: translateY(-50%);
+  position: absolute; left: 86px; top: 0; z-index: 6; transform: translateY(-50%);
   padding: 6px 10px; pointer-events: none; white-space: nowrap; color: var(--sp-ink);
   opacity: 0; transition: opacity 160ms, top 230ms cubic-bezier(.2, .8, .2, 1);
   /* Readable over any page with no box or patch: a soft halo that follows the letters and fades out. */
