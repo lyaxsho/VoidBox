@@ -171,8 +171,10 @@ export interface IUserFile extends Document {
     trashed_at?: Date;
     trash_operation?: string;
     trash_purging?: boolean;
-    /** Folder name inside the owner's vault; empty = top level. */
+    /** Legacy flat folder name (before nested folders); see folder_id. */
     folder?: string;
+    /** Folder (folders.ts) the drop is in; unset/null = top level. */
+    folder_id?: string | null;
     starred?: boolean;
     tags?: string[];
     /** Copy of File.sha256 for per-user duplicate lookups. */
@@ -195,6 +197,7 @@ const userFileSchema = new Schema<IUserFile>({
     trash_operation: { type: String },
     trash_purging: { type: Boolean },
     folder: { type: String, default: '' },
+    folder_id: { type: String, default: null, index: true },
     starred: { type: Boolean, default: false },
     tags: { type: [String], default: [] },
     sha256: { type: String },

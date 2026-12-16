@@ -44,6 +44,7 @@ const UPLOAD_TEMP_DIR_PATH = process.env.UPLOAD_TEMP_DIR || path.join(os.tmpdir(
 import router, { isMediaRead } from './routes.js';
 import resumableRouter, { recoverInterruptedUploads } from './resumableUpload.js';
 import tokensRouter, { patAuth } from './apiTokens.js';
+import foldersRouter, { migrateLegacyFolders, isInternalRead } from './folders.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
 import { connectDB } from './db.js';
@@ -117,7 +118,7 @@ app.use(rateLimit({
     // Resumable chunks (one file = many PUTs) have their own per-minute limiter in resumableUpload.ts;
     // starting and completing a resumable upload still count here, like one POST /upload.
     const resumableChunk = req.method === 'PUT' && apiPath.startsWith('/upload/resumable/');
-    return url.includes('/upload-progress/') || url.includes('/mydrops') || resumableChunk || isMediaRead(req.method, apiPath);
+    return url.includes('/upload-progress/') || url.includes('/mydrops') || resumableChunk || isMediaRead(req.method, apiPath) || isInternalRead(req);
   },
 }));
 
@@ -161,6 +162,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/tokens', tokensRouter);
 app.use('/api', resumableRouter);
+app.use('/api', foldersRouter);
 app.use('/api', router);
 
 app.get('/', (req, res) => {
@@ -195,6 +197,8 @@ connectDB()
     // Pushes to Telegram still "pending"/"uploading" at boot were cut off by the last process (deploy,
     // crash). If their temp file survived they continue from the last part Telegram confirmed; if not,
     // they are discarded like any failed upload (a resumable session with all its bytes can be completed again).
+    const migrated = await migrateLegacyFolders().catch((err) => { console.error('[boot] folder migration failed:', err); return 0; });
+    if (migrated) console.log(`[boot] moved ${migrated} drop(s) from flat folders into the folder tree`);
     const stuck = await recoverInterruptedUploads()
       .catch((err) => { console.error('[boot] could not clean up interrupted uploads:', err); return null; });
     if (stuck?.discarded || stuck?.resumable || stuck?.resumed) {

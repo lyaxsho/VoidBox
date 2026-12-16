@@ -15,6 +15,7 @@ import { acquireClient, releaseClient, invalidateClient, MAX_UPLOAD_BYTES, TELEG
 import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto.js';
 import { splitParts } from './secureUpload.js';
 import { startPush } from './telegramPush.js';
+import { resolveFolderTarget, Folder, isInternalRead, restoreFolders } from './folders.js';
 import {
   streamBotFileToResponse,
   downloadBotFileBuffer,
@@ -91,7 +92,7 @@ const mediaLimiter = rateLimit({
   max: isDev ? 50_000 : 1500,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: (req) => !isMediaRead(req.method, req.path),
+  skip: (req) => !isMediaRead(req.method, req.path) || isInternalRead(req),
 });
 
 // Global: 200 req/min — generous enough for library pages, tight enough to block abuse
@@ -213,10 +214,11 @@ export async function handleUpload(req: Request, res: Response) {
   const isNote = req.body.is_note === 'true';
   // Who can open it (sharing.ts). New drops are private unless the uploader picks "Anyone with the link".
   const access = req.body.access === 'link' ? 'link' as const : 'restricted' as const;
-  const folder = cleanName(req.body.folder);
-  if (folder && !user.folders?.includes(folder)) {
-    return res.status(400).json({ error: 'The selected folder no longer exists.' });
+  const target = await resolveFolderTarget(user._id, req.body);
+  if (!target.ok) {
+    return res.status(400).json({ error: 'The selected folder no longer exists.', code: 'folder_gone' });
   }
+  const folder_id = target.id;
   const secure = isNote ? false : resolved.secure;
 
   const u = user as any;
@@ -292,7 +294,7 @@ export async function handleUpload(req: Request, res: Response) {
       await File.create({ access, name, size, mimetype, slug, uploader_ip, storage_mode, expiry_at,
         telegram_file_id: '', telegram_message_id: '', tg_upload_status: 'done', temp_file_path: storedPath });
       await UserFile.create({ user_id: auth.id, name, size, mimetype, slug, storage_mode, expiry_at,
-        notes: req.body.notes || undefined, folder, thumbnail: cleanThumbnail(req.body.thumbnail), type: isNote ? 'note' : 'file' });
+        notes: req.body.notes || undefined, folder_id, thumbnail: cleanThumbnail(req.body.thumbnail), type: isNote ? 'note' : 'file' });
       return res.status(201).json({ slug, storage_mode, bg_upload: false, backend: 'local',
         file: { name, size, mimetype, created_at: new Date().toISOString(), download_count: 0, expiry_at: expiry_at ?? null } });
     } catch (error) {
@@ -337,7 +339,7 @@ export async function handleUpload(req: Request, res: Response) {
         size,
         storage_mode,
         notes: req.body.notes || null,
-        folder,
+        folder_id,
         type: isNote ? 'note' : 'file',
         thumbnail: cleanThumbnail(req.body.thumbnail),
         ...(expiry_at && { expiry_at }),
@@ -401,7 +403,7 @@ export async function handleUpload(req: Request, res: Response) {
         if (uploadId) markUploadDone(uploadId);
         await UserFile.create({
           user_id: auth.id, name, slug, mimetype, size, storage_mode,
-          notes: req.body.notes || null, folder, type: 'note',
+          notes: req.body.notes || null, folder_id, type: 'note',
           thumbnail: cleanThumbnail(req.body.thumbnail),
           ...(expiry_at && { expiry_at }),
         });
@@ -424,7 +426,7 @@ export async function handleUpload(req: Request, res: Response) {
       });
       await UserFile.create({
         user_id: auth.id, name, slug, mimetype, size, storage_mode,
-        notes: req.body.notes || null, folder, type: 'note',
+        notes: req.body.notes || null, folder_id, type: 'note',
         thumbnail: cleanThumbnail(req.body.thumbnail),
         ...(expiry_at && { expiry_at }),
       });
@@ -473,7 +475,7 @@ export async function handleUpload(req: Request, res: Response) {
       size,
       storage_mode,
       notes: req.body.notes || null,
-      folder,
+      folder_id,
       type: 'file',
       thumbnail: cleanThumbnail(req.body.thumbnail),
       ...(expiry_at && { expiry_at }),
@@ -560,7 +562,7 @@ const downloadLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many download requests for this file. Try again in a minute.' },
   // Video players send many Range requests while buffering and seeking; only count real downloads.
-  skip: (req) => req.query.preview === '1' || (typeof req.headers.range === 'string' && !/^bytes=0-/.test(req.headers.range)),
+  skip: (req) => req.query.preview === '1' || isInternalRead(req) || (typeof req.headers.range === 'string' && !/^bytes=0-/.test(req.headers.range)),
 });
 
 router.get('/download/:slug', downloadLimiter, async (req: Request, res: Response) => {
@@ -580,7 +582,7 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
     cachePreview(req, res);
     // In-app previews (?preview=1) and range requests after the first byte are not downloads.
     const rangeHdr = typeof req.headers.range === 'string' ? req.headers.range : '';
-    if (req.query.preview !== '1' && (!rangeHdr || /^bytes=0-/.test(rangeHdr))) {
+    if (req.query.preview !== '1' && !isInternalRead(req) && (!rangeHdr || /^bytes=0-/.test(rangeHdr))) {
       await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
     }
 
@@ -1125,6 +1127,11 @@ router.post('/mydrops/trash/restore', async (req, res) => {
       { user_id: owner.id, trashed_at: { $ne: null }, trash_purging: { $ne: true }, ...(bySlug ? { slug } : { trash_operation: operation }) },
       { $unset: { trashed_at: 1, trash_operation: 1 } },
     );
+    // Undo of a folder delete: its folders come back too (same ids).
+    if (byOperation) await restoreFolders(owner.id, operation);
+    // Restored into a folder that was deleted meanwhile: back to the top level.
+    const live = await Folder.find({ user_id: owner.id }).distinct('_id');
+    await UserFile.updateMany({ user_id: owner.id, trashed_at: null, folder_id: { $nin: [null, ...live] } }, { $set: { folder_id: null } });
     res.json({ restored: result.modifiedCount });
   } catch {
     res.status(500).json({ error: 'Could not restore files' });
@@ -1390,13 +1397,17 @@ router.patch('/mydrops/:slug/expiry', async (req, res) => {
     return res.status(500).json({ error: 'Could not change expiry.' });
   }
 });
-// PATCH /mydrops/:slug  { folder?, starred?, tags? }
+// PATCH /mydrops/:slug  { folder_id?, name?, starred?, tags? }  (folder_id null = top level)
 router.patch('/mydrops/:slug', async (req, res) => {
   try {
     const auth = extractAuth(req);
     if (!auth) return res.status(401).json({ error: 'Authentication required' });
     const set: Record<string, unknown> = {};
-    if ('folder' in req.body) set.folder = cleanName(req.body.folder);
+    if ('folder_id' in req.body || 'folder' in req.body) {
+      const t = await resolveFolderTarget(auth.id, req.body);
+      if (!t.ok) return res.status(400).json({ error: 'The selected folder no longer exists.', code: 'folder_gone' });
+      set.folder_id = t.id;
+    }
     if ('starred' in req.body) set.starred = req.body.starred === true;
     if ('name' in req.body) {
       // Rename: keep it a plain single-line name; the extension is the user's call.
@@ -1413,9 +1424,6 @@ router.patch('/mydrops/:slug', async (req, res) => {
     if (!file) return res.status(404).json({ error: 'File not found' });
     // Preview pages and downloads read the name from the File record: keep it in step.
     if (typeof set.name === 'string') await File.updateOne({ slug: req.params.slug }, { $set: { name: set.name } });
-    if (typeof set.folder === 'string' && set.folder) {
-      await User.updateOne({ _id: auth.id }, { $addToSet: { folders: set.folder } });
-    }
     res.json({ file });
   } catch (err) {
     console.error('mydrops patch error:', err);
@@ -1423,40 +1431,7 @@ router.patch('/mydrops/:slug', async (req, res) => {
   }
 });
 
-// POST /folders { name }  — create an (empty) folder
-router.post('/folders', async (req, res) => {
-  const auth = extractAuth(req);
-  if (!auth) return res.status(401).json({ error: 'Authentication required' });
-  const name = cleanName(req.body?.name);
-  if (!name) return res.status(400).json({ error: 'Folder name required' });
-  const user = await User.findByIdAndUpdate(auth.id, { $addToSet: { folders: name } }, { new: true });
-  res.json({ folders: user?.folders || [] });
-});
-
-// PATCH /folders/:name { name }  — rename; moves its files too
-router.patch('/folders/:name', async (req, res) => {
-  const auth = extractAuth(req);
-  if (!auth) return res.status(401).json({ error: 'Authentication required' });
-  const from = cleanName(req.params.name);
-  const to = cleanName(req.body?.name);
-  if (!from || !to) return res.status(400).json({ error: 'Folder name required' });
-  await UserFile.updateMany({ user_id: auth.id, folder: from }, { $set: { folder: to } });
-  const user = await User.findById(auth.id);
-  if (!user) return res.status(404).json({ error: 'User not found' });
-  user.folders = [...new Set((user.folders || []).map((f) => (f === from ? to : f)))];
-  await user.save();
-  res.json({ folders: user.folders });
-});
-
-// DELETE /folders/:name  — removes the folder; its files move to the top level
-router.delete('/folders/:name', async (req, res) => {
-  const auth = extractAuth(req);
-  if (!auth) return res.status(401).json({ error: 'Authentication required' });
-  const name = cleanName(req.params.name);
-  await UserFile.updateMany({ user_id: auth.id, folder: name }, { $set: { folder: '' } });
-  const user = await User.findByIdAndUpdate(auth.id, { $pull: { folders: name } }, { new: true });
-  res.json({ folders: user?.folders || [] });
-});
+// Folder routes (nested tree, upload trees, ZIP): folders.ts.
 
 // (upload-progress route is registered at the top of this file, before the global limiter)
 
