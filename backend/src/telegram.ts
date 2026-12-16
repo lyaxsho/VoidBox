@@ -715,6 +715,7 @@ export async function streamFileToResponse(
     }
   } catch (err: any) {
     if (options.partial) throw err;
+    if (!aborted || downloadError) console.warn(`[download] stream failed | msg=${messageId} | sent=${bytesSent}/${contentLength} | ${err?.errorMessage || err?.message || err}`);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to download file.' });
     } else {
@@ -766,7 +767,8 @@ export async function streamPartsToResponse(
       if (partStart > end) break;
     }
     res.end();
-  } catch (err) {
+  } catch (err: any) {
+    if (!res.destroyed) console.warn(`[download] multi-part stream failed | ${err?.errorMessage || err?.message || err}`);
     if (!res.headersSent) res.status(500).json({ error: 'Failed to download file.' });
     else res.destroy();
   }
