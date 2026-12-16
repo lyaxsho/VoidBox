@@ -70,7 +70,7 @@ export default function DashboardSearch({ files, onOpenFile, onOpenFolder, onSee
         ) : <kbd className="mr-1 text-[11px] font-sans border border-black/10 dark:border-white/15 rounded-md px-1.5">/</kbd>}
       </label>
       {showList && (
-        <div id="vb-dash-search" role="listbox" className="absolute right-0 top-[54px] z-30 w-[360px] max-w-[90vw] rounded-2xl vb-drop-surface border border-black/10 dark:border-white/12 p-1.5 shadow-[0_24px_60px_-20px_rgba(0,0,0,.8)]">
+        <div id="vb-dash-search" role="listbox" className="absolute left-0 right-0 sm:left-auto top-[54px] z-30 sm:w-[360px] sm:max-w-[90vw] rounded-2xl vb-drop-surface border border-black/10 dark:border-white/12 p-1.5 shadow-[0_24px_60px_-20px_rgba(0,0,0,.8)]">
           {hits.length === 0 ? (
             <p className="px-3 py-3 text-[13.5px] text-black/55 dark:text-white/55">No drops match “{q.trim()}”.</p>
           ) : hits.map((h, i) => {
