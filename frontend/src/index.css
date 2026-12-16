@@ -605,3 +605,17 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .glide-select__menu { max-width: min(340px, calc(100vw - 32px)); }
 .glide-select__name, .glide-select__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .glide-select__trigger { max-width: 100%; min-width: 0; }
+
+/* Phase 4 View menu: icon sizes for the My Drops masonry grid (lg = the original 5-per-row). */
+.vb-animated-rows .animated-list__track.vb-masonry.vb-size-xl { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+.vb-animated-rows .animated-list__track.vb-masonry.vb-size-md { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vb-animated-rows .animated-list__track.vb-masonry.vb-size-sm { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: .4rem; }
+@media (min-width: 640px) {
+  .vb-animated-rows .animated-list__track.vb-masonry.vb-size-xl { grid-template-columns: repeat(auto-fill, minmax(max(18rem, calc((100% - 1.5rem) / 3)), 1fr)); }
+  .vb-animated-rows .animated-list__track.vb-masonry.vb-size-md { grid-template-columns: repeat(auto-fill, minmax(max(9.5rem, calc((100% - 5.25rem) / 8)), 1fr)); }
+  .vb-animated-rows .animated-list__track.vb-masonry.vb-size-sm { grid-template-columns: repeat(auto-fill, minmax(max(7rem, calc((100% - 7.5rem) / 11)), 1fr)); column-gap: .5rem; }
+}
+/* View > List: names only (Details keeps every column). */
+.vb-list-compact .hidden.md\:block, .vb-list-compact .hidden.md\:flex, .vb-list-compact .hidden.md\:grid { display: none !important; }
+.vb-list-compact [data-drop-slug] { display: flex !important; padding-top: .45rem; padding-bottom: .45rem; }
+.vb-list-compact [data-drop-slug] > span:last-child { margin-left: auto; }

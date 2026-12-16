@@ -1,6 +1,7 @@
 import NewFolderDialog from './NewFolderDialog';
 import { MediaBadges, DropWatchBar } from './MediaBits';
-import { useViewMode } from '../lib/viewMode';
+import { useViewMode, isGridMode } from '../lib/viewMode';
+import ViewMenu from './ViewMenu';
 import Folder from './approved/Folder/Folder';
 import TiltedCard from './approved/TiltedCard/TiltedCard';
 import PixelCard from './approved/PixelCard/PixelCard';
@@ -600,8 +601,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const toggleMenu = (key: string, anchor: HTMLButtonElement) => {
     setActionMenu(current => current?.key === key ? null : { key, anchor });
   };
-  const [viewMode, setViewModeState] = useState<'grid' | 'list'>(() => (localStorage.getItem('voidbox-drops-view') as 'grid' | 'list') || 'grid');
-  const setViewMode = (v: 'grid' | 'list') => { setViewModeState(v); localStorage.setItem('voidbox-drops-view', v); };
+  // Windows-style View menu (lib/viewMode.ts): icon sizes are the grid, List/Details the rows.
+  const [view, setView] = useViewMode();
+  const viewMode: 'grid' | 'list' = isGridMode(view) ? 'grid' : 'list';
   const [selectedSlugs, setSelectedSlugs] = useState<Set<string>>(new Set());
   const [selectedFolders, setSelectedFolders] = useState<Set<string>>(new Set());
   const [deletingFolders, setDeletingFolders] = useState<string[]>([]);
@@ -1061,7 +1063,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     rename: (f: FileItem) => setRenamingFile(f),
   });
   // First screen at once, the rest as the user scrolls toward it. Restarts on another filter/view/sort.
-  const batches = useRenderBatches(filteredFiles.length, `${filter}|${viewMode}|${activeFolder}|${sortKey}|${sortDir}`);
+  const batches = useRenderBatches(filteredFiles.length, `${filter}|${view}|${activeFolder}|${sortKey}|${sortDir}`);
   const shownFiles = useMemo(() => filteredFiles.slice(0, batches.count), [filteredFiles, batches.count]);
   const peekSlug = peek ? peek.slug || peek.id : undefined;
   const tilt = !isTouch && !reducedMotion;
@@ -1248,14 +1250,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
           </div>
           <div className="flex-1" />
           <SortMenu sortKey={sortKey} sortDir={sortDir} onChoose={chooseSort} />
-          <div className="flex p-[3px] rounded-[13px] border border-black/10 dark:border-white/10" role="group" aria-label="View">
-            {(['grid', 'list'] as const).map((v) => (
-              <button key={v} type="button" aria-label={v === 'grid' ? 'Grid view' : 'List view'} aria-pressed={viewMode === v} onClick={() => setViewMode(v)}
-                className={`w-10 h-[34px] lg:w-[34px] lg:h-[30px] rounded-[10px] flex items-center justify-center ${viewMode === v ? 'bg-[#cfc9ff]/20 text-black dark:text-white' : 'text-black/55 dark:text-white/55'}`}>
-                {v === 'grid' ? <LayoutGrid size={15} /> : <List size={15} />}
-              </button>
-            ))}
-          </div>
+          <ViewMenu value={view} onChange={setView} />
         </div>
 
         <AnimatePresence>
@@ -1516,7 +1511,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
           ) : (
             viewMode === 'list' ? (
             <motion.div key="list" className="flex items-start gap-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }}>
-              <div className="min-w-0 flex-1"><DropsList
+              <div className={`min-w-0 flex-1 ${view === 'list' ? 'vb-list-compact' : ''}`}><DropsList
                 files={shownFiles}
                 selectMode={selectMode}
                 selected={selectedSlugs}
@@ -1535,7 +1530,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
             <div key="files" className="flex gap-5 items-start">
             <div ref={masonryHostRef} className="flex-1 min-w-0">
               <VaultRows animate={animateGrid} items={shownFiles} rowKey={file => file.slug || file.id}
-                grid="vb-masonry" render={renderTile} />
+                grid={`vb-masonry vb-size-${view}`} render={renderTile} />
             </div>
             </div>
           ))}
