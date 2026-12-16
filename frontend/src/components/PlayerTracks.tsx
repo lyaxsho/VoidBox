@@ -198,7 +198,9 @@ export function SubtitleOverlay({ cues, time }: { cues: Cue[]; time: number }) {
 
 const RATES_ALL = [0.75, 1, 1.25, 1.5, 2];
 
-export function PlayerMenu({ engine, rate, onRate, onClose, getTime, focus }: {
+export function PlayerMenu({ engine, rate, onRate, onClose, getTime, focus, stats, onStats }: {
+  stats?: boolean;
+  onStats?: (on: boolean) => void;
   engine: ReturnType<typeof usePlayerEngine>;
   rate: number;
   onRate: (r: number) => void;
@@ -274,6 +276,12 @@ export function PlayerMenu({ engine, rate, onRate, onClose, getTime, focus }: {
         {engine.subError && <p role="alert" className="px-2.5 pb-1 text-[12px] text-[#ff8a80]">{engine.subError}</p>}
         <div className="mx-1.5 my-1 h-px bg-white/[0.08]" />
         <button type="button" className={item} onClick={() => setSpeedOpen(true)}>{check(false)}<span className="flex-1">Speed</span><span className="text-white/50">{rate === 1 ? 'Normal' : `${rate}x`} ›</span></button>
+        {onStats && (
+          <button type="button" role="menuitemcheckbox" aria-checked={!!stats} className={item} onClick={() => onStats(!stats)}>
+            {check(false)}<span className="flex-1">Stats for nerds</span>
+            <span aria-hidden="true" className={`relative h-[18px] w-[30px] flex-none rounded-full transition-colors ${stats ? 'bg-[#cfc9ff]' : 'bg-white/20'}`}><span className={`absolute top-[2px] size-[14px] rounded-full bg-white transition-all ${stats ? 'left-[14px]' : 'left-[2px]'}`} /></span>
+          </button>
+        )}
       </>)}
     </div>
   );

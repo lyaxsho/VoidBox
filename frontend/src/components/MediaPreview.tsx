@@ -1,3 +1,4 @@
+import StatsForNerds from './StatsForNerds';
 import { LiquidGlass } from './VaultSurfaces';
 import React, { useEffect, useRef, useState } from 'react';
 import { getPosition, savePosition, fmtTime, refreshPlayback } from '../lib/playback';
@@ -190,6 +191,8 @@ const MediaPreview: React.FC<Props> = (p) => {
   const savedRef = useRef<number | null>(null);
   const resumedRef = useRef(false);
   const [resumeToast, setResumeToast] = useState<number | null>(null);
+  const [stats, setStats] = useState(() => { try { return localStorage.getItem('vb-stats') === '1'; } catch { return false; } });
+  const toggleStats = (on: boolean) => { setStats(on); try { localStorage.setItem('vb-stats', on ? '1' : '0'); } catch { /* ignore */ } };
   useEffect(() => {
     let live = true;
     resumedRef.current = false; savedRef.current = null;
@@ -363,6 +366,7 @@ const MediaPreview: React.FC<Props> = (p) => {
             </div>
           )}
           <SubtitleOverlay cues={engine.cues} time={cur} />
+          {stats && <StatsForNerds video={vRef.current} file={file} converted={engine.converted} offset={engine.timeOffset} onClose={() => toggleStats(false)} />}
           {resumeToast != null && (
             <div role="status" className="absolute left-1/2 top-4 z-[4] -translate-x-1/2 flex items-center gap-3 rounded-full border border-white/15 bg-[rgba(12,12,16,.75)] pl-4 pr-1.5 py-1.5 text-[12.5px] text-white backdrop-blur">
               <span>Resumed at {fmtTime(resumeToast)}</span>
@@ -371,7 +375,7 @@ const MediaPreview: React.FC<Props> = (p) => {
           )}
           {menuOpen && (() => {
             const menu = <PlayerMenu engine={{ ...engine, pickAudio: (n, at) => { resumeRef.current = !vRef.current?.paused; engine.pickAudio(n, at); } }}
-              rate={rate} onRate={(r) => { setRate(r); if (vRef.current) vRef.current.playbackRate = r; }} onClose={() => { setMenuOpen(false); gearRef.current?.focus(); }} getTime={absTime} focus={menuFocus} />;
+              stats={stats} onStats={toggleStats} rate={rate} onRate={(r) => { setRate(r); if (vRef.current) vRef.current.playbackRate = r; }} onClose={() => { setMenuOpen(false); gearRef.current?.focus(); }} getTime={absTime} focus={menuFocus} />;
             // Phones show the menu as a bottom sheet. Inside the page it sat under the tab bar (the page is
             // its own stacking layer), so it goes to <body> instead, except in full screen where only the
             // player is visible.
