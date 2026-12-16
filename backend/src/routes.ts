@@ -35,7 +35,7 @@ import { sendShareInvite } from './email.js';
 import { getTracks, subtitleFile, subtitleStatus, streamConverted, dropMedia } from './media.js';
 import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, type IUser } from './models.js';
 import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
-import { registerBgUpload } from './bgUploadStore.js';
+import { registerBgUpload, failBgUpload } from './bgUploadStore.js';
 import crypto from 'crypto';
 import { registerSseClient, unregisterSseClient } from './sse.js';
 import path from 'path';
@@ -312,6 +312,8 @@ export async function handleUpload(req: Request, res: Response) {
     if (!tempPath) {
       return res.status(400).json({ error: 'Temp file path missing — cannot use worker upload.' });
     }
+    // Claim the temp file first: if the client disconnects now, the request sweeper must leave it.
+    registerBgUpload(slug, tempPath, uploadId);
     try {
       // 1. Create DB records immediately with status='pending'
       await File.create({ access,
@@ -342,12 +344,11 @@ export async function handleUpload(req: Request, res: Response) {
       });
     } catch (err) {
       console.error('[upload] DB create error:', err);
-      fs.unlink(tempPath).catch(() => {});
+      failBgUpload(slug);
+      await Promise.allSettled([File.deleteOne({ slug }), fs.unlink(tempPath)]);
       return res.status(500).json({ error: 'Failed to save upload metadata.' });
     }
 
-    // 2. Register in bg store (protects temp file from janitor)
-    registerBgUpload(slug, tempPath, uploadId);
     initUploadProgress(uploadId, size, 1);
 
     // 3. Respond immediately — user is done!
@@ -448,6 +449,7 @@ export async function handleUpload(req: Request, res: Response) {
   const viaMtproto = isBotMtprotoConfigured();
   const totalChunks = viaMtproto ? splitParts(size, TELEGRAM_FILE_MAX).length : size > STANDARD_CHUNK_SIZE ? Math.ceil(size / STANDARD_CHUNK_SIZE) : 1;
 
+  registerBgUpload(slug, tempPath, uploadId); // claim before any await (see the Secure path)
   try {
     // Create DB records immediately
     await File.create({ access,
@@ -478,11 +480,11 @@ export async function handleUpload(req: Request, res: Response) {
     });
   } catch (err) {
     console.error('[upload] DB create error:', err);
-    fs.unlink(tempPath).catch(() => {});
+    failBgUpload(slug);
+    await Promise.allSettled([File.deleteOne({ slug }), fs.unlink(tempPath)]);
     return res.status(500).json({ error: 'Failed to save upload metadata.' });
   }
 
-  registerBgUpload(slug, tempPath, uploadId);
   initUploadProgress(uploadId, size, totalChunks);
 
   // Respond immediately
