@@ -15,7 +15,6 @@ import { Bell, ChevronLeft, ChevronRight, FileText, FolderOpen, Home, Image as I
  * curves over 380 ms into a labelled panel; the page margin (inline on #main-content) follows each frame.
  * Shadow: idle, the page sits above the spine (inset shadow on the spine); hovered, keyboard
  * focused or expanded, the spine lifts and casts its shadow onto the page.
- * Links (Phase 5) slots into `items`: { id: 'links', href: '/links', label: 'Links', desc: 'Your shared links', icon: LinkIcon }.
  */
 
 type Icon = typeof Home;
@@ -326,7 +325,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             const inner = (
               <>
                 <Lens radius={wide ? 14 : 16} />
-                {active && SOLID[it.id] ? <Solid id={it.id} /> : <Icon size={20} className="vb-spine-ic" />}
+                {active && SOLID[it.id] ? <Solid id={it.id} /> : <Icon size={20} className="vb-spine-ic" strokeWidth={active ? 2.4 : undefined} />}
                 <span className="vb-spine-perm" aria-hidden={!wide}>{it.label}</span>
                 {it.hint && <kbd className="vb-spine-kbd" aria-hidden="true">{it.hint}</kbd>}
               </>
