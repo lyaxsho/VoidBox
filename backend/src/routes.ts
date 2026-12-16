@@ -554,11 +554,11 @@ function cachePreview(req: Request, res: Response) {
   res.json = (body: any) => { res.removeHeader('Cache-Control'); return json(body); };
 }
 
-const downloadLimiter = rateLimit({
+export const downloadLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: isDev ? 5_000 : 20,
   // req.ip honours 'trust proxy' (Caddy); the raw X-Forwarded-For header can be set by anyone.
-  keyGenerator: (req) => `${req.params.slug}:${ipKeyGenerator(req.ip || 'anon')}`,
+  keyGenerator: (req) => `${req.params.slug ?? req.params.token}:${ipKeyGenerator(req.ip || 'anon')}`,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many download requests for this file. Try again in a minute.' },
@@ -580,12 +580,28 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
     }
     const role = await roleFor(file, auth);
     if (!role) return denyAccess(res, auth);
-    cachePreview(req, res);
-    // In-app previews (?preview=1) and range requests after the first byte are not downloads.
-    const rangeHdr = typeof req.headers.range === 'string' ? req.headers.range : '';
-    if (req.query.preview !== '1' && !isInternalRead(req) && (!rangeHdr || /^bytes=0-/.test(rangeHdr))) {
-      await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
+    if (countsAsDownload(req)) await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
+    await streamDrop(req, res, file, role, auth);
+  } catch (err: any) {
+    console.error('Download error:', err.message);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to download file.' });
+    } else {
+      res.destroy(); // a half-sent file: end it, or the browser waits forever
     }
+  }
+});
+
+/** In-app previews (?preview=1) and range requests after the first byte are not downloads. */
+export function countsAsDownload(req: Request): boolean {
+  const rangeHdr = typeof req.headers.range === 'string' ? req.headers.range : '';
+  return req.query.preview !== '1' && !isInternalRead(req) && (!rangeHdr || /^bytes=0-/.test(rangeHdr));
+}
+
+/** Send a drop's bytes (Range-aware) to someone already allowed to read it. Throws on failure. */
+export async function streamDrop(req: Request, res: Response, file: any, role: Role, auth: ReturnType<typeof extractAuth>) {
+    const slug: string = file.slug;
+    cachePreview(req, res);
 
     const safeName = safeFilename(file.name);
     // In-app previews are shown inline, so phones that open the URL view it instead of saving it.
@@ -736,15 +752,7 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
         mimetype: serveMime(file), filename: safeName, inline, fileSize: file.size, range,
       });
     }
-  } catch (err: any) {
-    console.error('Download error:', err.message);
-    if (!res.headersSent) {
-      res.status(500).json({ error: 'Failed to download file.' });
-    } else {
-      res.destroy(); // a half-sent file: end it, or the browser waits forever
-    }
-  }
-});
+}
 
 router.post('/flag', async (req, res) => {
   try {

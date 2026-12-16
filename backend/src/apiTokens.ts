@@ -5,6 +5,7 @@
  * shown once. Scopes:
  *   files:read   GET/HEAD requests (list, info, status, download)
  *   files:write  everything else on files (upload, delete, edit)
+ *   share        create / change / revoke share links (files:write also allows it)
  * A token can never reach /api/admin or /api/auth (account + login routes, some of which mint
  * long-lived JWTs), or make new tokens (GET /api/tokens/me is its whoami).
  *
@@ -19,7 +20,7 @@ import { User } from './models.js';
 import { buildJwtPayload, extractAuth, JWT_SECRET } from './jwtAuth.js';
 
 export const TOKEN_PREFIX = 'vbp_';
-export const SCOPES = ['files:read', 'files:write'] as const;
+export const SCOPES = ['files:read', 'files:write', 'share'] as const;
 export type Scope = typeof SCOPES[number];
 const MAX_ACTIVE_PER_USER = 20;
 
@@ -135,8 +136,9 @@ export async function patAuth(req: Request, res: Response, next: NextFunction) {
       return res.status(403).json({ error: 'Access tokens cannot use this endpoint.', code: 'token_forbidden' });
     }
     const need: Scope = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS' ? 'files:read' : 'files:write';
-    if (!r.scopes.includes(need)) {
-      return res.status(403).json({ error: `This token lacks the ${need} scope.`, code: 'insufficient_scope' });
+    const linkWrite = need === 'files:write' && /^\/api\/(links(\/|$)|mydrops\/[^/]+\/links$)/.test(path);
+    if (linkWrite ? !(r.scopes.includes('share') || r.scopes.includes('files:write')) : !r.scopes.includes(need)) {
+      return res.status(403).json({ error: `This token lacks the ${linkWrite ? 'share' : need} scope.`, code: 'insufficient_scope' });
     }
     req.headers.authorization = `Bearer ${r.jwt}`;
     (req as any).pat = r.meta;
