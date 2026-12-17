@@ -23,6 +23,8 @@ export interface FileItem {
   folder?: string;
   starred?: boolean;
   tags?: string[];
+  /** Whole-file SHA-256 (set once stored); same hash + size = duplicate (Phase 6). */
+  sha256?: string;
   /** Sharing (Drive-style): who can open it, and how many people it is shared with. */
   access?: 'restricted' | 'link';
   shared_count?: number;

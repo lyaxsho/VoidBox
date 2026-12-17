@@ -19,7 +19,9 @@ export function ViewGlyph({ mode, size = 16 }: { mode: ViewMode; size?: number }
   return <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">{body}</svg>;
 }
 
-export default function ViewMenu({ value, onChange }: { value: ViewMode; onChange: (m: ViewMode) => void }) {
+export default function ViewMenu({ value, onChange, starredOnTop }: { value: ViewMode; onChange: (m: ViewMode) => void;
+  /** Phase 6: "Starred on top" switch at the end of the menu (My Drops only). */
+  starredOnTop?: { on: boolean; set: (on: boolean) => void } }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -36,7 +38,7 @@ export default function ViewMenu({ value, onChange }: { value: ViewMode; onChang
   const move = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
-    const els = Array.from(root.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []);
+    const els = Array.from(root.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"],[role="menuitemcheckbox"]') ?? []);
     const i = els.indexOf(document.activeElement as HTMLElement);
     els[(i + (e.key === 'ArrowDown' ? 1 : els.length - 1)) % els.length]?.focus();
   };
@@ -49,7 +51,7 @@ export default function ViewMenu({ value, onChange }: { value: ViewMode; onChang
       </button>
       {open && (
         <div role="menu" aria-label="View" onKeyDown={move}
-          className="vb-glass-strong absolute right-0 top-[calc(100%+8px)] z-50 w-[220px] rounded-[16px] p-1.5 shadow-[0_24px_60px_rgba(0,0,0,.45)]">
+          className="vb-glass-strong absolute right-0 top-[calc(100%+8px)] z-50 w-[230px] rounded-[16px] p-1.5 shadow-[0_24px_60px_rgba(0,0,0,.45)]">
           {VIEW_MODES.map((m, i) => (
             <React.Fragment key={m.id}>
               {i === 4 && <div role="separator" className="my-1 h-px bg-black/[0.08] dark:bg-white/[0.1]" />}
@@ -62,6 +64,17 @@ export default function ViewMenu({ value, onChange }: { value: ViewMode; onChang
               </button>
             </React.Fragment>
           ))}
+          {starredOnTop && <>
+            <div role="separator" className="my-1 h-px bg-black/[0.08] dark:bg-white/[0.1]" />
+            <button type="button" role="menuitemcheckbox" aria-checked={starredOnTop.on} tabIndex={-1}
+              onClick={() => starredOnTop.set(!starredOnTop.on)}
+              className="flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left text-[13.5px] text-black/80 dark:text-white/85 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] focus:bg-black/[0.05] dark:focus:bg-white/[0.08] focus:outline-none">
+              <span className="flex-1">Starred on top</span>
+              <span aria-hidden="true" className={`relative h-[21px] w-9 flex-none rounded-full transition-colors ${starredOnTop.on ? 'bg-gradient-to-b from-[#e2deff] to-[#b9b1f5]' : 'bg-black/15 dark:bg-white/15'}`}>
+                <span className={`absolute top-[2.5px] size-4 rounded-full bg-white shadow transition-[left] ${starredOnTop.on ? 'left-[17.5px]' : 'left-[2.5px]'}`} />
+              </span>
+            </button>
+          </>}
         </div>
       )}
     </div>

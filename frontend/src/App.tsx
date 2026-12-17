@@ -373,6 +373,13 @@ function App() {
     return () => window.removeEventListener('vb-open-login', open);
   }, [signOut]);
 
+  // Phase 6: an organisation import changed stars/tags/folders server side: reload the list.
+  useEffect(() => {
+    const reload = () => { if (user?.id) void fetchUserFiles(user.id).catch(() => {}); };
+    window.addEventListener('vb-files-changed', reload);
+    return () => window.removeEventListener('vb-files-changed', reload);
+  }, [user?.id, fetchUserFiles]);
+
   // Signing in from the landing page opens the vault.
   // (Not when a returning user's session finishes loading: they may want the landing.)
   const hadUser = useRef(!!user);

@@ -17,7 +17,23 @@ export interface FolderNode {
   drops: number;
   bytes: number;
   subfolders: number;
+  /** Phase 6: starred folders sort first; colour/icon are preset names (FOLDER_COLORS / FOLDER_ICONS). */
+  starred?: boolean;
+  color?: FolderColor;
+  icon?: FolderIcon;
 }
+
+export type FolderColor = 'default' | 'mist' | 'sky' | 'sage' | 'sand' | 'ember' | 'rose' | 'graphite';
+export type FolderIcon = '' | 'brief' | 'cap' | 'camera' | 'music' | 'code' | 'heart' | 'plane' | 'home' | 'book' | 'film' | 'receipt' | 'game' | 'lock';
+/** Folder art tint per preset (muted so it sits on black and on light). Order = the picker's order. */
+export const FOLDER_COLORS: { id: FolderColor; label: string; hex: string }[] = [
+  { id: 'default', label: 'Default', hex: '#aaa1bc' }, { id: 'mist', label: 'Mist', hex: '#b2b8c0' },
+  { id: 'sky', label: 'Sky', hex: '#93abc5' }, { id: 'sage', label: 'Sage', hex: '#a0b69c' },
+  { id: 'sand', label: 'Sand', hex: '#c4b391' }, { id: 'ember', label: 'Ember', hex: '#c59f87' },
+  { id: 'rose', label: 'Rose', hex: '#c39ca9' }, { id: 'graphite', label: 'Graphite', hex: '#85858c' },
+];
+export const FOLDER_ICONS: FolderIcon[] = ['', 'brief', 'cap', 'camera', 'music', 'code', 'heart', 'plane', 'home', 'book', 'film', 'receipt', 'game', 'lock'];
+export const folderHex = (c?: string) => (FOLDER_COLORS.find((x) => x.id === c) ?? FOLDER_COLORS[0]).hex;
 
 export class FolderApiError extends Error {
   constructor(message: string, public status: number, public code?: string, public body?: any) { super(message); }
@@ -112,6 +128,14 @@ export async function renameFolder(id: string, name: string) {
   const r = await call<{ folder: { id: string; name: string } }>('PATCH', `/folders/${encodeURIComponent(id)}`, { name });
   void refreshFolders().catch(() => {});
   return r.folder;
+}
+/** Star / colour / icon. Updates the cached tree at once and rolls back if the server says no. */
+export async function setFolderLook(id: string, look: { starred?: boolean; color?: FolderColor; icon?: FolderIcon }) {
+  const before = state.folders;
+  emit({ folders: state.folders.map((f) => (f.id === id ? { ...f, ...look } : f)) });
+  try {
+    await call('PATCH', `/folders/${encodeURIComponent(id)}`, look);
+  } catch (e) { emit({ folders: before }); throw e; }
 }
 /** Move a folder under another (null = top level). Throws code 'cycle' or 'exists'. */
 export async function moveFolder(id: string, parentId: string | null) {

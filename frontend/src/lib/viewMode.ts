@@ -29,3 +29,16 @@ export function useViewMode(): [ViewMode, (m: ViewMode) => void] {
 }
 /** Icon views are grids; list + details are rows. */
 export const isGridMode = (m: ViewMode) => m === 'xl' || m === 'lg' || m === 'md' || m === 'sm';
+
+// Phase 6: starred folders and drops sort before the rest (View menu switch, on by default).
+const STAR_KEY = 'vb-starred-on-top';
+let starredOnTop = (() => { try { return localStorage.getItem(STAR_KEY) !== '0'; } catch { return true; } })();
+const starSubs = new Set<() => void>();
+export function setStarredOnTop(on: boolean) {
+  starredOnTop = on;
+  try { localStorage.setItem(STAR_KEY, on ? '1' : '0'); } catch { /* ignore */ }
+  starSubs.forEach((f) => f());
+}
+export function useStarredOnTop(): [boolean, (on: boolean) => void] {
+  return [useSyncExternalStore((f) => { starSubs.add(f); return () => { starSubs.delete(f); }; }, () => starredOnTop, () => starredOnTop), setStarredOnTop];
+}

@@ -2,6 +2,7 @@ import ContinueWatching from './ContinueWatching';
 import { CardLighting, VaultRows } from './VaultSurfaces';
 import StarBorder from './approved/StarBorder/StarBorder';
 import Folder from './approved/Folder/Folder';
+import { FolderBadge } from './FolderLookDialog';
 import { useReducedMotion } from 'framer-motion';
 import CountUp from './approved/CountUp/CountUp';
 import { Atmosphere } from './approved/atmosphere';
@@ -12,7 +13,7 @@ import { FolderOpen, FileText, Zap, Upload, Plus } from './icons';
 import { dropSize, fileKind, formatSize, relativeTime } from './DropsList';
 import { TiltCard } from './physics/TiltCard';
 import DashboardSearch from './DashboardSearch';
-import { useFolders } from '../lib/folders';
+import { useFolders, folderHex } from '../lib/folders';
 import { useFolderStars } from '../hooks/useFolderStars';
 import { countLabel, subtreeTotals } from '../lib/folderCopy';
 
@@ -83,7 +84,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
     // Starred folders first, then the fullest (drops anywhere inside).
     const totals = (id: string) => subtreeTotals(tree.folders, id);
     const topFolders = tree.folders
-      .map((f) => { const t = totals(f.id); return { id: f.id, name: f.name, folders: f.subfolders, count: t.drops, pinned: pinned.has(f.id) }; })
+      .map((f) => { const t = totals(f.id); return { id: f.id, name: f.name, folders: f.subfolders, count: t.drops, pinned: pinned.has(f.id), color: f.color, icon: f.icon }; })
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.count - a.count)
       .slice(0, 3);
     const recent = [...live].sort((a, b) => created(b) - created(a)).slice(0, 4);
@@ -119,7 +120,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
   ];
 
   return (
-    <div className="relative isolate min-h-screen px-5 sm:px-8 xl:px-12 py-8 xl:py-10 text-black dark:text-white">
+    <div className="relative isolate min-h-screen px-5 md:px-12 py-8 xl:py-10 text-black dark:text-white">
       <Atmosphere kind="veil" />
       <div className="max-w-[1180px] mx-auto flex flex-col gap-7">
         <header className="flex flex-wrap items-start gap-4">
@@ -224,7 +225,8 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                   backgroundColor="transparent" glow={0.25} sparkle={false} />}
                 <span className="absolute z-10 right-6 top-5 pointer-events-none" aria-hidden="true" {...{ inert: '' }}>
                   <Folder size={0.3} variant="matte" items={live.filter(file => file.folder_id === f.id).slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))}
-                    open={hoverFolder === f.id && !reduce} tilt={0} intro={false} draggable={false} zoomOnClick={false} color="#aca4bd" />
+                    open={hoverFolder === f.id && !reduce} tilt={0} intro={false} draggable={false} zoomOnClick={false} color={f.color && f.color !== 'default' ? folderHex(f.color) : '#aca4bd'} />
+                  {f.icon && <span className="absolute left-1/2 top-[60%] -translate-x-1/2 -translate-y-1/2"><FolderBadge icon={f.icon} size={14} /></span>}
                 </span>
               <button type="button" onClick={() => onOpenFolder(f.id)} className={`${panel} group relative overflow-hidden h-full w-full p-5 flex flex-col justify-end gap-1 text-left`}>
                 <svg aria-hidden="true" viewBox="0 0 300 118" preserveAspectRatio="none" className="absolute inset-0 w-full h-full opacity-60 group-hover:opacity-100 transition-opacity duration-500"><path d="M120 118 C 170 60, 230 40, 300 50" fill="none" className="stroke-black/30 dark:stroke-[#e6e2ff]/60" /><path d="M130 118 C 180 70, 236 52, 300 62" fill="none" className="stroke-black/15 dark:stroke-[#e6e2ff]/30" /></svg>

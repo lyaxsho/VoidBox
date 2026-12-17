@@ -136,3 +136,17 @@ export const Shuffle = wrap(I.Shuffle);
 export const Repeat = wrap(I.Repeat);
 export const ZoomIn = wrap(I.ZoomIn);
 export const ZoomOut = wrap(I.ZoomOut);
+// Phase 6: folder icons + organisation.
+export const Briefcase = wrap(I.Suitcase);
+export const GraduationCap = wrap(I.GraduationCap);
+export const Camera = wrap(I.Camera);
+export const Heart = wrap(I.Heart);
+export const Plane = wrap(I.Airplane);
+export const Book = wrap(I.Book);
+export const Receipt = wrap(I.Cash);
+export const Gamepad = wrap(I.Gamepad);
+export const Bookmark = wrap(I.Bookmark);
+export const Palette = wrap(I.Palette);
+export const Weight = wrap(I.Weight);
+export const Views = wrap(I.ViewGrid);
+export const Duplicate = wrap(I.Copy);

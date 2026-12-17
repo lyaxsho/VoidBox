@@ -9,7 +9,7 @@ import JellyRadio from './approved/JellyRadio/JellyRadio';
 import StatusMark from './approved/StatusMark/StatusMark';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { File as FileIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check } from './icons';
+import { File as FileIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap } from './icons';
 import FolderClashDialog, { type ClashChoice } from './FolderClashDialog';
 import { useFolders, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
 import { collectFromEntries, collectFromRelativePaths, cleanDir, cleanSegment, numberedName, folderItemCount, MAX_FOLDER_ITEMS, type CollectedFolder } from '../lib/folderUpload';
@@ -21,6 +21,7 @@ import { uploadResumable, ResumableUnsupported, forgetResumable, discardResumabl
 import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import type { User } from '../hooks/useAuth';
 import { useToast } from './Toast';
+import { getDupMode, setDupMode, knownSizes, hashFile, lookupDuplicate, copyDrop, type DupMatch, type DupMode } from '../lib/organize';
 
 const expiryChoices: ExpiryPreset[] = [
   { label: 'Never', value: 'none', ms: null },
@@ -93,7 +94,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const toast = useToast();
   const secureEnabled = Boolean(user?.secure_upload_enabled);
 
-  type QueueStatus = 'pending' | 'uploading' | 'processing' | 'done' | 'error' | 'cancelled' | 'paused';
+  type QueueStatus = 'pending' | 'uploading' | 'processing' | 'done' | 'error' | 'cancelled' | 'paused' | 'asking';
   interface QueueItem {
     id: string;
     file: File;
@@ -120,6 +121,12 @@ const UploadPage: React.FC<UploadPageProps> = ({
     dir?: string;
     /** Folder the drop goes into (folder uploads); single files use "Store in" at upload time. */
     folderId?: string | null;
+    /** Phase 6: this file is already in the vault (same SHA-256 + size). */
+    dup?: { match: DupMatch; sha256: string; outcome?: 'skipped' | 'instant' };
+    /** 0..1 while hashing to look for a copy (only when a drop of the same size exists). */
+    checking?: number;
+    /** "Upload anyway": skip the duplicate check on the next try. */
+    noDupCheck?: boolean;
   }
   /** One folder upload: a grouped row in the queue; its files are ordinary queue items with groupId. */
   interface FolderGroup {
@@ -168,6 +175,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
   }, [user]);
 
   const [notes, setNotes] = useState('');
+  // Phase 6: what to do when a file is already in the vault (remembered per device).
+  const [dupMode, setDupModeState] = useState<DupMode>(getDupMode);
+  /** "Do this for the rest" on an Ask row: applies to every later match until the page closes. */
+  const dupForRest = useRef<'skip' | 'instant' | null>(null);
   // Who can open new drops (Drive-style sharing). Remembered between visits; each drop can change later.
   const [shareAccess, setShareAccess] = useState<'restricted' | 'link'>(() => localStorage.getItem('vb-upload-access') === 'link' ? 'link' : 'restricted');
   const [uploadTags, setUploadTags] = useState<string[]>([]);
@@ -642,6 +653,47 @@ const UploadPage: React.FC<UploadPageProps> = ({
     refreshTimer.current = setTimeout(() => { refreshTimer.current = null; onFileAdd({ name: '', type: 'file', fileType: 'file' }); }, 2000);
   };
 
+  /** Returns the matching drop when this exact file is already stored, else null (errors → null). */
+  const findCopy = async (item: QueueItem, signal: AbortSignal): Promise<{ match: DupMatch; sha256: string } | null> => {
+    try {
+      if (!(await knownSizes([item.file.size])).has(item.file.size)) return null;
+      updateItem(item.id, { checking: 0 });
+      let last = 0;
+      const sha256 = await hashFile(item.file, (f) => { if (f - last >= 0.02 || f === 1) { last = f; updateItem(item.id, { checking: f }); } }, signal);
+      const match = await lookupDuplicate(sha256, item.file.size);
+      updateItem(item.id, { checking: undefined });
+      return match ? { match, sha256 } : null;
+    } catch (e) {
+      updateItem(item.id, { checking: undefined });
+      if ((e as Error)?.name === 'AbortError') throw e;
+      return null;
+    }
+  };
+  /** A new drop that uses the stored copy: own name, folder, expiry and note; nothing is uploaded. */
+  const addInstantly = async (item: QueueItem, found: { match: DupMatch; sha256: string }, startMs = Date.now()): Promise<boolean> => {
+    try {
+      const expiry = computeExpiryAt(selectedPreset, customExpiryDate);
+      const r = await copyDrop(found.match.slug, { sha256: found.sha256, name: item.file.name, folder_id: target, ...(expiry && { expiry_at: expiry }), ...(notes.trim() && { notes: notes.trim() }) });
+      updateItem(item.id, { status: 'done', progress: 100, uploadedBytes: item.file.size, slug: r.slug, checking: undefined, dup: { ...found, outcome: 'instant' }, uploadDurationMs: Date.now() - startMs });
+      refreshDropsSoon();
+      return true;
+    } catch (e) {
+      updateItem(item.id, { status: 'error', checking: undefined, error: e instanceof Error ? e.message : 'Could not add it' });
+      return false;
+    }
+  };
+  /** Ask row buttons. "Upload anyway" queues the file again without the check. */
+  const answerDup = (id: string, answer: 'instant' | 'skip' | 'upload', forRest: boolean) => {
+    if (forRest && answer !== 'upload') dupForRest.current = answer;
+    const apply = (it: QueueItem) => {
+      if (!it.dup || it.status !== 'asking') return;
+      if (answer === 'skip') updateItem(it.id, { status: 'cancelled', error: 'Already in your vault', dup: { ...it.dup, outcome: 'skipped' } });
+      else if (answer === 'instant') void addInstantly(it, it.dup);
+      else { queueRef.current = queueRef.current.map((q) => (q.id === it.id ? { ...q, noDupCheck: true } : q)); updateItem(it.id, { noDupCheck: true }); retryItem(it.id); }
+    };
+    for (const it of queueRef.current) if (it.id === id || (forRest && answer !== 'upload' && it.status === 'asking')) apply(it);
+  };
+
   const uploadOne = async (item: QueueItem): Promise<boolean> => {
     setCurrentUploadId(item.uploadId);
     const startMs = Date.now();
@@ -651,6 +703,18 @@ const UploadPage: React.FC<UploadPageProps> = ({
     runIds.current.add(item.id);
     updateItem(item.id, { status: 'uploading', error: undefined, waiting: undefined, ...(item.resumable ? {} : { progress: 0, uploadedBytes: 0 }) });
     try {
+      // Phase 6: same size already in the vault → hash it here and look for that exact file. Folder
+      // uploads and resumed files skip this (their rows don't ask), and a failed check just uploads.
+      if (user && !item.groupId && !item.noDupCheck && !item.resumable && item.file.size > 0) {
+        const found = await findCopy(item, ac.signal);
+        if (found) {
+          const choice = dupForRest.current ?? (dupMode === 'ask' ? null : dupMode);
+          if (choice === 'skip') { updateItem(item.id, { status: 'cancelled', error: 'Already in your vault', checking: undefined, dup: { ...found, outcome: 'skipped' } }); return false; }
+          if (choice === 'instant') return await addInstantly(item, found, startMs);
+          updateItem(item.id, { status: 'asking', checking: undefined, dup: found });
+          return false;
+        }
+      }
       const options: Parameters<typeof uploadFileWithRetry>[1] = {
         upload_id: item.uploadId,
         access: shareAccess,
@@ -1134,7 +1198,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.4 }}
-      className="min-h-screen px-5 sm:px-8 xl:px-12 py-8 xl:py-10 text-black dark:text-white"
+      className="min-h-screen px-5 md:px-12 py-8 xl:py-10 text-black dark:text-white"
     >
       <div className="max-w-[1180px] mx-auto flex flex-col gap-6">
         <header className="flex flex-col gap-2">
@@ -1261,6 +1325,20 @@ const UploadPage: React.FC<UploadPageProps> = ({
               </div>
             </div>
 
+            <div className={`${panel} px-[18px] py-3.5 flex flex-col gap-1.5`}>
+              <div className="flex items-center gap-3 min-w-0">
+                <Duplicate size={18} />
+                <span className="font-medium text-[15.5px] min-w-0">If it’s already in your vault</span>
+                <div className="ml-auto relative shrink-0">
+                  <GlideSelect ariaLabel="If it’s already in your vault" value={dupMode} disabled={!user || isUploading}
+                    options={[{ value: 'ask', label: 'Ask' }, { value: 'skip', label: 'Skip' }, { value: 'instant', label: 'Add instantly' }]}
+                    onChange={(value) => { setDupModeState(value as DupMode); setDupMode(value as DupMode); dupForRest.current = null; }} align="right"
+                    surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
+                </div>
+              </div>
+              <span className="text-[12.5px] text-black/50 dark:text-white/50">{dupMode === 'ask' ? 'Pause and let you choose for each file.' : dupMode === 'skip' ? 'Don’t upload a file you already have.' : 'Add a new drop that uses the stored copy. Nothing is uploaded.'}</span>
+            </div>
+
             <div className={`${panel} p-[18px] flex flex-col gap-3`}>
               <span className="font-medium text-[15.5px]">Organize</span>
               <div className="grid grid-cols-2 gap-2.5">
@@ -1333,7 +1411,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                       {item.status === 'done' ? (
                         <span className="inline-flex items-center gap-2 text-black dark:text-white">
                           <StatusMark size={18} status="done"
-                      color="#a095cc" doneColor="#82b495" /> {item.uploadDurationMs ? `Uploaded in ${formatDuration(item.uploadDurationMs)}` : 'Uploaded'}
+                      color="#a095cc" doneColor="#82b495" /> {item.dup?.outcome === 'instant' ? <span className="inline-flex items-center gap-1.5"><Zap size={14} aria-hidden="true" />Added instantly</span> : item.uploadDurationMs ? `Uploaded in ${formatDuration(item.uploadDurationMs)}` : 'Uploaded'}
                           {item.slug && <>
                             <span className="text-black/40 dark:text-white/40">·</span>
                             <button type="button" className="underline underline-offset-2 text-[#8f86e6] dark:text-[#cfc9ff]" onClick={async () => {
@@ -1359,8 +1437,13 @@ const UploadPage: React.FC<UploadPageProps> = ({
                             </button>
                           </span>
                         </span>
+                      ) : item.status === 'asking' && item.dup ? (
+                        <DupAsk item={item} onAnswer={answerDup} />
+                      ) : item.status === 'cancelled' && item.dup?.outcome === 'skipped' ? (
+                        <span className="inline-flex flex-wrap items-center gap-1.5 whitespace-normal"><Duplicate size={14} aria-hidden="true" />Skipped · already in your vault as “<span className="[overflow-wrap:anywhere]">{item.dup.match.name}</span>”</span>
                       ) : item.status === 'cancelled' ? 'Cancelled'
                         : item.status === 'processing' ? <CallChip name={item.backendTrace?.at(-1) || 'Waiting for server'} icon="file" status="running" progressOpacity={0} showTimer size={26} />
+                        : item.status === 'uploading' && item.checking !== undefined ? <>Checking for a copy · <span className="text-black dark:text-white">{Math.round(item.checking * 100)}%</span></>
                         : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{item.waiting ? ` · ${item.waiting}…` : isThis && uploadStartTime ? ` · ${getUploadSpeedString(item)}${getUploadEtaString(item) ? ` · ${getUploadEtaString(item)}` : ''}` : ''}</>
                         : item.status === 'paused' ? <>Paused at <span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}</>
                         : 'Waiting'}
@@ -1416,3 +1499,26 @@ const UploadPage: React.FC<UploadPageProps> = ({
 };
 
 export default UploadPage;
+
+/** Ask row for a file that's already in the vault (docs/organization-mockups §3). */
+function DupAsk({ item, onAnswer }: { item: { id: string; dup?: { match: DupMatch } }; onAnswer: (id: string, a: 'instant' | 'skip' | 'upload', forRest: boolean) => void }) {
+  const [rest, setRest] = useState(false);
+  const m = item.dup!.match;
+  const btn = '!min-h-[40px] sm:!min-h-8 h-10 sm:h-8 px-3 rounded-[10px] text-[12.5px] font-medium inline-flex items-center gap-1.5';
+  return (
+    <span className="flex flex-col gap-2 whitespace-normal">
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="inline-flex h-[22px] items-center gap-1 rounded-full border border-[#b26b00]/40 px-2 text-[11.5px] font-medium text-[#b26b00] dark:border-[#f5b14c]/40 dark:text-[#f5b14c]"><Duplicate size={11} aria-hidden="true" />Already in your vault</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">as “{m.name}”{m.folder_name ? <> in {m.folder_name}</> : null}</span>
+      </span>
+      <span className="flex flex-wrap items-center gap-1.5">
+        <button type="button" onClick={() => onAnswer(item.id, 'instant', rest)} className={`${btn} text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105`}><Zap size={13} aria-hidden="true" />Add instantly</button>
+        <button type="button" onClick={() => onAnswer(item.id, 'skip', rest)} className={`${btn} border border-black/10 dark:border-white/12 text-black/80 dark:text-white/80 hover:bg-black/[0.05] dark:hover:bg-white/[0.07]`}>Skip</button>
+        <button type="button" onClick={() => onAnswer(item.id, 'upload', false)} className={`${btn} border border-black/10 dark:border-white/12 text-black/80 dark:text-white/80 hover:bg-black/[0.05] dark:hover:bg-white/[0.07]`}>Upload anyway</button>
+        <label className="ml-1 inline-flex min-h-10 sm:min-h-0 items-center gap-1.5 text-[12px] text-black/55 dark:text-white/55 cursor-pointer">
+          <input type="checkbox" checked={rest} onChange={(e) => setRest(e.target.checked)} className="size-4 accent-[#b9b1f5]" />Do this for the rest
+        </label>
+      </span>
+    </span>
+  );
+}

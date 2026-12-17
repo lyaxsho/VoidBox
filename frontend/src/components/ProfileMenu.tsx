@@ -4,7 +4,8 @@ import JellyRadio from './approved/JellyRadio/JellyRadio';
 import Modal from './Modal';
 import { PrimaryAction } from './approved/controls';
 import { CloseButton, FieldError, ModalPanel } from './ModalKit';
-import { Bell, Calendar, Code, KeyRound, LogOut, Moon, Send, Sun } from './icons';
+import { Bell, Calendar, Code, KeyRound, LogOut, Moon, Send, Sun, FolderOpen } from './icons';
+import OrganisationDialog from './OrganisationDialog';
 import { Link as RouterLink } from 'react-router-dom';
 import { useToast } from './Toast';
 
@@ -49,6 +50,7 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
   const toast = useToast();
   const [confirmUnlink, setConfirmUnlink] = React.useState(false);
   const [unlinking, setUnlinking] = React.useState(false);
+  const [orgOpen, setOrgOpen] = React.useState(false);
   const [uploadAlerts, setUploadAlerts] = React.useState(() => localStorage.getItem('vb-upload-alerts') !== 'off');
   const [editing, setEditing] = React.useState(false);
   const [firstName, setFirstName] = React.useState(user.firstName);
@@ -290,7 +292,11 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
           </section>
         )}
 
-        <RouterLink to="/settings/developer" onClick={onClose} className="vbm-chip mt-4 !h-12 no-underline text-inherit">
+        <button type="button" onClick={() => setOrgOpen(true)} className="vbm-chip mt-4 !h-12 w-full text-left">
+          <FolderOpen size={16} /><span>Organisation<small className="block vbm-row-t2 leading-tight">Export or import folders, stars, tags, saved searches</small></span>
+        </button>
+        {orgOpen && <OrganisationDialog onClose={() => setOrgOpen(false)} onImported={() => window.dispatchEvent(new Event('vb-files-changed'))} />}
+        <RouterLink to="/settings/developer" onClick={onClose} className="vbm-chip mt-2 !h-12 no-underline text-inherit">
           <Code size={16} /><span>Developer<small className="block vbm-row-t2 leading-tight">Access tokens and API docs</small></span>
         </RouterLink>
 
