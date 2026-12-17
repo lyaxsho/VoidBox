@@ -34,6 +34,10 @@ export interface IFolder {
    *  operation brings the folder back with the same id. Hidden from every query below. */
   deleted_at?: Date;
   trash_operation?: string;
+  /** Phase 6: starred folders sort first; colour + icon tint the folder art (preset names only). */
+  starred?: boolean;
+  color?: string;
+  icon?: string;
 }
 
 const folderSchema = new Schema<IFolder>({
@@ -45,7 +49,13 @@ const folderSchema = new Schema<IFolder>({
   created_at: { type: Date, default: Date.now },
   deleted_at: { type: Date },
   trash_operation: { type: String, index: true, sparse: true },
+  starred: { type: Boolean },
+  color: { type: String },
+  icon: { type: String },
 }, { _id: false });
+
+export const FOLDER_COLORS = ['default', 'mist', 'sky', 'sage', 'sand', 'ember', 'rose', 'graphite'] as const;
+export const FOLDER_ICONS = ['', 'brief', 'cap', 'camera', 'music', 'code', 'heart', 'plane', 'home', 'book', 'film', 'receipt', 'game', 'lock'] as const;
 // Unique among live siblings only (a deleted folder doesn't block its name).
 folderSchema.index({ user_id: 1, parent_id: 1, name_key: 1 }, { unique: true, partialFilterExpression: { deleted_at: { $exists: false } } });
 // Deleted folders are invisible to every Mongoose query (restore uses the raw collection).
@@ -61,10 +71,11 @@ export function cleanFolderName(v: unknown): string {
   return /^\.+$/.test(n) ? n.replace(/\./g, '_') : n; // "." / ".." would be path tricks in a ZIP
 }
 export const nameKey = (name: string) => name.normalize('NFC').toLowerCase();
-const newId = () => `fld_${crypto.randomUUID()}`;
+export const newFolderId = () => `fld_${crypto.randomUUID()}`;
+const newId = newFolderId;
 
 /** "Photos" → first free of "Photos", "Photos (2)", "Photos (3)"... among the parent's children. */
-async function freeName(userId: string, parentId: string | null, base: string): Promise<string> {
+export async function freeName(userId: string, parentId: string | null, base: string): Promise<string> {
   const siblings = await Folder.find({ user_id: userId, parent_id: parentId }).select('name_key').lean();
   const taken = new Set(siblings.map((f) => f.name_key));
   if (!taken.has(nameKey(base))) return base;
@@ -177,6 +188,7 @@ router.get('/folders', safe(async (req, res) => {
     folders: folders.map((f) => ({
       id: f._id, parent_id: f.parent_id, name: f.name, created_at: f.created_at,
       drops: (byId.get(f._id) as any)?.n ?? 0, bytes: (byId.get(f._id) as any)?.bytes ?? 0, subfolders: subs.get(f._id) ?? 0,
+      starred: !!f.starred, color: f.color ?? 'default', icon: f.icon ?? '',
     })),
   });
 }));
@@ -215,6 +227,17 @@ router.patch('/folders/:id', safe(async (req, res) => {
     }
     set.parent_id = parentId;
   }
+  if ('starred' in (req.body ?? {})) set.starred = req.body.starred === true;
+  if ('color' in (req.body ?? {})) {
+    const c = String(req.body.color ?? 'default');
+    if (!(FOLDER_COLORS as readonly string[]).includes(c)) return res.status(400).json({ error: 'Unknown folder colour', code: 'bad_color' });
+    set.color = c;
+  }
+  if ('icon' in (req.body ?? {})) {
+    const i = String(req.body.icon ?? '');
+    if (!(FOLDER_ICONS as readonly string[]).includes(i)) return res.status(400).json({ error: 'Unknown folder icon', code: 'bad_icon' });
+    set.icon = i;
+  }
   let name = f.name;
   if ('name' in (req.body ?? {})) {
     name = cleanFolderName(req.body.name);
@@ -232,7 +255,8 @@ router.patch('/folders/:id', safe(async (req, res) => {
       return res.status(409).json({ error: "A folder can't move into itself.", code: 'cycle' });
     }
   }
-  res.json({ folder: { id: f._id, parent_id: parentId, name } });
+  const out = { ...f, ...set };
+  res.json({ folder: { id: f._id, parent_id: parentId, name, starred: !!out.starred, color: out.color ?? 'default', icon: out.icon ?? '' } });
 }));
 
 // DELETE /folders/:id — the folder and its subfolders go; every drop inside moves to Trash.
