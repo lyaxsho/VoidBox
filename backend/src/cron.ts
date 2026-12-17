@@ -1,4 +1,4 @@
-import { File, UserFile, User, FileChunk } from './models.js';
+import { File, UserFile, User, FileChunk, bytesSharedElsewhere } from './models.js';
 import { deleteBotMessage } from './telegramBot.js';
 import { acquireClient, releaseClient } from './telegramPool.js';
 import { deleteMessage } from './telegram.js';
@@ -75,8 +75,14 @@ export async function cleanupExpiredFiles() {
       // Set when a Telegram delete fails, so the rows stay and the next run tries again.
       let telegramLeft = false;
 
+      // An instant copy shares its bytes with another drop: drop only this one's rows.
+      const shared = await bytesSharedElsewhere(file);
+      if (shared) await FileChunk.deleteMany({ file_slug: file.slug }).catch(() => {});
+
       // 1. Delete standard/secure messages from Telegram
-      if (file.storage_mode === 'standard') {
+      if (shared) {
+        // nothing to delete in Telegram
+      } else if (file.storage_mode === 'standard') {
         if (file.is_chunked) {
           const chunks = await FileChunk.find({ file_slug: file.slug });
           for (const chunk of chunks) {
@@ -145,7 +151,7 @@ export async function cleanupExpiredFiles() {
         continue;
       }
       const tempPath = (file as any).temp_file_path as string | undefined;
-      if (tempPath) await fs.unlink(tempPath).catch(() => {});
+      if (tempPath && !shared) await fs.unlink(tempPath).catch(() => {});
 
       // 3. Delete database records
       await UserFile.deleteMany({ slug: file.slug });

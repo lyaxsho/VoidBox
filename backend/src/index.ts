@@ -46,6 +46,7 @@ import resumableRouter, { recoverInterruptedUploads } from './resumableUpload.js
 import tokensRouter, { patAuth } from './apiTokens.js';
 import foldersRouter, { migrateLegacyFolders, isInternalRead } from './folders.js';
 import extractRouter from './extract.js';
+import organizeRouter from './organize.js';
 import shareLinksRouter from './shareLinks.js';
 import openapiRouter from './openapi.js';
 import { idempotency } from './idempotency.js';
@@ -170,6 +171,7 @@ app.use('/api/admin', adminRouter);
 app.use('/api/tokens', tokensRouter);
 app.use('/api', resumableRouter);
 app.use('/api', foldersRouter);
+app.use('/api', organizeRouter);
 app.use('/api', extractRouter);
 app.use('/api', mediaLibraryRouter);
 app.use('/api', shareLinksRouter);

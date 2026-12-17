@@ -45,6 +45,9 @@ export interface IFile extends Document {
     /** Last push error and its kind (see classifyUploadError in uploadIntegrity.ts). */
     upload_error?: string;
     upload_error_kind?: string;
+    /** Set on every File that shares its stored Telegram bytes with another (instant copies, Phase 6).
+     *  The bytes are deleted only when the last File with this ref goes. */
+    storage_ref?: string;
 }
 
 const fileSchema = new Schema<IFile>({
@@ -75,9 +78,16 @@ const fileSchema = new Schema<IFile>({
     push_attempts: { type: Number },
     upload_error: { type: String },
     upload_error_kind: { type: String },
+    storage_ref: { type: String, index: true, sparse: true },
 });
 
 export const File = mongoose.model<IFile>('File', fileSchema);
+
+/** True when another File still points at the same stored bytes, so they must stay. */
+export async function bytesSharedElsewhere(file: { slug: string; storage_ref?: string | null }): Promise<boolean> {
+    if (!file.storage_ref) return false;
+    return (await File.countDocuments({ storage_ref: file.storage_ref, slug: { $ne: file.slug } })) > 0;
+}
 
 export interface IUser {
     _id: string;

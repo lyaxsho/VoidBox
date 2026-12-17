@@ -35,7 +35,7 @@ import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MA
 import { sendShareInvite } from './email.js';
 import { queueProbes } from './mediaLibrary.js';
 import { getTracks, subtitleFile, subtitleStatus, streamConverted, dropMedia } from './media.js';
-import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, type IUser } from './models.js';
+import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, bytesSharedElsewhere, type IUser } from './models.js';
 import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
 import { registerBgUpload, failBgUpload } from './bgUploadStore.js';
 import crypto from 'crypto';
@@ -1154,7 +1154,10 @@ async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promi
   if (!userFile) return { ok: false, reason: 'not_found' };
 
   const fileMeta = await File.findOne({ slug });
-  if (fileMeta) {
+  // An instant copy shares its bytes: only the rows go while another drop still uses them.
+  const shared = fileMeta ? await bytesSharedElsewhere(fileMeta) : false;
+  if (fileMeta && shared) await FileChunk.deleteMany({ file_slug: slug });
+  if (fileMeta && !shared) {
     try {
       const dbUser = await User.findById(auth.id);
       const candidateChannels = buildCandidateChannels(fileMeta.channel_id, auth, dbUser);
@@ -1196,8 +1199,8 @@ async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promi
     if (localUploadDir && fileMeta.temp_file_path && path.dirname(path.resolve(fileMeta.temp_file_path)) === localUploadDir) {
       await fs.unlink(fileMeta.temp_file_path).catch(error => { if (error.code !== 'ENOENT') throw error; });
     }
-    await File.deleteOne({ slug });
   }
+  if (fileMeta) await File.deleteOne({ slug });
   await UserFile.deleteOne({ slug, user_id: auth.id });
   return { ok: true };
 }
