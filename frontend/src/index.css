@@ -55,7 +55,7 @@
 .dark ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); }
 ::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, 0.35); }
 .dark ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.32); }
-html { scrollbar-color: rgba(127, 127, 127, 0.35) transparent; scrollbar-width: thin; }
+html { scrollbar-color: rgba(127, 127, 127, 0.35) transparent; scrollbar-width: thin; scrollbar-gutter: stable; }
 
 @keyframes theme-circle {
   0% {
@@ -722,3 +722,26 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .vb-list-compact .hidden.md\:block, .vb-list-compact .hidden.md\:flex, .vb-list-compact .hidden.md\:grid { display: none !important; }
 .vb-list-compact [data-drop-slug] { display: flex !important; padding-top: .45rem; padding-bottom: .45rem; }
 .vb-list-compact [data-drop-slug] > span:last-child { margin-left: auto; }
+
+/* Skeletons (My Drops, Media): a soft light sweep over a quiet block; still under reduced motion. */
+.vb-skel { position: relative; overflow: hidden; background: rgba(0, 0, 0, .06); }
+.dark .vb-skel { background: rgba(255, 255, 255, .06); }
+.vb-skel::after {
+  content: ''; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .55), transparent);
+  animation: vb-skel-sweep 1.5s cubic-bezier(.4, 0, .2, 1) infinite;
+}
+.dark .vb-skel::after { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .07), transparent); }
+@keyframes vb-skel-sweep { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .vb-skel::after { animation: none; display: none; } }
+/* Skeleton grid follows the View menu sizes (same columns as the real masonry). */
+.vb-skel-grid { display: grid; gap: .625rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.vb-skel-grid.vb-size-xl { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+.vb-skel-grid.vb-size-md { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; }
+.vb-skel-grid.vb-size-sm { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .4rem; }
+@media (min-width: 640px) {
+  .vb-skel-grid { grid-template-columns: repeat(auto-fill, minmax(max(13rem, calc((100% - 3rem) / 5)), 1fr)); gap: .75rem; }
+  .vb-skel-grid.vb-size-xl { grid-template-columns: repeat(auto-fill, minmax(max(18rem, calc((100% - 1.5rem) / 3)), 1fr)); }
+  .vb-skel-grid.vb-size-md { grid-template-columns: repeat(auto-fill, minmax(max(9.5rem, calc((100% - 5.25rem) / 8)), 1fr)); }
+  .vb-skel-grid.vb-size-sm { grid-template-columns: repeat(auto-fill, minmax(max(7rem, calc((100% - 7.5rem) / 11)), 1fr)); gap: .5rem; }
+}

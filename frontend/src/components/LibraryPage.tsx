@@ -1,6 +1,10 @@
 import NewFolderDialog from './NewFolderDialog';
 import { MediaBadges, DropWatchBar } from './MediaBits';
-import { useViewMode, isGridMode } from '../lib/viewMode';
+import { useViewMode, isGridMode, useStarredOnTop } from '../lib/viewMode';
+import FolderLookDialog, { FolderBadge } from './FolderLookDialog';
+import { DropsSkeleton } from './Skeletons';
+import ViewsMenu, { type ViewsPick } from './ViewsMenu';
+import { SMART_VIEWS, duplicateKeys, smartMatch, useSavedSearches, type SavedQuery, type SmartView } from '../lib/organize';
 import ViewMenu from './ViewMenu';
 import Folder from './approved/Folder/Folder';
 import TiltedCard from './approved/TiltedCard/TiltedCard';
@@ -24,10 +28,10 @@ import DropsList, { fileKind } from './DropsList';
 import DropPeek from './DropPeek';
 import FolderPeek from './FolderPeek';
 import InlineFolderName from './InlineFolderName';
-import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove } from './icons';
+import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove, Palette } from './icons';
 import MoveDialog from './MoveDialog';
 import { FolderBreadcrumb, FolderPathBar, MobileFolderHeader } from './FolderNav';
-import { useFolders, createFolder, renameFolder, moveFolder, deleteFolder, folderZipUrl, type FolderNode } from '../lib/folders';
+import { useFolders, createFolder, renameFolder, moveFolder, deleteFolder, folderZipUrl, folderHex, type FolderNode } from '../lib/folders';
 import { countLabel, folderErrorMessage, subtreeTotals } from '../lib/folderCopy';
 import { useFolderStars } from '../hooks/useFolderStars';
 import { FileItem, PageType } from '../types';
@@ -108,21 +112,42 @@ let dropsGridShown = false;
 
 /** Tile artwork per kind, matching the V2-Drops board. Real thumbnails win when present. */
 /** Small images load their real bytes (shared with the preview page cache); big ones keep the artwork. */
-export function useImageSrc(file: FileItem, kind: string): string | undefined {
-  const [src, setSrc] = useState<string | undefined>(file.thumbnail);
+/** `enabled` = the tile has come near the screen: off-screen tiles never download their image. */
+export function useImageSrc(file: FileItem, kind: string, enabled = true): string | undefined {
+  return useImageSrcState(file, kind, enabled).src;
+}
+/** Same, plus `pending` while the image bytes are still on their way (tiles show a shimmer). */
+function useImageSrcState(file: FileItem, kind: string, enabled = true): { src?: string; pending: boolean } {
+  const fetches = !file.thumbnail && kind === 'image' && (file.size || 0) <= 8 * 1024 * 1024;
+  const [state, setState] = useState<{ src?: string; pending: boolean }>({ src: file.thumbnail, pending: fetches });
   useEffect(() => {
-    if (file.thumbnail || kind !== 'image' || (file.size || 0) > 8 * 1024 * 1024) { setSrc(file.thumbnail); return; }
+    if (!fetches) { setState({ src: file.thumbnail, pending: false }); return; }
+    if (!enabled) { setState({ src: undefined, pending: true }); return; }
     let live = true;
-    getCachedPreviewUrl(file.slug || file.id).then((u) => { if (live) setSrc(u); }).catch(() => {});
+    getCachedPreviewUrl(file.slug || file.id)
+      .then((u) => { if (live) setState({ src: u, pending: false }); })
+      .catch(() => { if (live) setState({ src: undefined, pending: false }); });
     return () => { live = false; };
-  }, [file.slug, file.id, file.thumbnail, file.size, kind]);
-  return src;
+  }, [file.slug, file.id, file.thumbnail, fetches, enabled]);
+  return state;
 }
 
 const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean; onAspect?: (ratio: number) => void }> = ({ file, kind, tilt, onAspect }) => {
-  const imgSrc = useImageSrc(file, kind);
-  const tileExtra = useViewMode()[0] === 'xl';
   const posterAnchor = useRef<HTMLDivElement>(null);
+  // One visibility check per tile: image bytes, video posters and PDF/text thumbnails are fetched only
+  // once the tile is within 200px of the screen (stored /thumb images are <img loading="lazy">).
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen || !posterAnchor.current) return;
+    const observer = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) { observer.disconnect(); setSeen(true); } }, { rootMargin: '200px' });
+    observer.observe(posterAnchor.current);
+    return () => observer.disconnect();
+  }, [seen]);
+  const { src: imgSrc, pending: imgPending } = useImageSrcState(file, kind, seen);
+  // Video posters and PDF/text thumbnails are made on demand: shimmer until that settles.
+  const [artSettled, setArtSettled] = useState(false);
+  const [painted, setPainted] = useState<string>();
+  const tileExtra = useViewMode()[0] === 'xl';
   const [poster, setPoster] = useState<{ slug: string; url: string }>();
   const [failed, setFailed] = useState<string>();
   const slug = file.slug || file.id;
@@ -137,39 +162,30 @@ const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean; onAspec
   const visibleImage = candidate === failed ? undefined : candidate;
 
   useEffect(() => {
-    if (kind !== 'video' || visibleImage || !posterAnchor.current) return;
+    if (kind !== 'video' || visibleImage || !seen) return;
     let active = true;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      observer.disconnect();
-      void getVideoPoster(slug).then(url => { if (active && url) setPoster({ slug, url }); });
-    });
-    observer.observe(posterAnchor.current);
-    return () => { active = false; observer.disconnect(); };
-  }, [kind, slug, visibleImage]);
+    void getVideoPoster(slug).then(url => { if (active && url) setPoster({ slug, url }); }).finally(() => { if (active) setArtSettled(true); });
+    return () => { active = false; };
+  }, [kind, slug, visibleImage, seen]);
 
   // Older PDFs and text files have no stored thumbnail: draw one when the tile comes into view.
   useEffect(() => {
-    if (!docKind || visibleImage || !posterAnchor.current) return;
+    if (!docKind || visibleImage || !seen) return;
     let active = true;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      observer.disconnect();
-      void getDocThumb(slug, docKind, file.size).then(url => { if (active && url) setDocThumb({ slug, url }); });
-    }, { rootMargin: '200px' });
-    observer.observe(posterAnchor.current);
-    return () => { active = false; observer.disconnect(); };
-  }, [docKind, slug, visibleImage, file.size]);
+    void getDocThumb(slug, docKind, file.size).then(url => { if (active && url) setDocThumb({ slug, url }); }).finally(() => { if (active) setArtSettled(true); });
+    return () => { active = false; };
+  }, [docKind, slug, visibleImage, file.size, seen]);
 
   // Stored thumbnails exist for PDFs, text and other kinds too (made at upload time), so any kind may show one.
   const showsImage = !!visibleImage && (kind === 'image' || kind === 'video' || visibleImage === file.thumbnail || visibleImage === docUrl);
   const paper = <FilePaper file={file} compact={showsImage} />;
   if (showsImage && visibleImage) {
     const thumbnail = <img draggable={false} src={visibleImage} alt="" loading="lazy" decoding="async"
-      onLoad={event => { const image = event.currentTarget; if (image.naturalWidth && image.naturalHeight) onAspect?.(image.naturalWidth / image.naturalHeight); }}
+      onLoad={event => { setPainted(visibleImage); const image = event.currentTarget; if (image.naturalWidth && image.naturalHeight) onAspect?.(image.naturalWidth / image.naturalHeight); }}
       onError={() => rememberImageError(visibleImage)} className="absolute inset-0 size-full object-cover" />;
     return (
       <>
+        {painted !== visibleImage && <span aria-hidden="true" className="vb-skel absolute inset-0 z-0" />}
         <div className="absolute inset-0 z-0">
           {tilt ? (
             <TiltedCard containerWidth="100%" containerHeight="100%" imageWidth="100%" imageHeight="100%" radius={0}
@@ -184,9 +200,11 @@ const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean; onAspec
       </>
     );
   }
+  const artPending = !visibleImage && (imgPending || ((kind === 'video' || !!docKind) && !artSettled));
   return (
-    <div ref={kind === 'video' || docKind ? posterAnchor : undefined} className="absolute inset-0 flex items-center justify-center gap-3 px-3">
-      {paper}
+    <div ref={posterAnchor} className="absolute inset-0 flex items-center justify-center gap-3 px-3">
+      {artPending && <span aria-hidden="true" className="vb-skel absolute inset-0" />}
+      {!artPending && paper}
       {kind === 'video' && <><MediaBadges file={file} extra={tileExtra} /><DropWatchBar file={file} /></>}
       {kind === 'note' && <span className="min-w-0 max-w-[65%] line-clamp-2 text-left text-xs text-black/60 dark:text-white/60">
         {file.content || file.notes || 'Open to read this note.'}
@@ -237,17 +255,6 @@ interface LibraryPageProps {
   onUpdateFile?: (slug: string, patch: Partial<Pick<FileItem, 'folder_id' | 'starred' | 'tags' | 'name'>>) => Promise<void>;
 }
 
-const SkeletonCard: React.FC = () => (
-  <div className="relative rounded-2xl overflow-hidden aspect-[4/3] bg-white dark:bg-black border border-black/10 dark:border-white/10 animate-pulse">
-    <div className="absolute inset-0 flex items-center justify-center">
-      <div className="h-10 w-20 rounded bg-black/[0.06] dark:bg-white/[0.08]" />
-    </div>
-    <div className="absolute bottom-0 left-0 right-0 px-4 py-3 space-y-2">
-      <div className="h-3 w-3/5 rounded bg-neutral-200 dark:bg-white/10" />
-      <div className="h-2 w-1/3 rounded bg-neutral-200 dark:bg-white/10" />
-    </div>
-  </div>
-);
 
 /** Handlers shared by every tile. Identities never change (useStableActions), so tiles stay memoized. */
 type TileActions = {
@@ -746,6 +753,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   // Rename (one file) and Move to… (one or many), from the ⋯ menu, the selection bar or F2.
   const [renamingFile, setRenamingFile] = useState<FileItem | null>(null);
   const [moving, setMoving] = useState<{ slugs: string[]; folders: string[] } | null>(null);
+  /** Folder whose colour/icon dialog is open (Phase 6). */
+  const [lookFolder, setLookFolder] = useState<string | null>(null);
   const setMovingSlugs = (slugs: string[] | null) => setMoving(slugs ? { slugs, folders: [] } : null);
   const [newMenu, setNewMenu] = useState<HTMLButtonElement | null>(null);
   /** Title, subtitle, current folder and disabled rows for the Move dialog (mockup section 6). */
@@ -776,6 +785,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     ['Move to…', FolderMove, () => setMoving({ slugs: [], folders: [node.id] })],
     ['Download as ZIP', Download, () => downloadFolderZip(node.id)],
     [stars.isStarred(node.id) ? 'Remove star' : 'Star', Star, () => stars.toggle(node.id)],
+    ['Colour and icon…', Palette, () => setLookFolder(node.id)],
     [selectedFolders.has(node.id) ? 'Deselect' : 'Select', CheckSquare, () => toggleFolderSelected(node.id)],
     ['Delete', Trash2, () => setDeletingFolders([node.id]), 'Del', true],
   ] as [string, React.ComponentType<{ size: number }>, () => void, string?, boolean?][]);
@@ -833,6 +843,12 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     if (sortKey === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     else { setSortKey(k); setSortDir(k === 'name' || k === 'type' ? 'asc' : 'desc'); }
   }, [sortKey]);
+  // Phase 6: starred first (View menu switch), smart views / saved searches / tag (Views menu).
+  const [starredOnTop, setStarredOnTop] = useStarredOnTop();
+  const [smart, setSmart] = useState<SmartView | null>(null);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [savedActive, setSavedActive] = useState<{ id: string; name: string } | null>(null);
+  const savedSearches = useSavedSearches();
 
   // Grid shortcuts (Drive): Esc clears the selection, Delete trashes it, Ctrl/Cmd+A selects all,
   // F2 renames the one selected file. Ignored while typing or when a dialog is open.
@@ -902,11 +918,19 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   // Memoized: the grid and its tiles only redo work when the list itself changes.
   // A typed search (and, at the top level, a filter chip) looks through every folder; otherwise only
   // the drops directly in the folder being viewed.
-  const searchAll = !!searchInput.trim() || (!activeFolder && filter !== 'all');
+  const searchAll = !!searchInput.trim() || (!activeFolder && filter !== 'all') || ((!!smart || !!tagFilter) && !activeFolder);
   const scoped = useMemo(() => filter === 'shared' ? (sharedFiles ?? []) : searchAll ? files : files.filter((f) => (f.folder_id ?? null) === activeFolder),
     [filter, sharedFiles, activeFolder, files, searchAll]);
   const childFolders = useMemo(() => [...tree.children(activeFolder)]
-    .sort((a, b) => Number(stars.isStarred(b.id)) - Number(stars.isStarred(a.id))), [tree, activeFolder, stars]);
+    .sort((a, b) => starredOnTop ? Number(!!b.starred) - Number(!!a.starred) : 0), [tree, activeFolder, starredOnTop]);
+  const liveFiles = useMemo(() => files.filter((f) => !(f.expiry_at && new Date(f.expiry_at).getTime() <= Date.now())), [files]);
+  const dupes = useMemo(() => duplicateKeys(liveFiles), [liveFiles]);
+  const smartCounts = useMemo(() => Object.fromEntries(SMART_VIEWS.map((v) => [v.id, liveFiles.filter((f) => smartMatch(v.id, f, dupes)).length])) as Record<SmartView, number>, [liveFiles, dupes]);
+  const topTags = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const f of liveFiles) for (const t of f.tags ?? []) n.set(t, (n.get(t) ?? 0) + 1);
+    return [...n].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t]) => t);
+  }, [liveFiles]);
   const hereDrops = useMemo(() => files.filter((f) => (f.folder_id ?? null) === activeFolder && !(f.expiry_at && new Date(f.expiry_at).getTime() <= Date.now())).length, [files, activeFolder]);
   const expiringSoon = useMemo(() => scoped.filter((f) => f.expiry_at && new Date(f.expiry_at).getTime() - Date.now() < WEEK && new Date(f.expiry_at).getTime() > Date.now()).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -929,6 +953,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       if (filter === 'notes' && file.type !== 'note') return false;
       if (filter === 'starred' && !file.starred) return false;
       if (filter === 'expiring' && !(file.expiry_at && new Date(file.expiry_at).getTime() - Date.now() < WEEK)) return false;
+      if (smart && !smartMatch(smart, file, dupes)) return false;
+      if (tagFilter && !(file.tags ?? []).some((t) => t.toLowerCase() === tagFilter.toLowerCase())) return false;
       if (search && ![file.name, file.folder_id ? tree.byId.get(file.folder_id)?.name : '', ...(file.tags ?? [])].some((value) => value?.toLowerCase().includes(search))) return false;
       if (file.expiry_at && new Date(file.expiry_at).getTime() <= Date.now()) return false;
       return true;
@@ -936,13 +962,47 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     .sort((a, b) => {
       const va = getSortValue(a, sortKey);
       const vb = getSortValue(b, sortKey);
+      if (starredOnTop && !!a.starred !== !!b.starred) return a.starred ? -1 : 1;
+      // Duplicates view keeps each set of copies together (then the chosen sort inside).
+      if (smart === 'duplicates' && a.sha256 !== b.sha256) return `${a.sha256}`.localeCompare(`${b.sha256}`);
       let cmp = 0;
       if (typeof va === 'number' && typeof vb === 'number') cmp = va - vb;
       else cmp = String(va).localeCompare(String(vb));
       return sortDir === 'asc' ? cmp : -cmp;
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scoped, filter, search, sortKey, sortDir, minute, tree]);
+  }, [scoped, filter, search, sortKey, sortDir, minute, tree, starredOnTop, smart, tagFilter, dupes]);
+  const clearViews = () => { setSmart(null); setTagFilter(null); setSavedActive(null); };
+  const pickView = (p: ViewsPick) => {
+    if ('smart' in p) {
+      clearViews(); setSmart(p.smart);
+      if (p.smart === 'large') { setSortKey('size'); setSortDir('desc'); }
+    } else if ('tag' in p) { clearViews(); setTagFilter(p.tag); }
+    else {
+      const q = p.saved.query;
+      clearViews();
+      setSavedActive({ id: p.saved.id, name: p.saved.name });
+      setSearchInput(q.q ?? '');
+      setFilter((q.kind as typeof filter) ?? 'all');
+      if (q.sort && SORT_KEYS.includes(q.sort as SortKey)) { setSortKey(q.sort as SortKey); setSortDir(q.sort === 'name' || q.sort === 'type' ? 'asc' : 'desc'); }
+      if (q.smart) setSmart(q.smart);
+      if (q.tags?.[0]) setTagFilter(q.tags[0]);
+      if (q.folder_id !== undefined && tree.byId.has(q.folder_id)) onOpenFolder(q.folder_id);
+    }
+  };
+  const currentQuery: SavedQuery = {
+    ...(searchInput.trim() && { q: searchInput.trim() }), ...(filter !== 'all' && { kind: filter }),
+    ...(tagFilter && { tags: [tagFilter] }), ...(activeFolder && { folder_id: activeFolder }),
+    ...(sortKey !== 'date' && { sort: sortKey }), ...(smart && { smart }),
+  };
+  const describeQuery = [
+    currentQuery.q && `“${currentQuery.q}”`, currentQuery.kind && currentQuery.kind[0].toUpperCase() + currentQuery.kind.slice(1),
+    currentQuery.smart && SMART_VIEWS.find((v) => v.id === currentQuery.smart)?.label, currentQuery.tags?.[0] && `#${currentQuery.tags[0]}`,
+    activeFolder && `${tree.byId.get(activeFolder)?.name ?? 'Folder'} and inside`, currentQuery.sort && `Sorted by ${sortLabels[sortKey]}`,
+  ].filter(Boolean) as string[];
+  const activeView = savedActive ? { label: savedActive.name, count: filteredFiles.length, saved: true }
+    : smart ? { label: SMART_VIEWS.find((v) => v.id === smart)!.label, count: filteredFiles.length }
+    : tagFilter ? { label: `#${tagFilter}`, count: filteredFiles.length } : null;
   shortcutState.current = { selectMode, selectedSlugs, filteredFiles };
   handleBulkDeleteRef.current = handleBulkDelete;
 
@@ -1127,6 +1187,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       {renamingFile && createPortal(
         <NewFolderDialog open initialName={renamingFile.name} title="Rename" submitLabel="Rename" maxLength={200} selectBaseName
           onClose={() => setRenamingFile(null)} onCreate={name => renameFile(renamingFile, name)} />, document.body)}
+      {lookFolder && tree.byId.get(lookFolder) && <FolderLookDialog folder={tree.byId.get(lookFolder)!} onClose={() => setLookFolder(null)} />}
       {createPortal(<MoveDialog open={!!moving} {...moveDialogText()} onClose={() => setMoving(null)}
           onMove={async target => { await moveItems(moving?.slugs ?? [], moving?.folders ?? [], target); clearSelection(); }} />, document.body)}
       {showTrash && <TrashPanel close={() => setShowTrash(false)} restore={restore} />}
@@ -1247,10 +1308,15 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               {tab.label}
             </button>
           ))}
+          <span aria-hidden="true" className="mx-0.5 hidden h-[22px] w-px shrink-0 self-center bg-black/10 dark:bg-white/10 lg:block" />
+          <ViewsMenu counts={smartCounts} saved={savedSearches} tags={topTags} activeLabel={activeView}
+            onPick={pickView} onClear={() => { if (savedActive) { setSearchInput(''); setFilter('all'); } clearViews(); }}
+            currentQuery={currentQuery} describe={describeQuery} />
           </div>
-          <div className="flex-1" />
-          <SortMenu sortKey={sortKey} sortDir={sortDir} onChoose={chooseSort} />
-          <ViewMenu value={view} onChange={setView} />
+          <div className="ml-auto flex items-center gap-2">
+            <SortMenu sortKey={sortKey} sortDir={sortDir} onChoose={chooseSort} />
+            <ViewMenu value={view} onChange={setView} starredOnTop={{ on: starredOnTop, set: setStarredOnTop }} />
+          </div>
         </div>
 
         <AnimatePresence>
@@ -1322,9 +1388,10 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                       radius={16} color="#e2e2e2" trailColor="#8c8c8c" backgroundColor="transparent"
                       borderColor="var(--vb-pinned-edge)" glow={0.25} sparkle={false} />}
                     <div aria-hidden="true" {...{ inert: '' }} className={`vb-folder-art pointer-events-none absolute z-[3] flex items-center justify-center overflow-visible ${isPhone ? 'left-3 top-3 h-14 w-20' : 'inset-y-0 left-5 w-36'}`}>
-                      <Folder size={isPhone ? 0.26 : 0.45} variant="matte" color="#aaa1bc" paperColor="#ece6f5" tilt={0} intro={false}
+                      <Folder size={isPhone ? 0.26 : 0.45} variant="matte" color={folderHex(node.color)} paperColor="#ece6f5" tilt={0} intro={false}
                         draggable={false} zoomOnClick={false} open={(overOk || (previewFolder === id && contents.length > 0)) && !reducedMotion}
                         items={contents.slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))} />
+                      {node.icon && <span className="pointer-events-none absolute left-1/2 top-[60%] z-[5] -translate-x-1/2 -translate-y-1/2"><FolderBadge icon={node.icon} size={isPhone ? 13 : 22} /></span>}
                     </div>
                     {renamingFolder === id ? (
                       <div className="vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-center gap-1 rounded-2xl border border-[#cfc9ff]/50 bg-black/[0.025] pl-3 pr-3 pt-[76px] sm:pl-40 sm:pr-4 sm:pt-8 dark:bg-white/[0.025]">
@@ -1337,7 +1404,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                     }} onFocus={() => setPreviewFolder(id)} onBlur={() => setPreviewFolder(null)}
                       onKeyDown={event => { if (event.key === 'F2') { event.preventDefault(); setRenamingFolder(id); } else if (event.key === 'Delete') { event.preventDefault(); setDeletingFolders([id]); } }}
                       className={`vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-end sm:justify-center gap-0.5 sm:gap-1 rounded-2xl border bg-black/[0.025] pb-3 pl-3 pr-3 pt-[76px] sm:pb-0 sm:pl-40 sm:pr-4 sm:pt-8 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.06] ${selectedFolders.has(id) ? 'border-[#cfc9ff] ring-1 ring-[#cfc9ff]/40' : 'border-black/10 dark:border-white/10'}`}>
-                      <strong className="max-w-full truncate text-[13.5px] sm:text-sm font-medium">{name}</strong>
+                      <strong title={name} className="max-w-full line-clamp-2 [overflow-wrap:anywhere] text-[13.5px] sm:text-sm font-medium leading-[1.35]">{name}</strong>
                       <span className="text-[11.5px] sm:text-xs text-neutral-600 dark:text-neutral-400">{countLabel(node.subfolders, node.drops)}</span>
                       {overOk && <span className="mt-1 hidden items-center gap-1.5 text-[12px] font-medium text-[#5d52c4] dark:text-[#cfc9ff] sm:flex"><FolderMove size={14} />Move {dragCount === 1 ? '1 item' : `${dragCount} items`} into {name}</span>}
                     </button>
@@ -1393,11 +1460,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
             >
-              {Array.from({ length: 8 }).map((_, i) => (
-                <SkeletonCard key={i} />
-              ))}
+              <DropsSkeleton view={view} />
             </motion.div>
           ) : filteredFiles.length === 0 && (search || (files.length > 0 && filter !== 'all')) ? (
             <motion.div

@@ -6,6 +6,7 @@ import { getCachedPreviewUrl, getVideoPoster } from '../lib/previewCache';
 import { useViewMode, isGridMode } from '../lib/viewMode';
 import { MediaBadges, DropWatchBar } from './MediaBits';
 import ViewMenu from './ViewMenu';
+import { MediaSkeleton } from './Skeletons';
 import { formatSize, relativeTime } from './DropsList';
 import { WatchMeter, qualityLabel } from './MediaBits';
 import { fmtTime } from '../lib/playback';
@@ -44,6 +45,10 @@ function Tile({ f, onOpen, extra, still }: { f: Row; onOpen: () => void; extra: 
   const dl = getDownloadToken();
   const stored = f.has_thumbnail ? `${BASE_URL}/thumb/${encodeURIComponent(f.slug)}${dl ? `?token=${encodeURIComponent(dl)}` : ''}` : undefined;
   const [src, setSrc] = useState<string | undefined>(stored);
+  // Shimmer until the poster/image is known (or known to be missing) and until it has painted.
+  const willFetch = !stored && (isVideo || (f.size || 0) <= 8 * 1024 * 1024);
+  const [settled, setSettled] = useState(!willFetch);
+  const [painted, setPainted] = useState<string>();
   useEffect(() => {
     if (stored || !ref.current) return;
     let live = true;
@@ -51,7 +56,7 @@ function Tile({ f, onOpen, extra, still }: { f: Row; onOpen: () => void; extra: 
       if (!e.isIntersecting) return;
       io.disconnect();
       const job = isVideo ? getVideoPoster(f.slug) : (f.size || 0) <= 8 * 1024 * 1024 ? getCachedPreviewUrl(f.slug) : Promise.resolve(undefined);
-      void job.then((u) => { if (live && u) setSrc(u); }).catch(() => {});
+      void job.then((u) => { if (live && u) setSrc(u); }).catch(() => {}).finally(() => { if (live) setSettled(true); });
     }, { rootMargin: '300px' });
     io.observe(ref.current);
     return () => { live = false; io.disconnect(); };
@@ -59,8 +64,9 @@ function Tile({ f, onOpen, extra, still }: { f: Row; onOpen: () => void; extra: 
   return (
     <Root ref={ref as React.RefObject<HTMLButtonElement>} {...(still ? { 'aria-hidden': true } : { type: 'button' as const, onClick: onOpen, 'aria-label': f.name, title: f.name })}
       className="group relative block aspect-square overflow-hidden rounded-[10px] bg-black/[0.05] dark:bg-white/[0.05] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black dark:focus-visible:outline-white">
-      {src ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
-        : <span className="absolute inset-0 grid place-items-center text-black/30 dark:text-white/30">{isVideo ? <Play size={22} /> : <ImageIcon size={22} />}</span>}
+      {((src && painted !== src) || (!src && !settled)) && <span aria-hidden="true" className="vb-skel absolute inset-0" />}
+      {src ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onLoad={() => setPainted(src)} onError={() => setPainted(src)} className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
+        : !settled ? null : <span className="absolute inset-0 grid place-items-center text-black/30 dark:text-white/30">{isVideo ? <Play size={22} /> : <ImageIcon size={22} />}</span>}
       {!still && isVideo && <><MediaBadges file={f} extra={extra} /><DropWatchBar file={f} /></>}
     </Root>
   );
@@ -137,12 +143,12 @@ export default function MediaPage({ onOpenFile }: Props) {
   const chip = (on: boolean) => `h-9 px-4 rounded-full text-[13.5px] font-medium transition-colors ${on ? 'bg-black text-white dark:bg-white dark:text-black' : 'text-black/65 dark:text-white/65 hover:text-black dark:hover:text-white'}`;
 
   return (
-    <section className="relative px-4 sm:px-8 xl:px-12 py-6 xl:py-10">
-      <div className="max-w-[1320px] mx-auto flex flex-col gap-6 lg:pr-16">
+    <section className="relative px-5 md:px-12 py-6 xl:py-10">
+      <div className="max-w-[1180px] mx-auto flex flex-col gap-6 lg:pr-16">
         <header className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1.5">
             <h1 className="font-serif font-normal text-[40px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Media</h1>
-            <p className="text-[15px] text-black/55 dark:text-white/55 tabular-nums">{total ? `${total} ${kind === 'photos' ? 'photos' : kind === 'videos' ? 'videos' : 'photos and videos'}, newest upload first.` : loading ? 'Loading…' : ' '}</p>
+            <p className="text-[15px] text-black/55 dark:text-white/55 tabular-nums">{total ? `${total} ${kind === 'photos' ? 'photos' : kind === 'videos' ? 'videos' : 'photos and videos'}, newest upload first.` : loading ? <span aria-label="Loading" className="vb-skel inline-block h-3.5 w-56 rounded-full align-middle" /> : ' '}</p>
           </div>
           <div className="ml-auto flex items-center gap-2">
             <div role="tablist" aria-label="Show" className="vb-glass-pill flex items-center gap-1 p-1">
@@ -157,6 +163,8 @@ export default function MediaPage({ onOpenFile }: Props) {
             {error}<button type="button" className="vb-glass-pill h-9 px-4 font-semibold" onClick={() => void load(items.length === 0)}>Retry</button>
           </div>
         )}
+
+        {loading && items.length === 0 && !error && <MediaSkeleton view={view} cols={COLS[view] ?? COLS.lg} />}
 
         {!loading && !error && items.length === 0 && (
           <div className="flex flex-col items-center gap-3 py-24 text-center">
@@ -202,7 +210,9 @@ export default function MediaPage({ onOpenFile }: Props) {
         )}
 
         <div ref={sentinel} aria-hidden="true" className="h-8" />
-        {loading && items.length > 0 && <p className="text-center text-[13px] text-black/45 dark:text-white/45">Loading the next 128…</p>}
+        {loading && items.length > 0 && (isGridMode(view)
+          ? <div role="status" aria-label="Loading more" className={`grid gap-1.5 sm:gap-2 ${COLS[view]}`}>{Array.from({ length: 12 }, (_, i) => <span key={i} className="vb-skel block aspect-square rounded-[10px]" />)}</div>
+          : <p className="text-center text-[13px] text-black/45 dark:text-white/45">Loading the next 128…</p>)}
       </div>
 
       {months.length > 1 && isGridMode(view) && (
