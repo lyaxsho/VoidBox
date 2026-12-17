@@ -39,8 +39,8 @@ export default function DeveloperPage() {
   const ended = (t: ApiTokenInfo) => !!t.revoked_at || (!!t.expires_at && new Date(t.expires_at).getTime() < Date.now());
 
   return (
-    <section className="vbm px-5 sm:px-8 xl:px-12 py-8 xl:py-10 text-black dark:text-white">
-      <div className="max-w-[860px] mx-auto">
+    <section className="vbm px-5 md:px-12 py-8 xl:py-10 text-black dark:text-white">
+      <div className="max-w-[1180px] mx-auto [&>*]:max-w-[860px]">
         <p className="text-[13px] text-black/50 dark:text-white/50">Settings</p>
         <h1 className="font-serif font-normal text-[44px] xl:text-[56px] leading-[1.02] tracking-[-0.025em]">Developer</h1>
         <p className="mt-2 text-[15px] text-black/55 dark:text-white/55">Tokens for the VoidBox CLI and your own scripts.</p>

@@ -1040,10 +1040,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ type: "spring", stiffness: 300, damping: 30 }}
-      className="relative isolate min-h-screen px-5 py-8 sm:px-8 xl:px-12 xl:py-10 text-black dark:text-white"
+      className="relative isolate min-h-screen px-5 py-8 md:px-12 xl:py-10 text-black dark:text-white"
     >
       {!user && <Atmosphere kind="share" />}
-      <div className="max-w-[1280px] mx-auto">
+      <div className="max-w-[1180px] mx-auto">
         <div className="mb-6">{header}</div>
 
         <motion.div

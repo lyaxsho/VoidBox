@@ -505,7 +505,7 @@ const PoliciesPage: React.FC = () => {
   const currentTopic = topicData[activeTopic];
 
   return (
-    <div className="min-h-screen px-5 sm:px-8 xl:px-12 py-8 xl:py-10 text-black dark:text-white">
+    <div className="min-h-screen px-5 md:px-12 py-8 xl:py-10 text-black dark:text-white">
       <div className="max-w-[1180px] mx-auto">
         <header className="flex flex-col gap-2 mb-7">
           <span className="text-[16px] text-black/70 dark:text-white/75">About VoidBox</span>

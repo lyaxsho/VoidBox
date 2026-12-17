@@ -126,7 +126,7 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.4 }}
-      className="min-h-screen px-4 sm:px-8 xl:px-12 py-6 sm:py-8 xl:py-10 text-black dark:text-white"
+      className="min-h-screen px-5 md:px-12 py-6 sm:py-8 xl:py-10 text-black dark:text-white"
     >
       <div className="max-w-[1180px] mx-auto flex flex-col gap-6">
         <header className="flex flex-col gap-2">

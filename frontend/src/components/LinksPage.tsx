@@ -48,8 +48,8 @@ export default function LinksPage() {
   const count = (f: Filter) => (links ?? []).filter((l) => match(l, f)).length;
 
   return (
-    <section className="vbm px-5 sm:px-8 xl:px-12 py-8 xl:py-10 text-black dark:text-white">
-      <div className="max-w-[1080px] mx-auto">
+    <section className="vbm px-5 md:px-12 py-8 xl:py-10 text-black dark:text-white">
+      <div className="max-w-[1180px] mx-auto">
         <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Links</h1>
         <p className="mt-2 text-[15px] text-black/55 dark:text-white/55">
           {links ? `${count('active')} active of ${links.length}. Each drop’s Default link lives in its Share dialog.` : 'Every share link you made, across all your drops.'}
