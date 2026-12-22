@@ -129,7 +129,7 @@ export class IntegrityError extends Error {
 
 export type UploadErrorKind =
   | 'network' | 'rate_limit' | 'telegram_rejected' | 'integrity'
-  | 'storage_full' | 'source_gone' | 'auth' | 'unknown';
+  | 'storage_full' | 'source_gone' | 'auth' | 'channel_missing' | 'unknown';
 
 /** Which bucket an error falls in, and whether trying again later can help. */
 export function classifyUploadError(err: unknown): { kind: UploadErrorKind; retryable: boolean } {
@@ -142,10 +142,13 @@ export function classifyUploadError(err: unknown): { kind: UploadErrorKind; retr
   const status = Number(e?.response?.status ?? e?.status ?? 0);
   if (code === 'ENOSPC' || /ENOSPC|no space left/i.test(msg)) return { kind: 'storage_full', retryable: false };
   if (code === 'ENOENT' || /ENOENT/.test(msg)) return { kind: 'source_gone', retryable: false };
-  if (status === 429 || /FLOOD_WAIT|FLOOD_PREMIUM_WAIT|SLOWMODE_WAIT|Too Many Requests|retry after/i.test(msg)) {
+  if (status === 429 || /FLOOD_WAIT|FLOOD_PREMIUM_WAIT|SLOWMODE_WAIT|^FLOOD$|Too Many Requests|retry after/i.test(msg)) {
     return { kind: 'rate_limit', retryable: true };
   }
-  if (status === 401 || /AUTH_KEY|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED|CHANNEL_PRIVATE|CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED|CHANNEL_INVALID|PEER_ID_INVALID|Unauthorized|bot was kicked|not enough rights/i.test(msg)) {
+  // The storage channel is deleted, or this account is not in it. Not the same as a dead session, or as
+  // being in the channel without the right to post (both 'auth' below). See channelRecovery.ts.
+  if (/CHANNEL_INVALID|CHANNEL_PRIVATE/.test(msg)) return { kind: 'channel_missing', retryable: false };
+  if (status === 401 || /AUTH_KEY|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED|CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED|PEER_ID_INVALID|Unauthorized|bot was kicked|not enough rights/i.test(msg)) {
     return { kind: 'auth', retryable: false };
   }
   if (/ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|socket hang up|network|timed? ?out|TIMEOUT|disconnect|Not connected|connection closed|RPC_CALL_FAIL|-500|502|503|504/i.test(msg + ' ' + code)
