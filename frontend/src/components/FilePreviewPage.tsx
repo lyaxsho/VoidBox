@@ -11,7 +11,8 @@ import MediaPreview from './MediaPreview';
 import { FileItem, PageType } from '../types';
 import PreviewSkeleton from './PreviewSkeleton';
 import { AccessLine, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
-import { getDownloadUrl, triggerNativeDownload, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress, authHeader, NoAccessError } from '../lib/api';
+import { startDownload } from '../lib/transfers';
+import { getDownloadUrl, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress, authHeader, NoAccessError } from '../lib/api';
 import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl } from '../lib/previewCache';
 import { useToast } from './Toast';
 import type { User } from '../hooks/useAuth';
@@ -722,7 +723,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     // to drive a % bar used to download every file twice and halve the speed.)
     setDownloading(true);
     setDownloadProgress(0);
-    triggerNativeDownload(slug);
+    startDownload({ name: file.name || fileInfo.name || 'File', size: fileInfo.size, slug });
     toast.success('Download started');
     setTimeout(() => setDownloading(false), 2000);
   };

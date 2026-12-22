@@ -350,19 +350,6 @@ function downloadAuthHeaders(): HeadersInit {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-/** Instant native save dialog via hidden iframe (Chrome download manager). */
-export function triggerNativeDownload(slug: string): void {
-  const iframe = document.createElement('iframe');
-  iframe.style.display = 'none';
-  iframe.src = getDownloadUrl(slug);
-  document.body.appendChild(iframe);
-  setTimeout(() => {
-    if (iframe.parentNode) {
-      document.body.removeChild(iframe);
-    }
-  }, 10000);
-}
-
 interface ActiveDownload {
   progress: number;
   callbacks: Set<(percent: number) => void>;

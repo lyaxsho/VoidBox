@@ -31,11 +31,12 @@ import InlineFolderName from './InlineFolderName';
 import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove, Palette } from './icons';
 import MoveDialog from './MoveDialog';
 import { FolderBreadcrumb, FolderPathBar, MobileFolderHeader } from './FolderNav';
-import { useFolders, createFolder, renameFolder, moveFolder, deleteFolder, folderZipUrl, folderHex, type FolderNode } from '../lib/folders';
+import { useFolders, createFolder, renameFolder, moveFolder, deleteFolder, folderHex, type FolderNode } from '../lib/folders';
 import { countLabel, folderErrorMessage, subtreeTotals } from '../lib/folderCopy';
 import { useFolderStars } from '../hooks/useFolderStars';
 import { FileItem, PageType } from '../types';
-import { shareOrCopy, getDownloadUrl, TEXT_THUMB, fetchSharedWithMe, getDownloadToken, BASE_URL } from '../lib/api';
+import { startDownload } from '../lib/transfers';
+import { shareOrCopy, TEXT_THUMB, fetchSharedWithMe, getDownloadToken, BASE_URL } from '../lib/api';
 import { openShareDialog } from './ShareDialog';
 import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
@@ -667,13 +668,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     const node = tree.byId.get(id);
     if (!node) return;
     const t = subtreeTotals(tree.folders, id);
-    const a = document.createElement('a');
-    a.href = folderZipUrl(id);
-    a.download = `${node.name}.zip`;
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    startDownload({ name: `${node.name}.zip`, size: t.bytes, folderId: id });
     toast.info(`Downloading ${node.name}.zip · ${formatBytes(t.bytes)} · ${t.drops} ${t.drops === 1 ? 'file' : 'files'}`, 5000);
   };
   const commitFolderRename = async (id: string, name: string) => {
@@ -1066,13 +1061,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     const r = await shareOrCopy({ title: f.name || 'VoidBox file', text: 'Shared via VoidBox', url: `${window.location.origin}/file/${f.slug || f.id}` });
     if (r === 'copied') toast.success('Link copied'); else if (r === 'failed') toast.error('Could not copy the link');
   };
-  const downloadDrop = (f: FileItem) => {
-    const iframe = document.createElement('iframe');
-    iframe.style.display = 'none';
-    iframe.src = getDownloadUrl(f.slug || f.id);
-    document.body.appendChild(iframe);
-    setTimeout(() => iframe.remove(), 10000);
-  };
+  const downloadDrop = (f: FileItem) => startDownload({ name: f.name || 'File', size: f.size, slug: f.slug || f.id });
 
   const handleFileView = (file: FileItem) => {
     onFileSelect(file);
