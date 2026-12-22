@@ -433,7 +433,8 @@ button, a, [role='button'], input, textarea, select {
 .vb-tour-expand { height: 500px; overflow-y: auto; }
 .vb-tour-card { background: #eeebf3; color: #211a27; }
 .dark .vb-tour-card { background: #201b2a; color: #f5f0fd; }
-.vb-animated-rows { color: inherit; }
+/* Two classes: AnimatedList.css loads later and would win with its dark-theme ink (invisible in light mode). */
+.animated-list.vb-animated-rows { color: inherit; }
 .vb-animated-rows .animated-list__viewport { overflow: visible; padding: 0; border-radius: 0; }
 .vb-animated-rows .animated-list__item,
 .vb-animated-rows .animated-list__item:hover,
