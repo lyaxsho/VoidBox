@@ -56,6 +56,8 @@ import adminRouter, { requireAdmin } from './admin.js';
 import { connectDB } from './db.js';
 import { dropExpiredParkedPushes } from './telegramPush.js';
 import { cleanupExpiredFiles, cleanStaleTempFiles, sweepRequestTempFiles } from './cron.js';
+import remoteUploadRouter from './remoteUpload.js';
+import { trackDownload, downloadProgress, transferPollLimiter } from './downloadProgress.js';
 import { standardUploadQueue } from './uploadQueue.js';
 import { MAX_UPLOAD_BYTES } from './telegramPool.js';
 
@@ -127,7 +129,9 @@ app.use(rateLimit({
     // starting and completing a resumable upload still count here, like one POST /upload.
     const resumableChunk = req.method === 'PUT' && apiPath.startsWith('/upload/resumable/');
     const linkBytes = req.method === 'GET' && /^\/s\/[0-9a-f]{32}\/download$/.test(apiPath); // own per-minute limiter
-    return url.includes('/upload-progress/') || url.includes('/mydrops') || resumableChunk || linkBytes || isMediaRead(req.method, apiPath) || isInternalRead(req);
+    // The transfer center asks every few seconds while something moves; both have their own per-minute limiter.
+    const transferPoll = req.method === 'GET' && (apiPath === '/upload/url' || apiPath === '/download-progress');
+    return transferPoll || url.includes('/upload-progress/') || url.includes('/mydrops') || resumableChunk || linkBytes || isMediaRead(req.method, apiPath) || isInternalRead(req);
   },
 }));
 
@@ -170,7 +174,10 @@ app.use('/api/auth/resend-verification', emailCodeSendLimiter);
 app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/tokens', tokensRouter);
+app.use('/api', trackDownload);
+app.get('/api/download-progress', transferPollLimiter, downloadProgress);
 app.use('/api', resumableRouter);
+app.use('/api', remoteUploadRouter);
 app.use('/api', foldersRouter);
 app.use('/api', organizeRouter);
 app.use('/api', extractRouter);

@@ -1,0 +1,150 @@
+/**
+ * Upload from a link. The server downloads the file (remoteFetch.ts) into the temp dir and hands it to
+ * handleUpload, so storage, progress and failures are the same as for a normal upload.
+ *   POST   /upload/url       {url, upload_id?, access?, expiry_at?, folder_id?, notes?} -> 202 job
+ *   GET    /upload/url       this account's jobs, newest last
+ *   DELETE /upload/url/:id   stop it, or forget a finished one
+ * Jobs live in memory: a restart ends a running fetch and the app offers Retry.
+ */
+import { Router, type Request, type Response } from 'express';
+import crypto from 'crypto';
+import path from 'path';
+import fs from 'fs/promises';
+import rateLimit from 'express-rate-limit';
+import { extractAuth, signToken, type JwtPayload } from './jwtAuth.js';
+import { fetchRemote, parseRemoteUrl, RemoteFetchError } from './remoteFetch.js';
+import { handleUpload, resolveSecureMode, uploadMaxBytes, TELEGRAM_RECONNECT } from './routes.js';
+import { hasRoomToPark } from './telegramPush.js';
+import { transferPollLimiter } from './downloadProgress.js';
+import { UPLOAD_TEMP_DIR } from './resumableUpload.js';
+
+const PER_USER = 2;
+const TOTAL = 4;
+const MAX_WAITING_PER_USER = 20;
+const KEEP_FINISHED_MS = 24 * 60 * 60 * 1000;
+/** Disk left alone for everyone else's uploads. */
+const DISK_RESERVE = 2 * 1024 ** 3;
+
+interface Job {
+  id: string; userId: string; url: string; host: string;
+  state: 'waiting' | 'fetching' | 'stored' | 'failed';
+  name: string; received: number; total: number | null;
+  uploadId: string; slug?: string; error?: string; code?: string;
+  createdAt: number; endedAt?: number;
+  auth: JwtPayload; fields: Record<string, string>; ip: string; abort: AbortController;
+}
+const jobs = new Map<string, Job>();
+const isDev = process.env.NODE_ENV !== 'production';
+
+const view = (j: Job) => ({
+  id: j.id, url: j.url, host: j.host, state: j.state, name: j.name, received: j.received, total: j.total,
+  upload_id: j.uploadId, slug: j.slug, error: j.error, code: j.code, created_at: new Date(j.createdAt).toISOString(),
+});
+
+function pump(): void {
+  const running = [...jobs.values()].filter((j) => j.state === 'fetching');
+  let total = running.length;
+  for (const j of jobs.values()) {
+    if (total >= TOTAL) return;
+    if (j.state !== 'waiting' || running.filter((r) => r.userId === j.userId).length >= PER_USER) continue;
+    j.state = 'fetching'; running.push(j); total++;
+    void run(j).finally(pump);
+  }
+}
+
+async function run(j: Job): Promise<void> {
+  const dest = path.join(UPLOAD_TEMP_DIR, `url-${j.id}.part`);
+  try {
+    await fs.mkdir(UPLOAD_TEMP_DIR, { recursive: true });
+    // A fresh token: the file may take longer than the caller's token lives. The account is looked up again.
+    const { iat: _iat, exp: _exp, ...payload } = j.auth as JwtPayload & { iat?: number; exp?: number };
+    const req: any = { headers: { authorization: `Bearer ${signToken(payload)}`, 'x-forwarded-for': j.ip }, query: {}, body: { ...j.fields, upload_id: j.uploadId }, socket: {} };
+    const who = await resolveSecureMode(req);
+    if (!who) throw new RemoteFetchError('account', 'Sign in again to upload.');
+    const got = await fetchRemote(j.url, dest, {
+      maxBytes: uploadMaxBytes(who.secure), signal: j.abort.signal,
+      onStart: async ({ name, total }) => {
+        j.name = name; j.total = total;
+        const disk = await fs.statfs(UPLOAD_TEMP_DIR).catch(() => null);
+        if (disk && disk.bavail * disk.bsize < (total ?? 0) + DISK_RESERVE) throw new RemoteFetchError('no_space', 'The server is out of temporary space. Try again later.');
+        if (who.secure && !(await hasRoomToPark(who.user, total ?? 0))) throw new RemoteFetchError(TELEGRAM_RECONNECT.code, TELEGRAM_RECONNECT.error);
+      },
+      onBytes: (n) => { j.received = n; },
+    });
+    j.received = j.total = got.size;
+    let status = 200, body: any = null;
+    const res: any = {
+      headersSent: false,
+      status(s: number) { status = s; return res; },
+      json(b: any) { body = b; res.headersSent = true; return res; },
+    };
+    req.files = { file: { name: got.name, size: got.size, mimetype: got.mimetype, tempFilePath: dest, data: Buffer.alloc(0) } };
+    await handleUpload(req as Request, res as Response);
+    if (status >= 300 || !body?.slug) throw new RemoteFetchError(body?.code ?? 'storage', body?.error ?? 'Could not store the file.');
+    j.slug = body.slug;
+    j.state = 'stored';
+    console.log(`[url-upload] ${j.id} handed to storage | slug=${j.slug} | size=${got.size}`);
+  } catch (err: any) {
+    await fs.unlink(dest).catch(() => {});
+    j.state = 'failed';
+    j.code = err instanceof RemoteFetchError ? err.code : 'unknown';
+    j.error = err instanceof RemoteFetchError ? err.message : 'Could not get that file. Try again.';
+    if (!(err instanceof RemoteFetchError)) console.error('[url-upload] failed:', err?.message);
+  }
+  j.endedAt = Date.now();
+}
+
+const limiter = rateLimit({ windowMs: 60_000, max: isDev ? 5000 : 20, standardHeaders: true, legacyHeaders: false });
+const router = Router();
+
+router.post('/upload/url', limiter, async (req: Request, res: Response) => {
+  const auth = extractAuth(req);
+  const who = auth && await resolveSecureMode(req);
+  if (!auth || !who) return res.status(401).json({ error: 'Authentication required' });
+  if ((who.user as any).secure_upload_enabled && !who.secure) {
+    return res.status(400).json({ error: 'Telegram session missing. Please re-link Telegram to use Secure Upload.', code: 'telegram_link_required' });
+  }
+  const b = req.body ?? {};
+  let url: URL;
+  try { url = parseRemoteUrl(b.url); } catch (err: any) { return res.status(400).json({ error: err.message, code: err.code }); }
+  if (url.href.length > 4000) return res.status(400).json({ error: 'That link is too long.', code: 'bad_link' });
+  if ([...jobs.values()].filter((j) => j.userId === String(auth.id) && !j.endedAt).length >= MAX_WAITING_PER_USER) {
+    return res.status(429).json({ error: 'Too many links are waiting. Let some finish first.' });
+  }
+  const fields: Record<string, string> = {};
+  for (const k of ['access', 'expiry_at', 'folder_id', 'notes']) if (typeof b[k] === 'string' && b[k]) fields[k] = b[k];
+  const job: Job = {
+    id: crypto.randomUUID(), userId: String(auth.id), url: url.href, host: url.hostname, state: 'waiting',
+    name: decodeName(url), received: 0, total: null,
+    uploadId: typeof b.upload_id === 'string' && /^[\w-]{8,64}$/.test(b.upload_id) ? b.upload_id : crypto.randomUUID(),
+    createdAt: Date.now(), auth, fields, ip: String(req.ip ?? ''), abort: new AbortController(),
+  };
+  jobs.set(job.id, job);
+  pump();
+  res.status(202).json(view(job));
+});
+
+function decodeName(url: URL): string {
+  const last = url.pathname.split('/').filter(Boolean).pop();
+  try { return last ? decodeURIComponent(last).slice(0, 200) : url.hostname; } catch { return last ?? url.hostname; }
+}
+
+router.get('/upload/url', transferPollLimiter, (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  const now = Date.now();
+  for (const j of jobs.values()) if (j.endedAt && now - j.endedAt > KEEP_FINISHED_MS) jobs.delete(j.id);
+  res.json({ jobs: [...jobs.values()].filter((j) => j.userId === String(auth.id)).map(view) });
+});
+
+router.delete('/upload/url/:id', (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  const j = jobs.get(req.params.id);
+  if (!j || j.userId !== String(auth.id)) return res.status(404).json({ error: 'That upload is gone already.' });
+  j.abort.abort();
+  jobs.delete(j.id);
+  res.status(204).end();
+});
+
+export default router;
