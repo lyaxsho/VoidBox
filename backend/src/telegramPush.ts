@@ -8,8 +8,8 @@
  *     confirms it, and carries a self-describing `vb1|…` caption.
  *  3. Network or rate-limit failure: wait and try again from the last confirmed part (up to
  *     MAX_PUSH_ATTEMPTS). A server restart does the same at boot (resumeInterruptedPushes).
- *  4. The user's storage channel is gone (Secure): recover it (channelRecovery.ts) and go on there. When
- *     that isn't possible the push is parked: it stays 'pending' with its bytes on disk for PAUSE_KEEP_MS
+ *  4. The user's storage channel is gone, or Telegram ended their login (Secure): recover
+ *     (channelRecovery.ts) and go on. When that isn't possible the push is parked: it stays 'pending' with its bytes on disk for PAUSE_KEEP_MS
  *     and starts again once the channel works.
  *  5. Anything else, or out of attempts: delete the parts already sent (no orphaned messages) and
  *     drop the upload, like before.
@@ -32,7 +32,7 @@ import {
   getUploadProgress, initUploadProgress, markUploadDone, markUploadFailed, setUploadPaused, setUploadProgressBytes, setUploadRetrying,
 } from './uploadProgressStore.js';
 import {
-  hashUploadPlan, buildCaption, classifyUploadError, IntegrityError, type PlannedPart, type UploadErrorKind,
+  hashUploadPlan, buildCaption, classifyUploadError, isLoginDead, IntegrityError, type PlannedPart, type UploadErrorKind,
 } from './uploadIntegrity.js';
 import crypto from 'crypto';
 
@@ -246,15 +246,15 @@ async function runPush(slug: string): Promise<void> {
       if (err instanceof DropRemoved) return abandonPush(snap!);
       const { kind: found, retryable } = classifyUploadError(err);
       const msg = String(err?.message || err).slice(0, 300);
-      if (err instanceof PushPaused || (found === 'channel_missing' && file.storage_mode === 'secure')) {
+      if (err instanceof PushPaused || (file.storage_mode === 'secure' && (found === 'channel_missing' || isLoginDead(err)))) {
         await File.updateOne({ slug }, { push_attempts: attempt - 1 }); // not the upload's fault
         if (err instanceof PushPaused) {
           if (await parkPush(slug, owner, uploadId, file.size)) return;
         } else if (moves++ < MAX_CHANNEL_MOVES) {
-          console.warn(`[push] storage channel ${file.channel_id} not usable | slug=${slug} | ${msg}`);
+          console.warn(`[push] storage channel ${file.channel_id} not usable (${found}) | slug=${slug} | ${msg}`);
           scheduleResume(owner, await recoverChannel(owner, file.channel_id));
         } else {
-          await pauseSecurePushes(owner, { kind: 'channel_missing' });
+          await pauseSecurePushes(owner, { kind: found });
         }
         continue;
       }

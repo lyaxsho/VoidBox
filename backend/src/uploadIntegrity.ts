@@ -131,6 +131,12 @@ export type UploadErrorKind =
   | 'network' | 'rate_limit' | 'telegram_rejected' | 'integrity'
   | 'storage_full' | 'source_gone' | 'auth' | 'channel_missing' | 'unknown';
 
+/** Telegram ended this login: linking Telegram again fixes it. Missing rights in a channel ('auth' too) are not this. */
+export function isLoginDead(err: unknown): boolean {
+  const e = err as any;
+  return /AUTH_KEY|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED/.test(String(e?.errorMessage ?? e?.message ?? e ?? ''));
+}
+
 /** Which bucket an error falls in, and whether trying again later can help. */
 export function classifyUploadError(err: unknown): { kind: UploadErrorKind; retryable: boolean } {
   const e = err as any;

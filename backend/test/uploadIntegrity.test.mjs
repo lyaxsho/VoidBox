@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  hashUploadPlan, hashRange, stableRandomId, buildCaption, parseCaption, classifyUploadError,
+  hashUploadPlan, hashRange, stableRandomId, buildCaption, parseCaption, classifyUploadError, isLoginDead,
   IntegrityError, CAPTION_MAX,
 } from '../dist/uploadIntegrity.js';
 import { splitParts } from '../dist/secureUpload.js';
@@ -74,6 +74,11 @@ test('parseCaption ignores foreign captions', () => {
   assert.equal(parseCaption(null), null);
   assert.equal(parseCaption('my holiday video'), null);
   assert.equal(parseCaption('vb1|p=1/2'), null); // no slug
+});
+
+test('isLoginDead: an ended login, not missing rights or a missing channel', () => {
+  for (const m of ['AUTH_KEY_UNREGISTERED', 'SESSION_REVOKED', 'SESSION_EXPIRED', 'USER_DEACTIVATED_BAN']) assert.equal(isLoginDead(new Error(m)), true, m);
+  for (const m of ['CHAT_WRITE_FORBIDDEN', 'CHAT_ADMIN_REQUIRED', 'CHANNEL_INVALID', 'TIMEOUT']) assert.equal(isLoginDead(new Error(m)), false, m);
 });
 
 test('classifyUploadError buckets', () => {
