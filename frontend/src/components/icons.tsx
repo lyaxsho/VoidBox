@@ -40,6 +40,7 @@ export const Loader = ({ size = 20, strokeWidth = STROKE, className = '', ...res
 export const Activity = wrap(I.Activity);
 export const AlertTriangle = wrap(I.WarningTriangle);
 export const Archive = wrap(I.Archive);
+export const Transfers = wrap(I.DataTransferBoth);
 export const ArrowLeft = wrap(I.ArrowLeft);
 export const ArrowRight = wrap(I.ArrowRight);
 export const ArrowUpDown = wrap(I.Sort);

@@ -5,7 +5,8 @@ import { User } from '../hooks/useAuth';
 import { PageType } from '../types';
 import { usePendingPage } from '../hooks/usePendingPage';
 import WarmTooltip from './approved/WarmTooltip/WarmTooltip';
-import { Bell, ChevronLeft, ChevronRight, FileText, FolderOpen, Home, Image as ImageIcon, Info, LinkIcon, LogIn, Moon, Sun, Trash2, Upload } from './icons';
+import { useTransferSummary, openTransfers } from '../lib/transfers';
+import { Transfers, Bell, ChevronLeft, ChevronRight, FileText, FolderOpen, Home, Image as ImageIcon, Info, LinkIcon, LogIn, Moon, Sun, Trash2, Upload } from './icons';
 
 /**
  * Desktop sidebar: a glass "spine" over the page.
@@ -89,6 +90,8 @@ const Sidebar: React.FC<SidebarProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [onToggleCollapse]);
   const [shownPage, setPending] = usePendingPage(currentPage);
+  const transfers = useTransferSummary();
+  const needsUser = transfers.pick + transfers.failed + transfers.asking;
   const expanded = !collapsed;
 
   const items: NavItem[] = user ? [
@@ -354,6 +357,8 @@ const Sidebar: React.FC<SidebarProps> = ({
       <div className="vb-spine-foot">
         {user ? (
           <>
+            {footRow(Transfers, transfers.active ? `Transfers, ${transfers.active} active` : needsUser ? `Transfers, ${needsUser} need you` : 'Transfers', openTransfers,
+              transfers.active || needsUser ? <i className="vb-spine-dot" /> : null)}
             {onNotificationClick && footRow(Bell, unreadNotificationsCount ? `Notifications, ${unreadNotificationsCount} unread` : 'Notifications', onNotificationClick,
               unreadNotificationsCount > 0 ? <i className="vb-spine-dot" /> : null)}
             <button type="button" className={`vb-spine-account ${footHot === 'account' ? 'is-hot' : ''}`} onPointerEnter={() => setFootHot('account')} onPointerLeave={() => setFootHot(null)} onClick={() => setProfileOpen?.(true)} aria-haspopup="dialog" aria-label="Account and settings" title={wide ? undefined : 'Account and settings'}>

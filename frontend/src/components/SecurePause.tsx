@@ -47,7 +47,7 @@ export function useSecurePushes(user: { id: string; telegram_linked?: boolean } 
 }
 
 /** "today, 21:10" / "tomorrow, 21:10" */
-function when(iso: string): string {
+export function when(iso: string): string {
   const d = new Date(iso);
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   return d.toDateString() === new Date().toDateString() ? `today, ${time}` : `tomorrow, ${time}`;

@@ -746,3 +746,8 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
   .vb-skel-grid.vb-size-md { grid-template-columns: repeat(auto-fill, minmax(max(9.5rem, calc((100% - 5.25rem) / 8)), 1fr)); }
   .vb-skel-grid.vb-size-sm { grid-template-columns: repeat(auto-fill, minmax(max(7rem, calc((100% - 7.5rem) / 11)), 1fr)); gap: .5rem; }
 }
+
+/* Transfer center pill: above the phone tab bar, bottom right on desktop. */
+.vb-transfer-pill { bottom: calc(env(safe-area-inset-bottom) + 92px); }
+@media (min-width: 1024px) { .vb-transfer-pill { bottom: 24px; } }
+html.vb-typing .vb-transfer-pill, html.vb-sheet-open .vb-transfer-pill { display: none; }

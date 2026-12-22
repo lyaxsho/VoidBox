@@ -26,6 +26,7 @@ function LinkTelegramModal(props: ComponentProps<LinkTelegramType>) {
   return <Comp {...props} />;
 }
 import ThemeToggle from './components/ThemeToggle';
+import { setTransferUser } from './lib/transfers';
 import { useUserFiles } from './hooks/useLocalStorage';
 import { useAuth } from './hooks/useAuth';
 import { useTheme } from './hooks/useTheme';
@@ -36,6 +37,7 @@ import MobileBottomNav from './components/MobileBottomNav';
 import { Link, Routes, Route, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { useToast } from './components/Toast';
 // Only needed after a tap: loaded on first open, then kept (so their close animations still play).
+const TransferCenter = lazy(() => import('./components/TransferCenter'));
 const NotificationPanel = lazy(() => import('./components/NotificationPanel'));
 const NewFolderDialog = lazy(() => import('./components/NewFolderDialog'));
 const TrashPanel = lazy(() => import('./components/TrashPanel'));
@@ -398,6 +400,7 @@ function App() {
     if (user?.id) void fetchIfStale(user.id).catch(() => {});
     else setUserFiles([]);
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setTransferUser(user?.id ?? null, () => { if (userIdRef.current) void fetchRef.current(userIdRef.current).catch(() => {}); }); }, [user?.id]);
   // Another tab or device may have changed things: refresh when the tab comes back (if > 30 s old).
   useEffect(() => {
     if (!user?.id) return;
@@ -751,6 +754,7 @@ function App() {
               </Routes>
             </main>
 
+            {user && <Suspense fallback={null}><TransferCenter /></Suspense>}
             {profileOpen && (
                 <Suspense fallback={null}><ProfileMenu
                   open={profileOpen}
