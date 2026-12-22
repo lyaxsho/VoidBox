@@ -1281,8 +1281,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
           onRetry={async () => { if ((await securePushes.retry())?.paused) toast.error('Telegram still isn’t ready. Your files keep waiting.'); }}
           onChooseFiles={() => pickWithAccept('')} /></div>}
 
-        <section className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">
-          <TiltCard bare maxTilt={4} className="min-w-0 self-start !h-auto [--tc-radius:28px]">
+        <section className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:gap-y-3.5">
+          <TiltCard bare maxTilt={4} className="min-w-0 self-start lg:self-center !h-auto [--tc-radius:28px]">
             <div
               className={`${panel} rounded-[28px] relative overflow-hidden flex flex-col items-center gap-1 px-4 sm:px-6 pt-6 pb-7 text-center min-w-0`}
               onPointerEnter={() => setFolderOpen(true)}
@@ -1365,13 +1365,18 @@ const UploadPage: React.FC<UploadPageProps> = ({
               <p className="text-[12.5px] text-black/50 dark:text-white/45">You can change this for each drop later from Share.</p>
             </fieldset>
 
-            <label className={`${panel} p-[18px] flex flex-col gap-3`}>
+            {/* Takes up the height left over, so this column ends where the drop area does. */}
+            <label className={`${panel} p-[18px] flex flex-col gap-3 lg:grow`}>
               <span className="font-medium text-[15.5px]">Add a note</span>
               <input value={notes} onChange={(e) => setNotes(e.target.value)} disabled={isUploading} placeholder="What are these files for?"
-                className="h-11 rounded-[13px] border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] px-3.5 text-[14px] placeholder-black/40 dark:placeholder-white/40" />
+                className="h-11 lg:h-auto lg:min-h-11 lg:grow rounded-[13px] border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] px-3.5 text-[14px] placeholder-black/40 dark:placeholder-white/40" />
             </label>
 
-            <div className={`${panel} px-[18px] py-3.5 flex flex-col gap-3`}>
+          </div>
+
+          {/* Second row on desktop, level with the cards under the drop area; the two cards share its height. */}
+          <div className="flex flex-col gap-3.5 -mt-1.5 lg:mt-0 lg:col-start-2 lg:row-start-2">
+            <div className={`${panel} px-[18px] py-3.5 flex flex-col justify-center gap-3 lg:grow`}>
               <div className="flex items-center gap-3">
                 <Calendar size={18} />
                 <span className="font-medium text-[15.5px]">Delete after</span>
@@ -1387,7 +1392,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
               )}
             </div>
 
-            <div className={`${panel} px-[18px] py-3.5 flex flex-col gap-3`}>
+            <div className={`${panel} px-[18px] py-3.5 flex flex-col justify-center gap-3 lg:grow`}>
               <div className="flex items-center gap-3 min-w-0">
                 <FolderOpen size={18} />
                 <span className="font-medium text-[15.5px] whitespace-nowrap">Store in</span>
@@ -1399,11 +1404,15 @@ const UploadPage: React.FC<UploadPageProps> = ({
               </div>
             </div>
 
-            <div className={`${panel} px-[18px] py-3.5 flex flex-col gap-1.5`}>
-              <div className="flex items-center gap-3 min-w-0">
-                <Duplicate size={18} />
-                <span className="font-medium text-[15.5px] min-w-0">If it’s already in your vault</span>
-                <div className="ml-auto relative shrink-0">
+          </div>
+
+          {/* Under the drop area on desktop; after the settings on a phone. */}
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-3.5 -mt-1.5 lg:mt-0 lg:grid-cols-2 lg:col-start-1 lg:row-start-2">
+            <div className={`${panel} px-[18px] py-3.5 lg:py-[18px] flex flex-col gap-1.5`}>
+              <div className="flex items-center gap-3 min-w-0 lg:contents">
+                <span className="contents lg:flex lg:items-center lg:gap-2.5"><Duplicate size={18} className="shrink-0" />
+                <span className="font-medium text-[15.5px] min-w-0">If it’s already in your vault</span></span>
+                <div className="ml-auto relative shrink-0 lg:order-last lg:mt-auto lg:self-end">
                   <GlideSelect ariaLabel="If it’s already in your vault" value={dupMode} disabled={!user || isUploading}
                     options={[{ value: 'ask', label: 'Ask' }, { value: 'skip', label: 'Skip' }, { value: 'instant', label: 'Add instantly' }]}
                     onChange={(value) => { setDupModeState(value as DupMode); setDupMode(value as DupMode); dupForRest.current = null; }} align="right"
