@@ -17,7 +17,8 @@ const STALL_MS = 45_000;
 
 interface Saved { id: string; userId?: string; name: string; size: number; savedAt: number; /** The server has every byte; only storing it is left. */ received?: boolean }
 
-const fingerprint = (file: File) => `${file.name}|${file.size}|${file.lastModified}`;
+type FileKey = Pick<File, 'name' | 'size' | 'lastModified'>;
+const fingerprint = (file: FileKey) => `${file.name}|${file.size}|${file.lastModified}`;
 
 function readAll(): Record<string, Saved> {
   try {
@@ -38,7 +39,7 @@ function remember(file: File, id: string, userId?: string) {
   writeAll(all);
 }
 /** Forget the session for this file (it is stored, removed, or gone on the server). */
-export function forgetResumable(file: File) {
+export function forgetResumable(file: FileKey) {
   const all = readAll();
   if (all[fingerprint(file)]) { delete all[fingerprint(file)]; writeAll(all); }
 }
@@ -146,7 +147,7 @@ function putChunk(id: string, offset: number, blob: Blob, onBytes: (n: number) =
       signal?.removeEventListener('abort', onAbort);
       if (err) reject(err); else resolve(value!);
     };
-    xhr.upload.onprogress = (e) => { arm(); onBytes(offset + e.loaded); };
+    xhr.upload.onprogress = (e) => { if (settled) return; arm(); onBytes(offset + e.loaded); };
     xhr.onload = () => {
       let body: any = null;
       try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
@@ -269,8 +270,22 @@ export async function uploadResumable(file: File, opts: ResumableOptions): Promi
   }
 }
 
+/** What the server really holds of an unfinished file. Null when this device knows no session, or can't ask now. */
+export async function serverHolds(file: FileKey): Promise<{ offset: number; result?: UploadResponse & { bg_upload_id?: string } } | null> {
+  const saved = readAll()[fingerprint(file)];
+  if (!saved) return null;
+  try {
+    const s = await jsonFetch(`${BASE_URL}/upload/resumable/${encodeURIComponent(saved.id)}`, { headers: authHeaders() });
+    return { offset: s.offset, result: s.state === 'stored' ? s.result : undefined };
+  } catch (err: any) {
+    if (err?.status !== 404) return null;
+    forgetResumable(file);
+    return { offset: 0 };
+  }
+}
+
 /** Remove: stop keeping this file's bytes on the server. */
-export async function discardResumable(file: File): Promise<void> {
+export async function discardResumable(file: FileKey): Promise<void> {
   const saved = readAll()[fingerprint(file)];
   forgetResumable(file);
   if (!saved) return;
