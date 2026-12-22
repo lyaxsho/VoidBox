@@ -46,6 +46,8 @@ import bigInt from 'big-integer';
 interface WorkerInput {
   sessionStr: string;
   channelId: number;
+  /** Set after a channel recovery; without it the worker looks the channel up by id alone. */
+  accessHash?: string;
   fileOrPath: string;
   filename: string;
   mimetype: string;
@@ -63,7 +65,7 @@ interface WorkerInput {
 
 interface WorkerPart { index?: number; offset: number; size: number; caption?: string; name?: string }
 
-const { sessionStr, channelId, fileOrPath, filename, mimetype, fileSize, concurrency, parts: partList, job, totalParts, reconcile } =
+const { sessionStr, channelId, accessHash, fileOrPath, filename, mimetype, fileSize, concurrency, parts: partList, job, totalParts, reconcile } =
   workerData as WorkerInput;
 
 /** Parts in flight on each connection (SECURE_UPLOAD_INFLIGHT, default 2). */
@@ -118,12 +120,14 @@ async function run() {
 
   // Channel peer: user sessions know it; a bot may need GetChannels with access hash 0.
   let inputPeer: any;
-  try {
+  if (accessHash) inputPeer = new Api.InputPeerChannel({ channelId: bigInt(channelId), accessHash: bigInt(accessHash) });
+  else try {
     inputPeer = await client.getInputEntity(new Api.PeerChannel({ channelId: bigInt(channelId) }));
   } catch {
     const got: any = await client.invoke(new Api.channels.GetChannels({
       id: [new Api.InputChannel({ channelId: bigInt(channelId), accessHash: bigInt.zero })],
     }));
+    if (!got.chats[0]) throw new Error('CHANNEL_INVALID');
     inputPeer = new Api.InputPeerChannel({ channelId: got.chats[0].id, accessHash: got.chats[0].accessHash });
   }
 

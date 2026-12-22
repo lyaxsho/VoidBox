@@ -17,6 +17,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export interface SecureUploadOptions {
   sessionStr: string;
   channelId: number;
+  accessHash?: string;
   /** Absolute path to the temp file on disk (from express-fileupload useTempFiles). */
   filePath: string;
   filename: string;
@@ -72,6 +73,7 @@ function runWorker(opts: SecureUploadOptions): Promise<StoredPartInfo[]> {
       workerData: {
         sessionStr: opts.sessionStr,
         channelId: opts.channelId,
+        accessHash: opts.accessHash,
         fileOrPath: opts.filePath,
         filename: opts.filename,
         mimetype: opts.mimetype,
