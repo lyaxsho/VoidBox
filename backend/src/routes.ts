@@ -14,7 +14,7 @@ import {
 import { acquireClient, releaseClient, invalidateClient, MAX_UPLOAD_BYTES, TELEGRAM_FILE_MAX } from './telegramPool.js';
 import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto.js';
 import { splitParts } from './secureUpload.js';
-import { startPush } from './telegramPush.js';
+import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
 import { resolveFolderTarget, Folder, isInternalRead, restoreFolders } from './folders.js';
 import {
   streamBotFileToResponse,
@@ -174,9 +174,10 @@ export async function resolveSecureMode(req: Request): Promise<{
   if (!auth) return null;
   const user = await User.findById(auth.id);
   if (!user) return null;
-  // Fall back to DB values if JWT is missing session/channel (stale token scenario)
-  const effectiveSession: string | undefined = auth.session || user.telegram_session || undefined;
-  const effectiveChannelId: number | undefined = auth.channel_id || user.channel_id || undefined;
+  // The saved link wins: a token keeps the session and channel of the day it was issued (30 days), and
+  // the user may have relinked, or had a lost channel replaced (channelRecovery.ts), since.
+  const effectiveSession: string | undefined = user.telegram_session || auth.session || undefined;
+  const effectiveChannelId: number | undefined = user.channel_id || auth.channel_id || undefined;
   const secure = Boolean(
     (user.secure_upload_enabled ?? auth.secure_upload_enabled) &&
     effectiveSession &&
@@ -191,6 +192,11 @@ export async function resolveSecureMode(req: Request): Promise<{
 router.get('/limits', (_req, res) => {
   res.json({ maxUploadBytes: MAX_UPLOAD_BYTES, telegramPartBytes: TELEGRAM_FILE_MAX });
 });
+
+/** Answer for an upload that can't even wait: Secure pushes are paused and enough bytes are parked already. */
+export const TELEGRAM_RECONNECT = {
+  error: 'Your Telegram storage needs attention. Reconnect Telegram to keep uploading.', code: 'telegram_reconnect',
+};
 
 // Failed pushes: discardFailedUpload lives in telegramPush.ts (it also deletes parts already sent).
 export { discardFailedUpload } from './telegramPush.js';
@@ -256,6 +262,8 @@ export async function handleUpload(req: Request, res: Response) {
     if (tempPath) fs.unlink(tempPath).catch(() => {});
     return res.status(413).json({ error: `File too large (max ${Math.round(maxSize / 1024 ** 3)} GB per upload).` });
   }
+
+  if (secure && !(await hasRoomToPark(user, size))) return res.status(409).json(TELEGRAM_RECONNECT);
 
   const slug = crypto.randomBytes(12).toString('base64url');
   const ext = path.extname(name);
@@ -503,6 +511,27 @@ export async function handleUpload(req: Request, res: Response) {
   startPush(slug);
 }
 router.post('/upload', handleUpload);
+
+// Secure uploads waiting for the user's Telegram storage channel (telegramPush.ts).
+router.get('/secure-pushes', async (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  try {
+    res.json(await securePushState(auth.id));
+  } catch {
+    res.status(500).json({ error: 'Could not check your waiting uploads.' });
+  }
+});
+router.post('/secure-pushes/resume', async (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  try {
+    if ((await securePushState(auth.id)).paused) await resumeSecurePushes(auth.id);
+    res.json(await securePushState(auth.id));
+  } catch {
+    res.status(500).json({ error: 'Could not try again. Try once more in a moment.' });
+  }
+});
 
 router.get('/file/:slug', async (req, res) => {
   try {
@@ -1156,6 +1185,7 @@ async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promi
   const fileMeta = await File.findOne({ slug });
   // An instant copy shares its bytes: only the rows go while another drop still uses them.
   const shared = fileMeta ? await bytesSharedElsewhere(fileMeta) : false;
+  if (fileMeta?.push_paused_at) await forgetParkedPush(fileMeta);
   if (fileMeta && shared) await FileChunk.deleteMany({ file_slug: slug });
   if (fileMeta && !shared) {
     try {

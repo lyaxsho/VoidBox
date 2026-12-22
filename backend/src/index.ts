@@ -54,6 +54,7 @@ import { mediaLibraryRouter } from './mediaLibrary.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
 import { connectDB } from './db.js';
+import { dropExpiredParkedPushes } from './telegramPush.js';
 import { cleanupExpiredFiles, cleanStaleTempFiles, sweepRequestTempFiles } from './cron.js';
 import { standardUploadQueue } from './uploadQueue.js';
 import { MAX_UPLOAD_BYTES } from './telegramPool.js';
@@ -212,6 +213,7 @@ connectDB()
     // they are discarded like any failed upload (a resumable session with all its bytes can be completed again).
     const migrated = await migrateLegacyFolders().catch((err) => { console.error('[boot] folder migration failed:', err); return 0; });
     if (migrated) console.log(`[boot] moved ${migrated} drop(s) from flat folders into the folder tree`);
+    await dropExpiredParkedPushes().catch((err) => console.error('[boot] could not drop expired parked uploads:', err)); // before they start again
     const stuck = await recoverInterruptedUploads()
       .catch((err) => { console.error('[boot] could not clean up interrupted uploads:', err); return null; });
     if (stuck?.discarded || stuck?.resumable || stuck?.resumed) {
@@ -249,8 +251,8 @@ connectDB()
     }
 
     // ── Stale temp-file janitor (cron.ts) ─────────────────────────────────────
-    // Orphaned multipart temp files older than 3 h, and resumable sessions untouched for 24 h.
-    const janitor = () => cleanStaleTempFiles(UPLOAD_TEMP_DIR_PATH).catch((err) => console.error('[temp-janitor] error:', err));
+    // Uploads parked over 24 h, orphaned multipart temp files older than 3 h, and resumable sessions untouched for 24 h.
+    const janitor = () => dropExpiredParkedPushes().then(() => cleanStaleTempFiles(UPLOAD_TEMP_DIR_PATH)).catch((err) => console.error('[temp-janitor] error:', err));
     janitor(); // run once at startup
     setInterval(janitor, 5 * 60 * 1000); // then every 5 min
 

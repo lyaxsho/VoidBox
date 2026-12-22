@@ -24,8 +24,8 @@ import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import rateLimit from 'express-rate-limit';
 import { extractAuth } from './jwtAuth.js';
-import { resolveSecureMode, uploadMaxBytes, handleUpload } from './routes.js';
-import { discardFailedUpload, resumeInterruptedPushes } from './telegramPush.js';
+import { resolveSecureMode, uploadMaxBytes, handleUpload, TELEGRAM_RECONNECT } from './routes.js';
+import { discardFailedUpload, hasRoomToPark, resumeInterruptedPushes } from './telegramPush.js';
 import { File, UserFile, FileChunk } from './models.js';
 import { getActiveTempPaths } from './bgUploadStore.js';
 
@@ -141,6 +141,7 @@ router.post('/upload/resumable', sessionLimiter, async (req: Request, res: Respo
     }
   }
 
+  if (secure && !(await hasRoomToPark(user, size))) return res.status(409).json(TELEGRAM_RECONNECT);
   // Each open session reserves temp disk: cap them per account, and refuse what the disk cannot hold.
   const mine = await listSessions();
   if (mine.filter((s) => s.userId === String(auth.id) && s.state === 'open').length >= MAX_OPEN_SESSIONS_PER_USER) {
