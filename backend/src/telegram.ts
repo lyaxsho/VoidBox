@@ -123,8 +123,8 @@ export async function getChannelMessage(
   return message;
 }
 
-// Create VoidBox Drive channel for a user — returns the channel ID
-export async function createDriveChannel(client: TelegramClient): Promise<number> {
+// Create VoidBox Drive channel for a user
+export async function createDriveChannel(client: TelegramClient): Promise<Api.Channel> {
   const result = await client.invoke(
     new Api.channels.CreateChannel({
       title: 'VoidBox Drive',
@@ -139,22 +139,22 @@ export async function createDriveChannel(client: TelegramClient): Promise<number
     throw new Error('Failed to create channel');
   }
 
-  return typeof channel.id === 'bigint' ? Number(channel.id) : Number(channel.id);
+  return channel;
 }
 
-// Find existing VoidBox Drive channel for a user — returns the channel ID if found, otherwise undefined
-export async function findDriveChannel(client: TelegramClient): Promise<number | undefined> {
-  const dialogs = await client.getDialogs({});
-  for (const dialog of dialogs) {
-    if (dialog.id && dialog.isChannel && dialog.title === 'VoidBox Drive') {
-      const peerIdStr = dialog.id.toString();
-      if (peerIdStr.startsWith('-100')) {
-        const positiveIdStr = peerIdStr.substring(4);
-        return Number(positiveIdStr);
-      }
-    }
-  }
-  return undefined;
+/** The account is in this channel and may post files there. */
+export function canStoreIn(chat: unknown): chat is Api.Channel {
+  return chat instanceof Api.Channel && !chat.left && Boolean(chat.creator || chat.adminRights?.postMessages);
+}
+
+/**
+ * The user's storage channel among the chats they are in: the saved one whatever it is called now, else
+ * one titled "VoidBox Drive" that they created (never someone else's channel with that name).
+ */
+export async function findDriveChannel(client: TelegramClient, savedId?: number): Promise<Api.Channel | undefined> {
+  const usable = (await client.getDialogs({})).map((d) => d.entity).filter(canStoreIn);
+  return usable.find((c) => Number(c.id) === savedId)
+    ?? usable.find((c) => c.creator && c.title === 'VoidBox Drive');
 }
 
 

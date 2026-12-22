@@ -45,6 +45,8 @@ export interface IFile extends Document {
     /** Last push error and its kind (see classifyUploadError in uploadIntegrity.ts). */
     upload_error?: string;
     upload_error_kind?: string;
+    /** Waiting for the owner's storage channel since then; its temp file is kept (telegramPush.ts). */
+    push_paused_at?: Date;
     /** Set on every File that shares its stored Telegram bytes with another (instant copies, Phase 6).
      *  The bytes are deleted only when the last File with this ref goes. */
     storage_ref?: string;
@@ -78,6 +80,7 @@ const fileSchema = new Schema<IFile>({
     push_attempts: { type: Number },
     upload_error: { type: String },
     upload_error_kind: { type: String },
+    push_paused_at: { type: Date, index: true, sparse: true },
     storage_ref: { type: String, index: true, sparse: true },
 });
 
@@ -115,6 +118,8 @@ export interface IUser {
     photo_url?: string;
     channel_id?: number;
     channel_ids?: number[];
+    /** Secure pushes wait because the storage channel can't be used (channelRecovery.ts). */
+    secure_push_pause?: { kind: string; at: Date; retry_at?: Date };
     /** Folder names the user created (folders can be empty). */
     folders?: string[];
     created_at: Date;
@@ -144,6 +149,7 @@ const userSchema = new Schema<IUser>({
     photo_url: { type: String },
     channel_id: { type: Number },
     channel_ids: { type: [Number], default: [] },
+    secure_push_pause: { type: { _id: false, kind: String, at: Date, retry_at: Date }, default: undefined },
     folders: { type: [String], default: [] },
     created_at: { type: Date, default: Date.now },
 }, { _id: false });

@@ -13,6 +13,8 @@ export interface UploadProgressEntry {
   errorKind?: string;
   /** Set while a failed attempt waits to be tried again (the drop is kept). */
   retrying?: { kind: string; attempt: number; nextAt: number };
+  /** The upload waits (bytes kept) until the user's storage channel works again: the error kind. */
+  paused?: string;
 }
 
 const store = new Map<string, UploadProgressEntry>();
@@ -54,6 +56,11 @@ export function markUploadFailed(uploadId: string, error: string, kind?: string)
 export function setUploadRetrying(uploadId: string, kind: string, attempt: number, nextAt: number): void {
   const entry = store.get(uploadId);
   if (entry) entry.retrying = { kind, attempt, nextAt };
+}
+
+export function setUploadPaused(uploadId: string, kind: string): void {
+  const entry = store.get(uploadId);
+  if (entry) { entry.paused = kind; delete entry.retrying; }
 }
 
 export function setUploadProgressBytes(uploadId: string, processedBytes: number): void {

@@ -15,7 +15,8 @@ import {
   extractAuth,
   userResponse,
 } from './jwtAuth.js';
-import { createDriveChannel, findDriveChannel } from './telegram.js';
+import { openDriveChannel, withChannelLock } from './channelRecovery.js';
+import { resumeSecurePushes } from './telegramPush.js';
 import { sendEmailCode, sendPasswordResetEmail } from './email.js';
 
 const router = Router();
@@ -48,15 +49,10 @@ async function issueTokenForUser(user: IUser, session?: string) {
     try {
       const client = createTelegramClient(fresh.telegram_session);
       await client.connect();
-      let cid = await findDriveChannel(client);
-      if (!cid) {
-        cid = await createDriveChannel(client);
-      }
+      const { channelId } = await withChannelLock(String(fresh._id), () => openDriveChannel(client));
       await client.disconnect();
-      if (cid) {
-        fresh.channel_id = cid;
-        freshChanged = true;
-      }
+      fresh.channel_id = channelId;
+      freshChanged = true;
     } catch (healErr) {
       console.error('[token-heal] Failed to heal channel_id:', healErr);
     }
@@ -512,18 +508,15 @@ router.post('/link-telegram/verify', async (req, res) => {
     const existing = await User.findById(auth.id);
     channelId = existing?.channel_id;
 
-    if (!channelId) {
-      try {
-        channelId = await findDriveChannel(client);
-        if (channelId) {
-          console.log(`[link-telegram] Reused existing VoidBox Drive channel: ${channelId}`);
-        } else {
-          channelId = await createDriveChannel(client);
-          console.log(`[link-telegram] Created new VoidBox Drive channel: ${channelId}`);
-        }
-      } catch (channelErr) {
-        console.error('Failed to resolve or create VoidBox Drive channel:', channelErr);
-      }
+    // The saved channel may be gone, or belong to another Telegram account than the one just linked.
+    // On a network or flood error it stays as it is; the next upload checks it again.
+    const savedId = channelId;
+    try {
+      const ch = await withChannelLock(auth.id, () => openDriveChannel(client, savedId));
+      channelId = ch.channelId;
+      console.log(`[link-telegram] VoidBox Drive channel ${ch.how}: ${channelId}`);
+    } catch (channelErr) {
+      console.error('Failed to resolve or create VoidBox Drive channel:', channelErr);
     }
 
     const sessionStr = (client.session as StringSession).save();
@@ -553,7 +546,7 @@ router.post('/link-telegram/verify', async (req, res) => {
       $set: userUpdateFields,
     };
     if (channelId) {
-      updateQuery.$addToSet = { channel_ids: channelId };
+      updateQuery.$addToSet = { channel_ids: { $each: [savedId, channelId].filter(Boolean) } };
     }
 
     await User.updateOne(
@@ -564,6 +557,8 @@ router.post('/link-telegram/verify', async (req, res) => {
     const user = await User.findById(auth.id);
     const { token, user: u } = await issueTokenForUser(user!, sessionStr);
     res.json({ token, user: u });
+    // Uploads that were waiting for this go on without being sent again.
+    if (user!.secure_push_pause) resumeSecurePushes(auth.id).catch((err) => console.error('[link-telegram] resume failed:', err?.message));
   } catch (err: any) {
     console.error('link verify error:', err);
     res.status(500).json({ error: err.errorMessage || 'Failed to link Telegram' });
@@ -594,15 +589,10 @@ router.get('/me', async (req, res) => {
       try {
         const client = createTelegramClient(user.telegram_session);
         await client.connect();
-        let cid = await findDriveChannel(client);
-        if (!cid) {
-          cid = await createDriveChannel(client);
-        }
+        const { channelId } = await withChannelLock(String(user._id), () => openDriveChannel(client));
         await client.disconnect();
-        if (cid) {
-          user.channel_id = cid;
-          userChanged = true;
-        }
+        user.channel_id = channelId;
+        userChanged = true;
       } catch (healErr) {
         console.error('[me-heal] Failed to heal channel_id:', healErr);
       }
@@ -653,7 +643,7 @@ router.get('/me', async (req, res) => {
     }
 
     res.json({
-      user: userResponse(user, { channel_id: auth.channel_id }),
+      user: userResponse(user),
     });
   } catch (err) {
     console.error('Auth me error:', err);

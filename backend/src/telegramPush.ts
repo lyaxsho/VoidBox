@@ -8,7 +8,10 @@
  *     confirms it, and carries a self-describing `vb1|…` caption.
  *  3. Network or rate-limit failure: wait and try again from the last confirmed part (up to
  *     MAX_PUSH_ATTEMPTS). A server restart does the same at boot (resumeInterruptedPushes).
- *  4. Anything else, or out of attempts: delete the parts already sent (no orphaned messages) and
+ *  4. The user's storage channel is gone (Secure): recover it (channelRecovery.ts) and go on there. When
+ *     that isn't possible the push is parked: it stays 'pending' with its bytes on disk for PAUSE_KEEP_MS
+ *     and starts again once the channel works.
+ *  5. Anything else, or out of attempts: delete the parts already sent (no orphaned messages) and
  *     drop the upload, like before.
  *
  * Methods ported from TDrive (MIT): durable part journal + resume from confirmed parts, plan hashes,
@@ -18,14 +21,15 @@ import fs from 'fs/promises';
 import path from 'path';
 import { File, FileChunk, UserFile, User } from './models.js';
 import { uploadPartsInWorker, splitParts } from './secureUpload.js';
-import { secureMaxBytes, TELEGRAM_FILE_MAX, acquireClient, releaseClient } from './telegramPool.js';
+import { secureMaxBytes, TELEGRAM_FILE_MAX, MAX_UPLOAD_BYTES, acquireClient, releaseClient } from './telegramPool.js';
 import { isBotMtprotoConfigured, botChannelId, botSessionString } from './botMtproto.js';
 import { uploadViaStandardQueue, uploadChunkedViaQueue, STANDARD_CHUNK_SIZE } from './standardStorage.js';
 import { deleteBotMessage } from './telegramBot.js';
 import { deleteMessage } from './telegram.js';
+import { knownAccessHash, pauseSecurePushes, recoverChannel, type PushPause } from './channelRecovery.js';
 import { registerBgUpload, completeBgUpload, failBgUpload } from './bgUploadStore.js';
 import {
-  initUploadProgress, markUploadDone, markUploadFailed, setUploadProgressBytes, setUploadRetrying,
+  getUploadProgress, initUploadProgress, markUploadDone, markUploadFailed, setUploadPaused, setUploadProgressBytes, setUploadRetrying,
 } from './uploadProgressStore.js';
 import {
   hashUploadPlan, buildCaption, classifyUploadError, IntegrityError, type PlannedPart, type UploadErrorKind,
@@ -39,7 +43,14 @@ const RETRY_DELAYS_MS = [15_000, 60_000, 180_000, 600_000];
 /** A failed drop stays visible (status 'failed') this long so the app's poll can see what happened. */
 const FAILED_UPLOAD_KEEP_MS = 10 * 60 * 1000;
 
+/** Parked pushes keep their bytes this long, like an unfinished resumable upload. */
+export const PAUSE_KEEP_MS = 24 * 60 * 60 * 1000;
+/** Channel recoveries one push may ask for before its user is paused. */
+const MAX_CHANNEL_MOVES = 2;
+
 const running = new Set<string>();
+/** Asked to start while still running (a resume while the push is parking): run once more after. */
+const again = new Set<string>();
 /** Temp files already re-hashed against their plan in this process (in-process retries skip it). */
 const verified = new Set<string>();
 /** Session given at upload time (may come from the JWT, not the DB). Used for the first run only. */
@@ -49,13 +60,13 @@ type Transport = 'secure' | 'bot_mtproto' | 'bot_api';
 
 /** Start (or resume) the push for a drop. Safe to call twice: one run per slug at a time. */
 export function startPush(slug: string, opts: { session?: string } = {}): void {
-  if (running.has(slug)) return;
+  if (running.has(slug)) { again.add(slug); return; }
   running.add(slug);
   if (opts.session) firstRunSession.set(slug, opts.session);
   setImmediate(() => {
     runPush(slug)
       .catch((err) => console.error(`[push] unexpected error | slug=${slug} |`, err?.message || err))
-      .finally(() => { running.delete(slug); firstRunSession.delete(slug); });
+      .finally(() => { running.delete(slug); firstRunSession.delete(slug); if (again.delete(slug)) startPush(slug); });
   });
 }
 
@@ -79,12 +90,10 @@ export function isPushRunning(slug: string): boolean {
 }
 
 async function ownerSession(slug: string, userId?: string): Promise<string | undefined> {
-  const given = firstRunSession.get(slug);
-  if (given) return given;
+  // The saved session first: the one given at upload time may be from before a relink.
   const owner = userId ?? (await UserFile.findOne({ slug }).select('user_id').lean() as any)?.user_id;
-  if (!owner) return undefined;
-  const u = await User.findById(owner).select('telegram_session').lean();
-  return (u as any)?.telegram_session || undefined;
+  const u = owner ? await User.findById(owner).select('telegram_session').lean() : null;
+  return (u as any)?.telegram_session || firstRunSession.get(slug);
 }
 
 /** What a push needs to clean up after itself even when the drop's rows are already gone. */
@@ -92,6 +101,8 @@ interface PushSnapshot { slug: string; storage_mode: string; channel_id?: number
 
 /** The owner deleted the drop while it was being pushed: remove whatever the push already put in Telegram. */
 class DropRemoved extends Error {}
+/** The owner's Secure pushes are paused (User.secure_push_pause). */
+class PushPaused extends Error {}
 
 function transportFor(file: any): Transport {
   if (file.storage_mode === 'secure') return 'secure';
@@ -112,8 +123,102 @@ async function abandonPush(snap: PushSnapshot): Promise<void> {
   verified.delete(snap.slug);
 }
 
+/**
+ * Point the file at the channel its owner uses now (it may have changed since the drop was made).
+ * Parts already sent stay where they are, unless this push just found that channel gone (`lost`): then
+ * they are forgotten and sent again, because reads look for every part in file.channel_id.
+ */
+async function useCurrentChannel(file: any, owner: string, lost: boolean): Promise<void> {
+  const u: any = await User.findById(owner).select('channel_id secure_push_pause').lean();
+  if (u?.secure_push_pause) throw new PushPaused();
+  if (!u?.channel_id || u.channel_id === file.channel_id) return;
+  if (!lost && await FileChunk.exists({ file_slug: file.slug })) return;
+  await FileChunk.deleteMany({ file_slug: file.slug }); // before the id: never old message ids in the new channel
+  await File.updateOne({ slug: file.slug }, { channel_id: u.channel_id });
+  file.channel_id = u.channel_id;
+}
+
+/** Leave the push waiting with its bytes kept. False when the pause ended meanwhile (carry on). */
+async function parkPush(slug: string, owner: string, uploadId: string, size: number): Promise<boolean> {
+  await File.updateOne({ slug, push_paused_at: null }, { push_paused_at: new Date() });
+  // Read after the mark above, so a resume either sees this push or is seen here.
+  const pause: PushPause | undefined = (await User.findById(owner).select('secure_push_pause').lean() as any)?.secure_push_pause;
+  if (!pause) return false;
+  await File.updateOne({ slug }, { tg_upload_status: 'pending', upload_error_kind: pause.kind });
+  if (uploadId) {
+    if (!getUploadProgress(uploadId)) initUploadProgress(uploadId, size, 1);
+    setUploadPaused(uploadId, pause.kind);
+  }
+  console.warn(`[push] parked (${pause.kind}) | slug=${slug}`);
+  return true;
+}
+
+const resumeTimers = new Map<string, NodeJS.Timeout>();
+function scheduleResume(userId: string, pause: PushPause | null): void {
+  clearTimeout(resumeTimers.get(userId));
+  resumeTimers.delete(userId);
+  if (!pause?.retry_at) return;
+  const wait = Math.max(1000, new Date(pause.retry_at).getTime() - Date.now());
+  resumeTimers.set(userId, setTimeout(() => {
+    resumeSecurePushes(userId).catch((err) => console.error(`[push] could not resume | user=${userId} |`, err?.message));
+  }, wait).unref());
+}
+
+const parkedOf = async (userId: string) =>
+  File.find({ slug: { $in: await UserFile.find({ user_id: userId, storage_mode: 'secure' }).distinct('slug') }, push_paused_at: { $ne: null } })
+    .select('slug size push_paused_at').lean();
+
+/** Try the storage channel again (after a relink, "Try again", or by itself) and start what was parked. */
+export async function resumeSecurePushes(userId: string): Promise<void> {
+  const pause = await recoverChannel(userId);
+  scheduleResume(userId, pause);
+  if (pause) return;
+  for (const f of await parkedOf(userId)) {
+    await File.updateOne({ slug: f.slug }, { $unset: { push_paused_at: 1, upload_error_kind: 1 }, push_attempts: 0 });
+    startPush(f.slug);
+  }
+}
+
+/** What the app shows while Secure uploads wait. */
+export async function securePushState(userId: string) {
+  const pause = (await User.findById(userId).select('secure_push_pause').lean() as any)?.secure_push_pause as PushPause | undefined;
+  if (!pause) return { paused: null, count: 0, bytes: 0, keep_until: null };
+  const files = await parkedOf(userId);
+  return {
+    paused: { kind: pause.kind, needs_reconnect: pause.kind === 'auth', since: pause.at, retry_at: pause.retry_at ?? null },
+    count: files.length,
+    bytes: files.reduce((n, f) => n + f.size, 0),
+    keep_until: files.length ? new Date(Math.min(...files.map((f) => new Date(f.push_paused_at!).getTime())) + PAUSE_KEEP_MS) : null,
+  };
+}
+
+/** While paused, one person's waiting uploads may take at most one largest upload of temp disk. */
+export async function hasRoomToPark(user: { _id: string; secure_push_pause?: unknown }, size: number): Promise<boolean> {
+  if (!user.secure_push_pause) return true;
+  return (await parkedOf(user._id)).reduce((n, f) => n + f.size, size) <= MAX_UPLOAD_BYTES;
+}
+
+/** Deleting a parked drop: no push is running that would clean up its temp file. */
+export async function forgetParkedPush(file: { slug: string; temp_file_path?: string }): Promise<void> {
+  failBgUpload(file.slug);
+  verified.delete(file.slug);
+  await FileChunk.deleteMany({ file_slug: file.slug });
+  if (file.temp_file_path) await fs.unlink(file.temp_file_path).catch(() => {});
+}
+
+/** Janitor: parked pushes past PAUSE_KEEP_MS are dropped like any failed upload. */
+export async function dropExpiredParkedPushes(now = Date.now()): Promise<void> {
+  const old: any[] = await File.find({ push_paused_at: { $lt: new Date(now - PAUSE_KEEP_MS) } }).select('slug temp_file_path bg_upload_id upload_error_kind').lean();
+  for (const f of old) {
+    if (isPushRunning(f.slug)) continue;
+    failBgUpload(f.slug);
+    await discardFailedUpload(f.slug, f.temp_file_path, f.bg_upload_id || '', 'Telegram was not reconnected within 24 hours.', f.upload_error_kind);
+  }
+}
+
 async function runPush(slug: string): Promise<void> {
   let snap: PushSnapshot | null = null;
+  let moves = 0;
   for (;;) {
     const file: any = await File.findOne({ slug }).lean();
     const owner = file ? (await UserFile.findOne({ slug }).select('user_id').lean() as any)?.user_id : undefined;
@@ -131,15 +236,30 @@ async function runPush(slug: string): Promise<void> {
       if (!tempPath) throw Object.assign(new Error('The uploaded bytes are gone from the server.'), { code: 'ENOENT' });
       // The slot is held per attempt: a push sleeping in retry backoff doesn't block the queue.
       await withPushSlot(async () => {
+        if (file.storage_mode === 'secure') await useCurrentChannel(file, owner, moves > 0);
         // 'uploading' only once it really starts; queued pushes stay 'pending'.
         await File.updateOne({ slug, tg_upload_status: { $in: ['pending', 'uploading'] } }, { tg_upload_status: 'uploading' });
-        return pushOnce(file, tempPath, uploadId, attempt);
+        return pushOnce(file, owner, tempPath, uploadId, attempt);
       });
       return;
     } catch (err: any) {
       if (err instanceof DropRemoved) return abandonPush(snap!);
-      const { kind, retryable } = classifyUploadError(err);
+      const { kind: found, retryable } = classifyUploadError(err);
       const msg = String(err?.message || err).slice(0, 300);
+      if (err instanceof PushPaused || (found === 'channel_missing' && file.storage_mode === 'secure')) {
+        await File.updateOne({ slug }, { push_attempts: attempt - 1 }); // not the upload's fault
+        if (err instanceof PushPaused) {
+          if (await parkPush(slug, owner, uploadId, file.size)) return;
+        } else if (moves++ < MAX_CHANNEL_MOVES) {
+          console.warn(`[push] storage channel ${file.channel_id} not usable | slug=${slug} | ${msg}`);
+          scheduleResume(owner, await recoverChannel(owner, file.channel_id));
+        } else {
+          await pauseSecurePushes(owner, { kind: 'channel_missing' });
+        }
+        continue;
+      }
+      // The shared bot channel is not the uploader's to fix.
+      const kind = found === 'channel_missing' ? 'auth' : found;
       if (retryable && attempt < MAX_PUSH_ATTEMPTS) {
         const wait = RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)];
         console.warn(`[push] attempt ${attempt}/${MAX_PUSH_ATTEMPTS} failed (${kind}), retrying in ${wait / 1000}s | slug=${slug} | ${msg}`);
@@ -164,7 +284,7 @@ async function partRanges(file: any, transport: Transport, session?: string) {
   return splitParts(file.size, STANDARD_CHUNK_SIZE);
 }
 
-async function pushOnce(file: any, tempPath: string, uploadId: string, attempt: number): Promise<void> {
+async function pushOnce(file: any, owner: string, tempPath: string, uploadId: string, attempt: number): Promise<void> {
   const slug: string = file.slug;
   const transport = transportFor(file);
   const session = transport === 'secure' ? await ownerSession(slug) : undefined;
@@ -231,6 +351,7 @@ async function pushOnce(file: any, tempPath: string, uploadId: string, attempt: 
     await uploadPartsInWorker({
       sessionStr: transport === 'secure' ? session! : await botSessionString(),
       channelId: transport === 'secure' ? file.channel_id : botChannelId(),
+      accessHash: transport === 'secure' ? knownAccessHash(owner, file.channel_id) : undefined,
       filePath: tempPath,
       filename: tgFilename,
       mimetype: file.mimetype,
@@ -266,7 +387,7 @@ async function pushOnce(file: any, tempPath: string, uploadId: string, attempt: 
   const fresh: any = await File.findOne({ slug }).select('is_chunked').lean();
   const finalUpdate: any = {
     tg_upload_status: 'done',
-    $unset: { temp_file_path: '', bg_upload_id: '', part_plan: '', upload_error: '', upload_error_kind: '' },
+    $unset: { temp_file_path: '', bg_upload_id: '', part_plan: '', upload_error: '', upload_error_kind: '', push_paused_at: '' },
   };
   if (!fresh?.is_chunked) {
     // One part: the File itself points at the message (FileChunk was only the journal).
@@ -312,7 +433,7 @@ export async function discardFailedUpload(slug: string, tempPath: string | undef
   await deleteSentParts(slug).catch((err) => console.warn(`[push] could not delete sent parts | slug=${slug} |`, err?.message));
   await File.updateOne({ slug }, {
     tg_upload_status: 'failed', upload_error: error.slice(0, 300), upload_error_kind: kind,
-    $unset: { bg_upload_id: '', temp_file_path: '', part_plan: '' },
+    $unset: { bg_upload_id: '', temp_file_path: '', part_plan: '', push_paused_at: '' },
   }).catch(() => {});
   await Promise.allSettled([
     UserFile.deleteMany({ slug }),
@@ -330,6 +451,10 @@ export async function discardFailedUpload(slug: string, tempPath: string | undef
 export async function resumeInterruptedPushes(stuck: Array<{ slug: string; temp_file_path?: string; size?: number; bg_upload_id?: string }>): Promise<{ resumed: string[]; notResumed: typeof stuck }> {
   const resumed: string[] = [];
   const notResumed: typeof stuck = [];
+  // Pauses that end by themselves lost their timer with the last process.
+  for (const u of await User.find({ 'secure_push_pause.retry_at': { $ne: null } }).select('secure_push_pause').lean()) {
+    scheduleResume(String(u._id), u.secure_push_pause as PushPause);
+  }
   for (const f of stuck) {
     const st = f.temp_file_path ? await fs.stat(f.temp_file_path).catch(() => null) : null;
     if (!st || !st.isFile() || (typeof f.size === 'number' && st.size !== f.size)) { notResumed.push(f); continue; }
