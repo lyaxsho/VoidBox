@@ -8,9 +8,10 @@ import SecurePauseNotice, { useSecurePushes } from './SecurePause';
 import InlineFolderName from './InlineFolderName';
 import JellyRadio from './approved/JellyRadio/JellyRadio';
 import StatusMark from './approved/StatusMark/StatusMark';
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { File as FileIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock } from './icons';
+import LinkUploadDialog from './LinkUploadDialog';
+import { File as FileIcon, LinkIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock } from './icons';
 import FolderClashDialog, { type ClashChoice } from './FolderClashDialog';
 import { useFolders, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
 import { collectFromEntries, collectFromRelativePaths, cleanDir, cleanSegment, numberedName, folderItemCount, MAX_FOLDER_ITEMS, type CollectedFolder } from '../lib/folderUpload';
@@ -18,6 +19,7 @@ import UploadFolder from './UploadFolder';
 import { TiltCard } from './physics/TiltCard';
 import { PageType } from '../types';
 import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL, authHeader, type UploadResponse } from '../lib/api';
+import { getTransfers, openTransfers, publishUploads, setUploadActions, takeSaved, useTransferSummary, type UploadRow } from '../lib/transfers';
 import { uploadResumable, ResumableUnsupported, forgetResumable, discardResumable, markReceived, unfinishedUploads } from '../lib/resumableUpload';
 import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import type { User } from '../hooks/useAuth';
@@ -136,6 +138,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
     expired?: boolean;
     /** "Upload anyway": skip the duplicate check on the next try. */
     noDupCheck?: boolean;
+    /** The file's own name, when a folder upload stores it under another one. */
+    pickName?: string;
+    /** Fixed at the first try, so Retry and a file picked again after a reload keep what was chosen for them. */
+    settings?: { access: 'restricted' | 'link'; expiryAt?: string; notes?: string };
   }
   /** One folder upload: a grouped row in the queue; its files are ordinary queue items with groupId. */
   interface FolderGroup {
@@ -261,7 +267,44 @@ const UploadPage: React.FC<UploadPageProps> = ({
   });
   const thumbable = (file: File) => /^(image|video|text)\//.test(file.type) || /\.(pdf|txt|md|csv|json|log|ya?ml|js|jsx|ts|tsx|py|css|html?|sh|sql)$/i.test(file.name);
 
-  const enqueueFiles = (files: File[]) => {
+  /** Files a reload interrupted, picked again: they go on where they stopped. Returns the other files. */
+  const resumeSaved = (files: File[]): File[] => {
+    if (!user || !getTransfers().saved.length) return files;
+    const { matches, others, unclear } = takeSaved(files);
+    if (unclear) toast.info(`${unclear} ${unclear === 1 ? 'file has' : 'files have'} copies in several folders. Choose the folder instead to finish ${unclear === 1 ? 'it' : 'them'}.`, 8000);
+    if (!matches.length) return others;
+    // Nothing of these was sent yet: a session under the same name, size and date is an identical file's,
+    // and continuing it would report this one as stored without sending it.
+    for (const { saved: s } of matches) if (!s.bytes) forgetResumable(s);
+    const items = matches.map(({ saved: s, file }) => newItem(s.pickName ? new File([file], s.name, { type: file.type, lastModified: file.lastModified }) : file, {
+      groupId: s.group?.id, dir: s.dir, pickName: s.pickName,
+      // A folder deleted meanwhile falls back to My Drops, as in "Store in".
+      folderId: s.folderId && tree.loaded && !tree.byId.has(s.folderId) ? null : s.folderId ?? null,
+      resumable: s.bytes > 0, uploadedBytes: s.bytes, progress: s.size ? (s.bytes / s.size) * 100 : 0,
+      settings: { access: s.access ?? 'restricted', expiryAt: s.expiryAt, notes: s.notes },
+    }));
+    queueRef.current = [...queueRef.current, ...items];
+    setQueue((q) => [...q, ...items]);
+    setGroups((gs) => {
+      const next = [...gs];
+      for (const { saved: s } of matches) {
+        if (!s.group || next.some((g) => g.id === s.group!.id && g.state !== 'ready')) continue;
+        const mine = queueRef.current.filter((it) => it.groupId === s.group!.id);
+        const g: FolderGroup = {
+          id: s.group.id, name: s.group.name, state: 'ready', fileCount: mine.length, bytes: mine.reduce((n, it) => n + it.file.size, 0),
+          dirs: [...new Set(mine.map((it) => it.dir ?? ''))].sort(), skipped: [], duplicates: 0, itemCount: mine.length,
+        };
+        const at = next.findIndex((x) => x.id === g.id);
+        if (at < 0) next.push(g); else next[at] = { ...next[at], fileCount: g.fileCount, bytes: g.bytes, dirs: g.dirs };
+      }
+      return next;
+    });
+    startRun(items.map((it) => it.id));
+    return others;
+  };
+
+  const enqueueFiles = (picked: File[]) => {
+    const files = resumeSaved(picked);
     // Same cap for both modes: big files are stored on Telegram in parts. The server is the authority.
     const limitBytes = maxUploadBytes;
     const limitLabel = `${Math.round(maxUploadBytes / 1024 ** 3)} GB`;
@@ -286,6 +329,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
     }
     if (items.length > 0) setQueue((q) => [...q, ...items]);
   };
+
+  const enqueueRef = useRef(enqueueFiles);
+  enqueueRef.current = enqueueFiles;
 
   const removeItem = (id: string) => {
     const item = queue.find((it) => it.id === id);
@@ -451,7 +497,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
           } else names.add(file.name.toLowerCase());
           const tooLarge = file.size > maxUploadBytes;
           items.push(newItem(upload, {
-            groupId: g.id, dir: key, folderId: made.map[key] ?? made.root_id,
+            groupId: g.id, dir: key, folderId: made.map[key] ?? made.root_id, pickName: upload === file ? undefined : file.name,
             ...(tooLarge ? { status: 'error' as const, error: 'File is too large' } : {}),
           }));
         }
@@ -475,7 +521,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const files = Array.from(e.target.files ?? []);
     if (folderInputRef.current) folderInputRef.current.value = '';
     setPickFolderHint(false);
-    if (files.length) void startFolders(collectFromRelativePaths(files));
+    // The folder of an interrupted upload picked again: finish that one instead of adding a second folder.
+    const rest = resumeSaved(files);
+    if (rest.length === files.length && files.length) void startFolders(collectFromRelativePaths(files));
   };
   const pickFolder = () => { setPickFolderHint(false); folderInputRef.current?.click(); };
 
@@ -563,7 +611,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       }
       if (pastedFiles.length > 0) {
         e.preventDefault();
-        enqueueFiles(pastedFiles);
+        enqueueRef.current(pastedFiles);
         toast.success(`Pasted ${pastedFiles.length} file${pastedFiles.length === 1 ? '' : 's'}`);
       }
     };
@@ -690,8 +738,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
   /** A new drop that uses the stored copy: own name, folder, expiry and note; nothing is uploaded. */
   const addInstantly = async (item: QueueItem, found: { match: DupMatch; sha256: string }, startMs = Date.now()): Promise<boolean> => {
     try {
-      const expiry = computeExpiryAt(selectedPreset, customExpiryDate);
-      const r = await copyDrop(found.match.slug, { sha256: found.sha256, name: item.file.name, folder_id: target, ...(expiry && { expiry_at: expiry }), ...(notes.trim() && { notes: notes.trim() }) });
+      const { expiryAt, notes: note } = item.settings ?? {}; // set when the check ran (uploadOne)
+      const r = await copyDrop(found.match.slug, { sha256: found.sha256, name: item.file.name, folder_id: item.folderId ?? null, ...(expiryAt && { expiry_at: expiryAt }), ...(note && { notes: note }) });
       updateItem(item.id, { status: 'done', progress: 100, uploadedBytes: item.file.size, slug: r.slug, checking: undefined, dup: { ...found, outcome: 'instant' }, uploadDurationMs: Date.now() - startMs });
       refreshDropsSoon();
       return true;
@@ -719,7 +767,12 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const ac = new AbortController();
     abortControllersRef.current.set(item.id, ac);
     runIds.current.add(item.id);
-    updateItem(item.id, { status: 'uploading', error: undefined, waiting: undefined, ...(item.resumable ? {} : { progress: 0, uploadedBytes: 0 }) });
+    if (!item.settings) {
+      item = { ...item, folderId: item.groupId ? item.folderId : target,
+        settings: { access: shareAccess, expiryAt: computeExpiryAt(selectedPreset, customExpiryDate), notes: notes.trim() || undefined } };
+    }
+    const settings = item.settings!;
+    updateItem(item.id, { settings, folderId: item.folderId, status: 'uploading', error: undefined, waiting: undefined, ...(item.resumable ? {} : { progress: 0, uploadedBytes: 0 }) });
     try {
       // Phase 6: same size already in the vault → hash it here and look for that exact file. Folder
       // uploads and resumed files skip this (their rows don't ask), and a failed check just uploads.
@@ -735,7 +788,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       }
       const options: Parameters<typeof uploadFileWithRetry>[1] = {
         upload_id: item.uploadId,
-        access: shareAccess,
+        access: settings.access,
         signal: ac.signal,
         onProgress: (progress: number, loaded: number, total: number) => {
           // Only track XHR transfer progress (HTTP upload to server).
@@ -752,10 +805,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
           });
         },
       };
-      options.expiry_at = computeExpiryAt(selectedPreset, customExpiryDate);
-      const folderId = item.groupId ? item.folderId ?? null : target;
+      options.expiry_at = settings.expiryAt;
+      const folderId = item.folderId ?? null;
       if (folderId) options.folder_id = folderId;
-      if (notes.trim()) options.notes = notes.trim();
+      if (settings.notes) options.notes = settings.notes;
       if (user?.id) options.user_id = user.id;
       // Folder files make their preview just before they go (thousands at once would queue up first).
       options.thumbnail = await (thumbnails.current.get(item.file)
@@ -772,7 +825,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
           userId: user?.id,
           signal: ac.signal,
           fields: {
-            upload_id: item.uploadId, access: shareAccess, expiry_at: options.expiry_at, folder_id: options.folder_id ?? undefined,
+            upload_id: item.uploadId, access: options.access, expiry_at: options.expiry_at, folder_id: options.folder_id ?? undefined,
             notes: options.notes, user_id: options.user_id, thumbnail: options.thumbnail,
           },
           onStart: (offset) => updateItem(item.id, { resumable: true, startBytes: offset, uploadedBytes: offset, totalBytes: size,
@@ -871,6 +924,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
       if (!next) break;
       tried.add(next.id);
       if (await uploadOne(next)) successCount++;
+      // "Upload in order": the next file starts once this one is stored (or has failed), not merely sent.
+      while (getTransfers().inOrder && !cancelRemainingRef.current
+        && queueRef.current.some((it) => it.id === next.id && (it.status === 'uploading' || it.status === 'processing'))) {
+        await new Promise((r) => setTimeout(r, 300));
+      }
     }
     uploadingRef.current = false;
     runOnly.current = null;
@@ -1037,6 +1095,47 @@ const UploadPage: React.FC<UploadPageProps> = ({
 
   // Uploads left unfinished on this device (page closed or reloaded mid-upload): picking the same file resumes it.
   const unfinished = user ? unfinishedUploads(user.id).filter((s) => !queue.some((it) => it.file.name === s.name && it.file.size === s.size)) : [];
+
+  // ── Transfer center: what it shows, what a reload has to remember, and the actions it borrows ──
+  const toPick = useTransferSummary().pick;
+  const expiryNow = useMemo(() => computeExpiryAt(selectedPreset, customExpiryDate), [selectedPreset, customExpiryDate]);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const speedNote = (it: QueueItem) => [getUploadSpeedString(it), getUploadEtaString(it).replace(' remaining', ' left').replace(/^calculating…$/, '')].filter(Boolean).join(', ');
+  const TOO_LARGE = 'File is too large';
+  useEffect(() => {
+    if (!user) return;
+    const rows = queue.filter((it) => it.status !== 'cancelled').map((it): UploadRow => ({
+      id: it.id, name: it.file.name, size: it.file.size, bytes: it.uploadedBytes, slug: it.slug, canPause: Boolean(it.resumable),
+      state: it.expired ? 'expired' : it.held ? 'held' : ({ pending: 'waiting', uploading: 'sending', processing: 'saving', done: 'done', error: 'failed', paused: 'paused', asking: 'asking' } as const)[it.status as Exclude<QueueStatus, 'cancelled'>],
+      note: it.status === 'error' ? plainReason(it.error) : it.status === 'uploading' ? it.waiting ?? (it.checking !== undefined ? 'Checking for a copy' : speedNote(it)) : undefined,
+      final: it.error === TOO_LARGE,
+    }));
+    const s = securePushes.state;
+    const groupName = new Map(groups.map((g) => [g.id, g.name]));
+    publishUploads(rows, s?.count ? { count: s.count, bytes: s.bytes, keepUntil: s.keep_until, needsReconnect: Boolean(s.paused?.needs_reconnect) } : null,
+      queue.filter((it) => (['pending', 'uploading', 'paused', 'asking', 'processing'].includes(it.status) && !it.held) || (it.status === 'error' && !it.expired && it.error !== TOO_LARGE)).map((it) => ({
+        id: it.id, name: it.file.name, size: it.file.size, lastModified: it.file.lastModified, pickName: it.pickName,
+        bytes: it.resumable ? it.uploadedBytes : 0, dir: it.dir, group: it.groupId ? { id: it.groupId, name: groupName.get(it.groupId) ?? 'Folder' } : undefined,
+        folderId: it.groupId || it.settings ? it.folderId ?? null : target,
+        access: it.settings?.access ?? shareAccess,
+        expiryAt: it.settings ? it.settings.expiryAt : expiryNow,
+        notes: (it.settings ? it.settings.notes : notes.trim()) || undefined,
+        ...(it.status === 'processing' ? { saving: true, slug: it.slug, uploadId: it.uploadId } : {}),
+      })));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, queue, groups, securePushes.state, target, shareAccess, expiryNow, notes]);
+  const retryAllFailed = () => requeue(new Set(queueRef.current.filter((it) => it.status === 'error' && !it.expired && it.error !== TOO_LARGE).map((it) => it.id)));
+  useEffect(() => {
+    setUploadActions({
+      pause: pauseItem, retry: retryItem, remove: removeItem, retryAll: retryAllFailed, clearFinished,
+      addFiles: (files) => {
+        const left = resumeSaved(files).length;
+        if (left) toast.info(left === files.length ? 'None of those match. Pick the same files as before.' : `${left} other ${left === 1 ? 'file was' : 'files were'} left alone.`);
+      },
+      reconnect: () => onRequestLinkTelegram?.(securePushes.state?.count), retryTelegram: securePushes.retry,
+    });
+  });
+  useEffect(() => () => setUploadActions(null), []);
 
   // Tags chosen before upload are applied to each drop once the server has accepted it.
   useEffect(() => {
@@ -1308,7 +1407,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
               <p className="relative text-[15px] text-black/55 dark:text-white/55">
                 <span className="[@media(pointer:coarse)]:hidden">or </span><button type="button" className="underline underline-offset-4 text-black dark:text-white" onClick={() => pickWithAccept('')}>choose files</button><span className="[@media(pointer:coarse)]:hidden">, or paste with <kbd className="font-sans text-[12px] px-1.5 rounded-md border border-black/15 dark:border-white/20">Ctrl V</kbd></span>
               </p>
-              {unfinished.length > 0 && (
+              {toPick > 0 ? (
+                <p className="relative mt-1 w-full min-w-0 text-[13px] text-black/55 dark:text-white/55">
+                  <button type="button" onClick={openTransfers} className="underline underline-offset-4 text-black dark:text-white">{toPick === 1 ? '1 unfinished upload' : `${toPick.toLocaleString()} unfinished uploads`}</button>. Add the same {toPick === 1 ? 'file' : 'files'} again to continue.
+                </p>
+              ) : unfinished.length > 0 && (
                 <p className="relative mt-1 w-full min-w-0 text-[13px] text-black/55 dark:text-white/55 [overflow-wrap:anywhere]">
                   {unfinished.length === 1 ? <>Unfinished: <span className="text-black dark:text-white">{unfinished[0].name}</span>.</> : `${unfinished.length} unfinished uploads.`} Add the same file again to continue where it stopped.
                 </p>
@@ -1333,6 +1436,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
                     ? 'border-[#cfc9ff] bg-[#cfc9ff]/20 text-[#5d52c4] dark:text-[#e2deff] shadow-[0_0_0_4px_rgba(207,201,255,0.18)]' + (reduce ? '' : ' animate-pulse')
                     : 'border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-black/80 dark:text-white/80 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'}`}>
                   <FolderOpen size={15} /> {pickFolderHint ? 'Choose folder' : 'Upload folder'}
+                </button>
+                <button type="button" onClick={() => setLinkOpen(true)} disabled={!user}
+                  className="h-9 px-3.5 rounded-full border border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] text-black/80 dark:text-white/80 inline-flex items-center gap-2 disabled:opacity-50 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]">
+                  <LinkIcon size={15} /> From a link
                 </button>
                 {typeChips.map(({ label, accept, Icon }) => (
                   <button key={label} type="button" onClick={() => pickWithAccept(accept)} className="h-9 px-3.5 rounded-full border border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] text-black/80 dark:text-white/80 inline-flex items-center gap-2 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]">
@@ -1578,6 +1685,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
 
         <input ref={fileInputRef} type="file" onChange={handleFileSelect} className="hidden" multiple />
         <input ref={folderInputRef} type="file" onChange={handleFolderSelect} className="hidden" multiple {...{ webkitdirectory: '', directory: '' }} />
+        {linkOpen && <LinkUploadDialog onClose={() => setLinkOpen(false)} maxBytes={maxUploadBytes}
+          where={[secureEnabled ? 'Secure' : 'Standard', targetName(target), shareAccess === 'link' ? 'anyone with the link' : 'only you']}
+          options={{ access: shareAccess, expiry_at: invalidExpiry ? undefined : computeExpiryAt(selectedPreset, customExpiryDate), folder_id: target ?? undefined, notes: notes.trim() || undefined }}
+          onTelegramNeeded={() => onRequestLinkTelegram?.()} />}
         {clash && <FolderClashDialog name={clash.name} where={clash.where} suggested={clash.suggested} others={clash.others}
           onDone={(choice) => { clash.resolve(choice); setClash(null); }} />}
       </div>
