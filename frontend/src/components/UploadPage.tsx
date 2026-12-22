@@ -1559,7 +1559,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         </section>
 
         {!queueEmpty && (
-          <section ref={queueSectionRef} aria-label="Upload queue" className={`${panel} rounded-[24px] px-2 pt-2 pb-1`}>
+          <section ref={queueSectionRef} aria-label="Upload queue" className={`vb-upload-queue ${panel} rounded-[24px] px-2 pt-2 pb-1`}>
             <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
               <strong className="font-medium text-[16px] tabular" aria-live="polite">{queueTitle}</strong>
               {isUploading && totalSpeed > 0 && <span className="text-[13px] text-black/50 dark:text-white/50 tabular">{formatBytes(totalSpeed)}/s</span>}
@@ -1584,20 +1584,20 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 const RowIcon = t.startsWith('video/') ? Film : t.startsWith('image/') ? ImageIcon : t.startsWith('text/') ? FileText : FileIcon;
                 return (
                   <div
-                    className="grid grid-cols-[56px_minmax(0,1fr)_40px] sm:grid-cols-[72px_minmax(0,1.2fr)_minmax(0,1.3fr)_auto_40px] items-center gap-x-3 gap-y-1.5 sm:gap-4 px-3 sm:px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.06]">
+                    className="grid grid-cols-[56px_minmax(0,1fr)_auto] lg:grid-cols-[72px_minmax(0,1.2fr)_minmax(0,1.3fr)_auto_86px] items-center gap-x-3 gap-y-1.5 lg:gap-4 px-3 lg:px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.06]">
                     {/* Real preview at a readable size; a quiet shimmer while it is generated. */}
-                    <div className={`row-span-3 self-start sm:row-span-1 sm:self-auto w-[56px] h-[44px] sm:w-[72px] sm:h-[54px] overflow-hidden rounded-[12px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] border ${failed ? 'border-danger' : 'border-black/[0.06] dark:border-white/[0.08]'} ${item.thumbnailPending && !reduce ? 'animate-pulse' : ''}`}>
+                    <div className={`row-span-3 self-start lg:row-span-1 lg:self-auto w-[56px] h-[44px] lg:w-[72px] lg:h-[54px] overflow-hidden rounded-[12px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] border ${failed ? 'border-danger' : 'border-black/[0.06] dark:border-white/[0.08]'} ${item.thumbnailPending && !reduce ? 'animate-pulse' : ''}`}>
                       {item.thumbnail ? <img src={item.thumbnail} alt="" className="size-full object-cover" /> : <RowIcon size={20} className="opacity-70" />}
                     </div>
                     <span className="flex flex-col gap-0.5 min-w-0">
-                      <span className="text-[14px] sm:text-[14.5px] leading-snug line-clamp-2 [overflow-wrap:anywhere] sm:line-clamp-none sm:truncate" title={item.file.name}>{item.file.name}</span>
+                      <span className="text-[14px] lg:text-[14.5px] leading-snug line-clamp-2 [overflow-wrap:anywhere] lg:line-clamp-none lg:truncate" title={item.file.name}>{item.file.name}</span>
                       <span className="text-[12.5px] text-black/50 dark:text-white/50">{formatBytes(item.file.size)} · {secureEnabled ? 'Secure' : 'Standard'}</span>
                     </span>
-                    <div className="col-start-2 col-end-4 sm:col-auto h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${item.file.name} progress`}>
+                    <div className="col-start-2 col-end-4 lg:col-auto h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${item.file.name} progress`}>
                       <motion.div className={`h-full rounded-full ${item.status === 'error' ? 'bg-danger' : item.held ? 'bg-black/30 dark:bg-white/30' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
                         initial={false} animate={{ width: `${item.status === 'pending' ? 0 : pct}%` }} transition={{ duration: 0.2 }} />
                     </div>
-                    <span className="col-start-2 col-end-4 sm:col-auto min-w-0 text-[12.5px] sm:text-[13px] text-black/55 dark:text-white/55 tabular sm:whitespace-nowrap sm:min-w-[220px]">
+                    <span className="col-start-2 col-end-4 lg:col-auto min-w-0 text-[12.5px] lg:text-[13px] text-black/55 dark:text-white/55 tabular lg:whitespace-nowrap lg:min-w-[220px]">
                       {item.status === 'done' ? (
                         <span className="inline-flex items-center gap-2 text-black dark:text-white">
                           <StatusMark size={18} status="done"
@@ -1622,11 +1622,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
                           </span>
                           <span className="inline-flex items-center gap-2">
                             <button type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Retry ${item.file.name}`}
-                              className="!min-h-[45px] sm:!min-h-9 h-[45px] sm:h-9 px-3.5 rounded-[11px] inline-flex items-center gap-1.5 text-[13px] font-medium text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105 disabled:opacity-50">
+                              className="!min-h-[45px] lg:!min-h-9 h-[45px] lg:h-9 px-3.5 rounded-[11px] inline-flex items-center gap-1.5 text-[13px] font-medium text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105 disabled:opacity-50">
                               <RefreshCw size={14} aria-hidden="true" /> Retry
                             </button>
                             <button type="button" onClick={() => removeItem(item.id)} aria-label={`Remove ${item.file.name}`}
-                              className="!min-h-[45px] sm:!min-h-9 h-[45px] sm:h-9 px-3.5 rounded-[11px] text-[13px] text-black/75 dark:text-white/75 border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] hover:bg-black/[0.07] dark:hover:bg-white/[0.08]">
+                              className="!min-h-[45px] lg:!min-h-9 h-[45px] lg:h-9 px-3.5 rounded-[11px] text-[13px] text-black/75 dark:text-white/75 border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] hover:bg-black/[0.07] dark:hover:bg-white/[0.08]">
                               Remove
                             </button>
                           </span>
@@ -1643,7 +1643,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                         : 'Waiting'}
                       {warning && <span className="block text-[11.5px] text-black/45 dark:text-white/45 whitespace-normal">{warning.msg}</span>}
                     </span>
-                    <div className="col-start-3 row-start-1 sm:col-start-auto sm:row-start-auto flex items-center gap-1.5">
+                    <div className="col-start-3 row-start-1 lg:col-start-auto lg:row-start-auto flex items-center justify-end gap-1.5">
                       {/* Pause / Resume sit next to Cancel as buttons (they were links inside the status text). */}
                       {item.status === 'uploading' && item.resumable && (
                         <IconAction type="button" onClick={() => pauseItem(item.id)} aria-label={`Pause ${item.file.name}`} title="Pause"
@@ -1663,7 +1663,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                     )}</div>
                     {!item.held && !item.expired && (failed || (item.backendTrace && item.backendTrace.length > 1)) && (
                       <details className="col-start-2 col-end-[-1] min-w-0 text-[12px] text-black/55 dark:text-white/55 group">
-                        <summary className="cursor-pointer select-none w-fit min-h-10 sm:min-h-0 inline-flex items-center gap-1 hover:text-black dark:hover:text-white">
+                        <summary className="cursor-pointer select-none w-fit min-h-10 lg:min-h-0 inline-flex items-center gap-1 hover:text-black dark:hover:text-white">
                           Transfer details <span aria-hidden="true" className="transition-transform group-open:rotate-90">›</span>
                         </summary>
                         <ol className="mt-1.5 flex flex-col gap-1 pl-3 border-l border-black/10 dark:border-white/10">
