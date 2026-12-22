@@ -21,6 +21,8 @@ interface LinkTelegramModalProps {
   }>;
   onVerify2FA: (password: string, tempToken: string) => Promise<{ error: { message: string } | null }>;
   onSuccess?: () => void;
+  /** Linking again because Secure uploads wait on it: how many wait. Unset = a first link. */
+  waiting?: number;
   onClose: () => void;
 }
 
@@ -57,7 +59,9 @@ function guessCallingCode(): string {
   return '91';
 }
 
-export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2FA, onSuccess, onClose }: LinkTelegramModalProps) {
+export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2FA, onSuccess, waiting, onClose }: LinkTelegramModalProps) {
+  const again = waiting !== undefined;
+  const waitingFiles = waiting === 1 ? '1 file is' : `${(waiting ?? 0).toLocaleString()} files are`;
   const dark = useIsDark();
   const [step, setStep] = useState<Step>('phone');
   const [needs2FA, setNeeds2FA] = useState(false);
@@ -178,8 +182,8 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
       <ModalPanel className="vbm">
         <div className="flex flex-col items-center text-center pt-5 pb-2" role="status">
           <span className="vbm-ok"><Check size={24} /></span>
-          <h2 className="vbm-h mt-3.5">Telegram linked</h2>
-          <p className="vbm-sub mt-1.5">Secure uploads are on. Choose Secure when you upload.</p>
+          <h2 className="vbm-h mt-3.5">{again ? 'Telegram reconnected' : 'Telegram linked'}</h2>
+          <p className="vbm-sub mt-1.5">{!again ? 'Secure uploads are on. Choose Secure when you upload.' : waiting ? `Your ${waiting === 1 ? 'waiting file is' : `${waiting.toLocaleString()} waiting files are`} on ${waiting === 1 ? 'its' : 'their'} way.` : 'Secure uploads work again.'}</p>
         </div>
         {steps}
         <PrimaryAction type="button" className="vbm-primary mt-5" onClick={onClose} autoFocus>Done</PrimaryAction>
@@ -192,8 +196,8 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
       <CloseButton onClick={onClose} />
       <span className="vbm-tg"><Send size={22} /></span>
       <div className="mt-3.5 pr-8">
-        <h2 className="vbm-h">Link Telegram</h2>
-        <p className="vbm-sub mt-1.5">Secure uploads are kept in a private channel in your own Telegram account. Files pass through VoidBox's server on the way there.</p>
+        <h2 className="vbm-h">{again ? 'Reconnect Telegram' : 'Link Telegram'}</h2>
+        <p className="vbm-sub mt-1.5">{!again ? "Secure uploads are kept in a private channel in your own Telegram account. Files pass through VoidBox's server on the way there." : waiting ? `${waitingFiles} waiting to be saved to your private channel. Sign in to Telegram again and ${waiting === 1 ? 'it’ll go on by itself' : 'they’ll go on by themselves'}.` : 'Sign in to Telegram again so Secure uploads can go to your private channel.'}</p>
       </div>
       {steps}
       <div className="vbm-sep" />

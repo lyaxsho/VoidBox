@@ -219,6 +219,8 @@ function App() {
     signOut,
   } = useAuth();
   const [showLinkTelegram, setShowLinkTelegram] = useState(false);
+  /** Set when Telegram is being linked again for uploads that wait on it: how many. */
+  const [linkWaiting, setLinkWaiting] = useState<number | undefined>();
   const { theme, toggleTheme: baseToggleTheme } = useTheme();
   // Add profileOpen state to App
   const [profileOpen, setProfileOpen] = useState(false);
@@ -612,11 +614,12 @@ function App() {
             )}
 
             {showLinkTelegram && user && (
-              <Modal label="Link Telegram" onClose={() => setShowLinkTelegram(false)} className="vbm-dialog">
+              <Modal label={linkWaiting === undefined ? 'Link Telegram' : 'Reconnect Telegram'} onClose={() => setShowLinkTelegram(false)} className="vbm-dialog">
                 <Suspense fallback={null}><LinkTelegramModal
                   onSendCode={sendLinkCode}
                   onVerifyCode={verifyLinkCode}
                   onVerify2FA={verifyLink2FA}
+                  waiting={linkWaiting}
                   onClose={() => setShowLinkTelegram(false)}
                 /></Suspense>
               </Modal>
@@ -719,7 +722,7 @@ function App() {
                   user={user}
                   triggerLoginModal={triggerLoginModal}
                   onSetSecureUpload={setSecureUpload}
-                  onRequestLinkTelegram={() => setShowLinkTelegram(true)}
+                  onRequestLinkTelegram={(waiting) => { setLinkWaiting(waiting); setShowLinkTelegram(true); }}
                   folders={folderNames}
                   pendingDropFiles={pendingDropFiles}
                   onConsumePendingDrop={() => setPendingDropFiles(null)}
@@ -765,7 +768,7 @@ function App() {
                   } : { firstName: '', lastName: '', username: '', email: '', photoUrl: '', createdAt: '' }}
                   onSignOut={user ? handleSignOut : () => { }}
                   onUnlinkTelegram={user ? async () => { await unlinkTelegram(); } : undefined}
-                  onLinkTelegram={user ? () => setShowLinkTelegram(true) : undefined}
+                  onLinkTelegram={user ? () => { setLinkWaiting(undefined); setShowLinkTelegram(true); } : undefined}
                   onChangeName={user ? changeName : undefined}
                   onRequestPasswordChange={user ? requestPasswordChange : undefined}
                   stats={user ? (() => {

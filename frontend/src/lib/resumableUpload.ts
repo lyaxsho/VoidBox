@@ -15,7 +15,7 @@ const MAX_FAILURES = 8;
 /** A chunk request with no progress for this long is treated as a dead connection. */
 const STALL_MS = 45_000;
 
-interface Saved { id: string; userId?: string; name: string; size: number; savedAt: number }
+interface Saved { id: string; userId?: string; name: string; size: number; savedAt: number; /** The server has every byte; only storing it is left. */ received?: boolean }
 
 const fingerprint = (file: File) => `${file.name}|${file.size}|${file.lastModified}`;
 
@@ -42,9 +42,16 @@ export function forgetResumable(file: File) {
   const all = readAll();
   if (all[fingerprint(file)]) { delete all[fingerprint(file)]; writeAll(all); }
 }
+/** Nothing left to send for this file. Its session stays, so Retry can still finish from the server's copy. */
+export function markReceived(file: File): void {
+  const all = readAll();
+  const s = all[fingerprint(file)];
+  if (s) { s.received = true; writeAll(all); }
+}
+
 /** Unfinished uploads saved on this device for this account (to tell the user they can resume them). */
 export function unfinishedUploads(userId?: string): Saved[] {
-  return Object.values(readAll()).filter((s) => !userId || !s.userId || s.userId === userId);
+  return Object.values(readAll()).filter((s) => !s.received).filter((s) => !userId || !s.userId || s.userId === userId);
 }
 
 function authHeaders(): Record<string, string> {

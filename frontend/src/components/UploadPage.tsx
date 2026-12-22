@@ -4,12 +4,13 @@ import CallChip from './approved/CallChip/CallChip';
 import { IconAction } from './approved/controls';
 import { PrimaryAction } from './approved/controls';
 import GlideSelect from './approved/GlideSelect/GlideSelect';
+import SecurePauseNotice, { useSecurePushes } from './SecurePause';
 import InlineFolderName from './InlineFolderName';
 import JellyRadio from './approved/JellyRadio/JellyRadio';
 import StatusMark from './approved/StatusMark/StatusMark';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { File as FileIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap } from './icons';
+import { File as FileIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock } from './icons';
 import FolderClashDialog, { type ClashChoice } from './FolderClashDialog';
 import { useFolders, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
 import { collectFromEntries, collectFromRelativePaths, cleanDir, cleanSegment, numberedName, folderItemCount, MAX_FOLDER_ITEMS, type CollectedFolder } from '../lib/folderUpload';
@@ -17,7 +18,7 @@ import UploadFolder from './UploadFolder';
 import { TiltCard } from './physics/TiltCard';
 import { PageType } from '../types';
 import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL, authHeader, type UploadResponse } from '../lib/api';
-import { uploadResumable, ResumableUnsupported, forgetResumable, discardResumable, unfinishedUploads } from '../lib/resumableUpload';
+import { uploadResumable, ResumableUnsupported, forgetResumable, discardResumable, markReceived, unfinishedUploads } from '../lib/resumableUpload';
 import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import type { User } from '../hooks/useAuth';
 import { useToast } from './Toast';
@@ -39,7 +40,8 @@ interface UploadPageProps {
   user?: User | null;
   triggerLoginModal?: () => void;
   onSetSecureUpload?: (enabled: boolean) => Promise<{ error?: { message: string; code?: string } | null }>;
-  onRequestLinkTelegram?: () => void;
+  /** `waiting`: this many uploads go on once Telegram is linked again (the dialog says "Reconnect"). */
+  onRequestLinkTelegram?: (waiting?: number) => void;
   pendingDropFiles?: File[] | null;
   folders?: string[];
   onConsumePendingDrop?: () => void;
@@ -65,6 +67,9 @@ function formatDuration(ms: number): string {
   const remMin = min % 60;
   return remMin > 0 ? `${hr}h ${remMin}m` : `${hr}h`;
 }
+
+/** The server's words for a waiting Secure upload that ran out of time (telegramPush.ts). */
+const EXPIRED = 'Telegram was not reconnected within 24 hours.';
 
 /** A short, plain reason for a failed row. The full server text stays available on expand. */
 function plainReason(error?: string): string {
@@ -125,6 +130,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
     dup?: { match: DupMatch; sha256: string; outcome?: 'skipped' | 'instant' };
     /** 0..1 while hashing to look for a copy (only when a drop of the same size exists). */
     checking?: number;
+    /** Received, but waiting on the server until Telegram storage works again (SecurePause.tsx). */
+    held?: boolean;
+    /** Waited 24 hours and was removed. */
+    expired?: boolean;
     /** "Upload anyway": skip the duplicate check on the next try. */
     noDupCheck?: boolean;
   }
@@ -280,6 +289,15 @@ const UploadPage: React.FC<UploadPageProps> = ({
 
   const removeItem = (id: string) => {
     const item = queue.find((it) => it.id === id);
+    // A waiting file is on the server: leaving the row's file there would store it later after all.
+    if (item?.held && item.slug) {
+      void fetch(`${BASE_URL}/mydrops/${encodeURIComponent(item.slug)}`, { method: 'DELETE', headers: authHeader() }).then((r) => {
+        if (!r.ok && r.status !== 404) throw new Error();
+        updateItem(id, { status: 'cancelled', error: 'Cancelled', held: false });
+        refreshDropsSoon();
+      }).catch(() => toast.error(`Couldn’t cancel ${item.file.name}. Try again.`));
+      return;
+    }
     const ac = abortControllersRef.current.get(id);
     if (ac) {
       ac.abort();
@@ -319,7 +337,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const [retryTick, setRetryTick] = useState(0);
 
   const clearFinished = () => {
-    const left = queue.filter((it) => it.status !== 'done' && it.status !== 'cancelled');
+    const left = queue.filter((it) => it.status !== 'done' && it.status !== 'cancelled' && !it.expired);
     setQueue(left);
     // A folder row goes once none of its files are left (or it never started: too many items, failed).
     setGroups((gs) => gs.filter((g) => g.state === 'preparing' || (g.state === 'ready' && left.some((it) => it.groupId === g.id))));
@@ -786,7 +804,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
       });
       const durationMs = Date.now() - startMs;
       // Kept while Telegram storage runs: if the server restarts meanwhile, Retry completes from its saved bytes.
-      if (!response.bg_upload) forgetResumable(item.file);
+      if (response.bg_upload) markReceived(item.file);
+      else forgetResumable(item.file);
       updateItem(item.id, {
         waiting: undefined,
         status: response.bg_upload ? 'processing' : 'done',
@@ -806,6 +825,21 @@ const UploadPage: React.FC<UploadPageProps> = ({
       if (err?.code === 'telegram_link_required') {
         onRequestLinkTelegram?.();
         updateItem(item.id, { status: 'error', error: 'Telegram link required' });
+        return false;
+      }
+      if (err?.code === 'telegram_reconnect') {
+        // Enough is waiting already: this file and the rest stay in the list and go on after the reconnect.
+        // Without a pause to wait for, it is an ordinary failure (never resend on our own in a loop).
+        if (!(await securePushes.refresh())?.paused) {
+          updateItem(item.id, { status: 'error', error: err.message, waiting: undefined });
+          return false;
+        }
+        updateItem(item.id, { status: 'pending', waiting: undefined, progress: 0, uploadedBytes: 0 });
+        runIds.current.delete(item.id);
+        refused.current = new Set(queueRef.current.filter((it) => it.id === item.id
+          || (it.status === 'pending' && (!runOnly.current || runOnly.current.has(it.id)))).map((it) => it.id));
+        setNoRoom(true);
+        cancelRemainingRef.current = true;
         return false;
       }
       // The run's summary toast reports it; the row shows the reason and Retry.
@@ -865,6 +899,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     ids.clear();
     const failed = items.filter((it) => it.status === 'error');
     const done = items.filter((it) => it.status === 'done').length;
+    if (failed.length && failed.every((it) => it.expired)) return; // the message above the cards says it
     if (failed.length) {
       toast.error(items.length === 1 || failed.length === 1 && done === 0
         ? `Couldn’t upload ${failed[0].file.name}. ${plainReason(failed[0].error)}.`
@@ -895,29 +930,52 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const pendingCount = queue.filter((it) => it.status === 'pending').length;
   const doneCount = queue.filter((it) => it.status === 'done').length;
   const failedCount = queue.filter((it) => it.status === 'error').length;
-  const activeCount = queue.filter((it) => it.status === 'uploading' || it.status === 'processing').length;
+  const heldCount = queue.filter((it) => it.held).length;
+  const expiredCount = queue.filter((it) => it.expired).length;
+  const activeCount = queue.filter((it) => it.status === 'uploading' || (it.status === 'processing' && !it.held)).length;
   const queueEmpty = queue.length === 0 && groups.length === 0;
   const singles = queue.filter((it) => !it.groupId);
   // The queue header says what really happened: "2 of 3 uploaded", "1 failed".
   const queueTitle = (() => {
-    const failed = failedCount ? ` · ${failedCount} failed` : '';
+    const failedHere = failedCount - expiredCount;
+    const failed = `${expiredCount ? ` · ${expiredCount} not saved` : ''}${failedHere ? ` · ${failedHere} failed` : ''}`;
     if (activeCount || isUploading) {
-      const total = doneCount + failedCount + activeCount + pendingCount;
+      const total = doneCount + failedCount + activeCount + heldCount + pendingCount;
       return `Uploading · ${doneCount} of ${total} uploaded${failed}`;
     }
+    if (heldCount) return `${heldCount} waiting for Telegram${pendingCount ? ` · ${pendingCount} not sent yet` : ''}${doneCount ? ` · ${doneCount} uploaded` : ''}${failed}`;
     if (pendingCount) return `Ready to upload (${pendingCount})${failed}`;
     if (failedCount && doneCount) return `${doneCount} of ${doneCount + failedCount} uploaded${failed}`;
-    if (failedCount) return `${failedCount} failed`;
+    if (failedCount) return failed.slice(3);
     if (doneCount) return `${doneCount} uploaded`;
     return 'Upload queue';
   })();
+  const securePushes = useSecurePushes(user, queue.some((it) => it.status === 'processing' && !it.held));
+  const isPaused = Boolean(securePushes.state);
+  // Starting an upload scrolls down to the queue: bring the message into view once when a wait begins.
+  const pauseRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isPaused && queueRef.current.length) pauseRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPaused]);
+  /** Files the server had no room to keep waiting; they are sent once the pause ends. */
+  const refused = useRef<Set<string>>(new Set());
+  const [noRoom, setNoRoom] = useState(false);
+  useEffect(() => {
+    if (isPaused || !noRoom || isUploading) return;
+    setNoRoom(false);
+    const ids = queueRef.current.filter((it) => refused.current.has(it.id) && it.status === 'pending').map((it) => it.id);
+    refused.current = new Set();
+    startRun(ids);
+  }, [isPaused, noRoom, isUploading]);
   const processingKey = queue.filter(item => item.status === 'processing' && item.slug).map(item => `${item.slug}:${item.uploadId}`).join(',');
   useEffect(() => {
     if (!processingKey) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const settle = (slug: string, patch: Partial<QueueItem>) =>
-      setQueue(items => items.map(item => (item.slug === slug && item.status === 'processing' ? { ...item, ...patch } : item)));
+      setQueue(items => items.map(item => (item.slug === slug && item.status === 'processing' ? { ...item, held: false, ...patch } : item)));
+    const keepUntil = securePushes.state?.keep_until;
     const failedTrace = ['File received', 'Sending to Telegram storage', 'Telegram storage failed'];
     const poll = async () => {
       let removed = false;
@@ -930,6 +988,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
           if (controller.signal.aborted) return;
           if (progress?.failed) {
             removed = true;
+            if (progress.error === EXPIRED) { settle(slug, { status: 'error', expired: true, error: EXPIRED }); return; }
             settle(slug, { status: 'error', backendTrace: failedTrace, error: `Telegram storage failed: ${progress.error || 'unknown error'}` });
             return;
           }
@@ -937,6 +996,12 @@ const UploadPage: React.FC<UploadPageProps> = ({
           if (controller.signal.aborted) return;
           if (response.status === 404 || response.status === 403) {
             removed = true;
+            // A waiting drop that is gone: it ran out of time, or its owner deleted it somewhere else.
+            if (queueRef.current.find(item => item.slug === slug)?.held) {
+              if (keepUntil && Date.now() < new Date(keepUntil).getTime()) settle(slug, { status: 'cancelled', error: 'Cancelled' });
+              else settle(slug, { status: 'error', expired: true, error: EXPIRED });
+              return;
+            }
             settle(slug, { status: 'error', backendTrace: failedTrace, error: 'Telegram storage failed. The drop was not saved.' });
             return;
           }
@@ -946,18 +1011,18 @@ const UploadPage: React.FC<UploadPageProps> = ({
           const trace = ['File received', stage === 'pending' ? 'Waiting for Telegram storage' : 'Sending to Telegram storage'];
           if (stage === 'done') trace.push('Storage confirmed');
           if (stage === 'failed') { removed = true; trace.push('Telegram storage failed'); }
-          settle(slug, { backendTrace: trace, status: stage === 'done' ? 'done' : stage === 'failed' ? 'error' : 'processing',
+          settle(slug, { backendTrace: trace, held: stage === 'pending' && Boolean(progress?.paused), status: stage === 'done' ? 'done' : stage === 'failed' ? 'error' : 'processing',
             error: stage === 'failed' ? 'Telegram storage failed. The drop was not saved.' : undefined });
         } catch { /* Retry observation on the next poll. */ }
       }));
       // Refresh My Drops so a failed drop disappears there too.
       if (removed) onFileAdd({ name: '', type: 'file', fileType: 'file' });
-      if (!controller.signal.aborted) timer = setTimeout(poll, 1200);
+      if (!controller.signal.aborted) timer = setTimeout(poll, isPaused ? 5000 : 1200); // nothing moves while paused
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [processingKey]);
+  }, [processingKey, isPaused]);
 
   // A stored drop needs no resume data on this device any more.
   const forgotten = useRef(new WeakSet<File>());
@@ -1046,9 +1111,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
     </svg>
   );
   const iconBtn = 'w-10 h-10 rounded-[11px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.1] disabled:opacity-50';
-  const bar = (pct: number, thin?: boolean, bad?: boolean) => (
+  const bar = (pct: number, thin?: boolean, bad?: boolean, held?: boolean) => (
     <div className={`${thin ? 'h-[3px] mt-[5px]' : 'h-1.5 mt-2'} rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-      <motion.div className={`h-full rounded-full ${bad ? 'bg-danger' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
+      <motion.div className={`h-full rounded-full ${bad ? 'bg-danger' : held ? 'bg-black/30 dark:bg-white/30' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
         initial={false} animate={{ width: `${pct}%` }} transition={{ duration: 0.2 }} />
     </div>
   );
@@ -1105,13 +1170,15 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const activeIt = items.find((it) => it.status === 'uploading' && it.uploadId === currentUploadId);
     const speed = activeIt && uploadStartTime && Date.now() - uploadStartTime > 1000 ? sentBytes(activeIt) / ((Date.now() - uploadStartTime) / 1000) : 0;
     const left = speed > 0 ? (total - sent) / speed : 0;
-    const allDone = items.length > 0 && done === items.length;
+    const heldN = items.filter((it) => it.held).length;
+    const allDone = items.length > 0 && done === items.length && !heldN;
     const meta = [plural(g.fileCount, 'file'), plural(g.dirs.length, 'folder'), formatBytes(total)];
     if (!allDone && sent > 0) meta.push(`${formatBytes(sent)} done`);
     if (live && left > 0 && Date.now() - (uploadStartTime ?? 0) > 1500) meta.push(left < 60 ? 'under a minute left' : `about ${formatDuration(left * 1000)} left`);
     if (activeIt?.waiting) meta.push(`${activeIt.waiting}…`);
     if (g.duplicates) meta.push(`${plural(g.duplicates, 'file')} already there, skipped`);
     const end = allDone ? <span className="inline-flex items-center gap-1.5 text-black dark:text-white"><StatusMark size={18} status="done" color="#a095cc" doneColor="#82b495" /> Uploaded</span>
+      : heldN && !live ? <span className="inline-flex items-center gap-2"><Clock size={16} aria-hidden="true" /> {heldN} waiting for Telegram</span>
       : failedN && !live ? <span className="text-danger font-medium">{failedN} failed</span>
       : pausedN && !live ? <>Paused at <span className="text-black dark:text-white">{Math.round(pct)}%</span></>
       : !live && cancelledN ? 'Cancelled'
@@ -1123,7 +1190,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
           <span className="min-w-0">
             <span className="block text-[14.5px] truncate" title={g.name}>{g.name}</span>
             <span className="block text-[12.5px] text-black/50 dark:text-white/50 tabular">{meta.join(' · ')}</span>
-            {!allDone && bar(pct, false, failedN > 0 && !live)}
+            {!allDone && bar(pct, false, failedN > 0 && !live, heldN > 0 && !live)}
           </span>
           <div className="col-start-2 sm:col-start-auto flex items-center gap-1.5 text-[13px] text-black/55 dark:text-white/55">
             <span className="mr-1">{end}</span>
@@ -1161,7 +1228,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
               const inDir = items.filter((it) => it.dir === dir);
               const t = inDir.reduce((n, it) => n + it.file.size, 0);
               const s2 = inDir.reduce((n, it) => n + sentOf(it), 0);
-              const ok = inDir.length > 0 && inDir.every(stored);
+              const heldHere = inDir.filter((it) => it.held).length;
+              const ok = inDir.length > 0 && inDir.every(stored) && !heldHere;
               const bad = inDir.filter((it) => it.status === 'error').length;
               const waiting = inDir.every((it) => it.status === 'pending');
               const started = inDir.some((it) => it.status === 'uploading' || stored(it) || it.uploadedBytes > 0);
@@ -1172,11 +1240,12 @@ const UploadPage: React.FC<UploadPageProps> = ({
                   <span className="min-w-0">
                     <span className="block text-[13px] truncate" title={dir || g.name}>{dir ? dir.split('/').join(' / ') : g.name}</span>
                     <span className="block text-[12px] text-black/50 dark:text-white/50 tabular">{plural(inDir.length, 'file')} · {formatBytes(t)}</span>
-                    {!ok && started && !waiting && bar(p, true, bad > 0)}
+                    {!ok && started && !waiting && bar(p, true, bad > 0, heldHere > 0)}
                   </span>
                   <span className="text-[12.5px] text-black/55 dark:text-white/55 tabular">
                     {ok ? <Check size={16} className="text-[#6d61d8] dark:text-[#cfc9ff]" aria-label="Uploaded" />
                       : bad ? <span className="text-danger">{bad} failed</span>
+                      : heldHere ? `${heldHere} waiting`
                       : waiting ? 'Waiting'
                       : inDir.every((it) => it.status === 'paused' || stored(it)) ? 'Paused'
                       : inDir.every((it) => it.status === 'cancelled' || stored(it)) ? 'Cancelled'
@@ -1206,6 +1275,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
           <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Upload to your vault.</h1>
           <p className="text-[16px] text-black/55 dark:text-white/55">Pick where it lives and how long it stays. Then drop your files.</p>
         </header>
+
+        {(isPaused || expiredCount > 0) && <div ref={pauseRef}><SecurePauseNotice state={securePushes.state} full={noRoom} expired={expiredCount} className={panel} formatBytes={formatBytes}
+          onReconnect={() => onRequestLinkTelegram?.(securePushes.state?.count ?? 0)}
+          onRetry={async () => { if ((await securePushes.retry())?.paused) toast.error('Telegram still isn’t ready. Your files keep waiting.'); }}
+          onChooseFiles={() => pickWithAccept('')} /></div>}
 
         <section className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">
           <TiltCard bare maxTilt={4} className="min-w-0 self-start !h-auto [--tc-radius:28px]">
@@ -1374,7 +1448,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
               <strong className="font-medium text-[16px] tabular" aria-live="polite">{queueTitle}</strong>
               {isUploading && totalSpeed > 0 && <span className="text-[13px] text-black/50 dark:text-white/50 tabular">{formatBytes(totalSpeed)}/s</span>}
               <div className="ml-auto flex items-center gap-3">
-                {(doneCount > 0 || queue.some((it) => it.status === 'cancelled') || groups.some((g) => g.state === 'too_many' || g.state === 'failed')) && !isUploading && <button type="button" onClick={clearFinished} className="text-[13.5px] text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white">Clear finished</button>}
+                {(doneCount > 0 || queue.some((it) => it.status === 'cancelled' || it.expired) || groups.some((g) => g.state === 'too_many' || g.state === 'failed')) && !isUploading && <button type="button" onClick={clearFinished} className="text-[13.5px] text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white">Clear finished</button>}
                 {isUploading && queue.some((it) => it.status === 'pending') && <button type="button" onClick={handleCancelRemaining} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Cancel rest</button>}
                 {!isUploading && pendingCount > 0 && (
                   <PrimaryAction type="button" onClick={handleUpload} disabled={changingStorage || invalidExpiry}
@@ -1404,7 +1478,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                       <span className="text-[12.5px] text-black/50 dark:text-white/50">{formatBytes(item.file.size)} · {secureEnabled ? 'Secure' : 'Standard'}</span>
                     </span>
                     <div className="col-start-2 col-end-4 sm:col-auto h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${item.file.name} progress`}>
-                      <motion.div className={`h-full rounded-full ${item.status === 'error' ? 'bg-danger' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
+                      <motion.div className={`h-full rounded-full ${item.status === 'error' ? 'bg-danger' : item.held ? 'bg-black/30 dark:bg-white/30' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
                         initial={false} animate={{ width: `${item.status === 'pending' ? 0 : pct}%` }} transition={{ duration: 0.2 }} />
                     </div>
                     <span className="col-start-2 col-end-4 sm:col-auto min-w-0 text-[12.5px] sm:text-[13px] text-black/55 dark:text-white/55 tabular sm:whitespace-nowrap sm:min-w-[220px]">
@@ -1421,6 +1495,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
                             }}>Copy link</button>
                           </>}
                         </span>
+                      ) : item.expired ? (
+                        <span className="inline-flex items-center gap-1.5 text-danger font-medium"><AlertTriangle size={16} aria-hidden="true" /> Not saved</span>
+                      ) : item.held ? (
+                        <span className="inline-flex items-center gap-2"><Clock size={16} aria-hidden="true" /> Waiting for Telegram</span>
                       ) : failed ? (
                         <span className="flex flex-wrap items-center gap-x-3 gap-y-2 whitespace-normal">
                           <span className="inline-flex items-center gap-1.5 text-danger font-medium" title={item.error || 'Upload failed'}>
@@ -1463,11 +1541,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
                         </IconAction>
                       )}
-                      {item.status !== 'done' && !failed && (
+                      {item.status !== 'done' && (!failed || item.expired) && (
                       <IconAction type="button" onClick={() => removeItem(item.id)} aria-label={item.status === 'uploading' || item.status === 'processing' ? `Cancel ${item.file.name}` : `Remove ${item.file.name}`}
                         className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.1]"><X size={15} /></IconAction>
                     )}</div>
-                    {(failed || (item.backendTrace && item.backendTrace.length > 1)) && (
+                    {!item.held && !item.expired && (failed || (item.backendTrace && item.backendTrace.length > 1)) && (
                       <details className="col-start-2 col-end-[-1] min-w-0 text-[12px] text-black/55 dark:text-white/55 group">
                         <summary className="cursor-pointer select-none w-fit min-h-10 sm:min-h-0 inline-flex items-center gap-1 hover:text-black dark:hover:text-white">
                           Transfer details <span aria-hidden="true" className="transition-transform group-open:rotate-90">›</span>
