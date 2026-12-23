@@ -34,6 +34,15 @@
       ]
     },
     {
+      "source": "/trash",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
       "source": "/library",
       "headers": [
         {

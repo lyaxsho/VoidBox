@@ -17,6 +17,7 @@ const pages: Record<string, { title: string; description: string; publicPath?: s
   '/library': { title: 'My Drops | VoidBox', description: 'Find and organise files and notes in your vault.' },
   '/media': { title: 'Media | VoidBox', description: 'Every photo and video in your vault, by upload month.' },
   '/links': { title: 'Links | VoidBox', description: 'Every share link you made, across your drops.' },
+  '/trash': { title: 'Trash | VoidBox', description: 'Restore deleted drops and folders, or delete them forever.' },
   '/settings/developer': { title: 'Developer | VoidBox', description: 'Access tokens and API docs.' },
   '/upload': { title: 'Upload Files | VoidBox', description: 'Choose where to store your files and when their links expire.' },
   '/text': { title: 'Write a Note | VoidBox', description: 'Create a note and share it by link.' },

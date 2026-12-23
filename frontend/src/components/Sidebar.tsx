@@ -33,7 +33,7 @@ const SOLID: Record<string, string> = {
 const Solid = ({ id }: { id: string }) => (
   <svg viewBox="0 0 24 24" width={20} height={20} aria-hidden="true" className="vb-spine-ic"><path d={SOLID[id]} fill="currentColor" fillRule="evenodd" /></svg>
 );
-interface NavItem { id: PageType | 'trash' | 'links'; href?: string; label: string; desc: string; icon: Icon; hint?: string }
+interface NavItem { id: PageType; href?: string; label: string; desc: string; icon: Icon; hint?: string }
 
 const STEP = 52;        // nav pitch
 const CENTER = 22;      // icon centre inside a 44 px item
@@ -67,14 +67,11 @@ interface SidebarProps {
   onNotificationClick?: () => void;
   /** Folder id being viewed in My Drops (My Drops stays lit inside folders). */
   activeFolder?: string | null;
-  /** Trash is a pop-up over the current page, not a route. */
-  trashOpen?: boolean;
-  onOpenTrash?: () => void;
 }
 
 const Sidebar: React.FC<SidebarProps> = ({
   currentPage, theme, user, triggerLoginModal, toggleTheme, setProfileOpen,
-  unreadNotificationsCount = 0, onNotificationClick, trashOpen = false, onOpenTrash,
+  unreadNotificationsCount = 0, onNotificationClick,
 }) => {
   // Expanded state lives here, not in App: toggling re-rendered the whole app on the tween's first
   // frame. Remembered; '[' toggles.
@@ -101,7 +98,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { id: 'text', href: '/text', label: 'Notes', desc: 'Capture a thought', icon: FileText, hint: 'N' },
     { id: 'media', href: '/media', label: 'Media', desc: 'Explore your media', icon: ImageIcon, hint: 'M' },
     { id: 'links', href: '/links', label: 'Links', desc: 'Your shared links', icon: LinkIcon },
-    { id: 'trash', label: 'Trash', desc: 'Recently deleted items', icon: Trash2 },
+    { id: 'trash', href: '/trash', label: 'Trash', desc: 'Recently deleted items', icon: Trash2 },
   ] : [
     { id: 'home', href: '/', label: 'Home', desc: 'Welcome to VoidBox', icon: Home },
     { id: 'upload', href: '/upload', label: 'Upload', desc: 'Drop a file, get a link', icon: Upload },
@@ -316,7 +313,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       <nav ref={navRef} aria-label="Main" className="vb-spine-nav" style={{ height: items.length * STEP }}
         onPointerMove={onNavMove} onPointerLeave={reset}>
         {items.map((it, i) => {
-          const active = it.id === 'trash' ? trashOpen : shownPage === it.id && !trashOpen;
+          const active = shownPage === it.id;
           const Icon = it.icon;
             const common = {
               className: `vb-spine-item ${hot === i ? 'is-hot' : ''}`,
@@ -333,14 +330,10 @@ const Sidebar: React.FC<SidebarProps> = ({
                 {it.hint && <kbd className="vb-spine-kbd" aria-hidden="true">{it.hint}</kbd>}
               </>
             );
-            return it.href ? (
-              <Link key={it.id} to={it.href} ref={(el) => { itemRefs.current[i] = el; }} {...common}
+            return (
+              <Link key={it.id} to={it.href!} ref={(el) => { itemRefs.current[i] = el; }} {...common}
                 aria-current={active ? 'page' : undefined}
                 onClick={() => setPending(it.id as PageType)}>{inner}</Link>
-            ) : (
-              // Trash: a pop-up over the current page, so a button, not a link.
-              <button key={it.id} type="button" ref={(el) => { itemRefs.current[i] = el; }} {...common}
-                aria-current={active ? 'true' : undefined} aria-haspopup="dialog" onClick={onOpenTrash}>{inner}</button>
             );
         })}
       </nav>

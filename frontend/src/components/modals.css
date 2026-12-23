@@ -93,6 +93,10 @@ html:not(.dark) .vb-modal.vbm-dialog::backdrop { background: rgba(10,10,12,.32);
 .vbm-btn.full { width: 100%; }
 .vbm-btn.danger { color: var(--vbm-danger); border-color: color-mix(in srgb, var(--vbm-danger) 40%, transparent); }
 .vbm-btn.danger:hover:enabled { background: color-mix(in srgb, var(--vbm-danger) 8%, transparent); }
+.vbm-btn-del { height: 40px; padding: 0 16px; border-radius: 12px; background: #d92d20; color: #fff; font-size: 13.5px; font-weight: 500; }
+.vbm-btn-del:hover:enabled { background: #c0271b; }
+.vbm-btn-del:disabled { opacity: .6; }
+.vbm-btn-del.sm { height: 32px; padding: 0 12px; font-size: 12.5px; border-radius: 10px; }
 .vbm-text { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; border-radius: 8px; font-size: 13px; font-weight: 500; color: var(--vbm-muted); }
 .vbm-text:hover:enabled { color: var(--vbm-ink); }
 .vbm-text:disabled { opacity: .55; cursor: default; }

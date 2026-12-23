@@ -933,7 +933,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       const operation = crypto.randomUUID();
       const result = await trashRequest<{ moved: string[] }>('', { slugs: [slug], operation });
       if (!result.moved.length) throw new Error('File could not be moved to Trash');
-      sessionStorage.setItem('voidbox-trash-undo', JSON.stringify({ operation, count: 1, expiresAt: Date.now() + 10000 }));
+      sessionStorage.setItem('voidbox-trash-undo', JSON.stringify({ operation, count: 1, detail: fileName, expiresAt: Date.now() + 10000 }));
       invalidatePreviewCache(slug);
       onRefresh?.();
       onPageChange('library');

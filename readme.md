@@ -106,7 +106,7 @@ graph TB
 *   **Filters, Search & Sort:** Type filters (Images, Videos, Documents, Archives, Notes, Starred, Shared with me, Expiring), instant search and sort.
 *   **Drive-Style Selection:** Click, Shift-click or `Ctrl+A`, then act on the selection from a bar: share, move, trash, download.
 *   **Rename, Move & Folders:** Rename in place (`F2`), move between folders, star and tag drops.
-*   **Trash with Undo:** Deleting moves drops to the trash with an undo toast; restore or delete them for good from the trash panel.
+*   **Trash with Undo:** Deleting moves drops to the trash with an undo toast; restore them from the Trash page, or delete them for good. Items leave Trash (and Telegram) after 30 days.
 *   **Expiry Badges:** Colour-coded countdowns for drops that expire.
 *   **Mobile:** Bottom navigation, touch-friendly tiles and actions.
 
@@ -192,7 +192,7 @@ VoidBox/
 │   │   │   ├── PlayerTracks.tsx      # Audio track and subtitle menus
 │   │   │   ├── ShareDialog.tsx       # Per-drop sharing
 │   │   │   ├── MoveDialog.tsx        # Move to folder
-│   │   │   ├── TrashPanel.tsx        # Trash: restore or delete
+│   │   │   ├── TrashPage.tsx         # Trash page: restore or delete
 │   │   │   ├── ShortcutsHelp.tsx     # "?" shortcuts sheet
 │   │   │   ├── TextDropPage.tsx      # Notes
 │   │   │   ├── LoginPage.tsx         # Password and email-code sign-in
@@ -463,6 +463,7 @@ All routes are under `/api`. "Auth" means a `Authorization: Bearer <JWT>` header
 | `GET /shared-with-me` | Drops shared with your email |
 | `GET /mydrops/trash`, `POST /mydrops/trash` | List trash / move drops to trash |
 | `POST /mydrops/trash/restore` | Restore from trash (undo) |
+| `POST /mydrops/trash/purge` | Delete picked items, or everything in trash, for good |
 | `DELETE /mydrops/trash/:slug` | Delete a trashed drop for good |
 | `DELETE /mydrops/:slug`, `POST /mydrops/bulk-delete` | Delete one / many drops |
 | `POST /folders`, `PATCH /folders/:name`, `DELETE /folders/:name` | Create, rename, delete folders |

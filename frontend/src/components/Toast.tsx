@@ -9,11 +9,14 @@ interface Toast {
   kind: ToastKind;
   message: string;
   duration: number;
+  detail?: string;
+  action?: { label: string; run: () => void };
 }
+type Extra = Pick<Toast, 'detail' | 'action'>;
 
 interface ToastCtx {
   toast: (message: string, opts?: { kind?: ToastKind; duration?: number }) => void;
-  success: (message: string, duration?: number) => void;
+  success: (message: string, duration?: number, extra?: Extra) => void;
   error: (message: string, duration?: number) => void;
   info: (message: string, duration?: number) => void;
 }
@@ -38,9 +41,9 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [toasts, setToasts] = useState<Toast[]>([]);
   const idRef = useRef(0);
 
-  const push = useCallback((message: string, opts?: { kind?: ToastKind; duration?: number }) => {
+  const push = useCallback((message: string, opts?: { kind?: ToastKind; duration?: number } & Extra) => {
     const id = ++idRef.current;
-    const t: Toast = { id, kind: opts?.kind || 'info', message, duration: opts?.duration ?? 2800 };
+    const t: Toast = { id, kind: opts?.kind || 'info', message, duration: opts?.duration ?? 2800, detail: opts?.detail, action: opts?.action };
     setToasts((prev) => [...prev, t]);
     if (t.duration > 0) {
       setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== id)), t.duration);
@@ -49,7 +52,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const value: ToastCtx = {
     toast: push,
-    success: (m, d) => push(m, { kind: 'success', duration: d }),
+    success: (m, d, extra) => push(m, { kind: 'success', duration: d, ...extra }),
     error: (m, d) => push(m, { kind: 'error', duration: d ?? 4000 }),
     info: (m, d) => push(m, { kind: 'info', duration: d }),
   };
@@ -78,7 +81,9 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 <Glass radius={999} bezel={16} strength={30} className="flex items-center gap-3 pl-2 pr-2 py-2 text-sm text-black dark:text-white">
                 <div className="flex items-center gap-3">
                 <span className={`flex items-center justify-center w-7 h-7 rounded-full shrink-0 ${s.tone}`}>{s.icon}</span>
-                <span className="flex-1 leading-snug">{t.message}</span>
+                <span className="flex-1 min-w-0 leading-snug [overflow-wrap:anywhere]">{t.message}{t.detail && <span className="block text-[12.5px] text-black/60 dark:text-white/60">{t.detail}</span>}</span>
+                {t.action && <button type="button" className="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 font-medium text-[#5d52c4] hover:bg-black/[0.05] dark:text-[#cfc9ff] dark:hover:bg-white/10"
+                  onClick={() => { t.action!.run(); setToasts((prev) => prev.filter((x) => x.id !== t.id)); }}>{t.action.label}</button>}
                 <button
                   onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
                   className="p-1.5 rounded-full text-black/40 hover:text-black hover:bg-black/[0.06] dark:text-white/40 dark:hover:text-white dark:hover:bg-white/10"

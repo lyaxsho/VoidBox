@@ -40,8 +40,7 @@ import { useToast } from './components/Toast';
 const TransferCenter = lazy(() => import('./components/TransferCenter'));
 const NotificationPanel = lazy(() => import('./components/NotificationPanel'));
 const NewFolderDialog = lazy(() => import('./components/NewFolderDialog'));
-const TrashPanel = lazy(() => import('./components/TrashPanel'));
-import { trashRequest } from './lib/trash';
+const TrashPage = lazy(() => import('./components/TrashPage'));
 import { ShareHost } from './components/ShareDialog';
 import EncryptionDialogHost from './components/EncryptionDialogs';
 import { resetVault } from './lib/vault';
@@ -111,6 +110,7 @@ const PAGE_PATHS: Record<PageType, string> = {
   library: '/library',
   media: '/media',
   links: '/links',
+  trash: '/trash',
   developer: '/settings/developer',
   preview: '/preview',
   policies: '/policies',
@@ -122,6 +122,7 @@ function pathToPage(pathname: string): PageType {
   if (pathname.startsWith('/library')) return 'library';
   if (pathname.startsWith('/media')) return 'media';
   if (pathname.startsWith('/links')) return 'links';
+  if (pathname.startsWith('/trash')) return 'trash';
   if (pathname.startsWith('/settings/developer')) return 'developer';
   if (pathname.startsWith('/file/')) return 'library';
   if (pathname.startsWith('/preview')) return 'preview';
@@ -181,7 +182,6 @@ function App() {
   const [notifWanted, setNotifWanted] = useState(false);
   const [folderDialogWanted, setFolderDialogWanted] = useState(false);
   // Trash is its own pop-up over whatever page is open (sidebar Trash item).
-  const [trashOpen, setTrashOpen] = useState(false);
   // Phones: switching tabs waited on a network fetch for each page's code the first time. Once the
   // app is idle, fetch what the visitor will open next: the vault pages when signed in, the sign-in
   // sheet on the landing (it took ~1 s to appear on tap). Skipped on Save-Data / 2G connections.
@@ -595,6 +595,10 @@ function App() {
       case 'links':
         if (!user) return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
         return <LinksPage />;
+      case 'trash':
+        if (!user) return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
+        return <TrashPage onHome={() => handlePageChange('home')} onLibrary={() => handlePageChange('library')} onOpenFolder={openFolder}
+          onRestored={() => void fetchUserFiles(user.id).catch(() => {})} />;
       case 'developer':
         if (!user) return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
         return <DeveloperPage />;
@@ -725,8 +729,6 @@ function App() {
                 setProfileOpen={setProfileOpen}
                 unreadNotificationsCount={unreadNotificationsCount}
                 onNotificationClick={() => setShowNotifications(true)}
-                trashOpen={trashOpen}
-                onOpenTrash={() => (user ? setTrashOpen(true) : triggerLoginModal())}
                 activeFolder={currentPage === 'library' ? activeFolder : null}
               />
             </div>
@@ -816,11 +818,6 @@ function App() {
       {user && <EncryptionDialogHost />}
       {user && <ShareHost onChanged={(slug, state) => setUserFiles(files.map((f) => (f.slug || f.id) === slug
         ? { ...f, access: state.access, shared_count: state.people.length } : f))} />}
-      {user && trashOpen && <Suspense fallback={null}><TrashPanel close={() => setTrashOpen(false)} restore={async (selection) => {
-        const data = await trashRequest<{ restored: number }>('/restore', selection);
-        toast.info(data.restored ? 'Restored from Trash' : 'No matching files in Trash');
-        void fetchUserFiles(user.id).catch(() => {});
-      }} /></Suspense>}
       {(newFolderOpen || folderDialogWanted) && <Suspense fallback={null}><NewFolderDialog
         open={newFolderOpen}
         onClose={() => setNewFolderOpen(false)}

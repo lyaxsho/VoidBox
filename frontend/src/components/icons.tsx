@@ -95,6 +95,7 @@ export const Pencil = wrap(I.EditPencil);
 export const Phone = wrap(I.Phone);
 export const Plus = wrap(I.Plus);
 export const QrCode = wrap(I.QrCode);
+export const Undo = wrap(I.Undo);
 export const RefreshCw = wrap(I.Refresh);
 export const Search = wrap(I.Search);
 export const Send = wrap(I.Send);
