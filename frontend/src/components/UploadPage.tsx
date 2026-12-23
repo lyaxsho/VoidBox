@@ -55,13 +55,14 @@ interface UploadPageProps {
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024) return `${Math.round(bytes * 10) / 10} B`; // a speed is rarely whole bytes
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
 function formatDuration(ms: number): string {
+  if (ms < 1000) return 'under 1s';
   const totalSec = Math.round(ms / 1000);
   if (totalSec < 60) return `${totalSec}s`;
   const min = Math.floor(totalSec / 60);
@@ -1645,7 +1646,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 const isThis = currentUploadId === item.uploadId;
                 const warning = isThis ? getUploadWarning(item) : null;
                 const t = (item.file.type || '');
-                const pct = item.status === 'done' ? 100 : item.progress;
+                // Every byte is sent; the server is still answering.
+                const finishing = item.status === 'uploading' && item.uploadedBytes > 0 && item.uploadedBytes >= item.file.size;
+                const pct = item.status === 'done' || finishing ? 100 : item.progress;
                 const failed = item.status === 'error';
                 const RowIcon = t.startsWith('video/') ? Film : t.startsWith('image/') ? ImageIcon : t.startsWith('text/') ? FileText : FileIcon;
                 return (
@@ -1704,7 +1707,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
                       ) : item.status === 'cancelled' ? 'Cancelled'
                         : item.status === 'processing' ? <CallChip name={item.backendTrace?.at(-1) || 'Waiting for server'} icon="file" status="running" progressOpacity={0} showTimer size={26} />
                         : item.status === 'uploading' && item.checking !== undefined ? <>Checking for a copy · <span className="text-black dark:text-white">{Math.round(item.checking * 100)}%</span></>
-                        : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{item.waiting ? ` · ${item.waiting}…` : isThis && uploadStartTime ? ` · ${getUploadSpeedString(item)}${getUploadEtaString(item) ? ` · ${getUploadEtaString(item)}` : ''}` : ''}</>
+                        : finishing ? <><span className="text-black dark:text-white">Finishing…</span> · {formatBytes(item.file.size)} sent</>
+                        : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{(item.waiting ? [`${item.waiting}…`] : isThis ? [getUploadSpeedString(item), getUploadEtaString(item)] : []).filter(Boolean).map((x) => ` · ${x}`).join('')}</>
                         : item.status === 'paused' ? <>Paused at <span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}</>
                         : 'Waiting'}
                       {warning && <span className="block text-[11.5px] text-black/45 dark:text-white/45 whitespace-normal">{warning.msg}</span>}
