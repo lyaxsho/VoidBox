@@ -27,6 +27,7 @@ import { ExtractDialog, isExtractable, type ArchiveSummary } from './ExtractDial
 import { useNavigate } from 'react-router-dom';
 import { ZIP_LIKE } from '../lib/zipList';
 import { dateTime } from '../lib/dates';
+import { runAt } from '../lib/runAt';
 const CodeBlock = lazy(() => import('./CodeBlock'));
 const MarkdownView = lazy(() => import('./MarkdownView'));
 
@@ -604,20 +605,12 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
 
   useEffect(() => {
     if (!fileInfo?.expiry_at) return;
-    const now = Date.now();
     const expiryTime = new Date(fileInfo.expiry_at).getTime();
-    const timeUntilExpiry = expiryTime - now;
-
-    if (timeUntilExpiry <= 0) {
+    if (expiryTime <= Date.now()) {
       onPageChange('library');
       return;
     }
-
-    const id = setTimeout(() => {
-      onPageChange('library');
-    }, timeUntilExpiry);
-
-    return () => clearTimeout(id);
+    return runAt(expiryTime, () => onPageChange('library'));
   }, [fileInfo, onPageChange]);
 
   // ZIP contents are read from the archive's index by ArchiveView (Range requests); the server

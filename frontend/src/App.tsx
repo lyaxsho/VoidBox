@@ -52,6 +52,7 @@ import { syncTelegram } from './lib/telegramFiles';
 import RouteMetadata from './components/RouteMetadata';
 import { useFolders, createFolder, refreshFolders, clearFolders } from './lib/folders';
 import { folderErrorMessage, isLive } from './lib/folderCopy';
+import { runAt } from './lib/runAt';
 import Modal from './components/Modal';
 
 const PoliciesPage = lazy(() => import('./components/PoliciesPage'));
@@ -458,22 +459,19 @@ function App() {
     const nextExpiryTime = Math.min(
       ...futureExpiringFiles.map((f) => new Date(f.expiry_at!).getTime())
     );
-    const timeUntilExpiry = nextExpiryTime - now;
 
     const expiringFiles = futureExpiringFiles.filter(
       (f) => new Date(f.expiry_at!).getTime() === nextExpiryTime
     );
 
-    const id = setTimeout(() => {
+    return runAt(nextExpiryTime, () => {
       expiringFiles.forEach((f) => {
         toast.error(`"${f.name}" has expired and has been deleted.`);
       });
       if (userIdRef.current) {
         fetchRef.current(userIdRef.current).catch(() => {});
       }
-    }, Math.max(0, timeUntilExpiry));
-
-    return () => clearTimeout(id);
+    });
   // fetchRef and toast are stable references.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, user?.id]);
