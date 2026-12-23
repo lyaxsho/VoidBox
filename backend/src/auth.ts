@@ -17,6 +17,7 @@ import {
 } from './jwtAuth.js';
 import { openDriveChannel, withChannelLock } from './channelRecovery.js';
 import { resumeSecurePushes } from './telegramPush.js';
+import { cancelQr, finishQr, startQr, waitQr } from './telegramQr.js';
 import { sendEmailCode, sendPasswordResetEmail } from './email.js';
 
 const router = Router();
@@ -378,6 +379,78 @@ router.patch('/secure-upload', async (req, res) => {
 
 // ——— Link Telegram (for Secure Upload) ———
 
+class LinkRefused extends Error {}
+
+/** A client that just signed in to Telegram: make that account this user's linked one. Closes the client. */
+async function finishLink(client: TelegramClient, userAuth: any, userId: string) {
+  try {
+    const telegramId =
+      typeof userAuth.id === 'bigint' ? Number(userAuth.id) : Number(userAuth.id);
+
+    const other = await User.findOne({ telegram_id: telegramId, _id: { $ne: userId } });
+    if (other) {
+      await client.invoke(new Api.auth.LogOut()).catch(() => {}); // don't leave a login nobody uses
+      throw new LinkRefused('This Telegram account is already linked elsewhere');
+    }
+
+    let channelId: number | undefined;
+    const existing = await User.findById(userId);
+    channelId = existing?.channel_id;
+
+    // The saved channel may be gone, or belong to another Telegram account than the one just linked.
+    // On a network or flood error it stays as it is; the next upload checks it again.
+    const savedId = channelId;
+    try {
+      const ch = await withChannelLock(userId, () => openDriveChannel(client, savedId));
+      channelId = ch.channelId;
+      console.log(`[link-telegram] VoidBox Drive channel ${ch.how}: ${channelId}`);
+    } catch (channelErr) {
+      console.error('Failed to resolve or create VoidBox Drive channel:', channelErr);
+    }
+
+    const sessionStr = (client.session as StringSession).save();
+
+    // Download profile photo via gramjs (most reliable — works for all accounts)
+    let photoDataUrl: string | undefined;
+    try {
+      const photoBuffer = await client.downloadProfilePhoto(userAuth) as Buffer | null | undefined;
+      if (photoBuffer && photoBuffer.length > 0) {
+        photoDataUrl = `data:image/jpeg;base64,${photoBuffer.toString('base64')}`;
+      }
+    } catch (photoErr) {
+      console.warn('[telegram-link] profile photo download failed:', photoErr);
+    }
+
+    const userUpdateFields: Record<string, any> = {
+      telegram_id: telegramId,
+      channel_id: channelId,
+      telegram_session: sessionStr,  // Persist session so re-login still enables secure upload
+    };
+    if (userAuth.username) userUpdateFields.username = userAuth.username;
+    if (photoDataUrl) userUpdateFields.photo_url = photoDataUrl;
+
+    const updateQuery: Record<string, any> = {
+      $set: userUpdateFields,
+    };
+    if (channelId) {
+      updateQuery.$addToSet = { channel_ids: { $each: [savedId, channelId].filter(Boolean) } };
+    }
+
+    await User.updateOne(
+      { _id: userId },
+      updateQuery
+    );
+
+    const user = await User.findById(userId);
+    const linked = await issueTokenForUser(user!, sessionStr);
+    // Uploads that were waiting for this go on without being sent again.
+    if (user!.secure_push_pause) resumeSecurePushes(userId).catch((err) => console.error('[link-telegram] resume failed:', err?.message));
+    return linked;
+  } finally {
+    await client.destroy().catch(() => {});
+  }
+}
+
 router.post('/link-telegram/sendCode', async (req, res) => {
   try {
     const auth = extractAuth(req);
@@ -495,74 +568,69 @@ router.post('/link-telegram/verify', async (req, res) => {
       return res.status(400).json({ error: 'Telegram verification failed' });
     }
 
-    const telegramId =
-      typeof userAuth.id === 'bigint' ? Number(userAuth.id) : Number(userAuth.id);
-
-    const other = await User.findOne({ telegram_id: telegramId, _id: { $ne: auth.id } });
-    if (other) {
-      await client.disconnect();
-      return res.status(409).json({ error: 'This Telegram account is already linked elsewhere' });
-    }
-
-    let channelId: number | undefined;
-    const existing = await User.findById(auth.id);
-    channelId = existing?.channel_id;
-
-    // The saved channel may be gone, or belong to another Telegram account than the one just linked.
-    // On a network or flood error it stays as it is; the next upload checks it again.
-    const savedId = channelId;
-    try {
-      const ch = await withChannelLock(auth.id, () => openDriveChannel(client, savedId));
-      channelId = ch.channelId;
-      console.log(`[link-telegram] VoidBox Drive channel ${ch.how}: ${channelId}`);
-    } catch (channelErr) {
-      console.error('Failed to resolve or create VoidBox Drive channel:', channelErr);
-    }
-
-    const sessionStr = (client.session as StringSession).save();
-
-    // Download profile photo via gramjs (most reliable — works for all accounts)
-    let photoDataUrl: string | undefined;
-    try {
-      const photoBuffer = await client.downloadProfilePhoto(userAuth) as Buffer | null | undefined;
-      if (photoBuffer && photoBuffer.length > 0) {
-        photoDataUrl = `data:image/jpeg;base64,${photoBuffer.toString('base64')}`;
-      }
-    } catch (photoErr) {
-      console.warn('[telegram-link] profile photo download failed:', photoErr);
-    }
-
-    await client.disconnect();
-
-    const userUpdateFields: Record<string, any> = {
-      telegram_id: telegramId,
-      channel_id: channelId,
-      telegram_session: sessionStr,  // Persist session so re-login still enables secure upload
-    };
-    if (userAuth.username) userUpdateFields.username = userAuth.username;
-    if (photoDataUrl) userUpdateFields.photo_url = photoDataUrl;
-
-    const updateQuery: Record<string, any> = {
-      $set: userUpdateFields,
-    };
-    if (channelId) {
-      updateQuery.$addToSet = { channel_ids: { $each: [savedId, channelId].filter(Boolean) } };
-    }
-
-    await User.updateOne(
-      { _id: auth.id },
-      updateQuery
-    );
-
-    const user = await User.findById(auth.id);
-    const { token, user: u } = await issueTokenForUser(user!, sessionStr);
-    res.json({ token, user: u });
-    // Uploads that were waiting for this go on without being sent again.
-    if (user!.secure_push_pause) resumeSecurePushes(auth.id).catch((err) => console.error('[link-telegram] resume failed:', err?.message));
+    res.json(await finishLink(client, userAuth, auth.id));
   } catch (err: any) {
+    if (err instanceof LinkRefused) return res.status(409).json({ error: err.message });
     console.error('link verify error:', err);
+    if (err.errorMessage === 'PASSWORD_HASH_INVALID') return res.status(400).json({ error: "That password didn't match. Check it and try again." });
     res.status(500).json({ error: err.errorMessage || 'Failed to link Telegram' });
   }
+});
+
+// ——— Link Telegram by QR code (telegramQr.ts). An account with a password goes on in /link-telegram/verify. ———
+
+const linkTempToken = (session: string, linkUserId: string) => jwt.sign({ session, linkUserId }, TEMP_TOKEN_SECRET, { expiresIn: '10m' });
+/** Links in progress and their answers: a repeated question (lost answer) gets the same one. */
+const qrLinks = new Map<string, ReturnType<typeof finishLink>>();
+
+router.post('/link-telegram/qr', async (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  try {
+    const { id, now } = await startQr(auth.id, createTelegramClient(), { id: TG_API_ID, hash: TG_API_HASH });
+    if (now.state !== 'waiting') { cancelQr(auth.id, id); throw new Error(now.state); }
+    res.json({ id, url: now.url });
+  } catch (err: any) {
+    console.error('link qr error:', err?.message);
+    res.status(502).json({ error: "Couldn't get a code from Telegram. Try again, or use your phone number." });
+  }
+});
+
+/** Long poll: { id, url } (the code on screen) → what changed, or the same state after 20 s. */
+router.post('/link-telegram/qr/wait', async (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  const id = String(req.body?.id ?? '');
+  const key = `${auth.id}:${id}`;
+  try {
+    if (!qrLinks.has(key)) {
+      const now = await waitQr(auth.id, id, String(req.body?.url ?? ''));
+      if (!now) { if (!qrLinks.has(key)) return res.json({ state: 'expired' }); }
+      else if (now.state === 'waiting') return res.json(now);
+      else if (now.state === 'failed') { cancelQr(auth.id, id); return res.json(now); }
+      else if (now.state === 'password') return res.json({ state: 'password', tempToken: linkTempToken(now.session, auth.id) });
+      else if (!qrLinks.has(key)) {
+        finishQr(auth.id, id);
+        const link = finishLink(now.client, now.user, auth.id);
+        link.catch(() => {}); // reported to the next question
+        qrLinks.set(key, link);
+        setTimeout(() => qrLinks.delete(key), 2 * 60_000).unref();
+        return res.json({ state: 'linking' }); // scanned: the app says so and asks once more
+      }
+    }
+    res.json({ state: 'linked', ...(await qrLinks.get(key)!) });
+  } catch (err: any) {
+    if (err instanceof LinkRefused) return res.json({ state: 'failed', error: err.message });
+    console.error('link qr wait error:', err);
+    res.json({ state: 'failed', error: 'Failed to link Telegram. Get a new code and try again.' });
+  }
+});
+
+router.delete('/link-telegram/qr/:id', (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Authentication required' });
+  cancelQr(auth.id, req.params.id);
+  res.status(204).end();
 });
 
 router.post('/sendCode', (_req, res) => {
