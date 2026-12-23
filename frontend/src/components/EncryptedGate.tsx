@@ -35,7 +35,7 @@ export default function EncryptedGate({ what, info, slug, compact, onOpen }: {
       <div className="vbm-inherit flex w-full max-w-[380px] flex-col items-center gap-3 text-center">
         <span className="grid h-14 w-14 place-items-center rounded-[18px] border border-black/[0.08] bg-black/[0.05] dark:border-white/[0.08] dark:bg-white/[0.06]"><Lock size={24} /></span>
         <h1 className="font-serif text-[30px] font-normal leading-tight">{what === 'folder' ? 'This folder is locked' : 'This file is encrypted'}</h1>
-        <p className="text-[14px] text-black/60 dark:text-white/60">{broken ? 'It can’t be opened with your key. Reload the page to try again.' : mine ? 'Unlock with your passphrase to see what’s inside. It’s decrypted on this device only.'
+        <p className="text-[14px] text-black/60 dark:text-white/60">{broken ? 'It can’t be opened with your key. Reload the page to try again.' : mine ? 'Your passphrase unlocks all your encrypted folders at once. Files are decrypted on this device only.'
           : info?.enc_slot ? 'Enter the passphrase its owner gave you. It’s decrypted on this device only.'
           : 'Its owner hasn’t set a passphrase for it yet, so nobody else can open it. Ask them for one.'}</p>
         {mine && !broken && <PrimaryAction type="button" className="mt-2" disabled={busy} onClick={() => void unlock()}>Unlock</PrimaryAction>}

@@ -303,5 +303,11 @@ html:not(.dark) .vbl-card { background: rgba(0,0,0,.02); }
 .vbm-check:has(input:disabled) { opacity: .55; cursor: default; }
 .vbm-facts { display: grid; gap: 6px; padding-left: 16px; list-style: disc; font-size: 12.5px; line-height: 1.5; color: var(--vbm-muted); }
 .vbm-area { width: 100%; padding: 11px 13px; border-radius: 14px; border: 1px solid var(--vbm-line, rgba(128,128,128,.3)); background: transparent; color: inherit; font-size: 14.5px; line-height: 1.5; resize: none; }
+.vbm-strength { display: grid; gap: 7px; margin-top: -4px; font-size: 12.5px; line-height: 1.45; color: var(--vbm-muted); }
+.vbm-strength b { font-weight: 500; color: var(--vbm-ink); }
+.vbm-strength-bars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.vbm-strength-bars i { height: 4px; border-radius: 4px; background: var(--vbm-chip); }
+.vbm-strength-bars i.on { background: #a89de9; }
+.vbm-strength[data-level="0"] i.on { background: var(--vbm-danger); }
 .vbm-area:focus { outline: none; border-color: #a89de9; box-shadow: 0 0 0 3px rgba(168,157,233,.28); }
 .vbm-select { height: 32px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--vbm-line, rgba(128,128,128,.3)); background: var(--vbm-surface); color: var(--vbm-ink); font-size: 12.5px; }

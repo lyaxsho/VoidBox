@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import * as V from '../src/lib/vault/crypto.ts';
 import * as K from '../src/lib/vault/keys.ts';
 import { ownSize, withoutLocked } from '../src/lib/vault/index.ts';
+import { passStrength } from '../src/lib/vault/strength.ts';
 
 const master = V.random(32);
 const bytes = (n: number) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + (i >> 8)) & 255; return b; };
@@ -85,6 +86,13 @@ test('sealed text (note drafts) opens only with the same key, unchanged', async 
 
 test('a locked file shows its own size, not the stored one', () => {
   for (const n of [0, 1, 206, V.CHUNK - 1, V.CHUNK, V.CHUNK + 1, 5 * V.CHUNK + 7, 3 * 1024 ** 3]) assert.equal(ownSize(V.storedSize(n)), n);
+});
+
+test('passphrase strength: shortcuts score low, several words score high', () => {
+  const level = (s: string) => passStrength(s).level;
+  for (const s of ['', 'short', 'aaaaaaaaaaaaaaaaaaaa', '1234567890', 'qwertyuiop12', 'password123', 'Password1234!', 'voidbox2026', 'abcabcabcabcabc']) assert.equal(level(s), 0, s);
+  for (const s of ['harbor violet kettle', 'mint2Rocket!']) assert.ok(level(s) >= 1 && level(s) <= 2, `${s} ${level(s)}`);
+  for (const s of ['harbor violet kettle mustard orbit', 'tR9#vLq2!mXz8@Kw']) assert.equal(level(s), 3, s);
 });
 
 test('while locked, lists that mix folders leave encrypted ones out', () => {

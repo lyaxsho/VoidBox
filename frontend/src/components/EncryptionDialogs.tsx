@@ -6,6 +6,7 @@ import { AlertTriangle, Check, Copy, Download, Eye, EyeOff, KeyRound, Lock, Uplo
 import { useToast } from './Toast';
 import { VAULT_DIALOG, engine, openVaultDialog, type VaultDialog } from '../lib/vault';
 import type { Draft } from '../lib/vault/engine';
+import { passStrength } from '../lib/vault/strength';
 
 export const MIN_PASS = 10;
 const message = (e: unknown, wrong: string) => {
@@ -35,6 +36,18 @@ export function PassField({ id, label, value, onChange, error, hint, autoComplet
 
 const newPassError = (a: string, b: string) => (a.length < MIN_PASS ? `Use at least ${MIN_PASS} characters. A few random words work well.` : a !== b ? 'The two passphrases don’t match.' : '');
 
+/** Says how strong the new passphrase is, in words as well as bars. */
+function StrengthMeter({ pass }: { pass: string }) {
+  const { level, label, tip } = passStrength(pass);
+  if (!pass) return null;
+  return (
+    <div className="vbm-strength" data-level={level}>
+      <span aria-hidden="true" className="vbm-strength-bars">{[0, 1, 2, 3].map((i) => <i key={i} className={i <= level ? 'on' : ''} />)}</span>
+      <p role="status"><b>{label}</b>{tip && `. ${tip}`}</p>
+    </div>
+  );
+}
+
 /** The words and the file: one opens nothing without the other. */
 function RecoveryStep({ phrase, file, done, busy, error, onDone }: { phrase: string; file: Draft['file']; done: string; busy?: boolean; error?: string; onDone: () => void }) {
   const [saved, setSaved] = useState(false), [sure, setSure] = useState(false), [copied, setCopied] = useState(false);
@@ -62,7 +75,7 @@ function RecoveryStep({ phrase, file, done, busy, error, onDone }: { phrase: str
   );
 }
 
-const TITLE: Record<VaultDialog, string> = { setup: 'Set up encrypted folders', unlock: 'Unlock encrypted folders', recover: 'Get back in', change: 'Change passphrase', recovery: 'New recovery file' };
+const TITLE: Record<VaultDialog, string> = { setup: 'Set up encrypted folders', unlock: 'Unlock all encrypted folders', recover: 'Get back in', change: 'Change passphrase', recovery: 'New recovery file' };
 
 function EncryptionDialog({ mode: first, onClose }: { mode: VaultDialog; onClose: (ok: boolean) => void }) {
   const toast = useToast();
@@ -86,7 +99,7 @@ function EncryptionDialog({ mode: first, onClose }: { mode: VaultDialog; onClose
     if (busy) return;
     if (mode === 'setup' || mode === 'change' || mode === 'recover') { const bad = newPassError(next, again); if (bad) return setError({ at: 'next', text: bad }); }
     if (mode === 'setup') void run(async () => { const d = await (await engine()).draftVault(next); if (alive.current) setDraft({ phrase: d.phrase, file: d.file, whole: d }); }, 'form', '');
-    if (mode === 'unlock') void run(async () => { await (await engine()).unlock(pass); onClose(true); }, 'pass', 'That passphrase isn’t right. Check it and try again.');
+    if (mode === 'unlock') void run(async () => { await (await engine()).unlock(pass); onClose(true); }, 'pass', 'That passphrase isn’t right. Try as often as you need: nothing gets locked out or deleted.');
     if (mode === 'change') void run(async () => { await (await engine()).changePassphrase(pass, next); toast.success('Passphrase changed'); onClose(true); }, 'pass', 'Your current passphrase isn’t right. Check it and try again.');
     if (mode === 'recovery') void run(async () => { const r = await (await engine()).newRecovery(pass); if (alive.current) setDraft(r); }, 'pass', 'That passphrase isn’t right. Check it and try again.');
     if (mode === 'recover') {
@@ -117,12 +130,14 @@ function EncryptionDialog({ mode: first, onClose }: { mode: VaultDialog; onClose
           <form className="vbm-stack mt-1" onSubmit={submit} noValidate>
             <p className="vbm-sub">{{
               setup: 'Files you put in an encrypted folder are locked on this device before they’re sent. VoidBox and Telegram only ever hold scrambled data.',
-              unlock: 'Your files are decrypted on this device only.',
+              unlock: 'One passphrase opens every encrypted folder on your account. Files are decrypted on this device only.',
               recover: 'Use your recovery file and its 12 words to choose a new passphrase. Your files stay as they are.',
               change: 'Your files stay as they are; only the passphrase changes.',
               recovery: 'Makes new recovery words and a new file for the same encrypted folders.',
             }[mode]}</p>
+            {mode === 'setup' && <p className="vbm-note"><KeyRound size={16} /><span><b>Before you start:</b> next you’ll save 12 recovery words and a recovery file. If you forget your passphrase, you need both to get back in. Lose either one and your files are gone for good.</span></p>}
             {mode === 'setup' && <ul className="vbm-facts">
+              <li>One passphrase opens all your encrypted folders, now and later. Folders don’t get their own.</li>
               <li>File names, notes and previews are encrypted too. Folder names, tags, dates and sizes are not.</li>
               <li>These folders can’t be downloaded as a ZIP, and videos play as they are, with no converting.</li>
             </ul>}
@@ -142,6 +157,7 @@ function EncryptionDialog({ mode: first, onClose }: { mode: VaultDialog; onClose
             </>}
             {mode !== 'unlock' && mode !== 'recovery' && <>
               <PassField id="enc-new" label={mode === 'setup' ? 'Passphrase' : 'New passphrase'} value={next} focus={mode === 'setup'} error={err('next')} hint={`At least ${MIN_PASS} characters. Not your VoidBox password.`} onChange={(v) => { setNext(v); setError(null); }} disabled={busy} />
+              <StrengthMeter pass={next} />
               <PassField id="enc-again" label="Repeat it" value={again} onChange={(v) => { setAgain(v); setError(null); }} disabled={busy} />
             </>}
             {err('form') && <FieldError>{err('form')}</FieldError>}
