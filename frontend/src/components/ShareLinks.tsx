@@ -100,6 +100,7 @@ export function LinkRow({ link, off, onEdit, onRevoke, onUndo, extra, lead }: {
       <span className="vbm-row-t min-w-0">
         <span className="vbm-row-t1 truncate">{link.label || 'Untitled link'} <span className="vbl-tok">/s/{link.token.slice(0, 6)}…</span></span>
         <span className="vbl-chips">
+          {link.has_password && <span className="vbl-chip accent inline-flex items-center gap-1"><Lock size={11} />Password</span>}
           {link.state !== 'active' ? <span className="vbl-chip">{STATE_LABEL[link.state]}</span>
             : <span className={'vbl-chip' + (soon ? ' warn' : '')}>{link.expires_at ? `Expires ${shortWhen(link.expires_at)}` : 'No expiry'}</span>}
           <span className="vbl-chip">{link.max_downloads ? `${link.downloads}/${link.max_downloads} downloads` : `${link.downloads} download${link.downloads === 1 ? '' : 's'}`}</span>

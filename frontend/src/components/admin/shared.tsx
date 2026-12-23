@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Modal from '../Modal';
 import { AlertTriangle, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Loader, RefreshCw, Search, X } from '../icons';
+import { fullDate } from '../../lib/dates';
 
 export const API_ORIGIN = (import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000/api').replace(/\/api$/, '');
 
@@ -46,11 +47,10 @@ export function formatSize(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
-export const formatDate = (d: string | Date) =>
-  new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+export const formatDate = (d: string | Date) => fullDate(d);
 
 export const formatDateTime = (d: string | Date) =>
-  new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  new Date(d).toLocaleString(undefined, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 export function formatDuration(s: number): string {
   if (s < 60) return `${Math.max(0, Math.round(s))} s`;

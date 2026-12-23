@@ -4,6 +4,7 @@ import { useRef } from 'react';
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Bell, CheckCheck, RefreshCw } from './icons';
+import { dateTime, fullDate } from '../lib/dates';
 
 interface Notification {
   _id: string;
@@ -36,7 +37,7 @@ function formatRelativeTime(dateStr: string): string {
   const diffDays = Math.floor(diffHours / 24);
   if (diffDays === 1) return 'Yesterday';
   if (diffDays < 7) return `${diffDays}d ago`;
-  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  return fullDate(d);
 }
 
 function renderContentWithLinks(content: string) {
@@ -286,13 +287,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                   {selectedNotif.title}
                 </h3>
                 <span className="text-[11px] text-neutral-400 dark:text-neutral-500 block mt-1">
-                  Sent {new Date(selectedNotif.created_at).toLocaleString('en-GB', {
-                    day: '2-digit',
-                    month: 'short',
-                    year: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
+                  Sent {dateTime(selectedNotif.created_at)}
                 </span>
               </div>
 

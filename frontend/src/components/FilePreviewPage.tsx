@@ -26,6 +26,7 @@ import { ArchiveView, CsvView, DocxView, FontView, HeicView, Note, SheetView, Sn
 import { ExtractDialog, isExtractable, type ArchiveSummary } from './ExtractDialog';
 import { useNavigate } from 'react-router-dom';
 import { ZIP_LIKE } from '../lib/zipList';
+import { dateTime } from '../lib/dates';
 const CodeBlock = lazy(() => import('./CodeBlock'));
 const MarkdownView = lazy(() => import('./MarkdownView'));
 
@@ -609,16 +610,6 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   // listing (whole ZIP, 20 MB cap) is only a fallback for archives the browser can't parse.
   const zipFallback = React.useCallback(() => getCachedZipList((file as any).slug || file.id), [file]);
 
-  const formatDate = (date: string | Date) => {
-    return new Intl.DateTimeFormat('en-US', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    }).format(new Date(date));
-  };
-
   const copyQRImage = async () => {
     try {
       const svgEl = document.querySelector('#qr-code-svg-wrap svg') as SVGElement | null;
@@ -865,17 +856,6 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     preview = <SniffView url={streamUrl} size={fileInfo?.size || 0} />;
   }
 
-  const formatLinkExpiry = (dateStr: string) => {
-    return new Intl.DateTimeFormat('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    }).format(new Date(dateStr));
-  };
-
   const fileName: string = nameOverride ?? (fileInfo?.name || file.name);
   const shareUrl = new URL('/file/' + slug, window.location.origin).href;
   const canEdit = Boolean(onUpdateFile);
@@ -978,8 +958,8 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   ) : null;
   const changeExpiry = canEdit ? () => setEditor(editor === 'expiry' ? null : 'expiry') : undefined;
   const sizeText = formatSize(fileInfo?.size ?? file.size);
-  const addedText = fileInfo?.created_at ? formatDate(fileInfo.created_at) : '—';
-  const expiresText = fileInfo?.expiry_at ? formatDate(fileInfo.expiry_at) : 'Never';
+  const addedText = fileInfo?.created_at ? dateTime(fileInfo.created_at) : '—';
+  const expiresText = fileInfo?.expiry_at ? dateTime(fileInfo.expiry_at) : 'Never';
   const extraRows = [
     { label: 'Downloads', value: String(fileInfo?.download_count ?? 0) },
     ...(canEdit ? [{ label: 'Folder', value: file.folder || 'None' }] : []),
@@ -1369,7 +1349,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 <span className="text-sm font-semibold">Link expires in 24 hours</span>
               </div>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                at {formatLinkExpiry(fileInfo.link_expires_at)}
+                at {dateTime(fileInfo.link_expires_at)}
               </p>
             </motion.div>
           </div>

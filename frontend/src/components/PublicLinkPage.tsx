@@ -5,6 +5,7 @@ import { Download, Eye, Lock } from './icons';
 import { PrimaryAction } from './approved/controls';
 import { openPublicLink, publicLinkDownloadUrl, unlockPublicLink, type PublicLink } from '../lib/api';
 import { formatSize } from './DropsList';
+import { fullDate } from '../lib/dates';
 
 const ENDED: Record<string, [string, string]> = {
   expired: ['This link has expired', 'Ask the person who shared it for a new one.'],
@@ -95,7 +96,7 @@ export default function PublicLinkPage() {
           {preview && kind.startsWith('video/') && <video src={preview} controls playsInline className="w-full max-h-[50vh] rounded-2xl bg-black mb-5" />}
           {preview && kind.startsWith('audio/') && <audio src={preview} controls className="w-full mb-5" />}
           <h1 className="font-serif text-[28px] leading-tight break-words [overflow-wrap:anywhere]">{info.name}</h1>
-          <p className="vbm-sub mt-1">{formatSize(info.size)}{info.expires_at ? ` · link ends ${new Date(info.expires_at).toLocaleDateString()}` : ''}
+          <p className="vbm-sub mt-1">{formatSize(info.size)}{info.expires_at ? ` · link ends ${fullDate(info.expires_at)}` : ''}
             {info.downloads_left != null ? ` · ${info.downloads_left} download${info.downloads_left === 1 ? '' : 's'} left` : ''}</p>
           <a href={publicLinkDownloadUrl(token, { grant })} className="vb-primary mt-6 inline-flex w-full justify-center items-center gap-2"><Download size={16} />Download</a>
           <p className="vbm-row-t2 mt-4">Shared with VoidBox. <Link to="/" className="underline">What’s this?</Link></p>

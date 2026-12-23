@@ -6,6 +6,7 @@ import { getDownloadUrl, BASE_URL, getDownloadToken } from '../lib/api';
 import { formatSize } from './DropsList';
 import { ChevronLeft, ChevronRight, X, Play, Pause, Shuffle, Repeat, Info, ArrowRight } from './icons';
 import type { FileItem } from '../types';
+import { dateTime } from '../lib/dates';
 
 type Item = FileItem & { slug: string; has_thumbnail?: boolean };
 const INTERVALS = [2, 3, 5, 10, 20];
@@ -125,7 +126,7 @@ export default function Lightbox({ items, start, onClose, onOpenFile }: { items:
           <aside aria-label="Details" className="vb-glass-strong absolute inset-y-0 right-0 z-10 w-[300px] max-w-[85vw] overflow-y-auto p-5 text-[13.5px] sm:static">
             <h2 className="mb-4 break-words font-serif text-[22px] leading-tight">{f.name}</h2>
             <dl className="grid grid-cols-[90px_1fr] gap-y-2.5 text-white/85">
-              <dt className="text-white/50">Added</dt><dd>{new Date(f.created_at || f.uploadedAt).toLocaleString()}</dd>
+              <dt className="text-white/50">Added</dt><dd>{dateTime(f.created_at || f.uploadedAt)}</dd>
               <dt className="text-white/50">Size</dt><dd>{formatSize(f.size)}</dd>
               {dims && <><dt className="text-white/50">Pixels</dt><dd className="tabular-nums">{dims.w} × {dims.h}</dd></>}
               <dt className="text-white/50">Type</dt><dd>{f.mimetype}</dd>

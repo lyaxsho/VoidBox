@@ -43,6 +43,7 @@ import { shareOrCopy, TEXT_THUMB, fetchSharedWithMe, getDownloadToken, BASE_URL 
 import { openShareDialog } from './ShareDialog';
 import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
+import { shortDate } from '../lib/dates';
 
 export function formatBytes(n: number): string {
   if (!n || n <= 0) return '0 B';
@@ -93,7 +94,7 @@ function relTime(d: string | Date | undefined): string {
   if (h < 24) return `${h} h ago`;
   if (days === 1) return 'Yesterday';
   if (days < 30) return `${days} days ago`;
-  return new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return shortDate(d);
 }
 
 /** Tile shapes survive page switches (and reloads in this tab), so the gallery doesn't jump on return. */

@@ -6,6 +6,7 @@ import { listZip, type ZipEntry } from '../lib/zipList';
 import { Archive, ChevronDown, ChevronRight, Code, File as FileIcon, FileText, Film, FolderOpen, Image as ImageIcon, Music, Search } from './icons';
 import { formatSize } from './DropsList';
 import { ExtractIcon, summarizeZip, type ArchiveSummary } from './ExtractDialog';
+import { fullDate } from '../lib/dates';
 
 const card = 'mx-auto w-full max-w-3xl mb-6 rounded-2xl border border-black/10 dark:border-white/10 overflow-hidden bg-white text-black dark:bg-[#0b0b0d] dark:text-white';
 const bar = 'flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-black/10 dark:border-white/10 text-xs text-black/60 dark:text-white/60';
@@ -212,7 +213,7 @@ function parseDelimited(text: string, delimiter: string, maxRows: number): strin
 
 export function Table({ rows, label, note }: { rows: (string | number | boolean | null | Date)[][]; label: string; note?: string }) {
   const width = Math.max(0, ...rows.map((r) => r.length));
-  const show = (v: unknown) => v == null ? '' : v instanceof Date ? v.toLocaleDateString() : String(v);
+  const show = (v: unknown) => v == null ? '' : v instanceof Date ? fullDate(v) : String(v);
   return (
     <div className={card}>
       <div className={bar}><FileText size={14} /><span className="font-semibold uppercase tracking-wider">{label}</span><span>·</span><span>{rows.length} rows</span>{note && <span className="ml-auto">{note}</span>}</div>

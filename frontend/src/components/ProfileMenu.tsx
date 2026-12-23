@@ -10,6 +10,7 @@ import EncryptionGroup from './EncryptionGroup';
 import OrganisationDialog from './OrganisationDialog';
 import { Link as RouterLink } from 'react-router-dom';
 import { useToast } from './Toast';
+import { fullDate } from '../lib/dates';
 
 interface ProfileMenuProps {
   open: boolean;
@@ -34,14 +35,7 @@ interface ProfileMenuProps {
   stats?: { usedBytes: number; secureBytes: number; drops: number };
 }
 
-function formatDateWithOrdinal(dateString: string) {
-  if (!dateString) return '';
-  const date = new Date(dateString);
-  if (Number.isNaN(date.getTime())) return '';
-  const day = date.getDate();
-  const suffix = day > 3 && day < 21 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[day % 10] ?? 'th';
-  return `${day}${suffix} ${date.toLocaleString('default', { month: 'long' })} ${date.getFullYear()}`;
-}
+const joinedOn = (d: string) => (Number.isNaN(new Date(d).getTime()) ? '' : fullDate(d));
 
 const formatBytes = (n: number) =>
   n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(n >= 100 * 1024 ** 2 ? 0 : 1)} MB` : `${Math.max(0, Math.round(n / 1024))} KB`;
@@ -224,11 +218,11 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
                 </div>
               </div>
             )}
-            {user.createdAt && formatDateWithOrdinal(user.createdAt) && (
+            {user.createdAt && joinedOn(user.createdAt) && (
               <div className="vbm-row">
                 <span className="vbm-ic"><Calendar size={16} /></span>
                 <span className="vbm-row-t"><span className="vbm-row-t1">Member since</span></span>
-                <span className="vbm-sub">{formatDateWithOrdinal(user.createdAt)}</span>
+                <span className="vbm-sub">{joinedOn(user.createdAt)}</span>
               </div>
             )}
           </div>

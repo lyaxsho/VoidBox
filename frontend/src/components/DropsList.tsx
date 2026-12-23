@@ -9,6 +9,7 @@ import { useStableActions } from '../lib/useStableActions';
 import type { FileItem } from '../types';
 import { useFolders } from '../lib/folders';
 import { File as FileIcon, FileText, Film, Music, Archive, Code, Lock, Globe, Star, MoreHorizontal, Link as LinkIcon, Download, Trash2, FolderOpen, Image, Eye, ArrowRight, UserPlus, Pencil, AlertTriangle } from './icons';
+import { shortDate } from '../lib/dates';
 
 interface Props {
   files: FileItem[];
@@ -68,7 +69,7 @@ export function relativeTime(iso?: string | Date): string {
   const d = Math.round(h / 24);
   if (d === 1) return 'Yesterday';
   if (d < 7) return `${d} days ago`;
-  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(new Date(t));
+  return shortDate(t);
 }
 
 /** "in 20 h" / "in 6 days" / "Never", plus whether it is urgent (under 12 h). */

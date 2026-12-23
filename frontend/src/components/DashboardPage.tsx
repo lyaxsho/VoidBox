@@ -79,7 +79,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
     const days = Array.from({ length: 7 }, (_, i) => {
       const start = startOfToday.getTime() - (6 - i) * DAY;
       const bytes = live.filter((f) => created(f) >= start && created(f) < start + DAY).reduce((s, f) => s + (f.size || 0), 0);
-      return { label: new Intl.DateTimeFormat('en', { weekday: 'short' }).format(new Date(start)), bytes, today: i === 6 };
+      return { label: new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(new Date(start)), bytes, today: i === 6 };
     });
     // Starred folders first, then the fullest (drops anywhere inside).
     const totals = (id: string) => subtreeTotals(tree.folders, id);
