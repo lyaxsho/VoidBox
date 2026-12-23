@@ -26,6 +26,7 @@ import { uploadResumable, ResumableUnsupported, forgetResumable, discardResumabl
 import { EXPIRY_PRESETS, EXPIRY_WORDS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import type { User } from '../hooks/useAuth';
 import { useToast } from './Toast';
+import { fullDate } from '../lib/dates';
 import { getDupMode, setDupMode, knownSizes, hashFile, lookupDuplicate, copyDrop, type DupMatch, type DupMode } from '../lib/organize';
 
 const expiryChoices: ExpiryPreset[] = [
@@ -1142,6 +1143,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
           const trace = ['File received', stage === 'pending' ? 'Waiting for Telegram storage' : 'Sending to Telegram storage'];
           if (stage === 'done') trace.push('Storage confirmed');
           if (stage === 'failed') { removed = true; trace.push('Telegram storage failed'); }
+          if (stage === 'done') refreshDropsSoon(); // its content hash exists only now (Duplicates, My Drops)
           settle(slug, { backendTrace: trace, ...(mode && { secure: mode === 'secure' }), held: stage === 'pending' && Boolean(progress?.paused), status: stage === 'done' ? 'done' : stage === 'failed' ? 'error' : 'processing',
             error: stage === 'failed' ? 'Telegram storage failed. The drop was not saved.' : undefined });
         } catch { /* Retry observation on the next poll. */ }
@@ -1243,6 +1245,13 @@ const UploadPage: React.FC<UploadPageProps> = ({
     }
     prevQueueLen.current = queue.length;
   }, [queue]);
+
+  // A question about a copy looks like a stalled upload when it is off screen: bring the first one into view.
+  const askingId = queue.find((it) => it.status === 'asking')?.id;
+  useEffect(() => {
+    if (askingId) queueSectionRef.current?.querySelector(`[data-queue-item="${askingId}"]`)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askingId]);
 
   // Ticker to force re-render every second for live speed/ETA updates
   const [, setTick] = useState(0);
@@ -1660,7 +1669,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 const failed = item.status === 'error';
                 const RowIcon = t.startsWith('video/') ? Film : t.startsWith('image/') ? ImageIcon : t.startsWith('text/') ? FileText : FileIcon;
                 return (
-                  <div
+                  <div data-queue-item={item.id}
                     className="grid grid-cols-[56px_minmax(0,1fr)_auto] lg:grid-cols-[72px_minmax(0,1.2fr)_minmax(0,1.3fr)_auto_86px] items-center gap-x-3 gap-y-1.5 lg:gap-4 px-3 lg:px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.06]">
                     {/* Real preview at a readable size; a quiet shimmer while it is generated. */}
                     <div className={`row-span-3 self-start lg:row-span-1 lg:self-auto w-[56px] h-[44px] lg:w-[72px] lg:h-[54px] overflow-hidden rounded-[12px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] border ${failed ? 'border-danger' : 'border-black/[0.06] dark:border-white/[0.08]'} ${item.thumbnailPending && !reduce ? 'animate-pulse' : ''}`}>
@@ -1780,15 +1789,17 @@ export default UploadPage;
 function DupAsk({ item, onAnswer }: { item: { id: string; dup?: { match: DupMatch } }; onAnswer: (id: string, a: 'instant' | 'skip' | 'upload', forRest: boolean) => void }) {
   const [rest, setRest] = useState(false);
   const m = item.dup!.match;
+  const added = [`In ${m.folder_name ?? 'My Drops'}`, m.created_at && `added ${fullDate(m.created_at)}`].filter(Boolean).join(', ');
   const btn = '!min-h-[40px] sm:!min-h-8 h-10 sm:h-8 px-3 rounded-[10px] text-[12.5px] font-medium inline-flex items-center gap-1.5';
   return (
     <span className="flex flex-col gap-2 whitespace-normal">
-      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="flex flex-col items-start gap-1">
         <span className="inline-flex h-[22px] items-center gap-1 rounded-full border border-[#b26b00]/40 px-2 text-[11.5px] font-medium text-[#b26b00] dark:border-[#f5b14c]/40 dark:text-[#f5b14c]"><Duplicate size={11} aria-hidden="true" />Already in your vault</span>
-        <span className="min-w-0 [overflow-wrap:anywhere]">as “{m.name}”{m.folder_name ? <> in {m.folder_name}</> : null}</span>
+        <span className="mt-1 min-w-0 text-[14px] text-black dark:text-white [overflow-wrap:anywhere]">Same contents as <b className="font-medium">{m.name}</b></span>
+        <span className="min-w-0 text-[12.5px] [overflow-wrap:anywhere]">{added}</span>
       </span>
       <span className="flex flex-wrap items-center gap-1.5">
-        <button type="button" onClick={() => onAnswer(item.id, 'instant', rest)} className={`${btn} text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105`}><Zap size={13} aria-hidden="true" />Add instantly</button>
+        <button type="button" onClick={() => onAnswer(item.id, 'instant', rest)} className={`${btn} text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105`}><Zap size={13} aria-hidden="true" />Add a copy instantly</button>
         <button type="button" onClick={() => onAnswer(item.id, 'skip', rest)} className={`${btn} border border-black/10 dark:border-white/12 text-black/80 dark:text-white/80 hover:bg-black/[0.05] dark:hover:bg-white/[0.07]`}>Skip</button>
         <button type="button" onClick={() => onAnswer(item.id, 'upload', false)} className={`${btn} border border-black/10 dark:border-white/12 text-black/80 dark:text-white/80 hover:bg-black/[0.05] dark:hover:bg-white/[0.07]`}>Upload anyway</button>
         <label className="ml-1 inline-flex min-h-10 sm:min-h-0 items-center gap-1.5 text-[12px] text-black/55 dark:text-white/55 cursor-pointer">

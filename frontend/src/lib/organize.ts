@@ -27,7 +27,7 @@ export const SMART_VIEWS: { id: SmartView; label: string; sub: string }[] = [
   { id: 'recent', label: 'Recent', sub: 'Added in the last 7 days' },
   { id: 'large', label: 'Large', sub: 'Over 100 MB, largest first' },
   { id: 'old', label: 'Old', sub: 'Added over a year ago' },
-  { id: 'duplicates', label: 'Duplicates', sub: 'Same file more than once' },
+  { id: 'duplicates', label: 'Duplicates', sub: 'Same contents, any name' },
   { id: 'untagged', label: 'Untagged', sub: 'Drops without tags' },
 ];
 const DAY = 86_400_000;
