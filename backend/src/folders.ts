@@ -13,7 +13,7 @@ import { Router, type Request, type Response } from 'express';
 import mongoose, { Schema } from 'mongoose';
 import { createRequire } from 'module';
 import jwt from 'jsonwebtoken';
-import { File, User, UserFile } from './models.js';
+import { File, User, UserFile, liveDropStages } from './models.js';
 import { extractAuth, buildJwtPayload, JWT_SECRET } from './jwtAuth.js';
 import { roleFor } from './sharing.js';
 import { purgeDate } from './trash.js';
@@ -178,13 +178,15 @@ function requireAuth(req: Request, res: Response) {
   return auth;
 }
 
-// GET /folders — the whole tree, flat, with counts (drops directly inside, not trashed).
+// GET /folders — the whole tree, flat, with counts (drops directly inside, not trashed or expired).
 router.get('/folders', safe(async (req, res) => {
   const auth = requireAuth(req, res); if (!auth) return;
   const [folders, counts] = await Promise.all([
     Folder.find({ user_id: auth.id }).sort({ name_key: 1 }).lean(),
     UserFile.aggregate([
       { $match: { user_id: auth.id, trashed_at: null, folder_id: { $exists: true, $ne: null } } },
+      { $project: { slug: 1, folder_id: 1, size: 1, expiry_at: 1 } },
+      ...liveDropStages(),
       { $group: { _id: '$folder_id', n: { $sum: 1 }, bytes: { $sum: '$size' } } },
     ]),
   ]);

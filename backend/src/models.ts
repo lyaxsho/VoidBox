@@ -296,3 +296,14 @@ const notificationSchema = new Schema<INotification>({
 
 export const Notification = mongoose.model<INotification>('Notification', notificationSchema);
 
+/** Aggregation over UserFile rows: keeps the ones that haven't expired. The File record (joined as
+ *  `fileMeta`) has the current expiry; the row's own copy counts only when that record is gone. */
+export const liveDropStages = (now = new Date()): mongoose.PipelineStage.FacetPipelineStage[] => [
+  { $lookup: { from: File.collection.name, localField: 'slug', foreignField: 'slug', as: 'fileMeta' } },
+  { $set: { expiry_at: { $cond: [
+    { $gt: [{ $size: '$fileMeta' }, 0] },
+    { $ifNull: [{ $arrayElemAt: ['$fileMeta.expiry_at', 0] }, null] },
+    '$expiry_at',
+  ] } } },
+  { $match: { $or: [{ expiry_at: null }, { expiry_at: { $gt: now } }] } },
+];

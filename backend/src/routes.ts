@@ -36,7 +36,7 @@ import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MA
 import { sendShareInvite } from './email.js';
 import { queueProbes } from './mediaLibrary.js';
 import { getTracks, subtitleFile, subtitleStatus, streamConverted, dropMedia } from './media.js';
-import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, bytesSharedElsewhere, type IUser } from './models.js';
+import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, bytesSharedElsewhere, liveDropStages, type IUser } from './models.js';
 import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
 import { registerBgUpload, failBgUpload } from './bgUploadStore.js';
 import crypto from 'crypto';
@@ -1115,17 +1115,11 @@ router.get('/mydrops', mydropsLimiter, async (req, res) => {
     const lite = req.query.lite === '1';
     const files = await UserFile.aggregate([
       { $match: { user_id: auth.id, trashed_at: null } },
-      { $lookup: { from: File.collection.name, localField: 'slug', foreignField: 'slug', as: 'fileMeta' } },
       ...(lite ? [
         { $set: { has_thumbnail: { $gt: [{ $strLenBytes: { $ifNull: ['$thumbnail', ''] } }, 0] }, has_enc_thumb: { $gt: ['$enc_thumb', null] }, has_passphrase: { $gt: ['$enc_slot', null] } } },
         { $unset: ['thumbnail', 'enc_thumb', 'enc_slot'] },
       ] : []),
-      { $set: { expiry_at: { $cond: [
-        { $gt: [{ $size: '$fileMeta' }, 0] },
-        { $ifNull: [{ $arrayElemAt: ['$fileMeta.expiry_at', 0] }, null] },
-        '$expiry_at',
-      ] } } },
-      { $match: { $or: [{ expiry_at: null }, { expiry_at: { $gt: new Date() } }] } },
+      ...liveDropStages(),
       { $set: {
         access: { $ifNull: [{ $arrayElemAt: ['$fileMeta.access', 0] }, { $cond: [{ $eq: ['$storage_mode', 'standard'] }, 'link', 'restricted'] }] },
         shared_count: { $size: { $ifNull: [{ $arrayElemAt: ['$fileMeta.shared_with', 0] }, []] } },
