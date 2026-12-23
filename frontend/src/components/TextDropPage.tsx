@@ -277,7 +277,7 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
             </div>
 
             {/* Phones/tablets: the Save action floats above the fixed bottom nav (or the keyboard while typing). */}
-            <div className="flex flex-col gap-2 max-lg:fixed max-lg:inset-x-4 max-lg:z-30 max-lg:bottom-[calc(env(safe-area-inset-bottom)+84px)] [html.vb-typing_&]:max-lg:bottom-[calc(env(safe-area-inset-bottom)+12px)] max-lg:rounded-[30px] max-lg:p-1.5 max-lg:bg-white/80 max-lg:dark:bg-black/70 max-lg:backdrop-blur-xl max-lg:shadow-[0_10px_30px_-12px_rgba(0,0,0,0.35)]">
+            <div onMouseDown={(e) => e.preventDefault() /* keeps the text focused: losing it moves this bar, and the tap would miss */} className="flex flex-col gap-2 max-lg:fixed max-lg:inset-x-4 max-lg:z-30 max-lg:bottom-[calc(env(safe-area-inset-bottom)+84px)] [html.vb-typing_&]:max-lg:bottom-[calc(env(safe-area-inset-bottom)+12px)] max-lg:rounded-[30px] max-lg:p-1.5 max-lg:bg-white/80 max-lg:dark:bg-black/70 max-lg:backdrop-blur-xl max-lg:shadow-[0_10px_30px_-12px_rgba(0,0,0,0.35)]">
               <PrimaryAction type="button" onClick={handleSave} disabled={!content.trim() || saving} className="w-full"
                 style={theme === 'light' ? (!content.trim() || saving
                   ? { background: '#ececf0', color: 'rgba(0,0,0,0.42)', boxShadow: 'none', opacity: 1 }
