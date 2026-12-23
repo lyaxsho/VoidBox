@@ -199,6 +199,9 @@ const Sidebar: React.FC<SidebarProps> = ({
   const itemRefs = useRef<(HTMLElement | null)[]>([]);
   const [hot, setHot] = useState(-1);
 
+  /** The item that had focus when the window was left. */
+  const leftFrom = useRef<HTMLElement | null>(null);
+
   const show = (i: number, y: number) => {
     setHot(i);
     if (wide || expanded || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -319,8 +322,16 @@ const Sidebar: React.FC<SidebarProps> = ({
               className: `vb-spine-item ${hot === i ? 'is-hot' : ''}`,
               style: { top: i * STEP },
               'aria-label': wide ? undefined : it.label,
-              onFocus: () => show(i, i * STEP + CENTER),
-              onBlur: reset,
+              // Keyboard focus only, and not the focus a browser gives back when you return to the window.
+              onFocus: (e: React.FocusEvent<HTMLElement>) => {
+                const returned = leftFrom.current === e.currentTarget;
+                leftFrom.current = null;
+                if (!returned && e.currentTarget.matches(':focus-visible')) show(i, i * STEP + CENTER);
+              },
+              onBlur: (e: React.FocusEvent<HTMLElement>) => {
+                leftFrom.current = document.activeElement === e.currentTarget ? e.currentTarget : null;
+                if (!hover) reset();
+              },
             };
             const inner = (
               <>
@@ -333,7 +344,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             return (
               <Link key={it.id} to={it.href!} ref={(el) => { itemRefs.current[i] = el; }} {...common}
                 aria-current={active ? 'page' : undefined}
-                onClick={() => setPending(it.id as PageType)}>{inner}</Link>
+                onClick={(e) => { setPending(it.id as PageType); if (e.detail) e.currentTarget.blur(); }}>{inner}</Link>
             );
         })}
       </nav>
