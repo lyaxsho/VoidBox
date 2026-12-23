@@ -284,9 +284,9 @@ export function DocxView({ url }: { url: string }) {
   useEffect(() => {
     if (!data) return;
     let live = true;
-    import('mammoth/mammoth.browser.min.js')
-      .then((m: any) => (m.default || m).convertToHtml({ arrayBuffer: data }))
-      .then((r: { value: string }) => { if (live) setHtml(r.value); })
+    Promise.all([import('mammoth/mammoth.browser.min.js'), import('../lib/safeHtml')])
+      .then(async ([m, { safeHtml }]: any[]) => safeHtml((await (m.default || m).convertToHtml({ arrayBuffer: data })).value))
+      .then((clean: string) => { if (live) setHtml(clean); })
       .catch((err: any) => { if (live) setFail(String(err?.message || err)); });
     return () => { live = false; };
   }, [data]);
@@ -295,7 +295,7 @@ export function DocxView({ url }: { url: string }) {
   return (
     <div className={card}>
       <div className={bar}><FileText size={14} /><span className="font-semibold uppercase tracking-wider">Word document</span><span className="ml-auto">Layout simplified</span></div>
-      {/* mammoth escapes the text it extracts and emits only structural tags. */}
+      {/* mammoth does not check links in the document, so its HTML is cleaned first (lib/safeHtml). */}
       <div className="markdown-body prose prose-sm max-h-[70vh] max-w-none overflow-auto p-6 dark:prose-invert" dangerouslySetInnerHTML={{ __html: html || '<p>This document has no text.</p>' }} />
     </div>
   );

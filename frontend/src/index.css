@@ -172,7 +172,7 @@ button, a, [role='button'], input, textarea, select {
   background: rgba(0, 0, 0, 0.06);
 }
 .dark .markdown-body code { background: rgba(255, 255, 255, 0.08); }
-.markdown-body pre.md-code {
+.markdown-body pre {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.85rem;
   padding: 0.85rem 1rem;
@@ -182,9 +182,10 @@ button, a, [role='button'], input, textarea, select {
   overflow-x: auto;
   line-height: 1.5;
 }
-.dark .markdown-body pre.md-code { background: rgba(255, 255, 255, 0.05); }
-.markdown-body pre.md-code code { background: transparent; padding: 0; font-size: inherit; }
-.markdown-body a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; }
+.dark .markdown-body pre { background: rgba(255, 255, 255, 0.05); }
+.markdown-body pre code { background: transparent; padding: 0; font-size: inherit; }
+.markdown-body a:not([href]) { text-decoration: none; }
+.markdown-body a[href] { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; }
 .markdown-body blockquote {
   margin: 0.7rem 0;
   padding: 0.4rem 1rem;
@@ -195,6 +196,16 @@ button, a, [role='button'], input, textarea, select {
 .dark .markdown-body blockquote { border-left-color: rgba(255, 255, 255, 0.18); }
 .markdown-body strong { font-weight: 700; }
 .markdown-body em { font-style: italic; }
+.markdown-body { overflow-wrap: anywhere; }
+.markdown-body table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0.9rem 0; font-size: 0.9375em; overflow-wrap: normal; }
+.markdown-body th, .markdown-body td { border: 1px solid rgba(0, 0, 0, 0.14); padding: 0.4rem 0.75rem; text-align: left; }
+.markdown-body [align="right"] { text-align: right; } .markdown-body [align="center"] { text-align: center; }
+.markdown-body th { font-weight: 600; background: rgba(0, 0, 0, 0.04); }
+.dark .markdown-body th, .dark .markdown-body td { border-color: rgba(255, 255, 255, 0.16); }
+.dark .markdown-body th { background: rgba(255, 255, 255, 0.06); }
+.markdown-body li:has(> input[type="checkbox"]), .markdown-body li:has(> p > input[type="checkbox"]) { list-style: none; margin-left: -1.35rem; }
+.markdown-body input[type="checkbox"] { margin-right: 0.5rem; vertical-align: -0.1em; accent-color: #b9b1f5; }
+.markdown-body hr { border: 0; border-top: 1px solid rgba(127, 127, 127, 0.3); margin: 1.2rem 0; }
 @layer components {
 /* ── Liquid glass ─────────────────────────────────────────────────────────────
    One material for everything that floats over content (bars, nav, menus,

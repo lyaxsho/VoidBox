@@ -27,6 +27,7 @@ import { ExtractDialog, isExtractable, type ArchiveSummary } from './ExtractDial
 import { useNavigate } from 'react-router-dom';
 import { ZIP_LIKE } from '../lib/zipList';
 const CodeBlock = lazy(() => import('./CodeBlock'));
+const MarkdownView = lazy(() => import('./MarkdownView'));
 
 const CODE_EXTS = new Set([
   'md','markdown','html','htm','css','scss','less','sass',
@@ -84,46 +85,6 @@ function getPrismLang(ext: string): string {
   return lang;
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-// Minimal markdown → HTML (headings, bold, italic, code, lists, links, code blocks).
-function renderMarkdown(md: string): string {
-  let html = escapeHtml(md);
-  // Fenced code blocks
-  html = html.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_m, _lang, code) =>
-    `<pre class="md-code"><code>${code}</code></pre>`);
-  // Headings
-  html = html.replace(/^###### (.+)$/gm, '<h6>$1</h6>');
-  html = html.replace(/^##### (.+)$/gm, '<h5>$1</h5>');
-  html = html.replace(/^#### (.+)$/gm, '<h4>$1</h4>');
-  html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
-  html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
-  html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
-  // Inline code
-  html = html.replace(/`([^`\n]+?)`/g, '<code>$1</code>');
-  // Bold + italic
-  html = html.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/(^|\W)\*([^*\n]+?)\*(?=\W|$)/g, '$1<em>$2</em>');
-  // Links
-  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  // Blockquotes
-  html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
-  // Lists
-  html = html.replace(/^[\-\*] (.+)$/gm, '§li§$1§/li§');
-  html = html.replace(/(?:§li§[^§]+§\/li§\n?)+/g, (m) =>
-    '<ul>' + m.replace(/§li§/g, '<li>').replace(/§\/li§/g, '</li>') + '</ul>');
-  // Paragraphs
-  return html.split(/\n{2,}/).map((block) => {
-    const t = block.trim();
-    if (!t) return '';
-    if (/^<(h\d|ul|ol|pre|blockquote|p|table)/.test(t)) return t;
-    return '<p>' + t.replace(/\n/g, '<br/>') + '</p>';
-  }).join('\n');
-}
-
-
 /** Phones often upload with an empty or generic type (HEIC, MKV, files from other apps). Guess from the name so they still preview. */
 const MIME_BY_EXT: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
@@ -131,11 +92,14 @@ const MIME_BY_EXT: Record<string, string> = {
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', '3gp': 'video/3gpp', ogv: 'video/ogg',
   avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', flv: 'video/x-flv', mpg: 'video/mpeg', mpeg: 'video/mpeg', mts: 'video/mp2t', m2ts: 'video/mp2t',
   mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
-  pdf: 'application/pdf', zip: 'application/zip', txt: 'text/plain',
+  pdf: 'application/pdf', zip: 'application/zip', txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown',
 };
 function withMime<T extends { name?: string; mimetype?: string } | null | undefined>(info: T): T {
-  if (!info || (info.mimetype && info.mimetype !== 'application/octet-stream')) return info;
+  if (!info) return info;
   const guess = MIME_BY_EXT[getFileExt(info.name)];
+  // Browsers often send Markdown as plain text.
+  const vague = !info.mimetype || info.mimetype === 'application/octet-stream' || (info.mimetype === 'text/plain' && guess === 'text/markdown');
+  if (!vague) return info;
   return guess ? { ...info, mimetype: guess } : info;
 }
 
@@ -236,7 +200,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const [showQR, setShowQR] = useState(false);
   const [codeContent, setCodeContent] = useState<string | null>(cachedNote);
   const [codeLoading, setCodeLoading] = useState(false);
-  const [viewMode, setViewMode] = useState<'source' | 'rendered'>('source');
+  const [viewMode, setViewMode] = useState<'source' | 'rendered' | null>(null);
   // Phones wrap long code lines instead of scrolling sideways.
   const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
   useEffect(() => {
@@ -800,9 +764,9 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   } else if (fileInfo?.mimetype === 'application/pdf') {
     const status = <p className="py-12 text-center text-sm" role="status">Loading PDF…</p>;
     preview = previewUrl ? <Suspense fallback={status}><PdfPreview key={previewUrl} url={previewUrl} /></Suspense> : status;
-  } else if (fileInfo?.mimetype === 'text/plain' && !isNoteLike(fileInfo, file)) {
+  } else if (fileInfo?.mimetype === 'text/plain' && !isNoteLike(fileInfo, file) && !isCodeFile(fileInfo)) {
     preview = <SniffView url={streamUrl} size={fileInfo.size} />;
-  } else if (fileInfo?.mimetype === 'text/plain') {
+  } else if (isNoteLike(fileInfo, file)) {
     preview = noteLoading ? (
       <div className="mx-auto text-center text-neutral-400 mb-6">Loading note...</div>
     ) : (
@@ -833,8 +797,11 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     if (codeLoading && !codeContent) {
       preview = <div className="mx-auto text-center text-neutral-400 mb-6">Loading source…</div>;
     } else if (codeContent !== null) {
-      const lines = codeContent.split('\n');
-      const showRendered = canRender && viewMode === 'rendered';
+      // A line break at the very end closes the last line; it doesn't start another one.
+      const lineCount = codeContent ? codeContent.replace(/\r?\n$/, '').split('\n').length : 0;
+      const isMd = ext === 'md' || ext === 'markdown';
+      const mode = viewMode ?? (isMd ? 'rendered' : 'source');
+      const showRendered = canRender && mode === 'rendered';
       preview = (
         <div className="mx-auto w-full max-w-3xl mb-6 rounded-2xl border border-neutral-200 dark:border-white/10 overflow-hidden bg-white dark:bg-[#000000]">
           <div className="flex items-center justify-between px-4 py-2 border-b border-neutral-200 dark:border-white/10 text-xs">
@@ -842,14 +809,14 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
               <Code size={13} />
               <span className="uppercase tracking-wider font-semibold">{lang || 'TEXT'}</span>
               <span className="text-neutral-400 dark:text-neutral-600">·</span>
-              <span>{lines.length} lines</span>
+              <span>{lineCount} {lineCount === 1 ? 'line' : 'lines'}</span>
             </div>
             {canRender && (
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => setViewMode('source')}
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs transition-colors ${
-                    viewMode === 'source'
+                    mode === 'source'
                       ? 'bg-neutral-900 dark:bg-white text-white dark:text-black'
                       : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-white/5'
                   }`}
@@ -859,7 +826,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 <button
                   onClick={() => setViewMode('rendered')}
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs transition-colors ${
-                    viewMode === 'rendered'
+                    mode === 'rendered'
                       ? 'bg-neutral-900 dark:bg-white text-white dark:text-black'
                       : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-white/5'
                   }`}
@@ -878,10 +845,9 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 title="HTML preview"
               />
             ) : (
-              <div
-                className="p-6 prose prose-sm dark:prose-invert max-w-none text-neutral-900 dark:text-neutral-100 markdown-body"
-                dangerouslySetInnerHTML={{ __html: renderMarkdown(codeContent) }}
-              />
+              <Suspense fallback={<p role="status" className="p-6 text-center text-sm text-neutral-500">Opening document…</p>}>
+                <MarkdownView source={codeContent} className="p-6 max-w-none text-neutral-900 dark:text-neutral-100" />
+              </Suspense>
             )
           ) : (
             <div className="max-h-[60vh] overflow-auto">
