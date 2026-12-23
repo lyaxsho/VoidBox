@@ -46,6 +46,7 @@ const SIZES: Record<string, { chip: number; row: number; font: number }> = {
 const PAD = 4;
 const GAP = 1;
 const MENU_GAP = 6;
+const EDGE = 12; // smallest space kept between the menu and the edge of the screen
 const DEFAULT_OPTIONS: (string | GlideSelectOption)[] = ['One', 'Two', 'Three'];
 
 const norm = (o: string | GlideSelectOption): GlideSelectOption => (typeof o === 'string' ? { value: o, label: o } : o);
@@ -96,7 +97,7 @@ const GlideSelect: React.FC<GlideSelectProps> = ({
   const pillRef = useRef<HTMLSpanElement>(null);
   const instant = useRef(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const scrub = useRef<{ id: number; top: number } | null>(null);
+  const scrub = useRef<{ id: number } | null>(null);
   const id = useId();
   const S = SIZES[size] ?? SIZES.md;
   const step = S.row + GAP;
@@ -108,14 +109,18 @@ const GlideSelect: React.FC<GlideSelectProps> = ({
     const root = rootRef.current;
     if (!el || !root) return;
     const r = root.getBoundingClientRect();
-    const need = el.offsetHeight + MENU_GAP;
-    setSide(
-      placement === 'bottom' && r.bottom + need > window.innerHeight
-        ? 'top'
-        : placement === 'top' && r.top - need < 0
-          ? 'bottom'
-          : placement
-    );
+    // Everything here is in screen pixels; the app is zoomed, so CSS lengths are converted back at the end.
+    const need = el.getBoundingClientRect().height + MENU_GAP;
+    const below = window.innerHeight - r.bottom;
+    const fits = (room: number) => need + EDGE <= room;
+    const [first, second] = placement === 'bottom' ? [below, r.top] : [r.top, below];
+    const flip = !fits(first) && (fits(second) || second > first);
+    setSide(flip ? (placement === 'bottom' ? 'top' : 'bottom') : placement);
+    const zoom = r.width / root.offsetWidth || 1;
+    const room = (flip ? second : first) - MENU_GAP - EDGE;
+    el.style.maxHeight = `${Math.max(120, room / zoom)}px`;
+    el.dataset.scroll = need + EDGE > (flip ? second : first) ? '' : 'none';
+    if (selected > 0) el.scrollTop = selected * step - el.clientHeight / 2;
     el.style.transitionDuration = instant.current ? '0ms' : '';
     el.dataset.state = 'closed';
     void el.offsetHeight;
@@ -143,7 +148,14 @@ const GlideSelect: React.FC<GlideSelectProps> = ({
     p.style.transform = `translateY(${active * step}px)`;
     p.style.opacity = '1';
     instant.current = false;
-  }, [active, phase, step]);
+    // Arrow keys and typing can move past what a long list shows.
+    const el = menuRef.current;
+    if (el && !scrub.current) {
+      const top = active * step;
+      if (top < el.scrollTop) el.scrollTop = top;
+      else if (top + S.row + 2 * PAD > el.scrollTop + el.clientHeight) el.scrollTop = top + S.row + 2 * PAD - el.clientHeight;
+    }
+  }, [active, phase, step, S.row]);
 
   const open = (viaKey: boolean) => {
     if (disabled) return;
@@ -222,18 +234,22 @@ const GlideSelect: React.FC<GlideSelectProps> = ({
   }, [disabled]);
   useEffect(() => () => clearTimeout(closeTimer.current), []);
 
+  // The row really drawn under the pointer. Computing it from row heights picked a neighbour, because the
+  // pointer is in screen pixels and the app is zoomed.
   const rowAt = (y: number) => {
-    const s = scrub.current;
-    if (!s) return null;
-    const i = Math.floor((y - s.top - PAD) / step);
-    return i >= 0 && i < items.length ? i : null;
+    const rows = menuRef.current?.querySelectorAll<HTMLElement>('[data-index]') ?? [];
+    for (const row of rows) {
+      const b = row.getBoundingClientRect();
+      if (y >= b.top && y <= b.bottom) return Number(row.dataset.index);
+    }
+    return null;
   };
   const onListDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (scrub.current) return;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {}
-    scrub.current = { id: e.pointerId, top: e.currentTarget.getBoundingClientRect().top };
+    scrub.current = { id: e.pointerId };
     instant.current = true;
     setActive(rowAt(e.clientY));
   };
@@ -339,6 +355,7 @@ const GlideSelect: React.FC<GlideSelectProps> = ({
                 aria-selected={i === selected}
                 data-index={i}
                 className="glide-select__option"
+                title={typeof it.label === 'string' ? it.label : undefined}
               >
                 <span className="glide-select__name">{it.label}</span>
                 {showTags && it.tag ? <span className="glide-select__tag">{it.tag}</span> : null}

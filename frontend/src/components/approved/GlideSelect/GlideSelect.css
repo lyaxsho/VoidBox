@@ -96,8 +96,8 @@
 .glide-select__menu {
   position: absolute;
   z-index: 20;
-  width: var(--gs-menu-w);
-  min-width: 100%;
+  width: max-content;
+  min-width: max(100%, var(--gs-menu-w));
   padding: 4px;
   border-radius: var(--gs-radius);
   background: var(--gs-surface);
@@ -108,6 +108,17 @@
   transition:
     opacity var(--gs-pop) var(--gs-ease-out),
     transform var(--gs-pop) var(--gs-ease-out);
+}
+
+/* A list longer than the screen scrolls inside the menu; a finger then pans it instead of scrubbing. */
+.glide-select__menu {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.glide-select__menu[data-scroll=''] .glide-select__list {
+  touch-action: pan-y;
 }
 
 .glide-select__menu[data-state='open'] {
@@ -139,6 +150,7 @@
 .glide-select__list {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   touch-action: none;
 }
