@@ -47,6 +47,7 @@ import PreviewSkeleton from './components/PreviewSkeleton';
 import BootSplash from './components/BootSplash';
 import { Bell } from './components/icons';
 import { BASE_URL } from './lib/api';
+import { syncTelegram } from './lib/telegramFiles';
 import RouteMetadata from './components/RouteMetadata';
 import { useFolders, createFolder, refreshFolders, clearFolders } from './lib/folders';
 import { folderErrorMessage } from './lib/folderCopy';
@@ -383,6 +384,21 @@ function App() {
     window.addEventListener('vb-files-changed', reload);
     return () => window.removeEventListener('vb-files-changed', reload);
   }, [user?.id, fetchUserFiles]);
+
+  // Files posted straight into the VoidBox channel: look on opening the app and on coming back to it.
+  // Quiet on purpose (the server asks Telegram at most once a minute; Account → Sync shows errors).
+  useEffect(() => {
+    if (!user?.id || !user.telegram_linked) return;
+    let last = 0;
+    const look = () => {
+      if (document.hidden || Date.now() - last < 5 * 60_000) return;
+      last = Date.now();
+      void syncTelegram().catch(() => {});
+    };
+    const timer = setTimeout(look, 1500); // after the first screen
+    document.addEventListener('visibilitychange', look);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', look); };
+  }, [user?.id, user?.telegram_linked]);
 
   // Signing in from the landing page opens the vault.
   // (Not when a returning user's session finishes loading: they may want the landing.)

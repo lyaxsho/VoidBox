@@ -158,6 +158,35 @@ html:not(.dark) .vb-modal.vbm-dialog::backdrop { background: rgba(10,10,12,.32);
 .vbm-phone label input { width: 100%; }
 .vbm-phone > input { flex: 1; padding: 0 14px; letter-spacing: .01em; }
 .vbm-phone input::placeholder { color: var(--vbm-faint); }
+/* Link by QR code. The tile stays white in dark mode: scanners need the quiet zone. */
+.vbm-qr { display: flex; align-items: center; gap: 20px; }
+.vbm-qr-code { position: relative; flex: none; width: 212px; height: 212px; padding: 12px; border-radius: 18px; background: #fff; border: 1px solid var(--vbm-line); display: grid; place-items: center; color: #111; }
+.vbm-qr-code svg { display: block; transition: opacity var(--vb-fast) var(--vb-ease); }
+.vbm-qr-busy { position: absolute; inset: 0; display: grid; place-items: center; }
+.vbm-qr-new { color: #111; border-color: rgba(0,0,0,.2); }
+.vbm-qr-new:hover:enabled { background: rgba(0,0,0,.05); }
+.vbm-qr-how { margin: 0; padding: 0; list-style: none; counter-reset: q; display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 1.45; color: var(--vbm-muted); }
+.vbm-qr-how li { counter-increment: q; }
+.vbm-qr-how li::before { content: counter(q); display: block; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--vbm-faint); }
+.vbm-qr-how b { font-weight: 500; color: var(--vbm-ink); }
+@media (max-width: 459.98px) { .vbm-qr { flex-direction: column; } .vbm-qr-how { align-self: stretch; gap: 8px; } .vbm-qr-how li { position: relative; padding-left: 18px; } .vbm-qr-how li::before { position: absolute; left: 0; top: 1px; } }
+
+/* Files from a Telegram chat (TelegramImportDialog). */
+.vbt-scroll { max-height: min(46dvh, 400px); overflow-y: auto; overscroll-behavior: contain; margin: 0 -10px; padding: 0 10px; scrollbar-width: thin; scrollbar-color: var(--vbm-line) transparent; }
+.vbt-row + .vbt-row { margin-top: 2px; }
+.vbt-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 10px; border-radius: 12px; text-align: left; color: var(--vbm-ink); cursor: pointer; }
+.vbt-row:hover:not([data-off='true']) { background: var(--vbm-chip); }
+.vbt-row[data-on='true'] { background: var(--vbm-accent-tint); }
+.vbt-row[data-off='true'] { cursor: default; }
+.vbt-row[data-off='true'] .vbt-art, .vbt-row[data-off='true'] .vbm-row-t1 { opacity: .5; }
+.vbt-row input { position: absolute; opacity: 0; pointer-events: none; }
+.vbt-row:has(input:focus-visible) { outline: 2px solid var(--vbm-ink); outline-offset: -2px; }
+.vbt-art { width: 40px; height: 40px; flex: none; border-radius: 10px; overflow: hidden; display: grid; place-items: center; background: var(--vbm-chip); color: var(--vbm-muted); }
+.vbt-art img { width: 100%; height: 100%; object-fit: cover; }
+.vbt-tick { width: 20px; height: 20px; flex: none; border-radius: 6px; border: 1.5px solid var(--vbm-field-edge); display: grid; place-items: center; }
+.vbt-row[data-on='true'] .vbt-tick { background: #cfc9ff; border-color: transparent; color: #111; }
+.vbt-foot { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--vbm-line); }
+
 .vbm-steps.stepper { margin-top: 20px; }
 .vbm-steps .stepper__body { display: none; }
 

@@ -22,13 +22,13 @@ import FuseButton from './approved/FuseButton/FuseButton';
 import { trashRequest } from '../lib/trash';
 import { PrimaryAction } from './approved/controls';
 import { IconAction } from './approved/controls';
-import React, { useState, useEffect, useRef, useCallback, useMemo, useDeferredValue, memo } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo, useDeferredValue, memo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import DropsList, { fileKind } from './DropsList';
 import DropPeek from './DropPeek';
 import FolderPeek from './FolderPeek';
 import InlineFolderName from './InlineFolderName';
-import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove, Palette } from './icons';
+import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove, Palette, Send, AlertTriangle } from './icons';
 import MoveDialog from './MoveDialog';
 import { FolderBreadcrumb, FolderPathBar, MobileFolderHeader } from './FolderNav';
 import { useFolders, createFolder, renameFolder, moveFolder, deleteFolder, folderHex, type FolderNode } from '../lib/folders';
@@ -36,6 +36,7 @@ import { countLabel, folderErrorMessage, subtreeTotals } from '../lib/folderCopy
 import { useFolderStars } from '../hooks/useFolderStars';
 import { FileItem, PageType } from '../types';
 import { startDownload } from '../lib/transfers';
+import { syncTelegram } from '../lib/telegramFiles';
 import { shareOrCopy, TEXT_THUMB, fetchSharedWithMe, getDownloadToken, BASE_URL } from '../lib/api';
 import { openShareDialog } from './ShareDialog';
 import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
@@ -237,6 +238,8 @@ const PlayBadge: React.FC = () => (
   </span>
 );
 
+const TelegramImportDialog = lazy(() => import('./TelegramImportDialog'));
+
 interface LibraryPageProps {
   files: FileItem[];
   onPageChange: (page: PageType) => void;
@@ -321,7 +324,9 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
         className={`relative ${aspect ? '' : 'h-[112px] sm:h-[132px]'} flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]`}>
         <CardPixels />
         <TileArt file={file} kind={kind} tilt={tilt} onAspect={onAspect} />
-        {expiry && (
+        {file.tg_missing ? (
+          <span title="Its message was deleted in Telegram, so the file can't be opened" className="absolute left-2.5 top-2.5 z-[3] flex items-center gap-1 text-[11.5px] px-2 py-0.5 rounded-full bg-black/70 text-white border border-white/15"><AlertTriangle size={11} />Deleted in Telegram</span>
+        ) : expiry && (
           <span className={`absolute left-2.5 top-2.5 z-[3] text-[11.5px] px-2 py-0.5 rounded-full tabular ${expiry.tone === 'danger' || expiry.tone === 'expired' ? 'bg-white text-black dark:bg-white dark:text-black shadow' : 'bg-black/55 text-white border border-white/15 backdrop-blur'}`}>
             {expiry.label.replace('expires ', '')}
           </span>
@@ -541,6 +546,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
 
   // Pull-to-refresh (touch devices only, when at top of page)
   const [pullDistance, setPullDistance] = useState(0);
+  const [importOpen, setImportOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const pullRef = useRef({ startY: 0, distance: 0, pulling: false });
   const PULL_THRESHOLD = 60;
@@ -575,6 +581,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       setPullDistance(0);
       if (dist > PULL_THRESHOLD && user?.id) {
         setRefreshing(true);
+        if (user.telegram_linked) await syncTelegram(true).catch(() => {});
         try { await fetchUserFiles(user.id); } catch {}
         setRefreshing(false);
       }
@@ -1179,6 +1186,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       {lookFolder && tree.byId.get(lookFolder) && <FolderLookDialog folder={tree.byId.get(lookFolder)!} onClose={() => setLookFolder(null)} />}
       {createPortal(<MoveDialog open={!!moving} {...moveDialogText()} onClose={() => setMoving(null)}
           onMove={async target => { await moveItems(moving?.slugs ?? [], moving?.folders ?? [], target); clearSelection(); }} />, document.body)}
+      {importOpen && <Suspense fallback={null}><TelegramImportDialog folder={activeFolder ? { id: activeFolder, name: folderName(activeFolder) } : null} onClose={() => setImportOpen(false)} /></Suspense>}
       {showTrash && <TrashPanel close={() => setShowTrash(false)} restore={restore} />}
       {(dragCount > 0 || discard) && createPortal(
         <div className="vb-drop-dock" aria-label="Drop destinations">
@@ -1272,6 +1280,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               ['Upload folder', FolderUp, uploadFolderHere],
               ['New note', FileText, () => onPageChange('text')],
               ['New folder', FolderPlus, () => setDraftFolder(true)],
+              ...(user?.telegram_linked ? [['From Telegram', Send, () => setImportOpen(true)]] : []),
             ] as [string, React.ComponentType<{ size: number }>, () => void][]).map(([label, Glyph, run]) => (
               <button key={label} role="menuitem" type="button" className={dropActionClass} onClick={() => { setNewMenu(null); run(); }}>
                 <Glyph size={15} />{label}

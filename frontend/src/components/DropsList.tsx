@@ -8,7 +8,7 @@ import React, { memo, useState } from 'react';
 import { useStableActions } from '../lib/useStableActions';
 import type { FileItem } from '../types';
 import { useFolders } from '../lib/folders';
-import { File as FileIcon, FileText, Film, Music, Archive, Code, Lock, Globe, Star, MoreHorizontal, Link as LinkIcon, Download, Trash2, FolderOpen, Image, Eye, ArrowRight, UserPlus, Pencil } from './icons';
+import { File as FileIcon, FileText, Film, Music, Archive, Code, Lock, Globe, Star, MoreHorizontal, Link as LinkIcon, Download, Trash2, FolderOpen, Image, Eye, ArrowRight, UserPlus, Pencil, AlertTriangle } from './icons';
 
 interface Props {
   files: FileItem[];
@@ -152,6 +152,7 @@ const DropRow = memo(function DropRow({ f, isSel, selectMode, menuAnchor, folder
           </span>
           <span className="text-xs text-neutral-600 dark:text-neutral-400 truncate" title={folderPath}>
             {f.shared_with_me ? `Shared by ${f.owner_name || 'someone'}` : folderName || (f.type === 'note' ? 'Note' : 'My Drops')}
+            {f.tg_missing && <span className="text-black dark:text-white" title="Its message was deleted in Telegram, so the file can't be opened"> · <AlertTriangle size={11} className="inline -mt-0.5" /> Deleted in Telegram</span>}
             <span className="md:hidden"> · {dropSize(f)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
           </span>
           <WatchMeter file={f} />

@@ -5,6 +5,7 @@ import Modal from './Modal';
 import { PrimaryAction } from './approved/controls';
 import { CloseButton, FieldError, ModalPanel } from './ModalKit';
 import { Bell, Calendar, Code, KeyRound, LogOut, Moon, Send, Sun, FolderOpen } from './icons';
+import TelegramFilesGroup from './TelegramFilesGroup';
 import OrganisationDialog from './OrganisationDialog';
 import { Link as RouterLink } from 'react-router-dom';
 import { useToast } from './Toast';
@@ -231,6 +232,8 @@ const ProfileMenu: React.FC<ProfileMenuProps> = ({
             )}
           </div>
         </section>
+
+        {user.telegramLinked && <TelegramFilesGroup />}
 
         <section className="vbm-group" aria-labelledby="vbm-g-prefs">
           <h3 id="vbm-g-prefs" className="vbm-group-label">Preferences</h3>

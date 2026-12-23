@@ -30,6 +30,8 @@ export interface FileItem {
   shared_count?: number;
   /** Video metadata (backend mediaLibrary.ts): w,h,dur,vc,ac,ch,hdr,fps,br; err = unreadable. */
   media?: MediaMeta;
+  /** Its message was deleted in Telegram: the file can't be opened any more. */
+  tg_missing?: string | null;
   /** Set on drops someone else shared with you (read-only here). */
   shared_with_me?: boolean;
   owner_name?: string | null;
