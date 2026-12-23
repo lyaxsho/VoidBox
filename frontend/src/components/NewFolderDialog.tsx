@@ -1,25 +1,28 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import Glass from './Glass';
+import RenameNotes from './RenameNotes';
+import { nameProblem, tidyName, typeChange } from '../lib/fileName';
 
 interface Props {
   open: boolean;
   initialName?: string;
   onClose: () => void;
   onCreate: (name: string) => Promise<void> | void;
-  /** Reused for renaming files: own title, button, length limit; selects the name without its extension. */
+  /** Reused for renaming files: own title and button; checks the name and selects it without its extension. */
   title?: string;
   submitLabel?: string;
-  maxLength?: number;
   selectBaseName?: boolean;
 }
 
 /** Small glass dialog for naming a new folder. Enter creates, Escape closes. */
-const NewFolderDialog: React.FC<Props> = ({ open, initialName, onClose, onCreate, title, submitLabel, maxLength = 60, selectBaseName }) => {
+const NewFolderDialog: React.FC<Props> = ({ open, initialName, onClose, onCreate, title, submitLabel, selectBaseName }) => {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const problem = selectBaseName ? nameProblem(name) : null;
+  const newType = selectBaseName && !!name.trim() && !!typeChange(initialName ?? '', name);
 
   useEffect(() => {
     if (open) {
@@ -46,8 +49,8 @@ const NewFolderDialog: React.FC<Props> = ({ open, initialName, onClose, onCreate
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const n = name.trim();
-    if (!n || busy) return;
+    const n = selectBaseName ? tidyName(name) : name.trim();
+    if (!n || busy || problem) return;
     setBusy(true);
     setError('');
     try {
@@ -91,18 +94,21 @@ const NewFolderDialog: React.FC<Props> = ({ open, initialName, onClose, onCreate
                     ref={inputRef}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    maxLength={maxLength}
+                    maxLength={selectBaseName ? undefined : 60}
+                    aria-describedby={selectBaseName ? 'vb-rename-dialog-notes' : undefined}
+                    aria-invalid={!!problem}
                     placeholder={selectBaseName ? 'File name' : 'Semester 3'}
                     className="h-12 px-4 rounded-2xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10 dark:border-white/12 text-[15px] text-black dark:text-white placeholder-black/30 dark:placeholder-white/30 focus:border-black/30 dark:focus:border-white/35"
                   />
                 </label>
+                {selectBaseName && <RenameNotes from={initialName ?? ''} to={name} id="vb-rename-dialog-notes" />}
                 {error && <p role="alert" className="text-danger text-sm">{error}</p>}
                 <div className="flex gap-2.5">
                   <button type="button" onClick={onClose} className="flex-1 h-11 rounded-full border border-black/10 dark:border-white/15 text-sm font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.06]">
                     Cancel
                   </button>
-                  <button type="submit" disabled={!name.trim() || busy} className="flex-1 h-11 rounded-full bg-black text-white dark:bg-white dark:text-black text-sm font-semibold disabled:opacity-40">
-                    {busy ? 'Saving…' : submitLabel ?? (initialName === undefined ? 'Create folder' : 'Save name')}
+                  <button type="submit" disabled={!name.trim() || busy || !!problem} className="flex-1 h-11 rounded-full bg-black text-white dark:bg-white dark:text-black text-sm font-semibold disabled:opacity-40">
+                    {busy ? 'Saving…' : newType ? 'Rename anyway' : submitLabel ?? (initialName === undefined ? 'Create folder' : 'Save name')}
                   </button>
                 </div>
               </form>

@@ -5,6 +5,8 @@ import { IconAction } from './approved/controls';
 import { LiquidGlass } from './VaultSurfaces';
 import { ArrowLeft, Link as LinkIcon, QrCode, Copy, Pencil, Trash2 as Trash, Plus, X, Check } from './icons';
 import { ExtractIcon } from './ExtractDialog';
+import RenameNotes from './RenameNotes';
+import { nameProblem, tidyName, typeChange } from '../lib/fileName';
 
 /** Shared header, action row and tabs for every preview page (video and all other types). */
 
@@ -139,6 +141,7 @@ export function MoreMenu(p: {
 /** Inline rename: Enter saves, Esc cancels. The name before the extension starts selected. */
 export function RenameField({ name, onSave, onCancel }: { name: string; onSave: (name: string) => void; onCancel: () => void }) {
   const [value, setValue] = useState(name);
+  const problem = nameProblem(value);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const el = input.current; if (!el) return;
@@ -147,22 +150,46 @@ export function RenameField({ name, onSave, onCancel }: { name: string; onSave: 
     el.setSelectionRange(0, dot > 0 ? dot : name.length);
   }, [name]);
   const submit = () => {
-    const next = value.trim();
+    if (nameProblem(value)) return;
+    const next = tidyName(value);
     if (!next || next === name) onCancel(); else onSave(next);
   };
   return (
-    <form className="flex items-center gap-2 min-w-0" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      <input ref={input} value={value} maxLength={255} aria-label="New file name" onChange={(e) => setValue(e.target.value)}
+    <form className="flex flex-wrap items-center gap-2 min-w-0" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <input ref={input} value={value} aria-label="New file name" aria-describedby="vb-rename-notes" aria-invalid={!!problem} onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); } }}
         className="vb-field flex-1 min-w-0 !h-12 !text-[17px]" />
-      <button type="submit" aria-label="Save name" className={`${ib} flex-none`}><Check size={17} /></button>
+      <button type="submit" disabled={!!problem} aria-label={typeChange(name, value) ? 'Rename anyway' : 'Save name'} className={`${ib} flex-none disabled:opacity-40`}><Check size={17} /></button>
       <button type="button" aria-label="Cancel rename" onClick={onCancel} className={`${ib} flex-none`}><X size={16} /></button>
+      <div className="w-full empty:hidden"><RenameNotes from={name} to={value} id="vb-rename-notes" /></div>
     </form>
   );
 }
 
+/** Long names (over 60 characters) are set smaller and cut at three lines, with the rest one click away. */
 export function PreviewTitle({ name }: { name: string }) {
-  return <h1 className="font-serif font-normal text-[30px] sm:text-[34px] xl:text-[40px] leading-[1.08] tracking-[-0.02em] [overflow-wrap:anywhere]">{name}</h1>;
+  const long = name.length > 60;
+  const [full, setFull] = useState(false);
+  const [cut, setCut] = useState(false);
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => setFull(false), [name]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !long || full) return;
+    const measure = () => setCut(el.scrollHeight > el.clientHeight + 2);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [name, long, full]);
+  return (
+    <div className="min-w-0">
+      <h1 ref={ref} title={long ? name : undefined} className={`font-serif font-normal tracking-[-0.02em] [overflow-wrap:anywhere] ${long ? `text-[24px] sm:text-[26px] leading-[1.18] ${full ? '' : 'line-clamp-3'}` : 'text-[30px] sm:text-[34px] xl:text-[40px] leading-[1.08]'}`}>{name}</h1>
+      {long && (cut || full) && (
+        <button type="button" aria-expanded={full} onClick={() => setFull((f) => !f)} className="mt-1.5 text-[13px] font-medium text-[#5d52c4] dark:text-[#cfc9ff] hover:underline">{full ? 'Show less' : 'Show full name'}</button>
+      )}
+    </div>
+  );
 }
 
 export function TagsEditor({ tags, saving, onTags }: { tags: string[]; saving: boolean; onTags: (tags: string[]) => void }) {

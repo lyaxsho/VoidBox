@@ -1200,7 +1200,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       className="min-h-screen px-5 md:px-12 pt-6 md:pt-9 bg-white dark:bg-black"
     >
       {renamingFile && createPortal(
-        <NewFolderDialog open initialName={renamingFile.name} title="Rename" submitLabel="Rename" maxLength={200} selectBaseName
+        <NewFolderDialog open initialName={renamingFile.name} title="Rename" submitLabel="Rename" selectBaseName
           onClose={() => setRenamingFile(null)} onCreate={name => renameFile(renamingFile, name)} />, document.body)}
       {lookFolder && tree.byId.get(lookFolder) && <FolderLookDialog folder={tree.byId.get(lookFolder)!} onClose={() => setLookFolder(null)} />}
       {createPortal(<MoveDialog open={!!moving} {...moveDialogText()} onClose={() => setMoving(null)}
