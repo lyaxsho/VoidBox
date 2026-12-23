@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import { Check, Copy, Eye, Globe, LinkIcon, Lock, Plus } from './icons';
 import { FieldError } from './ModalKit';
-import { createLink, editLink, linkUrl, listDropLinks, revokeLink, type NewLinkInput, type ShareLink } from '../lib/api';
+import { createLink, editLink, linkUrl, listDropLinks, revokeLink, type NewLinkInput, type ShareAccess, type ShareLink } from '../lib/api';
 import { useToast } from './Toast';
 
 /** "in 3 d", "2 h ago" style, short. */
@@ -84,9 +84,9 @@ export function LinkForm({ initial, busy, onSubmit, onCancel, submitLabel }: {
   );
 }
 
-/** One link row: label, token, lock, chips, Copy, Edit, Revoke / Undo. */
-export function LinkRow({ link, onEdit, onRevoke, onUndo, extra, lead }: {
-  link: ShareLink; lead?: React.ReactNode; onEdit?: () => void; onRevoke?: () => void; onUndo?: () => void; extra?: React.ReactNode;
+/** One link row: label, token, lock, chips, Copy, Edit, Revoke / Undo. `off`: its file is Restricted; the text says so in place of Copy. */
+export function LinkRow({ link, off, onEdit, onRevoke, onUndo, extra, lead }: {
+  link: ShareLink; off?: string; lead?: React.ReactNode; onEdit?: () => void; onRevoke?: () => void; onUndo?: () => void; extra?: React.ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
   const t = useRef<number>();
@@ -94,7 +94,7 @@ export function LinkRow({ link, onEdit, onRevoke, onUndo, extra, lead }: {
   const soon = link.expires_at && link.state === 'active' && new Date(link.expires_at).getTime() - Date.now() < 864e5;
   const copy = async () => { await copyText(linkUrl(link.token)); setCopied(true); window.clearTimeout(t.current); t.current = window.setTimeout(() => setCopied(false), 1500); };
   return (
-    <li className={'vbl-row' + (link.state !== 'active' ? ' ended' : '')}>
+    <li className={'vbl-row vbl-link' + (link.state !== 'active' ? ' ended' : off ? ' off' : '')}>
       {lead}
       <span className="vbl-ic">{link.has_password ? <Lock size={15} /> : <LinkIcon size={15} />}</span>
       <span className="vbm-row-t min-w-0">
@@ -109,9 +109,9 @@ export function LinkRow({ link, onEdit, onRevoke, onUndo, extra, lead }: {
       </span>
       <span className="vbl-acts">
         {link.state === 'revoked' ? (onUndo && <button type="button" className="vbm-text" onClick={onUndo}>Undo</button>) : (<>
-          <button type="button" className={'vbm-btn sm' + (copied ? ' vbm-btn-ok' : '')} onClick={copy} aria-label={`Copy link ${link.label || link.token.slice(0, 6)}`}>
+          {off ? <span className="vbl-chip mr-1">{off}</span> : <button type="button" className={'vbm-btn sm' + (copied ? ' vbm-btn-ok' : '')} onClick={copy} aria-label={`Copy link ${link.label || link.token.slice(0, 6)}`}>
             {copied ? <Check size={14} /> : <Copy size={14} />}{copied ? 'Copied' : 'Copy'}
-          </button>
+          </button>}
           {onEdit && <button type="button" className="vbm-text" onClick={onEdit}>Edit</button>}
           {onRevoke && <button type="button" className="vbm-text vbl-danger" onClick={onRevoke}>Revoke</button>}
         </>)}
@@ -120,25 +120,29 @@ export function LinkRow({ link, onEdit, onRevoke, onUndo, extra, lead }: {
   );
 }
 
-/** The share dialog's Links part: the drop's Default link + its independent share links. */
-export function ShareLinksSection({ slug, access, onCopyDefault, defaultCopied }: {
-  slug: string; access: 'restricted' | 'link'; onCopyDefault: () => void; defaultCopied: boolean;
+/** The share dialog's Links part: the drop's normal address + its share links, which are off while it is Restricted. */
+export function ShareLinksSection({ slug, access, links, setLinks, onMade, onCopyDefault, defaultCopied }: {
+  slug: string; access: ShareAccess; links: ShareLink[] | null; setLinks: Dispatch<SetStateAction<ShareLink[] | null>>;
+  /** After a link is made, with the setting the server left the drop on. */
+  onMade: (access: ShareAccess) => void; onCopyDefault: () => void; defaultCopied: boolean;
 }) {
   const toast = useToast();
-  const [links, setLinks] = useState<ShareLink[] | null>(null);
-  const [mode, setMode] = useState<null | 'new' | string>(null);
+  const [failed, setFailed] = useState(false);
+  const [mode, setMode] = useState<null | 'ask' | 'new' | string>(null);
+  const restricted = access === 'restricted';
+  const waiting = restricted ? (links ?? []).filter((l) => l.state === 'active').length : 0;
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let live = true;
-    listDropLinks(slug).then((l) => { if (live) setLinks(l.filter((x) => x.state !== 'revoked')); }, () => { if (live) setLinks([]); });
+    listDropLinks(slug).then((l) => { if (live) setLinks(l.filter((x) => x.state !== 'revoked')); }, () => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [slug]);
+  }, [slug, setLinks]);
   const put = (l: ShareLink) => setLinks((cur) => cur ? (cur.some((x) => x.id === l.id) ? cur.map((x) => x.id === l.id ? l : x) : [l, ...cur]) : [l]);
   const create = async (body: NewLinkInput) => {
     setBusy(true);
     try {
-      const l = await createLink(slug, body);
-      put(l); setMode(null);
+      const { access: now, ...l } = await createLink(slug, body);
+      put(l); setMode(null); onMade(now);
       const ok = await copyText(linkUrl(l.token));
       toast.success(ok ? 'Link created and copied.' : 'Link created.');
     } catch (e: any) { toast.error(e.message); } finally { setBusy(false); }
@@ -158,21 +162,29 @@ export function ShareLinksSection({ slug, access, onCopyDefault, defaultCopied }
     <>
       <div className="mt-[18px] flex items-center justify-between">
         <span className="vbm-label !mb-0">Links</span>
-        {mode !== 'new' && <button type="button" className="vbm-text inline-flex items-center gap-1" onClick={() => setMode('new')}><Plus size={14} />New link</button>}
+        {mode !== 'new' && mode !== 'ask' && <button type="button" className="vbm-text inline-flex items-center gap-1" onClick={() => setMode(restricted ? 'ask' : 'new')}><Plus size={14} />New link</button>}
       </div>
-      <p className="vbm-row-t2 mt-1">Anyone who has one of these links can open this drop, even when access is Restricted.</p>
+      {mode === 'ask' && (
+        <div role="alert" className="vbm-ask soft mt-2.5"><b>This file is Restricted.</b> Anyone who gets this link will be able to open it. The normal address stays private.{waiting > 0 && ` Your ${waiting === 1 ? 'other link works' : `${waiting} other links work`} again too.`}
+          <div className="mt-2.5 flex justify-end gap-2">
+            <button type="button" className="vbm-btn sm" autoFocus onClick={() => setMode(null)}>Cancel</button>
+            <button type="button" className="vbm-btn sm vbl-go" onClick={() => setMode('new')}>Make link</button>
+          </div>
+        </div>
+      )}
       {mode === 'new' && <LinkForm busy={busy} submitLabel="Create link" onSubmit={create} onCancel={() => setMode(null)} />}
       <ul className="vbl-list">
         <li className="vbl-row">
           <span className="vbl-ic">{access === 'link' ? <Globe size={15} /> : <Lock size={15} />}</span>
-          <span className="vbm-row-t min-w-0"><span className="vbm-row-t1">Default link</span><span className="vbm-row-t2">Follows General access</span></span>
+          <span className="vbm-row-t min-w-0"><span className="vbm-row-t1">Normal address</span><span className="vbm-row-t2">{access === 'link' ? 'Opens for anyone' : 'Opens for you and people you add'}</span></span>
           <span className="vbl-acts"><button type="button" className={'vbm-btn sm' + (defaultCopied ? ' vbm-btn-ok' : '')} onClick={onCopyDefault}>
             {defaultCopied ? <Check size={14} /> : <Copy size={14} />}{defaultCopied ? 'Copied' : 'Copy'}</button></span>
         </li>
-        {links === null ? <li className="vbm-row-t2 py-2" role="status">Loading links…</li> : links.map((l) => mode === l.id
+        {links === null ? <li className="vbm-row-t2 py-2" role="status">{failed ? 'Could not load the links. Close this and try again.' : 'Loading links…'}</li> : links.map((l) => mode === l.id
           ? <li key={l.id}><LinkForm initial={l} busy={busy} submitLabel="Save" onSubmit={(b) => save(l.id, b)} onCancel={() => setMode(null)} /></li>
-          : <LinkRow key={l.id} link={l} onEdit={() => setMode(l.id)} onRevoke={() => revoke(l)} onUndo={() => undo(l)} />)}
+          : <LinkRow key={l.id} link={l} off={restricted && l.state === 'active' ? 'Off' : undefined} onEdit={() => setMode(l.id)} onRevoke={() => revoke(l)} onUndo={() => undo(l)} />)}
       </ul>
+      {waiting > 0 && <p className="vbm-note mt-2.5"><Lock size={16} /><span>Links are off while this file is Restricted.</span></p>}
     </>
   );
 }

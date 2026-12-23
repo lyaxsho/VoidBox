@@ -345,6 +345,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
           <span className="text-[12px] sm:text-[12.5px] text-black/52 dark:text-white/52 tabular truncate">
             {(file.access ?? (file.storage_mode === 'standard' ? 'link' : 'restricted')) === 'link'
               ? <Globe size={12} className="inline -mt-0.5 mr-1" aria-label="Anyone with the link" />
+              : file.access === 'links' ? <LinkIcon size={12} className="inline -mt-0.5 mr-1" aria-label="Only links you made" />
               : (file.shared_count || file.shared_with_me) ? <Users size={12} className="inline -mt-0.5 mr-1" aria-label="Shared with people" /> : null}
             {file.shared_with_me ? `${file.owner_name || 'Shared'} · ` : ''}
             {file.type === 'note' ? (file.size ? `Note · ${formatBytes(file.size)}` : 'Note') : `${formatBytes(file.size || 0)} · ${when}`}

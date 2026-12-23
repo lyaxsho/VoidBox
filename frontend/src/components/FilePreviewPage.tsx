@@ -12,7 +12,7 @@ import { FileItem, PageType } from '../types';
 import PreviewSkeleton from './PreviewSkeleton';
 import { AccessLine, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
 import { startDownload } from '../lib/transfers';
-import { getDownloadUrl, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress, authHeader, NoAccessError } from '../lib/api';
+import { getDownloadUrl, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress, authHeader, NoAccessError, type ShareAccess } from '../lib/api';
 import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl } from '../lib/previewCache';
 import { useToast } from './Toast';
 import EncryptedGate from './EncryptedGate';
@@ -226,8 +226,8 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const navigate = useNavigate();
   const [extractOpen, setExtractOpen] = useState(false);
   const [archiveSummary, setArchiveSummary] = useState<ArchiveSummary | null>(null);
-  const [shareOverride, setShareOverride] = useState<{ access: 'restricted' | 'link'; count: number } | null>(null);
-  const shareAccess: 'restricted' | 'link' = shareOverride?.access ?? fileInfo?.access ?? (isSecure ? 'restricted' : 'link');
+  const [shareOverride, setShareOverride] = useState<{ access: ShareAccess; count: number } | null>(null);
+  const shareAccess: ShareAccess = shareOverride?.access ?? fileInfo?.access ?? (isSecure ? 'restricted' : 'link');
   const sharedCount = shareOverride?.count ?? fileInfo?.shared_count ?? 0;
   useEffect(() => {
     const slug = (file as any).slug || file.id;

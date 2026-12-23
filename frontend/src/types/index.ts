@@ -26,7 +26,7 @@ export interface FileItem {
   /** Whole-file SHA-256 (set once stored); same hash + size = duplicate (Phase 6). */
   sha256?: string;
   /** Sharing (Drive-style): who can open it, and how many people it is shared with. */
-  access?: 'restricted' | 'link';
+  access?: 'restricted' | 'links' | 'link';
   shared_count?: number;
   /** Video metadata (backend mediaLibrary.ts): w,h,dur,vc,ac,ch,hdr,fps,br; err = unreadable. */
   media?: MediaMeta;

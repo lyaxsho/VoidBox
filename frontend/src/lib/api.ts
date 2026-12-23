@@ -503,7 +503,8 @@ export async function uploadNote(title: string, content: string, options?: { exp
   return res.json() as Promise<UploadResponse>;
 } 
 // ── Sharing (Drive-style) ───────────────────────────────────────────────────────────────────
-export type ShareAccess = 'restricted' | 'link';
+/** restricted = owner + people added (share links off); links = also the share links made; link = anyone with the address. */
+export type ShareAccess = 'restricted' | 'links' | 'link';
 export interface SharePerson { email: string; name: string | null; has_account: boolean; /** When their access ends; null = it doesn't. */ until?: string | null }
 export interface ShareState { access: ShareAccess; people: SharePerson[]; encrypted?: boolean; has_passphrase?: boolean }
 
@@ -538,6 +539,8 @@ export interface ShareLink {
   id: string; token: string; slug: string; label: string; url_path: string; has_password: boolean;
   expires_at: string | null; revoked_at: string | null; max_downloads: number | null; downloads: number;
   created_at: string; last_used_at: string | null; state: LinkState;
+  /** Would work, but its file is Restricted. */
+  off?: boolean;
   file?: { name: string; mimetype?: string; size?: number; trashed?: boolean } | null;
 }
 export interface NewLinkInput { label?: string; expires_in_days?: number; expires_at?: string; password?: string | null; max_downloads?: number | null }
@@ -552,7 +555,7 @@ export const linkUrl = (token: string) => new URL('/s/' + token, window.location
 export const listDropLinks = (slug: string) => jsonReq<{ links: ShareLink[] }>(`/mydrops/${encodeURIComponent(slug)}/links`).then((r) => r.links);
 export const listAllLinks = () => jsonReq<{ links: ShareLink[] }>('/links').then((r) => r.links);
 export const createLink = (slug: string, body: NewLinkInput) =>
-  jsonReq<ShareLink>(`/mydrops/${encodeURIComponent(slug)}/links`, { method: 'POST', body: JSON.stringify(body), headers: { ...jsonAuthHeaders(), 'Idempotency-Key': crypto.randomUUID() } as any }, 'Could not create the link.');
+  jsonReq<ShareLink & { access: ShareAccess }>(`/mydrops/${encodeURIComponent(slug)}/links`, { method: 'POST', body: JSON.stringify(body), headers: { ...jsonAuthHeaders(), 'Idempotency-Key': crypto.randomUUID() } as any }, 'Could not create the link.');
 export const editLink = (id: string, patch: NewLinkInput & { revoked?: boolean }) =>
   jsonReq<ShareLink>(`/links/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }, 'Could not change the link.');
 export const revokeLink = (id: string) => jsonReq<ShareLink>(`/links/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Could not revoke the link.');

@@ -4,12 +4,12 @@ import './modals.css';
 import { Search } from './icons';
 import { editLink, linkUrl, listAllLinks, revokeLink, revokeLinks, type ShareLink } from '../lib/api';
 import { LinkRow, copyText } from './ShareLinks';
-import { openShareDialog } from './ShareDialog';
+import { openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
 import { useToast } from './Toast';
 
-type Filter = 'all' | 'active' | 'expired' | 'revoked' | 'limit' | 'password';
-const FILTERS: [Filter, string][] = [['all', 'All'], ['active', 'Active'], ['expired', 'Expired'], ['revoked', 'Revoked'], ['limit', 'Limit reached'], ['password', 'Password']];
-const match = (l: ShareLink, f: Filter) => f === 'all' || (f === 'password' ? l.has_password : l.state === f);
+type Filter = 'all' | 'active' | 'off' | 'expired' | 'revoked' | 'limit' | 'password';
+const FILTERS: [Filter, string][] = [['all', 'All'], ['active', 'Active'], ['off', 'Off'], ['expired', 'Expired'], ['revoked', 'Revoked'], ['limit', 'Limit reached'], ['password', 'Password']];
+const match = (l: ShareLink, f: Filter) => f === 'all' || (f === 'password' ? l.has_password : f === 'off' ? !!l.off : l.state === f && !l.off);
 
 /** Every share link I made, across drops (docs/links-mockups §2). Sidebar "Links", g l. */
 export default function LinksPage() {
@@ -21,7 +21,13 @@ export default function LinksPage() {
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const load = () => listAllLinks().then((l) => { setLinks(l); setError(''); }, (e) => setError(e.message));
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    // Changing who can open a file turns its links on or off.
+    const changed = () => void load();
+    window.addEventListener(SHARE_CHANGED_EVENT, changed);
+    return () => window.removeEventListener(SHARE_CHANGED_EVENT, changed);
+  }, []);
   const put = (l: ShareLink) => setLinks((cur) => cur?.map((x) => x.id === l.id ? { ...l, file: x.file } : x) ?? null);
 
   const shown = useMemo(() => {
@@ -47,8 +53,9 @@ export default function LinksPage() {
     finally { setBusy(false); setAsking(false); }
   };
   const bulkCopy = async () => {
-    const urls = (links ?? []).filter((l) => picked.has(l.id) && l.state === 'active').map((l) => linkUrl(l.token));
-    if (urls.length && await copyText(urls.join('\n'))) toast.success(`${urls.length} link${urls.length === 1 ? '' : 's'} copied.`);
+    const urls = (links ?? []).filter((l) => picked.has(l.id) && l.state === 'active' && !l.off).map((l) => linkUrl(l.token));
+    if (!urls.length) return toast.info('None of these links work right now, so there is nothing to copy.');
+    if (await copyText(urls.join('\n'))) toast.success(`${urls.length} link${urls.length === 1 ? '' : 's'} copied.`);
   };
   const count = (f: Filter) => (links ?? []).filter((l) => match(l, f)).length;
 
@@ -57,7 +64,7 @@ export default function LinksPage() {
       <div className="max-w-[1180px] mx-auto">
         <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Links</h1>
         <p className="mt-2 text-[15px] text-black/55 dark:text-white/55">
-          {links ? `${count('active')} active of ${links.length}. Each drop’s Default link lives in its Share dialog.` : 'Every share link you made, across all your drops.'}
+          {links ? `${count('active')} active of ${links.length}. Links are off while their file is Restricted.` : 'Every share link you made, across all your drops.'}
         </p>
         <div className="mt-6 flex flex-wrap items-center gap-2">
           {FILTERS.map(([f, t]) => (
@@ -93,7 +100,7 @@ export default function LinksPage() {
             ) : (
               <ul className="vbl-list !mt-0">
                 {shown.map((l) => (
-                  <LinkRow key={l.id} link={l} onRevoke={() => revoke(l)} onUndo={() => undo(l)}
+                  <LinkRow key={l.id} link={l} off={l.off ? 'Off · file is Restricted' : undefined} onRevoke={() => revoke(l)} onUndo={() => undo(l)}
                     lead={<input type="checkbox" className="flex-none accent-[#b9b1f5]" checked={picked.has(l.id)} onChange={() => toggle(l.id)} aria-label={`Select ${l.label || l.token}`} />}
                     extra={<>
                       <button type="button" className="vbl-chip accent max-w-[240px] truncate" title="Open this drop’s Share dialog"

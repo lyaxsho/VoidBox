@@ -39,7 +39,8 @@ In both modes the upload lands as a temporary file on the server (`UPLOAD_TEMP_D
 
 ### 🔗 Sharing (per drop, like Google Drive)
 Every drop has its own access setting, picked by its owner on upload or later from **Share**:
-*   **Restricted**: only the owner and the people they add by email (they sign in with that email; drops appear under *Shared with me*).
+*   **Restricted**: only the owner and the people they add by email (they sign in with that email; drops appear under *Shared with me*). Every share link to it is off.
+*   **Only links you made**: also anyone with one of the owner's share links, each with its own password, end date and download limit. The normal address stays private. Making a link on a Restricted drop switches to this.
 *   **Anyone with the link**: anyone with the randomly generated link can view and download, no account needed.
 
 Access is enforced on every read (`/file`, `/download`, `/thumb`, `/note-content`, `/zip-list`, `/video-preview`, `/media`; see `backend/src/sharing.ts`). Shared Secure drops are read from the owner's channel with the owner's linked session and relayed by the server. New uploads default to Restricted; drops created before sharing keep their old behaviour (Standard → link, Secure → restricted).
