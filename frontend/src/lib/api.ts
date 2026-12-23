@@ -504,7 +504,7 @@ export async function uploadNote(title: string, content: string, options?: { exp
 } 
 // ── Sharing (Drive-style) ───────────────────────────────────────────────────────────────────
 export type ShareAccess = 'restricted' | 'link';
-export interface SharePerson { email: string; name: string | null; has_account: boolean }
+export interface SharePerson { email: string; name: string | null; has_account: boolean; /** When their access ends; null = it doesn't. */ until?: string | null }
 export interface ShareState { access: ShareAccess; people: SharePerson[]; encrypted?: boolean; has_passphrase?: boolean }
 
 function jsonAuthHeaders(): HeadersInit {
@@ -520,6 +520,9 @@ async function shareRequest(slug: string, init?: RequestInit): Promise<ShareStat
 }
 
 export const getShare = (slug: string) => shareRequest(slug);
+/** Adds people and emails them. `emailed` can be lower: there is a daily limit on invite emails. */
+export const invitePeople = (slug: string, invite: { emails: string[]; message: string; days: 0 | 7 | 30 }) =>
+  shareRequest(slug, { method: 'PATCH', body: JSON.stringify({ invite }) }) as Promise<ShareState & { emailed: number }>;
 export const updateShare = (slug: string, patch: { access?: ShareAccess; people?: string[] }) =>
   shareRequest(slug, { method: 'PATCH', body: JSON.stringify(patch) });
 

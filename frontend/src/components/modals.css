@@ -225,6 +225,13 @@ button.vbm-link:disabled { opacity: .55; cursor: default; }
 .vbm-pchip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; border-radius: 9px; background: var(--vbm-chip); font-size: 13px; }
 .vbm-pchip button { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; }
 .vbm-pchip.bad { background: color-mix(in srgb, var(--vbm-danger) 12%, transparent); color: var(--vbm-danger); }
+.vbm-pchip { max-width: 100%; }
+.vbm-area { width: 100%; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--vbm-field-edge); background: var(--vbm-field); color: var(--vbm-ink); font-size: 14px; line-height: 1.5; resize: vertical; outline: 0; }
+.vbm-area:focus { border-color: #a89de9; box-shadow: 0 0 0 3px rgba(168,157,233,.28); }
+.vbm-ask { border: 1px solid color-mix(in srgb, var(--vbm-danger) 35%, transparent); border-radius: 14px; padding: 12px 14px; font-size: 13px; color: var(--vbm-muted); overflow-wrap: anywhere; }
+.vbm-pick { display: inline-flex; padding: 3px; border-radius: 12px; border: 1px solid var(--vbm-field-edge); background: var(--vbm-field); }
+.vbm-pick button { height: 32px; padding: 0 12px; border-radius: 9px; font-size: 13px; color: var(--vbm-muted); }
+.vbm-pick button[aria-checked='true'] { background: var(--vbm-chip); color: var(--vbm-ink); font-weight: 500; }
 .vbm-people { display: flex; flex-direction: column; }
 .vbm-person { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
 .vbm-pav { width: 34px; height: 34px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 500; color: #fff; background: linear-gradient(180deg,#2c2c33,#141418); border: 1px solid rgba(255,255,255,.1); }

@@ -1,9 +1,9 @@
-import { startTransition, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, startTransition, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import Modal from './Modal';
 import { CloseButton, FieldError, ModalPanel } from './ModalKit';
 import { PrimaryAction } from './approved/controls';
-import { ChevronDown, Globe, Lock, ShieldCheck, Users, X } from './icons';
-import { getShare, updateShare, type ShareAccess, type ShareState } from '../lib/api';
+import { AlertTriangle, ChevronDown, Globe, Lock, ShieldCheck, Users, X } from './icons';
+import { getShare, invitePeople, updateShare, type ShareAccess, type ShareState } from '../lib/api';
 import { useToast } from './Toast';
 import { ShareLinksSection } from './ShareLinks';
 import FilePassphrase from './FilePassphrase';
@@ -21,7 +21,8 @@ const initials = (text: string) => (text.match(/\b\w/g) || ['?']).slice(0, 2).jo
 
 /**
  * Drive-style sharing for one drop (docs/sharing-mockups): add people by email, pick general access
- * (Restricted / Anyone with the link), copy the link. Every change saves at once.
+ * (Restricted / Anyone with the link), copy the link. Adding people collects addresses first: nothing is
+ * sent until Send (docs/trash-mockups, part 4). Every other change saves at once.
  */
 export default function ShareDialog({ slug, name, storageMode, onClose, onChange }: {
   slug: string;
@@ -39,6 +40,16 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
   const [bad, setBad] = useState<string | null>(null);
   /** An email the user tried to add that already has access: noted inline, its row highlighted. */
   const [dupe, setDupe] = useState<string | null>(null);
+  /** Addresses waiting for Send. */
+  const [pending, setPending] = useState<string[]>([]);
+  const [message, setMessage] = useState('');
+  const [days, setDays] = useState<0 | 7 | 30>(0);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
+  /** Closing with addresses still waiting asks first. */
+  const [leaving, setLeaving] = useState(false);
+  /** The person whose removal is being asked about, in place. */
+  const [removing, setRemoving] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const [copied, setCopied] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -81,19 +92,38 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
     if (!parts.length) return;
     const invalid = parts.find((p) => !EMAIL.test(p));
     if (invalid) { setBad(invalid); setDraft(''); setDupe(null); return; }
-    const known = new Set(state.people.map((p) => p.email));
+    const known = new Set([...state.people.map((p) => p.email), ...pending]);
     const mine = owner.email.toLowerCase();
     const fresh = [...new Set(parts.filter((p) => !known.has(p) && p !== mine))];
     const already = parts.find((p) => known.has(p) || p === mine);
     setDraft(''); setBad(null); setDupe(already ?? null);
     if (!fresh.length) return;
-    const people = [...state.people.map((p) => p.email), ...fresh];
-    void save({ people }, { ...state, people: [...state.people, ...fresh.map((email) => ({ email, name: null, has_account: true }))] });
+    setSendError('');
+    setPending([...pending, ...fresh]);
   };
+
+  const cancelInvite = () => { setPending([]); setDraft(''); setBad(null); setDupe(null); setMessage(''); setDays(0); setSendError(''); setLeaving(false); };
+  const send = async () => {
+    if (sending || !pending.length) return;
+    setSending(true); setSendError('');
+    try {
+      const { emailed, ...saved } = await invitePeople(slug, { emails: pending, message, days });
+      confirmed.current = saved;
+      setState(saved);
+      onChange?.(saved);
+      cancelInvite();
+      const n = pending.length;
+      if (emailed < n) toast.info(`${n === 1 ? 'Added' : `${n} people added`}, but today’s invite emails are used up. Send them the link yourself.`, 7000);
+      else toast.success(n === 1 ? 'Invite sent' : `${n} invites sent`);
+    } catch (e) { setSendError(e instanceof Error ? e.message : 'Could not send. Try again.'); }
+    finally { setSending(false); }
+  };
+  const close = () => { if (sending) return; if (pending.length || draft.trim()) setLeaving(true); else onClose(); };
 
   const remove = (email: string) => {
     if (!state) return;
     if (dupe === email) setDupe(null);
+    setRemoving(null);
     const people = state.people.filter((p) => p.email !== email);
     void save({ people: people.map((p) => p.email) }, { ...state, people });
   };
@@ -106,7 +136,7 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' || e.key === ',' || e.key === ';') { e.preventDefault(); addPeople(draft); }
-    else if (e.key === 'Backspace' && !draft && bad) setBad(null);
+    else if (e.key === 'Backspace' && !draft) { if (bad) setBad(null); else setPending(pending.slice(0, -1)); }
   };
 
   const copy = async () => {
@@ -123,9 +153,9 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
   const hl = ' -mx-2 px-2 rounded-xl bg-[rgba(168,157,233,.14)] ring-1 ring-[rgba(168,157,233,.45)] transition-colors';
 
   return (
-    <Modal label={`Share ${name}`} onClose={onClose} className="vbm-dialog vbm-share-dialog">
+    <Modal label={`Share ${name}`} onClose={close} className="vbm-dialog vbm-share-dialog">
       <ModalPanel className="vbm">
-        <CloseButton onClick={onClose} />
+        <CloseButton onClick={close} />
         <h2 className="vbm-h pr-10 break-words [overflow-wrap:anywhere]">Share “{name}”</h2>
         <p className="vbm-sub mt-1">{storageMode === 'secure' ? 'Secure · in your Telegram channel' : 'Standard · in VoidBox’s channel'}</p>
 
@@ -134,19 +164,47 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
         ) : (<>
           <label className="vbm-label mt-[18px]" htmlFor="vbm-share-input">Add people by email</label>
           <div className="vbm-share-add" data-invalid={bad ? 'true' : undefined} onClick={() => inputRef.current?.focus()}>
+            {pending.map((email) => <span key={email} className="vbm-pchip"><span className="min-w-0 truncate">{email}</span><button type="button" aria-label={`Remove ${email}`} disabled={sending} onClick={() => setPending(pending.filter((p) => p !== email))}><X size={13} /></button></span>)}
             {bad && <span className="vbm-pchip bad">{bad}<button type="button" aria-label={`Remove ${bad}`} onClick={() => setBad(null)}><X size={13} /></button></span>}
             <input id="vbm-share-input" ref={inputRef} type="email" inputMode="email" autoComplete="off" value={draft}
-              placeholder={bad ? '' : 'name@example.com'} aria-invalid={bad ? true : undefined} aria-describedby={bad ? errId : undefined}
-              onChange={(e) => { setDraft(e.target.value); if (dupe) setDupe(null); if (/[,;\s]$/.test(e.target.value)) addPeople(e.target.value); }}
+              placeholder={bad || pending.length ? '' : 'name@example.com'} aria-invalid={bad ? true : undefined} aria-describedby={bad ? errId : undefined}
+              onChange={(e) => { setDraft(e.target.value); setLeaving(false); if (dupe) setDupe(null); if (/[,;\s]$/.test(e.target.value)) addPeople(e.target.value); }}
               onKeyDown={onKey} onBlur={() => draft.trim() && addPeople(draft)} />
           </div>
           {bad && <FieldError id={errId}>“{bad}” isn’t a full email address.</FieldError>}
           {!bad && dupe && (
             <p role="status" className="vbm-sub mt-[7px] text-[12.5px] break-words [overflow-wrap:anywhere]">
-              {dupe === owner.email.toLowerCase() ? 'That’s you: you already own this drop.' : `${dupe} already has access.`}
+              {dupe === owner.email.toLowerCase() ? 'That’s you: you already own this drop.' : pending.includes(dupe) ? `${dupe} is already in the box.` : `${dupe} already has access.`}
             </p>
           )}
 
+          {leaving && (
+            <div role="alert" className="vbm-ask mt-3">{pending.length ? `${pending.length === 1 ? 'This invite hasn’t' : `These ${pending.length} invites haven’t`} been sent.` : 'You typed an address, but nobody was invited.'}
+              <div className="mt-2.5 flex justify-end gap-2">
+                <button type="button" className="vbm-btn sm" autoFocus onClick={() => setLeaving(false)}>Keep editing</button>
+                <button type="button" className="vbm-btn-del sm" onClick={onClose}>Close without sending</button>
+              </div>
+            </div>
+          )}
+
+          {pending.length > 0 ? (<>
+            <label className="vbm-label mt-[18px]" htmlFor="vbm-share-msg">Message (optional)</label>
+            <textarea id="vbm-share-msg" className="vbm-area" rows={3} maxLength={500} value={message} disabled={sending} onChange={(e) => setMessage(e.target.value)} />
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-[13.5px]">
+              <span id="vbm-share-ends">Access ends</span>
+              <span className="vbm-pick" role="radiogroup" aria-labelledby="vbm-share-ends">
+                {([[0, 'Never'], [7, '7 days'], [30, '30 days']] as const).map(([d, text]) => (
+                  <button key={d} type="button" role="radio" aria-checked={days === d} disabled={sending} onClick={() => setDays(d)}>{text}</button>
+                ))}
+              </span>
+            </div>
+            <p className="vbm-note mt-3.5"><AlertTriangle size={16} /><span>They get an email, and can view and download this file. Anyone without a VoidBox account signs up first.</span></p>
+            {sendError && <FieldError>{sendError}</FieldError>}
+            <div className="mt-5 flex items-center justify-end gap-3">
+              <button type="button" className="vbm-btn" disabled={sending} onClick={cancelInvite}>Cancel</button>
+              <PrimaryAction type="button" className="vbm-primary-auto" disabled={sending} onClick={() => void send()}>{sending ? 'Sending…' : `Send ${pending.length === 1 ? 'invite' : `${pending.length} invites`}`}</PrimaryAction>
+            </div>
+          </>) : (<>
           <span className="vbm-label mt-[18px]">People with access</span>
           <ul className="vbm-people">
             <li className={'vbm-person' + (dupe && dupe === owner.email.toLowerCase() ? hl : '')}>
@@ -155,14 +213,24 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
               <span className="vbm-row-t2">Owner</span>
             </li>
             {state.people.map((p) => (
-              <li key={p.email} className={'vbm-person' + (dupe === p.email ? hl : '')}>
+              <Fragment key={p.email}>
+              <li className={'vbm-person' + (dupe === p.email ? hl : '')}>
                 <span className="vbm-pav g">{initials(p.name || p.email)}</span>
                 <span className="vbm-row-t">
                   <span className="vbm-row-t1 truncate">{p.name || p.email}</span>
-                  <span className="vbm-row-t2 truncate">{p.has_account ? (p.name ? p.email : 'VoidBox account') : 'Invited by email · access starts when they sign up'}</span>
+                  <span className="vbm-row-t2 block [overflow-wrap:anywhere]">{p.has_account ? (p.name ? p.email : 'VoidBox account') : 'Invited · access starts when they sign up'}{p.until && ` · access ends ${new Date(p.until).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`}</span>
                 </span>
-                <button type="button" className="vbm-text" onClick={() => remove(p.email)} aria-label={`Remove ${p.email}`}>Remove</button>
+                {removing !== p.email && <button type="button" className="vbm-btn sm" onClick={() => setRemoving(p.email)} aria-label={`Remove ${p.email}`}>Remove</button>}
               </li>
+              {removing === p.email && (
+                <li role="alert" className="vbm-ask mb-2">Remove {p.name?.split(' ')[0] || p.email}? They lose access to this file right away.
+                  <div className="mt-2.5 flex justify-end gap-2">
+                    <button type="button" className="vbm-btn sm" autoFocus onClick={() => setRemoving(null)}>Keep</button>
+                    <button type="button" className="vbm-btn-del sm" onClick={() => remove(p.email)}>Remove access</button>
+                  </div>
+                </li>
+              )}
+              </Fragment>
             ))}
           </ul>
 
@@ -198,8 +266,9 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
           )}
 
           <div className="mt-5 flex items-center justify-end gap-3">
-            <PrimaryAction type="button" className="vbm-primary-auto" onClick={onClose}>Done</PrimaryAction>
+            <PrimaryAction type="button" className="vbm-primary-auto" onClick={close}>Done</PrimaryAction>
           </div>
+          </>)}
         </>)}
       </ModalPanel>
     </Modal>
