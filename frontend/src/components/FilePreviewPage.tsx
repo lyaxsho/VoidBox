@@ -1251,6 +1251,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                   { label: 'Type', value: fileInfo?.mimetype || file.mimetype || 'Unknown' },
                   { label: 'Size', value: sizeText },
                   { label: 'Added', value: addedText },
+                  ...(fileInfo?.encrypted ? [{ label: 'Encrypted', value: <span className="inline-flex items-center gap-1.5"><Lock size={14} className="text-[#5d52c4] dark:text-[#cfc9ff]" />Yes, VoidBox can’t read it</span> }] : []),
                   { label: 'Stored', value: isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel' },
                   { label: 'Deletes', value: expiresText, action: changeExpiry && <button type="button" onClick={changeExpiry} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Change</button> },
                   ...extraRows,

@@ -14,6 +14,7 @@ import LinkUploadDialog from './LinkUploadDialog';
 import { File as FileIcon, LinkIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock, Lock } from './icons';
 import FolderClashDialog, { type ClashChoice } from './FolderClashDialog';
 import { engine, requireVault, useVault } from '../lib/vault';
+import { openShareDialog } from './ShareDialog';
 import type { EncryptedSource } from '../lib/vault/crypto';
 import { useFolders, getFoldersSnapshot, refreshFolders, getUploadFolder, UPLOAD_FOLDER_KEY, onUploadFolder as onFolderOpened, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
 import { collectFromEntries, collectFromRelativePaths, cleanDir, cleanSegment, numberedName, folderItemCount, MAX_FOLDER_ITEMS, type CollectedFolder } from '../lib/folderUpload';
@@ -802,6 +803,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const vaultStatus = useVault().status;
   useEffect(() => { if (vaultStatus === 'locked') setQueue((q) => q.filter((it) => !(it.status === 'done' && isEncryptedFolder(it.folderId)))); }, [vaultStatus]);
   const LOCKED = 'Unlock encrypted folders first';
+  /** Chosen folder is encrypted: the mode and link choices mean something else there, so they say so. */
+  const intoEncrypted = !!target && !!tree.byId.get(target)?.encrypted;
 
   const uploadOne = async (item: QueueItem): Promise<boolean> => {
     setCurrentUploadId(item.uploadId);
@@ -1542,6 +1545,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                   { value: 'secure', label: <><strong>Secure</strong><span>Stored in your private Telegram channel</span></> },
                   { value: 'standard', label: <><strong>Standard</strong><span>{`Stored in VoidBox’s channel, up to ${Math.round(maxUploadBytes / 1024 ** 3)} GB`}</span></> },
                 ]} />
+              {intoEncrypted && <p className="flex gap-2 text-[12.5px] leading-[1.5] text-black/55 dark:text-white/55"><Lock size={14} className="mt-[2px] shrink-0" />With either choice, files are encrypted on this device first. This only picks where the scrambled copy is kept.</p>}
             </fieldset>
 
             <fieldset className={`${panel} p-[18px] flex flex-col gap-3`} disabled={isUploading}>
@@ -1550,9 +1554,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 disabled={isUploading} onChange={(value) => { const next = value === 'link' ? 'link' : 'restricted'; setShareAccess(next); localStorage.setItem('vb-upload-access', next); }}
                 items={[
                   { value: 'restricted', label: <><strong>Only me</strong><span>Add people later from Share</span></> },
-                  { value: 'link', label: <><strong>Anyone with the link</strong><span>No sign-in needed</span></> },
+                  { value: 'link', label: <><strong>Anyone with the link</strong><span>{intoEncrypted ? 'They also need a file passphrase' : 'No sign-in needed'}</span></> },
                 ]} />
-              <p className="text-[12.5px] text-black/50 dark:text-white/45">You can change this for each drop later from Share.</p>
+              <p className="text-[12.5px] leading-[1.5] text-black/50 dark:text-white/45">{intoEncrypted && shareAccess === 'link' ? 'The link won’t open anything until you set a file passphrase in Share. Never give out the passphrase of your encrypted folders: it opens all of them.' : 'You can change this for each drop later from Share.'}</p>
             </fieldset>
 
             {/* Takes up the height left over, so this column ends where the drop area does. */}
@@ -1592,7 +1596,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                     surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
                 </div>
               </div>
-              {!!target && tree.byId.get(target)?.encrypted && <p className="flex gap-2 text-[12.5px] leading-[1.5] text-black/55 dark:text-white/55"><Lock size={14} className="mt-[2px] shrink-0" />Encrypted folder: files are locked on this device before they’re sent. Keep this page open until they finish.</p>}
+              {intoEncrypted && <p className="flex gap-2 text-[12.5px] leading-[1.5] text-black/55 dark:text-white/55"><Lock size={14} className="mt-[2px] shrink-0" />Encrypted folder: files are locked on this device before they’re sent. Keep this page open until they finish.</p>}
             </div>
 
           </div>
@@ -1690,11 +1694,13 @@ const UploadPage: React.FC<UploadPageProps> = ({
                       color="#a095cc" doneColor="#82b495" /> {item.dup?.outcome === 'instant' ? <span className="inline-flex items-center gap-1.5"><Zap size={14} aria-hidden="true" />Added instantly</span> : item.uploadDurationMs ? `Uploaded in ${formatDuration(item.uploadDurationMs)}` : 'Uploaded'}
                           {item.slug && <>
                             <span className="text-black/40 dark:text-white/40">·</span>
+                            {/* A bare link to an encrypted file opens nothing: Share explains and sets its passphrase. */}
                             <button type="button" className="underline underline-offset-2 text-[#8f86e6] dark:text-[#cfc9ff]" onClick={async () => {
+                              if (isEncryptedFolder(item.folderId)) return openShareDialog({ slug: item.slug!, name: item.file.name });
                               const result = await shareOrCopy({ url: new URL('/file/' + item.slug, location.origin).href });
                               if (result === 'copied') toast.success('Link copied');
                               if (result === 'failed') toast.error('Could not copy the link');
-                            }}>Copy link</button>
+                            }}>{isEncryptedFolder(item.folderId) ? 'Share' : 'Copy link'}</button>
                           </>}
                         </span>
                       ) : item.expired ? (

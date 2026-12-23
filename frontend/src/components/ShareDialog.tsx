@@ -192,6 +192,7 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
         {loadError ? <div className="mt-5"><FieldError>{loadError}</FieldError></div> : !state ? (
           <p role="status" className="vbm-sub mt-6">Loading sharing…</p>
         ) : (<>
+          {state.encrypted && <p className="vbm-note mt-4"><Lock size={16} /><span><b>This file is encrypted.</b> A link or an invite alone won’t open it: people also need the file passphrase you set below. With it they can read and download this file, and nothing else. Never send the passphrase of your encrypted folders, it opens all of them.</span></p>}
           <label className="vbm-label mt-[18px]" htmlFor="vbm-share-input">Add people by email</label>
           <div className="vbm-share-add" data-invalid={bad ? 'true' : undefined} onClick={() => inputRef.current?.focus()}>
             {pending.map((email) => <span key={email} className="vbm-pchip"><span className="min-w-0 truncate">{email}</span><button type="button" aria-label={`Remove ${email}`} disabled={sending} onClick={() => setPending(pending.filter((p) => p !== email))}><X size={13} /></button></span>)}
