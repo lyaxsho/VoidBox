@@ -48,6 +48,7 @@ import foldersRouter, { migrateLegacyFolders, isInternalRead } from './folders.j
 import extractRouter from './extract.js';
 import organizeRouter from './organize.js';
 import shareLinksRouter from './shareLinks.js';
+import telegramSyncRouter, { syncActiveUsers } from './telegramSync.js';
 import openapiRouter from './openapi.js';
 import { idempotency } from './idempotency.js';
 import { mediaLibraryRouter } from './mediaLibrary.js';
@@ -145,6 +146,13 @@ const authSensitiveLimiter = rateLimit({
 });
 app.use('/api/auth/link-telegram/sendCode', authSensitiveLimiter);
 app.use('/api/auth/link-telegram/verify', authSensitiveLimiter);
+app.post('/api/auth/link-telegram/qr', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isDev ? 10_000 : 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many codes requested. Wait 15 minutes, or use your phone number.' },
+}));
 app.use('/api/auth/login', rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isDev ? 10_000 : 20,
@@ -183,6 +191,7 @@ app.use('/api', organizeRouter);
 app.use('/api', extractRouter);
 app.use('/api', mediaLibraryRouter);
 app.use('/api', shareLinksRouter);
+app.use('/api', telegramSyncRouter);
 app.use('/api', openapiRouter);
 app.use('/api', router);
 
@@ -255,6 +264,12 @@ connectDB()
       setInterval(() => {
         cleanupExpiredFiles().catch(err => console.error('[cron] cleanup error:', err));
       }, 60 * 1000);
+      let syncing = false;
+      setInterval(() => {
+        if (syncing) return;
+        syncing = true;
+        syncActiveUsers().catch(err => console.error('[tg-sync] cron error:', err)).finally(() => { syncing = false; });
+      }, 30 * 60 * 1000);
     }
 
     // ── Stale temp-file janitor (cron.ts) ─────────────────────────────────────

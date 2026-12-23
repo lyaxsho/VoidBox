@@ -50,6 +50,8 @@ export interface IFile extends Document {
     /** Set on every File that shares its stored Telegram bytes with another (instant copies, Phase 6).
      *  The bytes are deleted only when the last File with this ref goes. */
     storage_ref?: string;
+    /** Imported from another chat: <user>:<chat>:<message>, so the picker can say it is already here. */
+    tg_source?: string;
 }
 
 const fileSchema = new Schema<IFile>({
@@ -82,7 +84,10 @@ const fileSchema = new Schema<IFile>({
     upload_error_kind: { type: String },
     push_paused_at: { type: Date, index: true, sparse: true },
     storage_ref: { type: String, index: true, sparse: true },
+    tg_source: { type: String, index: true, sparse: true },
 });
+// Channel sync: which messages already belong to a drop (telegramSync.ts).
+fileSchema.index({ telegram_message_id: 1, channel_id: 1 });
 
 export const File = mongoose.model<IFile>('File', fileSchema);
 
@@ -118,6 +123,9 @@ export interface IUser {
     photo_url?: string;
     channel_id?: number;
     channel_ids?: number[];
+    /** Channel sync (telegramSync.ts): last full read, and last time the app was open. */
+    tg_synced_at?: Date;
+    tg_opened_at?: Date;
     /** Secure pushes wait because the storage channel can't be used (channelRecovery.ts). */
     secure_push_pause?: { kind: string; at: Date; retry_at?: Date };
     /** Folder names the user created (folders can be empty). */
@@ -150,6 +158,8 @@ const userSchema = new Schema<IUser>({
     channel_id: { type: Number },
     channel_ids: { type: [Number], default: [] },
     secure_push_pause: { type: { _id: false, kind: String, at: Date, retry_at: Date }, default: undefined },
+    tg_synced_at: { type: Date },
+    tg_opened_at: { type: Date },
     folders: { type: [String], default: [] },
     created_at: { type: Date, default: Date.now },
 }, { _id: false });
@@ -197,6 +207,8 @@ export interface IUserFile extends Document {
     sha256?: string;
     /** Video metadata from one ffprobe (mediaLibrary.ts): w,h,dur,vc,ac,ch,hdr,fps,br; {err:true} if unreadable. */
     media?: Record<string, unknown>;
+    /** Its message was deleted in Telegram (telegramSync.ts): the bytes are gone. */
+    tg_missing?: Date | null;
 }
 
 const userFileSchema = new Schema<IUserFile>({
@@ -220,6 +232,7 @@ const userFileSchema = new Schema<IUserFile>({
     tags: { type: [String], default: [] },
     sha256: { type: String },
     media: { type: Schema.Types.Mixed },
+    tg_missing: { type: Date },
 });
 
 userFileSchema.index({ user_id: 1, created_at: -1 });
@@ -245,6 +258,7 @@ const fileChunkSchema = new Schema<IFileChunk>({
     sha256: { type: String },
 });
 fileChunkSchema.index({ file_slug: 1, chunk_index: 1 }, { unique: true });
+fileChunkSchema.index({ telegram_message_id: 1 });
 
 export const FileChunk = mongoose.model<IFileChunk>('FileChunk', fileChunkSchema);
 

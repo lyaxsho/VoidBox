@@ -120,6 +120,7 @@ function forbiddenPath(method: string, path: string): boolean {
   if (path.startsWith('/api/admin')) return true;
   if (path.startsWith('/api/tokens')) return !(method === 'GET' && path === '/api/tokens/me');
   if (path.startsWith('/api/auth')) return true; // account + login routes (some mint long-lived JWTs)
+  if (path.startsWith('/api/telegram')) return true; // lists the owner's Telegram chats
   return false;
 }
 
