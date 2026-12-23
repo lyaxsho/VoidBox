@@ -34,6 +34,8 @@ const OPS: Op[] = [
   ['patch', '/folders/{id}', 'Folders', 'Rename or move a folder', { scope: W, idem: true }],
   ['delete', '/folders/{id}', 'Folders', 'Delete a folder (contents to Trash)', { scope: W, idem: true }],
   ['get', '/folders/{id}/zip', 'Folders', 'Download a folder as ZIP', { scope: R }],
+  ['post', '/zip', 'Folders', 'Pack chosen drops and folders into one ZIP', { scope: W, body: { slugs: 'array', folders: 'array' } }],
+  ['get', '/zip/{id}', 'Folders', 'Download that ZIP', { scope: R }],
 
   ['get', '/mydrops/{slug}/share', 'Sharing', 'General access + people', { scope: R }],
   ['patch', '/mydrops/{slug}/share', 'Sharing', 'Change general access or people', { scope: W, idem: true }],

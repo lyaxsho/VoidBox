@@ -9,7 +9,7 @@
 import { useSyncExternalStore } from 'react';
 import { BASE_URL, authHeader, getDownloadUrl, getFileInfo } from './api';
 import { LOCKED_NAME, engine, entries, getVault, requireVault, subscribeVault } from './vault';
-import { folderZipUrl } from './folders';
+import { createZip, folderZipUrl, zipUrl } from './folders';
 import { discardResumable, forgetResumable, serverHolds } from './resumableUpload';
 import { matchSaved } from './transferMatch';
 
@@ -43,6 +43,8 @@ export interface LinkRow {
 }
 export interface DownloadRow {
   id: string; name: string; size: number; slug?: string; folderId?: string;
+  /** A selection downloaded as one ZIP; kept so Retry can ask for it again. */
+  pick?: { slugs: string[]; folders: string[] };
   /** Decrypted by the service worker, which reports its progress itself; never written to storage. */
   encrypted?: boolean;
   sent: number; total: number | null; state: 'starting' | 'sending' | 'done' | 'stopped' | 'failed'; at: number;
@@ -300,6 +302,12 @@ export function startDownload(d: { name: string; size?: number; slug?: string; f
   if (d.slug && (entries.has(d.slug) || d.name === LOCKED_NAME)) return void startEncrypted(d.slug);
   followDownload(d, d.folderId ? folderZipUrl(d.folderId) : getDownloadUrl(d.slug!));
 }
+/** Several drops and folders as one ZIP. Resolves with what the server put in it. */
+export async function startZip(pick: { slugs: string[]; folders: string[] }) {
+  const zip = await createZip(pick.slugs, pick.folders);
+  followDownload({ name: zip.name, size: zip.bytes, pick }, zipUrl(zip.id));
+  return zip;
+}
 /** Encrypted drop: unlock first when needed, then the service worker streams it, decrypted, to a normal download. */
 async function startEncrypted(slug: string) {
   try {
@@ -314,7 +322,7 @@ async function startEncrypted(slug: string) {
     followDownload({ name: meta.name, size: meta.size, slug, encrypted: true }, getDownloadUrl(slug));
   } catch (e) { console.warn('[encryption] download', (e as Error)?.message); }
 }
-function followDownload(d: { name: string; size?: number; slug?: string; folderId?: string; encrypted?: boolean }, url: string) {
+function followDownload(d: Pick<DownloadRow, 'name' | 'slug' | 'folderId' | 'pick' | 'encrypted'> & { size?: number }, url: string) {
   const id = crypto.randomUUID();
   const iframe = document.createElement('iframe');
   iframe.style.display = 'none';
@@ -322,7 +330,7 @@ function followDownload(d: { name: string; size?: number; slug?: string; folderI
   document.body.appendChild(iframe);
   setTimeout(() => iframe.remove(), 10_000);
   if (!userId) return;
-  setDownloads([...state.downloads, { id, name: d.name, size: d.size ?? 0, slug: d.slug, folderId: d.folderId, encrypted: d.encrypted, sent: 0, total: null, state: 'starting', at: Date.now() }]);
+  setDownloads([...state.downloads, { id, name: d.name, size: d.size ?? 0, slug: d.slug, folderId: d.folderId, pick: d.pick, encrypted: d.encrypted, sent: 0, total: null, state: 'starting', at: Date.now() }]);
   schedule();
 }
 subscribeVault(() => { // locked: finished ones go, with their names
@@ -340,6 +348,7 @@ export const removeDownload = (id: string) => setDownloads(state.downloads.filte
 export function retryDownload(id: string) {
   const d = state.downloads.find((x) => x.id === id);
   if (!d) return;
+  if (d.pick) return void startZip(d.pick).then(() => removeDownload(id), () => { /* the failed row stays */ });
   removeDownload(id);
   startDownload(d);
 }

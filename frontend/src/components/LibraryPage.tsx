@@ -37,7 +37,7 @@ import { useFolders, createFolder, renameFolder, moveFolder, deleteFolder, folde
 import { countLabel, folderErrorMessage, subtreeTotals } from '../lib/folderCopy';
 import { useFolderStars } from '../hooks/useFolderStars';
 import { FileItem, PageType } from '../types';
-import { startDownload } from '../lib/transfers';
+import { startDownload, startZip } from '../lib/transfers';
 import { syncTelegram } from '../lib/telegramFiles';
 import { shareOrCopy, TEXT_THUMB, fetchSharedWithMe, getDownloadToken, BASE_URL } from '../lib/api';
 import { openShareDialog } from './ShareDialog';
@@ -819,8 +819,14 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       .then(r => { if (r.some(x => x.status === 'rejected')) toast.error('Some files could not be updated'); });
   };
   const downloadSelected = () => {
-    files.filter(f => selectedSlugs.has(f.slug || f.id) && f.type === 'file')
-      .forEach((f, i) => setTimeout(() => downloadDrop(f), i * 400));
+    const chosen = files.filter(f => selectedSlugs.has(f.slug || f.id));
+    const folders = [...selectedFolders];
+    if (chosen.length === 1 && !folders.length) return downloadDrop(chosen[0]);
+    // Browsers block a page that starts several downloads, so a selection is one ZIP.
+    void startZip({ slugs: chosen.map(f => f.slug || f.id), folders }).then(zip => {
+      toast.info(`Downloading ${zip.files} ${zip.files === 1 ? 'file' : 'files'} as ${zip.name} · ${formatBytes(zip.bytes)}`, 5000);
+      if (zip.locked) toast.error(`${zip.locked} encrypted ${zip.locked === 1 ? 'file isn’t' : 'files aren’t'} in the ZIP. Download ${zip.locked === 1 ? 'it' : 'them'} one by one.`);
+    }, e => toast.error(e instanceof Error ? e.message : 'Could not start the download.'));
   };
 
   const restore = async (selection: { slug: string } | { operation: string }) => {
@@ -1354,7 +1360,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                 const btn = 'flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-2.5 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40';
                 const label = 'hidden md:inline';
                 return <>
-                  {selectedSlugs.size > 0 && <button type="button" className={btn} onClick={downloadSelected} aria-label="Download" title="Download"><Download size={16} /><span className={label}>Download</span></button>}
+                  {(selectedSlugs.size > 0 || selectedFolders.size > 1) && <button type="button" className={btn} onClick={downloadSelected} aria-label="Download" title="Download"><Download size={16} /><span className={label}>Download</span></button>}
                   {one && !one.shared_with_me && <button type="button" className={btn} onClick={() => openShareDialog({ slug: one.slug || one.id, name: one.name, storage_mode: one.storage_mode })} aria-label="Share" title="Share"><UserPlus size={16} /><span className={label}>Share</span></button>}
                   {(selectedSlugs.size > 0 || selectedFolders.size > 0) && onUpdateFile && <button type="button" className={btn} onClick={() => setMoving({ slugs: [...selectedSlugs], folders: [...selectedFolders] })} aria-label="Move to folder" title="Move to folder"><FolderOpen size={16} /><span className={label}>Move</span></button>}
                   {selectedSlugs.size > 0 && onUpdateFile && <button type="button" className={btn} onClick={starSelected} aria-label="Star" title="Star"><Star size={16} /><span className={label}>Star</span></button>}

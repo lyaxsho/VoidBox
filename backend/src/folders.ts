@@ -13,8 +13,9 @@ import { Router, type Request, type Response } from 'express';
 import mongoose, { Schema } from 'mongoose';
 import { createRequire } from 'module';
 import jwt from 'jsonwebtoken';
-import { User, UserFile } from './models.js';
+import { File, User, UserFile } from './models.js';
 import { extractAuth, buildJwtPayload, JWT_SECRET } from './jwtAuth.js';
+import { roleFor } from './sharing.js';
 
 // archiver 7 is CommonJS; its typings don't line up with an ESM default import.
 const archiver = createRequire(import.meta.url)('archiver') as (format: 'zip', opts?: Record<string, unknown>) => any;
@@ -343,6 +344,21 @@ router.post('/folders/tree', safe(async (req, res) => {
 
 // ── Folder → ZIP ───────────────────────────────────────────────────────────────────────────────
 
+interface ZipEntry { slug: string; path: string; size: number }
+
+/** A free path for a drop inside a ZIP. `used` holds the lowercase paths already taken. */
+export function zipPath(used: Set<string>, dir: string, drop: { name: string; type?: string }): string {
+  let name = String(drop.name).replace(/[/\\]/g, '-');
+  if (/^\.+$/.test(name) || name === '_missing.txt') name = `_${name}`;
+  if (drop.type === 'note' && !/\.\w{1,8}$/.test(name)) name += '.txt';
+  const dot = name.lastIndexOf('.');
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  let p = dir ? `${dir}/${name}` : name;
+  for (let n = 2; used.has(p.toLowerCase()); n++) p = (dir ? `${dir}/` : '') + `${stem} (${n})${ext}`;
+  used.add(p.toLowerCase());
+  return p;
+}
+
 /** Paths + slugs of every drop in a folder tree, names made unique per directory. */
 async function zipManifest(userId: string, rootId: string) {
   const folders = await subtree(userId, rootId);
@@ -357,18 +373,7 @@ async function zipManifest(userId: string, rootId: string) {
   // Encrypted drops can only be read in the browser: they are listed, not zipped.
   const locked = rows.filter((r) => r.enc).length;
   const used = new Set<string>();
-  const entries = rows.filter((r) => !r.enc).map((r) => {
-    const dir = pathOf(r.folder_id);
-    let name = String(r.name).replace(/[/\\]/g, '-');
-    if (/^\.+$/.test(name) || name === '_missing.txt') name = `_${name}`;
-    if (r.type === 'note' && !/\.\w{1,8}$/.test(name)) name += '.txt';
-    const dot = name.lastIndexOf('.');
-    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
-    let p = dir ? `${dir}/${name}` : name;
-    for (let n = 2; used.has(p.toLowerCase()); n++) p = (dir ? `${dir}/` : '') + `${stem} (${n})${ext}`;
-    used.add(p.toLowerCase());
-    return { slug: r.slug as string, path: p, size: r.size as number };
-  });
+  const entries: ZipEntry[] = rows.filter((r) => !r.enc).map((r) => ({ slug: r.slug, path: zipPath(used, pathOf(r.folder_id), r), size: r.size }));
   const filled = new Set<string>();
   for (const e of entries) { const parts = e.path.split('/'); for (let i = 1; i < parts.length; i++) filled.add(parts.slice(0, i).join('/')); }
   const emptyDirs = folders.filter((f) => f._id !== rootId).map((f) => pathOf(f._id)).filter((d) => d && !filled.has(d));
@@ -392,15 +397,10 @@ export function internalDownload(userId: string, user: any, slug: string): Promi
   });
 }
 
-// GET /folders/:id/zip — stream the folder as one ZIP. HEAD-free: the app shows the size from /folders.
-router.get('/folders/:id/zip', safe(async (req, res) => {
-  const auth = requireAuth(req, res); if (!auth) return;
-  const { root, entries, emptyDirs, locked } = await zipManifest(auth.id, req.params.id).catch(() => ({ root: null as any, entries: [], emptyDirs: [], locked: 0 }));
-  if (!root) return res.status(404).json({ error: 'Folder not found' });
-  if (root.encrypted) return res.status(400).json({ error: 'Encrypted folders can’t be downloaded as a ZIP. Download their files one by one.', code: 'vault_folder' });
-  const user = await User.findById(auth.id);
-  if (!user) return res.status(401).json({ error: 'Authentication required' });
-  const zipName = `${root.name}.zip`;
+/** Stream drops as one ZIP. Files that can't be read are listed in _missing.txt instead of failing it all. */
+async function streamZip(req: Request, res: Response, userId: string, zipName: string, entries: ZipEntry[], emptyDirs: string[], locked: number) {
+  const user = await User.findById(userId);
+  if (!user) return void res.status(401).json({ error: 'Authentication required' });
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename="${zipName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, "'")}"; filename*=UTF-8''${encodeURIComponent(zipName)}`);
   res.setHeader('X-Zip-Files', String(entries.length));
@@ -423,7 +423,7 @@ router.get('/folders/:id/zip', safe(async (req, res) => {
     if (aborted) break;
     let appended = false;
     try {
-      const up = await internalDownload(auth.id, user, e.slug);
+      const up = await internalDownload(userId, user, e.slug);
       current = up;
       if (aborted) { up.destroy(); break; }
       if (up.statusCode !== 200) { up.resume(); missing.push(`${e.path} (HTTP ${up.statusCode})`); continue; }
@@ -445,6 +445,77 @@ router.get('/folders/:id/zip', safe(async (req, res) => {
   if (aborted) return;
   if (missing.length) zip.append(`These files could not be read when the ZIP was made:\n\n${missing.join('\n')}\n`, { name: '_missing.txt' });
   await zip.finalize();
+}
+
+// GET /folders/:id/zip — stream the folder as one ZIP. HEAD-free: the app shows the size from /folders.
+router.get('/folders/:id/zip', safe(async (req, res) => {
+  const auth = requireAuth(req, res); if (!auth) return;
+  const { root, entries, emptyDirs, locked } = await zipManifest(auth.id, req.params.id).catch(() => ({ root: null as any, entries: [], emptyDirs: [], locked: 0 }));
+  if (!root) return res.status(404).json({ error: 'Folder not found' });
+  if (root.encrypted) return res.status(400).json({ error: 'Encrypted folders can’t be downloaded as a ZIP. Download their files one by one.', code: 'vault_folder' });
+  await streamZip(req, res, auth.id, `${root.name}.zip`, entries, emptyDirs, locked);
+}));
+
+// ── Selected drops and folders → one ZIP ───────────────────────────────────────────────────────
+// A browser lets a page start one download, not six, so a selection is one file. The list is sent first
+// (it can be too long for a URL) and the browser then downloads the ticket.
+interface ZipTicket { userId: string; name: string; entries: ZipEntry[]; emptyDirs: string[]; locked: number; at: number }
+const zipTickets = new Map<string, ZipTicket>();
+const TICKET_MS = 60 * 60 * 1000;
+const MAX_TICKETS = 500;
+const MAX_ZIP_PICK = 2000;
+
+// POST /zip {slugs, folders} → {id, files, bytes, locked}
+router.post('/zip', safe(async (req, res) => {
+  const auth = requireAuth(req, res); if (!auth) return;
+  const list = (v: unknown) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 128))] : []);
+  const slugs = list(req.body?.slugs), folderIds = list(req.body?.folders);
+  if (!slugs.length && !folderIds.length) return res.status(400).json({ error: 'Pick something to download.' });
+  if (slugs.length + folderIds.length > MAX_ZIP_PICK) return res.status(400).json({ error: `Pick up to ${MAX_ZIP_PICK} items at a time.` });
+
+  const used = new Set<string>();
+  const entries: ZipEntry[] = [], emptyDirs: string[] = [];
+  let locked = 0;
+  for (const id of folderIds) {
+    const m = await zipManifest(auth.id, id).catch(() => null);
+    if (!m?.root) continue;
+    if (m.root.encrypted) { locked += m.locked; continue; }
+    const dir = zipPath(used, '', { name: m.root.name });
+    locked += m.locked;
+    for (const e of m.entries) entries.push({ ...e, path: `${dir}/${e.path}` });
+    emptyDirs.push(...m.emptyDirs.map((d) => `${dir}/${d}`));
+    if (!m.entries.length && !m.emptyDirs.length) emptyDirs.push(dir);
+  }
+  const own = new Map((await UserFile.find({ user_id: auth.id, slug: { $in: slugs }, trashed_at: null }).select('slug name size type enc').lean() as any[]).map((r) => [r.slug, r]));
+  const others = slugs.filter((x) => !own.has(x));
+  const shared = new Map((others.length ? await File.find({ slug: { $in: others } }).lean() as any[] : []).map((f) => [f.slug, f]));
+  for (const slug of slugs) {
+    let row = own.get(slug);
+    if (!row) {
+      const f = shared.get(slug);
+      // Your own file reaches here only when it is in Trash; other people's only when they shared it with you.
+      if (!f || await roleFor(f, auth) !== 'viewer') continue;
+      row = { slug, name: f.name, size: f.size };
+    }
+    if (row.enc) { locked++; continue; }
+    entries.push({ slug, path: zipPath(used, '', row), size: row.size });
+  }
+  if (!entries.length && !emptyDirs.length) {
+    return res.status(locked ? 400 : 404).json({ error: locked ? 'Encrypted files can’t go in a ZIP. Download them one by one.' : 'These files are no longer available.' });
+  }
+  const now = Date.now();
+  for (const [k, t] of zipTickets) if (now - t.at > TICKET_MS || zipTickets.size >= MAX_TICKETS) zipTickets.delete(k);
+  const id = crypto.randomUUID();
+  const name = `VoidBox ${new Date(now).toISOString().slice(0, 10)}.zip`;
+  zipTickets.set(id, { userId: auth.id, name, entries, emptyDirs, locked, at: now });
+  res.status(201).json({ id, name, files: entries.length, bytes: entries.reduce((n, e) => n + (e.size || 0), 0), locked });
+}));
+
+router.get('/zip/:id', safe(async (req, res) => {
+  const auth = requireAuth(req, res); if (!auth) return;
+  const t = zipTickets.get(req.params.id);
+  if (!t || t.userId !== auth.id || Date.now() - t.at > TICKET_MS) return res.status(404).json({ error: 'This download has expired. Select the files again.' });
+  await streamZip(req, res, auth.id, t.name, t.entries, t.emptyDirs, t.locked);
 }));
 
 /**

@@ -171,6 +171,14 @@ export function folderZipUrl(id: string): string {
   return `${BASE_URL}/folders/${encodeURIComponent(id)}/zip${t ? `?token=${encodeURIComponent(t)}` : ''}`;
 }
 
+/** Several drops and folders as one ZIP: the server takes the list, the browser downloads the ticket. */
+export const createZip = (slugs: string[], folders: string[]) =>
+  call<{ id: string; name: string; files: number; bytes: number; locked: number }>('POST', '/zip', { slugs, folders });
+export function zipUrl(id: string): string {
+  const t = getDownloadToken();
+  return `${BASE_URL}/zip/${encodeURIComponent(id)}${t ? `?token=${encodeURIComponent(t)}` : ''}`;
+}
+
 /** Move a drop to a folder (null = top level). */
 export function moveDropToFolder(slug: string, folderId: string | null) {
   return call<{ file: any }>('PATCH', `/mydrops/${encodeURIComponent(slug)}`, { folder_id: folderId });
