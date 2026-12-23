@@ -50,14 +50,14 @@ const ICONS: Record<CallChipIcon, typeof CommandLineIcon> = {
 };
 const WORDS: Record<CallChipStatus, string> = { running: 'running', done: 'done', error: 'failed', idle: 'queued' };
 
-const fmt = (ms: number) => (ms < 10000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+const fmt = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 const glyphOf = (s: CallChipStatus): Glyph => (s === 'done' ? 'check' : s === 'error' ? 'retry' : 'tool');
 
 const CallChip: React.FC<CallChipProps> = ({
   icon = 'terminal',
   name = 'bash',
-  argument = 'npm test',
+  argument = '',
   status = 'running',
   expectedMs = 2500,
   size = 34,
@@ -75,6 +75,7 @@ const CallChip: React.FC<CallChipProps> = ({
   className = '',
   style
 }) => {
+  const label = [name, argument].filter(Boolean).join(' ');
   const rootRef = useRef<HTMLSpanElement>(null);
   const fillRef = useRef<HTMLSpanElement>(null);
   const timerRef = useRef<HTMLSpanElement>(null);
@@ -167,8 +168,8 @@ const CallChip: React.FC<CallChipProps> = ({
   }, [status]);
   useEffect(() => {
     const ms = showTimer && clock.current.ms ? Math.round(clock.current.ms) : 0;
-    const when = status === 'done' && ms ? ` in ${ms} ms` : status === 'error' && ms ? ` after ${ms} ms` : '';
-    setAnnounce(`${name} ${argument}, ${WORDS[status] ?? status}${when}`);
+    const when = status === 'done' && ms ? ` in ${fmt(ms)}` : status === 'error' && ms ? ` after ${fmt(ms)}` : '';
+    setAnnounce(`${label}, ${WORDS[status] ?? status}${when}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status]);
 
@@ -220,19 +221,21 @@ const CallChip: React.FC<CallChipProps> = ({
       <span className="call-chip__name" aria-hidden="true">
         {name}
       </span>
-      <span className="call-chip__arg" aria-hidden="true">
-        {argument}
-      </span>
+      {argument ? (
+        <span className="call-chip__arg" aria-hidden="true">
+          {argument}
+        </span>
+      ) : null}
       {showTimer ? (
         <span ref={timerRef} className="call-chip__timer" aria-hidden="true">
-          0 ms
+          0.0 s
         </span>
       ) : null}
       {status === 'error' && onRetry ? (
         <button
           type="button"
           className="call-chip__retry"
-          aria-label={`Retry ${name} ${argument}`}
+          aria-label={`Retry ${label}`}
           onClick={() => onRetry()}
           onPointerDown={() => setPressed(true)}
           onPointerUp={() => setPressed(false)}

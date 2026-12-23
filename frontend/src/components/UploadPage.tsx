@@ -1096,13 +1096,20 @@ const UploadPage: React.FC<UploadPageProps> = ({
     if (!processingKey) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    // One or two files: look often, so a small file is "Uploaded" as soon as it is. The file itself is
+    // read at the old pace unless the progress entry says it is finished (that request is rate limited).
+    const keys = processingKey.split(',');
+    const quick = keys.length <= 2;
+    let fileReadAt = 0;
     const settle = (slug: string, patch: Partial<QueueItem>) =>
       setQueue(items => items.map(item => (item.slug === slug && item.status === 'processing' ? { ...item, held: false, ...patch } : item)));
     const keepUntil = securePushes.state?.keep_until;
     const failedTrace = ['File received', 'Sending to Telegram storage', 'Telegram storage failed'];
     const poll = async () => {
       let removed = false;
-      await Promise.all(processingKey.split(',').map(async key => {
+      const readFiles = !quick || Date.now() - fileReadAt >= 1200;
+      if (readFiles) fileReadAt = Date.now();
+      await Promise.all(keys.map(async key => {
         const [slug, uploadId] = key.split(':');
         try {
           // The progress entry says when storage failed: the server has then dropped the drop.
@@ -1115,6 +1122,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
             settle(slug, { status: 'error', backendTrace: failedTrace, error: `Telegram storage failed: ${progress.error || 'unknown error'}` });
             return;
           }
+          if (!readFiles && !progress?.done) return;
           const response = await fetch(BASE_URL + '/file/' + encodeURIComponent(slug), { signal: controller.signal, headers: authHeader() });
           if (controller.signal.aborted) return;
           if (response.status === 404 || response.status === 403) {
@@ -1140,7 +1148,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       }));
       // Refresh My Drops so a failed drop disappears there too.
       if (removed) onFileAdd({ name: '', type: 'file', fileType: 'file' });
-      if (!controller.signal.aborted) timer = setTimeout(poll, isPaused ? 5000 : 1200); // nothing moves while paused
+      if (!controller.signal.aborted) timer = setTimeout(poll, isPaused ? 5000 : quick ? 400 : 1200); // nothing moves while paused
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
