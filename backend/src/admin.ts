@@ -4,6 +4,7 @@ import os from 'node:os';
 import type { Server } from 'node:http';
 import { User, UserFile, Notification } from './models.js';
 import { extractAuth } from './jwtAuth.js';
+import { Vault } from './vault.js';
 import { broadcastSseMessage } from './sse.js';
 import { standardUploadQueue } from './uploadQueue.js';
 
@@ -162,6 +163,7 @@ router.delete('/users/:id', requireAdmin, async (req, res) => {
     await Promise.all([
       User.deleteOne({ _id: req.params.id }),
       UserFile.deleteMany({ user_id: req.params.id }),
+      Vault.deleteOne({ _id: req.params.id }),
     ]);
     res.json({ success: true });
   } catch (err: any) {

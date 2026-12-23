@@ -18,6 +18,7 @@ import bcrypt from 'bcrypt';
 import { Router, type Request, type Response } from 'express';
 import mongoose, { Schema } from 'mongoose';
 import { File, UserFile } from './models.js';
+import { ENC_MIME } from './vault.js';
 import { extractAuth, JWT_SECRET } from './jwtAuth.js';
 import { streamDrop, countsAsDownload, downloadLimiter } from './routes.js';
 
@@ -171,6 +172,7 @@ router.post('/mydrops/:slug/links', async (req, res) => {
   try {
     const own = await UserFile.findOne({ slug: req.params.slug, user_id: auth.id }).lean() as any;
     if (!own || own.trashed_at) return res.status(404).json({ error: 'Drop not found.' });
+    if (own.mimetype === ENC_MIME) return res.status(400).json({ error: 'Encrypted files are shared with their own link and a passphrase.', code: 'encrypted' });
     const file = await File.findOne({ slug: req.params.slug }, { expiry_at: 1 }).lean() as any;
     if (!file) return res.status(404).json({ error: 'Drop not found.' });
     const body = req.body ?? {};

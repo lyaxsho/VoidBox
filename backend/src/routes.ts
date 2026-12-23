@@ -15,6 +15,7 @@ import { acquireClient, releaseClient, invalidateClient, MAX_UPLOAD_BYTES, TELEG
 import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto.js';
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
+import { ENC_MIME, PLAIN_IN_VAULT, cleanEnc, cleanEncThumb } from './vault.js';
 import { resolveFolderTarget, Folder, isInternalRead, restoreFolders } from './folders.js';
 import {
   streamBotFileToResponse,
@@ -137,8 +138,8 @@ function cleanThumbnail(v: unknown): string | undefined {
 
 /** In lite mode (?lite=1) lists carry has_thumbnail instead of the image itself; the app loads
  *  each one from /thumb/:slug, so the list stays a few KB instead of tens of KB per drop. */
-function liteRows<T extends { thumbnail?: string | null }>(rows: T[]) {
-  return rows.map(({ thumbnail, ...rest }) => ({ ...rest, has_thumbnail: Boolean(thumbnail) }));
+function liteRows<T extends { thumbnail?: string | null; enc_thumb?: string; enc_slot?: unknown }>(rows: T[]) {
+  return rows.map(({ thumbnail, enc_thumb: _t, enc_slot: _s, ...rest }) => ({ ...rest, has_thumbnail: Boolean(thumbnail) }));
 }
 
 function isValidDate(d: any) {
@@ -226,6 +227,11 @@ export async function handleUpload(req: Request, res: Response) {
     return res.status(400).json({ error: 'The selected folder no longer exists.', code: 'folder_gone' });
   }
   const folder_id = target.id;
+  // Encrypted in the browser (vault.ts): the server sees only a neutral name and sealed details.
+  const enc = !isNote && req.body.enc ? cleanEnc(req.body.enc) : null;
+  if (req.body.enc && !enc) return res.status(400).json({ error: 'Bad encrypted data.' });
+  if (target.encrypted && !enc) return res.status(400).json(PLAIN_IN_VAULT);
+  const sealed = enc ? { enc, enc_thumb: cleanEncThumb(req.body.enc_thumb) } : {};
   const secure = isNote ? false : resolved.secure;
 
   const u = user as any;
@@ -252,7 +258,8 @@ export async function handleUpload(req: Request, res: Response) {
   }
 
   const file = Array.isArray(req.files.file) ? req.files.file[0] : req.files.file;
-  const { name, size, mimetype, data, tempFilePath } = file;
+  const { name, size, data, tempFilePath } = file;
+  const mimetype = enc ? ENC_MIME : file.mimetype === ENC_MIME ? 'application/octet-stream' : file.mimetype;
   const tempPath = tempFilePath;
 
   // Files larger than Telegram's per-file limit are stored as several parts, so the only cap is
@@ -303,7 +310,7 @@ export async function handleUpload(req: Request, res: Response) {
       await File.create({ access, name, size, mimetype, slug, uploader_ip, storage_mode, expiry_at,
         telegram_file_id: '', telegram_message_id: '', tg_upload_status: 'done', temp_file_path: storedPath });
       await UserFile.create({ user_id: auth.id, name, size, mimetype, slug, storage_mode, expiry_at,
-        notes: req.body.notes || undefined, folder_id, thumbnail: cleanThumbnail(req.body.thumbnail), type: isNote ? 'note' : 'file' });
+        notes: req.body.notes || undefined, folder_id, thumbnail: cleanThumbnail(req.body.thumbnail), type: isNote ? 'note' : 'file', ...sealed });
       return res.status(201).json({ slug, storage_mode, bg_upload: false, backend: 'local',
         file: { name, size, mimetype, created_at: new Date().toISOString(), download_count: 0, expiry_at: expiry_at ?? null } });
     } catch (error) {
@@ -350,6 +357,7 @@ export async function handleUpload(req: Request, res: Response) {
         notes: req.body.notes || null,
         folder_id,
         type: isNote ? 'note' : 'file',
+        ...sealed,
         thumbnail: cleanThumbnail(req.body.thumbnail),
         ...(expiry_at && { expiry_at }),
       });
@@ -486,6 +494,7 @@ export async function handleUpload(req: Request, res: Response) {
       notes: req.body.notes || null,
       folder_id,
       type: 'file',
+      ...sealed,
       thumbnail: cleanThumbnail(req.body.thumbnail),
       ...(expiry_at && { expiry_at }),
     });
@@ -546,9 +555,12 @@ router.get('/file/:slug', async (req, res) => {
     const auth = extractAuth(req);
     const role = await roleFor(file, auth);
     if (!role) return denyAccess(res, auth);
+    // What the browser needs to decrypt it, once it has the vault or the file's passphrase.
+    const sealed = file.mimetype === ENC_MIME ? await UserFile.findOne({ slug }, { enc: 1, enc_slot: 1, enc_thumb: 1 }).lean() : null;
 
     res.json({
       role,
+      ...(sealed && { enc: sealed.enc ?? null, enc_slot: sealed.enc_slot ?? null, has_enc_thumb: !!sealed.enc_thumb }),
       access: effectiveAccess(file),
       ...(role === 'owner' && { shared_count: file.shared_with?.length ?? 0 }),
       name: file.name,
@@ -1097,8 +1109,8 @@ router.get('/mydrops', mydropsLimiter, async (req, res) => {
       { $match: { user_id: auth.id, trashed_at: null } },
       { $lookup: { from: File.collection.name, localField: 'slug', foreignField: 'slug', as: 'fileMeta' } },
       ...(lite ? [
-        { $set: { has_thumbnail: { $gt: [{ $strLenBytes: { $ifNull: ['$thumbnail', ''] } }, 0] } } },
-        { $unset: 'thumbnail' },
+        { $set: { has_thumbnail: { $gt: [{ $strLenBytes: { $ifNull: ['$thumbnail', ''] } }, 0] }, has_enc_thumb: { $gt: ['$enc_thumb', null] }, has_passphrase: { $gt: ['$enc_slot', null] } } },
+        { $unset: ['thumbnail', 'enc_thumb', 'enc_slot'] },
       ] : []),
       { $set: { expiry_at: { $cond: [
         { $gt: [{ $size: '$fileMeta' }, 0] },
@@ -1310,6 +1322,7 @@ async function sharePayload(file: any) {
       const u: any = byEmail.get(email);
       return { email, name: u ? `${u.first_name || ''} ${u.last_name || ''}`.trim() || null : null, has_account: !!u };
     }),
+    ...(file.mimetype === ENC_MIME && { encrypted: true, has_passphrase: !!await UserFile.exists({ slug: file.slug, enc_slot: { $ne: null } }) }),
   };
 }
 
@@ -1449,6 +1462,9 @@ router.patch('/mydrops/:slug', async (req, res) => {
     if ('folder_id' in req.body || 'folder' in req.body) {
       const t = await resolveFolderTarget(auth.id, req.body);
       if (!t.ok) return res.status(400).json({ error: 'The selected folder no longer exists.', code: 'folder_gone' });
+      if (t.encrypted && !await UserFile.exists({ slug: req.params.slug, user_id: auth.id, mimetype: ENC_MIME })) {
+        return res.status(400).json({ error: "This file isn't encrypted, so it can't move into an encrypted folder. Upload it there instead.", code: 'vault_folder' });
+      }
       set.folder_id = t.id;
     }
     if ('starred' in req.body) set.starred = req.body.starred === true;
@@ -1456,6 +1472,8 @@ router.patch('/mydrops/:slug', async (req, res) => {
       // Rename: keep it a plain single-line name; the extension is the user's call.
       const name = String(req.body.name ?? '').replace(/[\u0000-\u001f\u007f/\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
       if (!name) return res.status(400).json({ error: 'Name required' });
+      // The app seals an encrypted drop's new name itself (PUT …/enc): never store it in clear here.
+      if (await UserFile.exists({ slug: req.params.slug, user_id: auth.id, mimetype: ENC_MIME })) return res.status(400).json({ error: 'Rename encrypted files in the VoidBox app.', code: 'encrypted' });
       set.name = name;
     }
     if ('tags' in req.body) {

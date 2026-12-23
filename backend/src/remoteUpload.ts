@@ -13,6 +13,8 @@ import fs from 'fs/promises';
 import rateLimit from 'express-rate-limit';
 import { extractAuth, signToken, type JwtPayload } from './jwtAuth.js';
 import { fetchRemote, parseRemoteUrl, RemoteFetchError } from './remoteFetch.js';
+import { PLAIN_IN_VAULT } from './vault.js';
+import { resolveFolderTarget } from './folders.js';
 import { handleUpload, resolveSecureMode, uploadMaxBytes, TELEGRAM_RECONNECT } from './routes.js';
 import { hasRoomToPark } from './telegramPush.js';
 import { transferPollLimiter } from './downloadProgress.js';
@@ -113,6 +115,8 @@ router.post('/upload/url', limiter, async (req: Request, res: Response) => {
   }
   const fields: Record<string, string> = {};
   for (const k of ['access', 'expiry_at', 'folder_id', 'notes']) if (typeof b[k] === 'string' && b[k]) fields[k] = b[k];
+  const target = await resolveFolderTarget(String(auth.id), { folder_id: fields.folder_id ?? null });
+  if (target.ok && target.encrypted) return res.status(400).json(PLAIN_IN_VAULT);
   const job: Job = {
     id: crypto.randomUUID(), userId: String(auth.id), url: url.href, host: url.hostname, state: 'waiting',
     name: decodeName(url), received: 0, total: null,

@@ -25,6 +25,7 @@ import { User, UserFile } from './models.js';
 import { extractAuth, buildJwtPayload, JWT_SECRET } from './jwtAuth.js';
 import { Folder, cleanFolderName, nameKey, internalDownload } from './folders.js';
 import { handleUpload } from './routes.js';
+import { PLAIN_IN_VAULT } from './vault.js';
 
 export const EXTRACT_MAX_ENTRIES = 10_000;
 export const EXTRACT_MAX_BYTES = Math.round(parseFloat(process.env.EXTRACT_MAX_GB || '4') * 1024 ** 3);
@@ -279,6 +280,7 @@ router.post('/mydrops/:slug/extract', async (req, res) => {
   if (uf.size > EXTRACT_MAX_BYTES) return res.status(413).json({ error: 'This archive is too large to extract here.', code: 'too_large' });
   const destId = req.body?.dest_folder_id ? String(req.body.dest_folder_id) : (req.body?.dest_folder_id === undefined ? (uf.folder_id ?? null) : null);
   if (destId && !(await Folder.exists({ _id: destId, user_id: auth.id }))) return res.status(404).json({ error: 'Destination folder not found' });
+  if (destId && await Folder.exists({ _id: destId, user_id: auth.id, encrypted: true })) return res.status(400).json(PLAIN_IN_VAULT);
   const user = await User.findById(auth.id);
   if (!user) return res.status(401).json({ error: 'Authentication required' });
   // The archive and the unpacked files sit on the server's disk until they reach Telegram.

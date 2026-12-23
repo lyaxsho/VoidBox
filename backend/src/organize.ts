@@ -12,6 +12,7 @@ import { Router, type Request, type Response } from 'express';
 import mongoose, { Schema } from 'mongoose';
 import { File, FileChunk, UserFile } from './models.js';
 import { extractAuth } from './jwtAuth.js';
+import { PLAIN_IN_VAULT } from './vault.js';
 import { Folder, FOLDER_COLORS, FOLDER_ICONS, cleanFolderName, freeName, nameKey, newFolderId, resolveFolderTarget } from './folders.js';
 
 const router = Router();
@@ -105,6 +106,7 @@ router.post('/mydrops/:slug/copy', safe(async (req, res) => {
   if ('folder_id' in (req.body ?? {})) {
     const t = await resolveFolderTarget(auth.id, req.body);
     if (!t.ok) return res.status(400).json({ error: 'The selected folder no longer exists.', code: 'folder_gone' });
+    if (t.encrypted && !src.enc) return res.status(400).json(PLAIN_IN_VAULT);
     folderId = t.id;
   }
   const name = cleanDropName(req.body?.name) || src.name;
@@ -135,6 +137,7 @@ router.post('/mydrops/:slug/copy', safe(async (req, res) => {
     const uf = await UserFile.create({
       user_id: auth.id, name, size: src.size, mimetype: src.mimetype, slug, storage_mode: src.storage_mode,
       expiry_at: exp.at, notes, folder_id: folderId, thumbnail: src.thumbnail, type: src.type, sha256: src.sha256, media: src.media,
+      ...(src.enc && { enc: src.enc, enc_thumb: src.enc_thumb }),
     });
     res.status(201).json({ slug, storage_mode: created.storage_mode, copied_from: src.slug, file: { ...uf.toObject(), download_count: 0 } });
   } catch (err) {
@@ -234,13 +237,13 @@ router.get('/me/organisation', safe(async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="voidbox-organisation-${new Date().toISOString().slice(0, 10)}.json"`);
   res.json({
     schema: ORG_SCHEMA, version: 1, exported_at: new Date().toISOString(),
-    folders: folders.map((f) => ({ id: f._id, parent_id: f.parent_id, name: f.name, starred: !!f.starred, color: f.color ?? 'default', icon: f.icon ?? '' })),
+    folders: folders.map((f) => ({ id: f._id, parent_id: f.parent_id, name: f.name, starred: !!f.starred, color: f.color ?? 'default', icon: f.icon ?? '', ...(f.encrypted && { encrypted: true }) })),
     drops: drops.filter((d) => d.folder_id || d.starred || d.tags?.length).map((d) => ({ slug: d.slug, sha256: d.sha256 ?? null, size: d.size, name: d.name, folder_id: d.folder_id ?? null, starred: !!d.starred, tags: d.tags ?? [] })),
     saved_searches: searches.map((s) => ({ name: s.name, query: s.query ?? {} })),
   });
 }));
 
-type ImportFolder = { id: string; parent_id: string | null; name: string; starred?: boolean; color?: string; icon?: string };
+type ImportFolder = { id: string; parent_id: string | null; name: string; starred?: boolean; color?: string; icon?: string; encrypted?: boolean };
 
 /**
  * POST /me/organisation/import { data, clash: 'merge'|'keep_both', dry_run?: boolean }
@@ -269,6 +272,7 @@ router.post('/me/organisation/import', safe(async (req, res) => {
   const map = new Map<string, string>();
   const counts = { folders: { in_file: inFolders.length, will_add: 0 }, saved_searches: { in_file: inSearches.length, will_add: 0 }, tags: { in_file: 0, will_add: 0 }, stars: { in_file: 0, will_add: 0 }, moved_into_folders: 0, skipped_drops: 0 };
   const existing = await Folder.find({ user_id: auth.id }).lean();
+  const sealed = new Set(existing.filter((f) => f.encrypted).map((f) => f._id)); // encrypted folders take no plain drops
   const sim = new Map(existing.map((f) => [`${f.parent_id ?? ''}\0${f.name_key}`, f._id]));
   for (const f of ordered) {
     const name = cleanFolderName(f.name); if (!name) continue;
@@ -293,10 +297,12 @@ router.post('/me/organisation/import', safe(async (req, res) => {
       }
       continue;
     }
+    const encrypted = f.encrypted === true || (!!parent && sealed.has(parent));
     counts.folders.will_add++;
-    if (dry) { const fake = `dry_${f.id}`; map.set(f.id, fake); sim.set(key, fake); continue; }
+    if (dry) { const fake = `dry_${f.id}`; if (encrypted) sealed.add(fake); map.set(f.id, fake); sim.set(key, fake); continue; }
     const finalName = found ? await freeName(auth.id, parent, name) : name;
-    const created = await Folder.create({ _id: newFolderId(), user_id: auth.id, parent_id: parent, name: finalName, name_key: nameKey(finalName), ...look });
+    const created = await Folder.create({ _id: newFolderId(), user_id: auth.id, parent_id: parent, name: finalName, name_key: nameKey(finalName), ...look, ...(encrypted && { encrypted }) });
+    if (encrypted) sealed.add(created._id);
     map.set(f.id, created._id); sim.set(`${parent ?? ''}\0${nameKey(finalName)}`, created._id);
   }
 
@@ -319,7 +325,7 @@ router.post('/me/organisation/import', safe(async (req, res) => {
       counts.tags.will_add += next.length - (mine.tags?.length ?? 0);
       set.tags = next;
     }
-    if (!mine.folder_id && typeof d.folder_id === 'string' && map.has(d.folder_id)) { counts.moved_into_folders++; set.folder_id = map.get(d.folder_id); }
+    if (!mine.folder_id && typeof d.folder_id === 'string' && map.has(d.folder_id) && (mine.enc || !sealed.has(map.get(d.folder_id)!))) { counts.moved_into_folders++; set.folder_id = map.get(d.folder_id); }
     if (!dry && Object.keys(set).length) await UserFile.updateOne({ _id: mine._id, user_id: auth.id }, { $set: set });
   }
 

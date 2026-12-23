@@ -182,6 +182,11 @@ const abuseFlagSchema = new Schema<IAbuseFlag>({
 
 export const AbuseFlag = mongoose.model<IAbuseFlag>('AbuseFlag', abuseFlagSchema);
 
+/** A key locked with a passphrase (Argon2id: m KiB, t passes); vault.ts. */
+export interface KeySlot { v: 1; salt: string; m: number; t: number; box: string }
+/** An encrypted drop's public header and its sealed name, type, size and notes (base64). */
+export interface EncRecord { head: string; box: string }
+
 export interface IUserFile extends Document {
     user_id: string;
     name: string;
@@ -209,6 +214,10 @@ export interface IUserFile extends Document {
     media?: Record<string, unknown>;
     /** Its message was deleted in Telegram (telegramSync.ts): the bytes are gone. */
     tg_missing?: Date | null;
+    /** Encrypted folders (vault.ts): sealed details, sealed thumbnail, and the optional file passphrase. */
+    enc?: EncRecord;
+    enc_thumb?: string;
+    enc_slot?: KeySlot;
 }
 
 const userFileSchema = new Schema<IUserFile>({
@@ -233,6 +242,9 @@ const userFileSchema = new Schema<IUserFile>({
     sha256: { type: String },
     media: { type: Schema.Types.Mixed },
     tg_missing: { type: Date },
+    enc: { type: { _id: false, head: String, box: String }, default: undefined },
+    enc_thumb: { type: String },
+    enc_slot: { type: Schema.Types.Mixed },
 });
 
 userFileSchema.index({ user_id: 1, created_at: -1 });

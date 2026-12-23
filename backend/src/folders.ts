@@ -38,6 +38,8 @@ export interface IFolder {
   starred?: boolean;
   color?: string;
   icon?: string;
+  /** Encrypted folder (vault.ts): takes only encrypted drops; its subfolders are encrypted too. */
+  encrypted?: boolean;
 }
 
 const folderSchema = new Schema<IFolder>({
@@ -52,6 +54,7 @@ const folderSchema = new Schema<IFolder>({
   starred: { type: Boolean },
   color: { type: String },
   icon: { type: String },
+  encrypted: { type: Boolean },
 }, { _id: false });
 
 export const FOLDER_COLORS = ['default', 'mist', 'sky', 'sage', 'sand', 'ember', 'rose', 'graphite'] as const;
@@ -92,16 +95,16 @@ async function ownedFolder(userId: string, id: unknown): Promise<IFolder | null>
 }
 
 /** Resolve an upload/move target: a folder id, or (old clients) a top-level folder name. '' / null = top level. */
-export async function resolveFolderTarget(userId: string, body: { folder_id?: unknown; folder?: unknown }): Promise<{ ok: true; id: string | null } | { ok: false }> {
+export async function resolveFolderTarget(userId: string, body: { folder_id?: unknown; folder?: unknown }): Promise<{ ok: true; id: string | null; encrypted?: boolean } | { ok: false }> {
   if (typeof body.folder_id === 'string' && body.folder_id) {
     const f = await ownedFolder(userId, body.folder_id);
-    return f ? { ok: true, id: f._id } : { ok: false };
+    return f ? { ok: true, id: f._id, encrypted: !!f.encrypted } : { ok: false };
   }
   if (body.folder_id === null || body.folder_id === '') return { ok: true, id: null };
   const legacy = cleanFolderName(body.folder);
   if (!legacy) return { ok: true, id: null };
   const f = await Folder.findOne({ user_id: userId, parent_id: null, name_key: nameKey(legacy) }).lean();
-  return f ? { ok: true, id: f._id } : { ok: false };
+  return f ? { ok: true, id: f._id, encrypted: !!f.encrypted } : { ok: false };
 }
 
 /** Every folder under `rootId` (inclusive), as a list. */
@@ -188,7 +191,7 @@ router.get('/folders', safe(async (req, res) => {
     folders: folders.map((f) => ({
       id: f._id, parent_id: f.parent_id, name: f.name, created_at: f.created_at,
       drops: (byId.get(f._id) as any)?.n ?? 0, bytes: (byId.get(f._id) as any)?.bytes ?? 0, subfolders: subs.get(f._id) ?? 0,
-      starred: !!f.starred, color: f.color ?? 'default', icon: f.icon ?? '',
+      starred: !!f.starred, color: f.color ?? 'default', icon: f.icon ?? '', encrypted: !!f.encrypted,
     })),
   });
 }));
@@ -199,16 +202,18 @@ router.post('/folders', safe(async (req, res) => {
   const name = cleanFolderName(req.body?.name);
   if (!name) return res.status(400).json({ error: 'Folder name required' });
   const parentId = req.body?.parent_id ? String(req.body.parent_id) : null;
-  if (parentId && !(await ownedFolder(auth.id, parentId))) return res.status(404).json({ error: 'Parent folder not found' });
+  const parent = parentId ? await ownedFolder(auth.id, parentId) : null;
+  if (parentId && !parent) return res.status(404).json({ error: 'Parent folder not found' });
+  const encrypted = !!parent?.encrypted || req.body?.encrypted === true;
   const mode = req.body?.on_conflict ?? 'error';
   const existing = await Folder.findOne({ user_id: auth.id, parent_id: parentId, name_key: nameKey(name) }).lean();
   if (existing) {
-    if (mode === 'reuse') return res.json({ folder: { id: existing._id, parent_id: existing.parent_id, name: existing.name }, reused: true });
+    if (mode === 'reuse' && !!existing.encrypted === encrypted) return res.json({ folder: { id: existing._id, parent_id: existing.parent_id, name: existing.name }, reused: true });
     if (mode !== 'keep_both') return res.status(409).json({ error: `A folder named "${existing.name}" already exists here.`, code: 'exists', existing: { id: existing._id, name: existing.name } });
   }
   const finalName = existing ? await freeName(auth.id, parentId, name) : name;
-  const f = await Folder.create({ _id: newId(), user_id: auth.id, parent_id: parentId, name: finalName, name_key: nameKey(finalName) });
-  res.status(201).json({ folder: { id: f._id, parent_id: f.parent_id, name: f.name } });
+  const f = await Folder.create({ _id: newId(), user_id: auth.id, parent_id: parentId, name: finalName, name_key: nameKey(finalName), ...(encrypted && { encrypted }) });
+  res.status(201).json({ folder: { id: f._id, parent_id: f.parent_id, name: f.name, encrypted } });
 }));
 
 // PATCH /folders/:id { name?, parent_id? } — rename and/or move (never into itself or a child).
@@ -221,7 +226,9 @@ router.patch('/folders/:id', safe(async (req, res) => {
   if ('parent_id' in (req.body ?? {})) {
     parentId = req.body.parent_id ? String(req.body.parent_id) : null;
     if (parentId) {
-      if (!(await ownedFolder(auth.id, parentId))) return res.status(404).json({ error: 'Destination folder not found' });
+      const dest = await ownedFolder(auth.id, parentId);
+      if (!dest) return res.status(404).json({ error: 'Destination folder not found' });
+      if (dest.encrypted && !f.encrypted) return res.status(400).json({ error: "This folder isn't encrypted, so it can't move into an encrypted one. Upload its files there instead.", code: 'vault_folder' });
       const inside = await subtree(auth.id, f._id);
       if (inside.some((x) => x._id === parentId)) return res.status(400).json({ error: "A folder can't move into itself.", code: 'cycle' });
     }
@@ -282,7 +289,8 @@ router.delete('/folders/:id', safe(async (req, res) => {
 router.post('/folders/tree', safe(async (req, res) => {
   const auth = requireAuth(req, res); if (!auth) return;
   const parentId = req.body?.parent_id ? String(req.body.parent_id) : null;
-  if (parentId && !(await ownedFolder(auth.id, parentId))) return res.status(404).json({ error: 'Parent folder not found' });
+  const into = parentId ? await ownedFolder(auth.id, parentId) : null;
+  if (parentId && !into) return res.status(404).json({ error: 'Parent folder not found' });
   const root = cleanFolderName(req.body?.root);
   if (!root) return res.status(400).json({ error: 'Folder name required' });
   const dirs: string[] = Array.isArray(req.body?.dirs) ? req.body.dirs.map(String) : [];
@@ -296,10 +304,12 @@ router.post('/folders/tree', safe(async (req, res) => {
   if (mode !== 'keep_both' && mode !== 'merge') return res.status(400).json({ error: 'mode must be check, keep_both or merge' });
 
   let rootId: string; let rootName: string;
+  // Merging keeps the existing folder's kind; new folders take their parent's.
+  const encrypted = existing && mode === 'merge' ? !!existing.encrypted : !!into?.encrypted;
   if (existing && mode === 'merge') { rootId = existing._id; rootName = existing.name; }
   else {
     rootName = existing ? await freeName(auth.id, parentId, root) : root;
-    rootId = (await Folder.create({ _id: newId(), user_id: auth.id, parent_id: parentId, name: rootName, name_key: nameKey(rootName) }))._id;
+    rootId = (await Folder.create({ _id: newId(), user_id: auth.id, parent_id: parentId, name: rootName, name_key: nameKey(rootName), ...(encrypted && { encrypted }) }))._id;
   }
   const map: Record<string, string> = { '': rootId };
   // Parents before children: sort by depth.
@@ -314,7 +324,7 @@ router.post('/folders/tree', safe(async (req, res) => {
       const name = parts[i - 1];
       const f = await Folder.findOneAndUpdate(
         { user_id: auth.id, parent_id: parent, name_key: nameKey(name) },
-        { $setOnInsert: { _id: newId(), name, created_at: new Date() } },
+        { $setOnInsert: { _id: newId(), name, created_at: new Date(), ...(encrypted && { encrypted }) } },
         { upsert: true, new: true },
       ).lean();
       map[sub] = f!._id;
@@ -328,7 +338,7 @@ router.post('/folders/tree', safe(async (req, res) => {
     for (const r of rows as any[]) { const l = byFolder.get(r.folder_id) ?? []; l.push(r.name); byFolder.set(r.folder_id, l); }
     for (const [rel, id] of Object.entries(map)) if (byFolder.has(id)) existingNames[rel] = byFolder.get(id)!;
   }
-  res.status(201).json({ root_id: rootId, root_name: rootName, map, existing: existingNames });
+  res.status(201).json({ root_id: rootId, root_name: rootName, encrypted, map, existing: existingNames });
 }));
 
 // ── Folder → ZIP ───────────────────────────────────────────────────────────────────────────────
@@ -343,9 +353,11 @@ async function zipManifest(userId: string, rootId: string) {
     return parts.join('/');
   };
   const rows = await UserFile.find({ user_id: userId, folder_id: { $in: folders.map((f) => f._id) }, trashed_at: null })
-    .select('slug name size folder_id type').lean() as any[];
+    .select('slug name size folder_id type enc').lean() as any[];
+  // Encrypted drops can only be read in the browser: they are listed, not zipped.
+  const locked = rows.filter((r) => r.enc).length;
   const used = new Set<string>();
-  const entries = rows.map((r) => {
+  const entries = rows.filter((r) => !r.enc).map((r) => {
     const dir = pathOf(r.folder_id);
     let name = String(r.name).replace(/[/\\]/g, '-');
     if (/^\.+$/.test(name) || name === '_missing.txt') name = `_${name}`;
@@ -360,7 +372,7 @@ async function zipManifest(userId: string, rootId: string) {
   const filled = new Set<string>();
   for (const e of entries) { const parts = e.path.split('/'); for (let i = 1; i < parts.length; i++) filled.add(parts.slice(0, i).join('/')); }
   const emptyDirs = folders.filter((f) => f._id !== rootId).map((f) => pathOf(f._id)).filter((d) => d && !filled.has(d));
-  return { root: byId.get(rootId)!, entries, emptyDirs };
+  return { root: byId.get(rootId)!, entries, emptyDirs, locked };
 }
 
 /** Open the server's own GET /api/download/:slug for a user (one code path for every storage kind). */
@@ -383,8 +395,9 @@ export function internalDownload(userId: string, user: any, slug: string): Promi
 // GET /folders/:id/zip — stream the folder as one ZIP. HEAD-free: the app shows the size from /folders.
 router.get('/folders/:id/zip', safe(async (req, res) => {
   const auth = requireAuth(req, res); if (!auth) return;
-  const { root, entries, emptyDirs } = await zipManifest(auth.id, req.params.id).catch(() => ({ root: null as any, entries: [], emptyDirs: [] }));
+  const { root, entries, emptyDirs, locked } = await zipManifest(auth.id, req.params.id).catch(() => ({ root: null as any, entries: [], emptyDirs: [], locked: 0 }));
   if (!root) return res.status(404).json({ error: 'Folder not found' });
+  if (root.encrypted) return res.status(400).json({ error: 'Encrypted folders can’t be downloaded as a ZIP. Download their files one by one.', code: 'vault_folder' });
   const user = await User.findById(auth.id);
   if (!user) return res.status(401).json({ error: 'Authentication required' });
   const zipName = `${root.name}.zip`;
@@ -404,7 +417,7 @@ router.get('/folders/:id/zip', safe(async (req, res) => {
   zip.on('warning', (err: Error) => console.warn('[zip] warning:', err.message));
   zip.on('error', (err: Error) => { console.error('[zip] error:', err.message); res.destroy(); });
   zip.pipe(res);
-  const missing: string[] = [];
+  const missing: string[] = locked ? [`${locked} encrypted ${locked === 1 ? 'file' : 'files'}: download ${locked === 1 ? 'it' : 'them'} in VoidBox`] : [];
   for (const d of emptyDirs) zip.append('', { name: `${d}/` });
   for (const e of entries) {
     if (aborted) break;

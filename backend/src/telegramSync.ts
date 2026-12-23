@@ -24,6 +24,7 @@ import { acquireClient, invalidateClient, releaseClient } from './telegramPool.j
 import { buildCaption, classifyUploadError, isLoginDead, parseCaption } from './uploadIntegrity.js';
 import { recoverChannel } from './channelRecovery.js';
 import { resolveFolderTarget } from './folders.js';
+import { ENC_MIME, ENC_NAME, PLAIN_IN_VAULT } from './vault.js';
 
 const PAGE = 100;
 /** One sync request works at most this long, then answers {more: true} and the app asks again. */
@@ -136,7 +137,8 @@ interface NewDrop {
 async function createDrop(d: NewDrop): Promise<string> {
   const slug = d.slug ?? crypto.randomBytes(12).toString('base64url');
   const many = d.parts.length > 1;
-  const common = { name: d.name, size: d.size, mimetype: d.mimetype, slug, storage_mode: 'secure' as const, created_at: d.created_at, ...(d.sha256 && { sha256: d.sha256 }) };
+  // An encrypted drop coming back: the app reads its real name from the file's own sealed header.
+  const common = { name: d.name, size: d.size, mimetype: ENC_NAME.test(d.name) ? ENC_MIME : d.mimetype, slug, storage_mode: 'secure' as const, created_at: d.created_at, ...(d.sha256 && { sha256: d.sha256 }) };
   try {
     if (many) {
       await FileChunk.insertMany(d.parts.map((p, i) => ({ file_slug: slug, chunk_index: i, telegram_file_id: p.doc, telegram_message_id: String(p.messageId), size: p.size, sha256: p.sha256 })));
@@ -506,6 +508,7 @@ router.post('/telegram/import', route(async (userId, req, res) => {
   const folder = await resolveFolderTarget(userId, { folder_id: req.body.folder_id ?? null });
   if (!folder.ok) return res.status(400).json({ error: 'The selected folder no longer exists.', code: 'folder_gone' });
   if (rebuilding(userId)) throw new Busy();
+  if (folder.encrypted) return res.status(400).json(PLAIN_IN_VAULT);
   return inTurn(userId, () => importFiles(userId, chat, [...new Set<number>(ids)], folder.id));
 }));
 
