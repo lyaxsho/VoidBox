@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as V from '../src/lib/vault/crypto.ts';
 import * as K from '../src/lib/vault/keys.ts';
+import { ownSize, withoutLocked } from '../src/lib/vault/index.ts';
 
 const master = V.random(32);
 const bytes = (n: number) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + (i >> 8)) & 255; return b; };
@@ -80,4 +81,15 @@ test('sealed text (note drafts) opens only with the same key, unchanged', async 
   await assert.rejects(async () => V.openText(V.random(32), s));
   const other = await V.sealText(master, 'something else');
   await assert.rejects(async () => V.openText(master, { head: s.head, box: other.box }));
+});
+
+test('a locked file shows its own size, not the stored one', () => {
+  for (const n of [0, 1, 206, V.CHUNK - 1, V.CHUNK, V.CHUNK + 1, 5 * V.CHUNK + 7, 3 * 1024 ** 3]) assert.equal(ownSize(V.storedSize(n)), n);
+});
+
+test('while locked, lists that mix folders leave encrypted ones out', () => {
+  const byId = new Map([['a', {}], ['b', { encrypted: true }]]);
+  const files = [{ folder_id: 'a' }, { folder_id: 'b' }, { folder_id: undefined }, { folder_id: 'b', shared_with_me: true }] as any[];
+  assert.deepEqual(withoutLocked(files, byId, 'locked'), [files[0], files[2], files[3]]);
+  assert.equal(withoutLocked(files, byId, 'open'), files);
 });

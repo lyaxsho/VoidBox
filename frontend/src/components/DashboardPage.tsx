@@ -9,7 +9,8 @@ import { Atmosphere } from './approved/atmosphere';
 import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import type { FileItem, PageType } from '../types';
-import { FolderOpen, FileText, Zap, Upload, Plus } from './icons';
+import { FolderOpen, FileText, Zap, Upload, Plus, Lock } from './icons';
+import { useVault, withoutLocked } from '../lib/vault';
 import { dropSize, fileKind, formatSize, relativeTime } from './DropsList';
 import { TiltCard } from './physics/TiltCard';
 import DashboardSearch from './DashboardSearch';
@@ -68,6 +69,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
   const pinned = useMemo(() => new Set(stars.starred), [stars.starred]);
   const [hoverFolder, setHoverFolder] = React.useState<string | null>(null);
   const live = useMemo(() => files.filter(isLive), [files]);
+  const { status: vaultStatus } = useVault();
   const stats = useMemo(() => {
     const now = Date.now();
     const created = (f: FileItem) => new Date(f.created_at || f.uploadedAt || 0).getTime();
@@ -84,10 +86,10 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
     // Starred folders first, then the fullest (drops anywhere inside).
     const totals = (id: string) => subtreeTotals(tree.folders, id);
     const topFolders = tree.folders
-      .map((f) => { const t = totals(f.id); return { id: f.id, name: f.name, folders: f.subfolders, count: t.drops, pinned: pinned.has(f.id), color: f.color, icon: f.icon }; })
+      .map((f) => { const t = totals(f.id); return { id: f.id, name: f.name, folders: f.subfolders, count: t.drops, encrypted: f.encrypted, pinned: pinned.has(f.id), color: f.color, icon: f.icon }; })
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.count - a.count)
       .slice(0, 3);
-    const recent = [...live].sort((a, b) => created(b) - created(a)).slice(0, 4);
+    const recent = [...withoutLocked(live, tree.byId, vaultStatus)].sort((a, b) => created(b) - created(a)).slice(0, 4);
     return {
       drops: live.length,
       notes: live.filter((f) => f.type === 'note').length,
@@ -100,7 +102,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
       topFolders,
       recent,
     };
-  }, [live, tree, pinned]);
+  }, [live, tree, pinned, vaultStatus]);
 
   const maxDay = Math.max(1, ...stats.days.map((d) => d.bytes));
   const C = 2 * Math.PI * 68;
@@ -224,14 +226,14 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                   color="#e2e2e2" trailColor="#8c8c8c" radius={22} borderColor="var(--vb-pinned-edge)"
                   backgroundColor="transparent" glow={0.25} sparkle={false} />}
                 <span className="absolute z-10 right-6 top-5 pointer-events-none" aria-hidden="true" {...{ inert: '' }}>
-                  <Folder size={0.3} badge={f.icon && <FolderBadge icon={f.icon} size={14} />} variant="matte" items={live.filter(file => file.folder_id === f.id).slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))}
+                  <Folder size={0.3} badge={f.icon && <FolderBadge icon={f.icon} size={14} />} variant="matte" items={live.filter(file => file.folder_id === f.id).slice(0, 3).map(file => ({ title: f.encrypted && vaultStatus !== 'open' ? '' : file.name, image: file.thumbnail }))}
                     open={hoverFolder === f.id && !reduce} tilt={0} intro={false} draggable={false} zoomOnClick={false} color={f.color && f.color !== 'default' ? folderHex(f.color) : '#aca4bd'} />
                 </span>
               <button type="button" onClick={() => onOpenFolder(f.id)} className={`${panel} group relative overflow-hidden h-full w-full p-5 flex flex-col justify-end gap-1 text-left`}>
                 <svg aria-hidden="true" viewBox="0 0 300 118" preserveAspectRatio="none" className="absolute inset-0 w-full h-full opacity-60 group-hover:opacity-100 transition-opacity duration-500"><path d="M120 118 C 170 60, 230 40, 300 50" fill="none" className="stroke-black/30 dark:stroke-[#e6e2ff]/60" /><path d="M130 118 C 180 70, 236 52, 300 62" fill="none" className="stroke-black/15 dark:stroke-[#e6e2ff]/30" /></svg>
 
-                <strong className="relative font-medium text-[16px] truncate">{f.name}</strong>
-                <span className="relative text-[13px] text-black/50 dark:text-white/50">{countLabel(f.folders, f.count)}</span>
+                <strong title={f.name} className="relative font-medium text-[16px] truncate">{f.name}</strong>
+                <span className="relative text-[13px] text-black/50 dark:text-white/50">{f.encrypted && <><Lock size={12} aria-hidden="true" className="mr-1 inline-block align-[-1px]" />{vaultStatus === 'open' ? 'Unlocked' : 'Locked'} · </>}{countLabel(f.folders, f.count)}</span>
               </button>
               </div>
             ))}

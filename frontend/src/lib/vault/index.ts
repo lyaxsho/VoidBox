@@ -11,6 +11,10 @@ import type { FileItem } from '../../types';
 export const ENC_MIME = 'application/vnd.voidbox.encrypted';
 export const LOCKED_NAME = 'Encrypted file';
 
+/** The file's own size, from what the server stores: 2048 bytes of header, then 16 more per 64 KiB (crypto.ts,
+ *  repeated here because the crypto libraries stay out of the first load; vault.test.ts keeps them equal). */
+export const ownSize = (stored: number) => { const body = stored - 2048; return Math.max(0, body - Math.ceil(body / 65552) * 16); };
+
 export interface VaultInfo { id: string; slot: Slot; rev: number; created_at: string }
 /** An encrypted drop we hold the key of. */
 export interface Entry { slug: string; key: Uint8Array; head: string; box: string; stored: number; meta: FileMeta; guest?: boolean; blobUrl?: string }
@@ -41,8 +45,13 @@ export const isEncrypted = (f: { mimetype?: string; encrypted?: boolean } | null
 export function overlay<T extends Row>(f: T): T {
   if (!isEncrypted(f)) return f;
   const slug = f.slug || f.id, e = entries.get(slug), stored = f.stored_size ?? f.size;
-  return { ...f, encrypted: true, stored_size: stored, name: e?.meta.name ?? LOCKED_NAME, mimetype: e?.meta.type ?? ENC_MIME, size: e?.meta.size ?? stored,
+  return { ...f, encrypted: true, stored_size: stored, name: e?.meta.name ?? LOCKED_NAME, mimetype: e?.meta.type ?? ENC_MIME, size: e?.meta.size ?? (stored && ownSize(stored)),
     ...(e?.meta.note && { type: 'note' as const }), notes: e?.meta.notes, thumbnail: e && f.has_enc_thumb && state.sw ? `/__vault/t/${encodeURIComponent(slug)}` : undefined };
+}
+/** For lists that mix folders (search, Recent, views): while locked, files in encrypted folders are left out. */
+export function withoutLocked<T extends Pick<FileItem, 'folder_id' | 'shared_with_me'>>(files: T[], byId: Map<string, { encrypted?: boolean }>, status: State['status']): T[] {
+  if (status === 'open' || ![...byId.values()].some((f) => f.encrypted)) return files;
+  return files.filter((f) => f.shared_with_me || !f.folder_id || !byId.get(f.folder_id)?.encrypted);
 }
 /** Rows with their encrypted ones opened (when the vault is) and labelled. */
 export function useVaultRows(rows: FileItem[]): FileItem[] {

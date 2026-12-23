@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileItem } from '../types';
 import { useFolders, type FolderNode } from '../lib/folders';
 import { folderCount } from '../lib/folderCopy';
-import { Search, FolderOpen, X } from './icons';
+import { Search, FolderOpen, X, Lock } from './icons';
+import { requireVault, useVault, withoutLocked } from '../lib/vault';
 import { dropSize, fileKind } from './DropsList';
 
 interface Props {
@@ -37,15 +38,18 @@ export default function DashboardSearch({ files, onOpenFile, onOpenFolder, onSee
     return () => { window.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDown); };
   }, []);
 
+  const { status } = useVault();
+  const open_ = useMemo(() => withoutLocked(files, tree.byId, status), [files, tree.byId, status]);
+  const leftOut = open_.length < files.length;
   const hits = useMemo<Hit[]>(() => {
     const term = q.trim().toLowerCase();
     if (!term) return [];
     const fh: Hit[] = tree.folders.filter((f) => f.name.toLowerCase().includes(term)).slice(0, 3).map((folder) => ({ kind: 'folder', folder }));
-    const files_: Hit[] = files
+    const files_: Hit[] = open_
       .filter((f) => [f.name, f.folder_id ? tree.byId.get(f.folder_id)?.name : '', ...(f.tags ?? [])].some((v) => v?.toLowerCase().includes(term)))
       .slice(0, 8 - fh.length).map((file) => ({ kind: 'file', file }));
     return [...fh, ...files_];
-  }, [q, files, tree]);
+  }, [q, open_, tree]);
 
   const pick = (h: Hit) => { setOpen(false); if (h.kind === 'folder') onOpenFolder(h.folder.id); else onOpenFile(h.file); };
   const showList = open && q.trim().length > 0;
@@ -79,7 +83,7 @@ export default function DashboardSearch({ files, onOpenFile, onOpenFolder, onSee
             const meta = h.kind === 'folder'
               ? [tree.pathTo(h.folder.parent_id).map((f) => f.name).join(' / '), folderCount(tree.folders, h.folder)].filter(Boolean).join(' · ')
               : `${dropSize(h.file)}${inFolder ? ` · ${inFolder}` : ''}`;
-            const Icon = h.kind === 'folder' ? FolderOpen : fileKind(h.file).Icon;
+            const Icon = h.kind === 'folder' ? (h.folder.encrypted ? Lock : FolderOpen) : fileKind(h.file).Icon;
             return (
               <button key={h.kind + label + i} type="button" role="option" aria-selected={i === active}
                 onMouseEnter={() => setActive(i)} onClick={() => pick(h)}
@@ -89,6 +93,7 @@ export default function DashboardSearch({ files, onOpenFile, onOpenFolder, onSee
               </button>
             );
           })}
+          {leftOut && <button type="button" onClick={() => void requireVault().catch(() => {})} className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[13px] text-black/60 hover:bg-black/[0.05] dark:text-white/60 dark:hover:bg-white/[0.06]"><Lock size={14} />Unlock to search encrypted folders too</button>}
           <button type="button" onClick={onSeeAll} className="w-full mt-1 rounded-xl px-3 py-2 text-left text-[13px] text-black/60 dark:text-white/60 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]">Open My Drops</button>
         </div>
       )}

@@ -48,7 +48,7 @@ export default function DropActionsPopup({ anchor, close, children }: {
   }, [anchor]);
 
   return createPortal(
-    <div ref={popup} role="menu" tabIndex={-1} className="vb-drop-surface fixed z-[1000] w-48 overflow-y-auto rounded-xl p-1.5 outline-none"
+    <div ref={popup} role="menu" tabIndex={-1} className="vb-drop-surface fixed z-[1000] w-max min-w-48 max-w-[260px] overflow-y-auto rounded-xl p-1.5 outline-none"
       onClick={event => event.stopPropagation()}
       onKeyDown={event => {
         if (event.key === 'Escape') {

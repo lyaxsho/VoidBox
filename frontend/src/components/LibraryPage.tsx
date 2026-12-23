@@ -28,10 +28,10 @@ import DropsList, { fileKind } from './DropsList';
 import DropPeek from './DropPeek';
 import FolderPeek from './FolderPeek';
 import InlineFolderName from './InlineFolderName';
-import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove, Palette, Send, AlertTriangle, Lock, ShieldCheck } from './icons';
+import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, LayoutGrid, List, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove, Palette, Send, AlertTriangle, Lock, ShieldCheck, KeyRound } from './icons';
 import MoveDialog from './MoveDialog';
 import EncryptedGate from './EncryptedGate';
-import { engine, loadVault, requireVault, useVault } from '../lib/vault';
+import { engine, loadVault, requireVault, useVault, withoutLocked } from '../lib/vault';
 import { FolderBreadcrumb, FolderPathBar, MobileFolderHeader } from './FolderNav';
 import { useFolders, createFolder, renameFolder, moveFolder, deleteFolder, folderHex, setUploadFolder, type FolderNode } from '../lib/folders';
 import { countLabel, folderCount, folderErrorMessage, isLive, subtreeTotals } from '../lib/folderCopy';
@@ -770,6 +770,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   /** Folder ⋯ menu: Open, Rename, Move, Download as ZIP, Star, then Delete in red (mockup section 4). */
   const folderMenuItems = (node: FolderNode) => ([
     ['Open', FolderOpen, () => onOpenFolder(node.id), 'Enter'],
+    ...(!node.encrypted ? [] : vault.status === 'open' ? [['Lock encrypted folders', Lock, () => void engine().then(e => e.lock())]] : [['Unlock', KeyRound, () => void requireVault().catch(e => toast.error(e.message))]]),
     ['Rename', Pencil, () => setRenamingFolder(node.id), 'F2'],
     ['Move to…', FolderMove, () => setMoving({ slugs: [], folders: [node.id] })],
     ...(node.encrypted ? [] : [['Download as ZIP', Download, () => downloadFolderZip(node.id)]]),
@@ -914,20 +915,24 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   // A typed search (and, at the top level, a filter chip) looks through every folder; otherwise only
   // the drops directly in the folder being viewed.
   const searchAll = !!searchInput.trim() || (!activeFolder && filter !== 'all') || ((!!smart || !!tagFilter) && !activeFolder);
-  const scoped = useMemo(() => filter === 'shared' ? (sharedFiles ?? []) : searchAll ? files : files.filter((f) => (f.folder_id ?? null) === activeFolder),
-    [filter, sharedFiles, activeFolder, files, searchAll]);
+  // Search and views reach into every folder: locked ones stay out of them.
+  const findable = useMemo(() => withoutLocked(files, tree.byId, vault.status), [files, tree.byId, vault.status]);
+  const leftOut = searchAll && filter !== 'shared' && findable.length < files.length;
+  const scoped = useMemo(() => filter === 'shared' ? (sharedFiles ?? []) : searchAll ? findable : files.filter((f) => (f.folder_id ?? null) === activeFolder),
+    [filter, sharedFiles, activeFolder, files, findable, searchAll]);
   const childFolders = useMemo(() => [...tree.children(activeFolder)]
     .sort((a, b) => starredOnTop ? Number(!!b.starred) - Number(!!a.starred) : 0), [tree, activeFolder, starredOnTop]);
   const liveFiles = useMemo(() => files.filter(isLive),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [files, minute]);
-  const dupes = useMemo(() => duplicateKeys(liveFiles), [liveFiles]);
-  const smartCounts = useMemo(() => Object.fromEntries(SMART_VIEWS.map((v) => [v.id, liveFiles.filter((f) => smartMatch(v.id, f, dupes)).length])) as Record<SmartView, number>, [liveFiles, dupes]);
+  const viewFiles = useMemo(() => withoutLocked(liveFiles, tree.byId, vault.status), [liveFiles, tree.byId, vault.status]);
+  const dupes = useMemo(() => duplicateKeys(viewFiles), [viewFiles]);
+  const smartCounts = useMemo(() => Object.fromEntries(SMART_VIEWS.map((v) => [v.id, viewFiles.filter((f) => smartMatch(v.id, f, dupes)).length])) as Record<SmartView, number>, [viewFiles, dupes]);
   const topTags = useMemo(() => {
     const n = new Map<string, number>();
-    for (const f of liveFiles) for (const t of f.tags ?? []) n.set(t, (n.get(t) ?? 0) + 1);
+    for (const f of viewFiles) for (const t of f.tags ?? []) n.set(t, (n.get(t) ?? 0) + 1);
     return [...n].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t]) => t);
-  }, [liveFiles]);
+  }, [viewFiles]);
   const hereDrops = useMemo(() => liveFiles.filter((f) => (f.folder_id ?? null) === activeFolder).length, [liveFiles, activeFolder]);
   /** Everything inside, however deep: the number the Dashboard, Account and folder cards show. */
   const insideDrops = useMemo(() => {
@@ -1303,8 +1308,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               ...(user?.telegram_linked && !encryptedHere ? [['From Telegram', Send, () => setImportOpen(true)]] : []),
             ] as [string, React.ComponentType<{ size: number }>, () => void][]).map(([label, Glyph, run]) => (
               <button key={label} role="menuitem" type="button" className={dropActionClass + ' whitespace-nowrap'} onClick={() => { setNewMenu(null); run(); }}>
-                <Glyph size={15} />{label}
-                {label === 'Upload folder' && <span className="ml-auto rounded-full bg-[#5d52c4]/[0.12] px-[7px] py-px text-[10.5px] font-medium uppercase tracking-[0.06em] text-[#5d52c4] dark:bg-[#cfc9ff]/[0.14] dark:text-[#cfc9ff]">New</span>}
+                <span className="shrink-0"><Glyph size={15} /></span>{label}
+                {(label === 'Upload folder' || label === 'Encrypted folder') && <span className="ml-auto rounded-full bg-[#5d52c4]/[0.12] px-[7px] py-px text-[10.5px] font-medium uppercase tracking-[0.06em] text-[#5d52c4] dark:bg-[#cfc9ff]/[0.14] dark:text-[#cfc9ff]">New</span>}
               </button>
             ))}
           </DropActionsPopup>}
@@ -1375,6 +1380,12 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
           )}
         </AnimatePresence>
 
+        {leftOut && (
+          <p className="mb-4 flex flex-wrap items-center gap-2 text-[13.5px] text-black/60 dark:text-white/60">
+            <Lock size={15} className="shrink-0" />Files in locked folders aren’t shown.
+            <button type="button" className="h-8 rounded-[10px] border border-black/15 px-3 text-[12.5px] font-medium text-black hover:bg-black/[0.04] dark:border-white/[0.14] dark:text-white dark:hover:bg-white/[0.06]" onClick={() => void requireVault().catch(e => toast.error(e.message))}>Unlock</button>
+          </p>
+        )}
         <div className="flex gap-5 items-start">
         <div className="flex-1 min-w-0">
         {((!searchAll && filter === 'all' && childFolders.length > 0) || draftFolder) && (
@@ -1390,6 +1401,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                   <InlineFolderName className="flex-1 min-w-0" existing={childFolders.map(f => f.name)}
                     onCreate={async name => { try { await createFolder(name, activeFolder, 'error', draftEncrypted); } catch (e) { throw new Error(folderErrorMessage(e, name)); } }}
                     onDone={() => { setDraftFolder(false); setDraftEncrypted(false); }} />
+                  {draftEncrypted && <p className="max-w-[150px] text-[12px] leading-[1.4] text-black/55 dark:text-white/55">Opens with the same passphrase as all your encrypted folders.</p>}
                 </div>
               )}
               {childFolders.map(node => {
@@ -1414,7 +1426,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                     <div aria-hidden="true" {...{ inert: '' }} className={`vb-folder-art pointer-events-none absolute z-[3] flex items-center justify-center overflow-visible ${isPhone ? 'left-3 top-3 h-14 w-20' : 'inset-y-0 left-5 w-36'}`}>
                       <Folder size={isPhone ? 0.26 : 0.45} badge={node.icon && <FolderBadge icon={node.icon} size={isPhone ? 13 : 22} />} variant="matte" color={folderHex(node.color)} paperColor="#ece6f5" tilt={0} intro={false}
                         draggable={false} zoomOnClick={false} open={(overOk || (previewFolder === id && contents.length > 0)) && !reducedMotion}
-                        items={contents.slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))} />
+                        items={contents.slice(0, 3).map(file => ({ title: node.encrypted && vault.status !== 'open' ? '' : file.name, image: file.thumbnail }))} />
                     </div>
                     {renamingFolder === id ? (
                       <div className="vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-center gap-1 rounded-2xl border border-[#cfc9ff]/50 bg-black/[0.025] pl-3 pr-3 pt-[76px] sm:pl-40 sm:pr-4 sm:pt-8 dark:bg-white/[0.025]">
@@ -1428,7 +1440,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                       onKeyDown={event => { if (event.key === 'F2') { event.preventDefault(); setRenamingFolder(id); } else if (event.key === 'Delete') { event.preventDefault(); void deleteFolders([id]); } }}
                       className={`vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-end sm:justify-center gap-0.5 sm:gap-1 rounded-2xl border bg-black/[0.025] pb-3 pl-3 pr-3 pt-[76px] sm:pb-0 sm:pl-40 sm:pr-4 sm:pt-8 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.06] ${selectedFolders.has(id) ? 'border-[#cfc9ff] ring-1 ring-[#cfc9ff]/40' : 'border-black/10 dark:border-white/10'}`}>
                       <strong title={name} className="max-w-full line-clamp-2 [overflow-wrap:anywhere] text-[13.5px] sm:text-sm font-medium leading-[1.35]">{name}</strong>
-                      <span className="text-[11.5px] sm:text-xs text-neutral-600 dark:text-neutral-400">{node.encrypted && <Lock size={12} aria-label="Encrypted" className="mr-1 inline-block align-[-1px]" />}{folderCount(tree.folders, node)}</span>
+                      <span className="text-[11.5px] sm:text-xs text-neutral-600 dark:text-neutral-400">{node.encrypted && <><Lock size={12} aria-hidden="true" className="mr-1 inline-block align-[-1px]" />{vault.status === 'open' ? 'Unlocked' : 'Locked'} · </>}{folderCount(tree.folders, node)}</span>
                       {overOk && <span className="mt-1 hidden items-center gap-1.5 text-[12px] font-medium text-[#5d52c4] dark:text-[#cfc9ff] sm:flex"><FolderMove size={14} />Move {dragCount === 1 ? '1 item' : `${dragCount} items`} into {name}</span>}
                     </button>
                     )}
