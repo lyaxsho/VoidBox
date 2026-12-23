@@ -2,8 +2,9 @@
  * shareLinks.ts — independent share links (Phase 5).
  *
  * A drop can have many links, each with its own token, label, expiry, optional password and
- * download cap. A link is its own grant: it opens the drop even when General access is Restricted.
- * The drop's old slug URL stays as its "Default link", governed by General access (sharing.ts).
+ * download cap. Links follow the drop's access setting (sharing.ts): on Restricted they are kept but
+ * off, and they work again when the owner picks another setting. Making a link on a Restricted drop
+ * moves it to "links". The drop's own address (/file/:slug) opens for everyone only on "link".
  *
  * Passwords: bcrypt cost 12. At most 5 tries per link per 5 minutes, reserved BEFORE bcrypt runs,
  * so parallel guesses can't slip past the cap. A right password gives a 30-minute grant, signed
@@ -20,6 +21,7 @@ import mongoose, { Schema } from 'mongoose';
 import { File, UserFile } from './models.js';
 import { ENC_MIME } from './vault.js';
 import { extractAuth, JWT_SECRET } from './jwtAuth.js';
+import { effectiveAccess } from './sharing.js';
 import { streamDrop, countsAsDownload, downloadLimiter } from './routes.js';
 
 export const BCRYPT_COST = 12;
@@ -114,6 +116,24 @@ function grantFrom(req: Request, token: string): string | undefined {
   return m?.[1];
 }
 
+/** A link that would work, but its drop is Restricted. */
+const isOff = (l: IShareLink, file: any) => !!file && linkState(l) === 'active' && effectiveAccess(file) === 'restricted';
+
+/**
+ * Once: links used to open Restricted drops too. Those drops become "links", so the links people already
+ * have keep working. Only once, because from then on an owner's Restricted means its links are off.
+ */
+export async function openLinkedDrops(): Promise<number> {
+  const marks = mongoose.connection.collection<{ _id: string; at: Date }>('migrations');
+  if (await marks.findOne({ _id: 'access-links' })) return 0;
+  const live = (await ShareLink.find({ revoked_at: null }).lean() as IShareLink[]).filter((l) => linkState(l) === 'active');
+  const files = await File.find({ slug: { $in: [...new Set(live.map((l) => l.slug))] } }, { slug: 1, access: 1, storage_mode: 1 }).lean() as any[];
+  const slugs = files.filter((f) => effectiveAccess(f) === 'restricted').map((f) => f.slug);
+  if (slugs.length) await File.updateMany({ slug: { $in: slugs } }, { $set: { access: 'links' } });
+  await marks.insertOne({ _id: 'access-links', at: new Date() });
+  return slugs.length;
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────────────────────
 function publicLink(l: IShareLink, extra: Record<string, unknown> = {}) {
   return {
@@ -162,8 +182,9 @@ const router = Router();
 router.get('/mydrops/:slug/links', async (req, res) => {
   const auth = ownerAuth(req, res); if (!auth) return;
   if (!await UserFile.exists({ slug: req.params.slug, user_id: auth.id })) return res.status(404).json({ error: 'Drop not found.' });
+  const file = await File.findOne({ slug: req.params.slug }, { access: 1, storage_mode: 1 }).lean();
   const list = await ShareLink.find({ slug: req.params.slug, user_id: auth.id }).sort({ created_at: -1 }).lean() as IShareLink[];
-  res.json({ links: list.map((l) => publicLink(l)) });
+  res.json({ links: list.map((l) => publicLink(l, { off: isOff(l, file) })) });
 });
 
 // POST /mydrops/:slug/links {label?, expires_in_days?|expires_at?, password?, max_downloads?}
@@ -173,7 +194,7 @@ router.post('/mydrops/:slug/links', async (req, res) => {
     const own = await UserFile.findOne({ slug: req.params.slug, user_id: auth.id }).lean() as any;
     if (!own || own.trashed_at) return res.status(404).json({ error: 'Drop not found.' });
     if (own.mimetype === ENC_MIME) return res.status(400).json({ error: 'Encrypted files are shared with their own link and a passphrase.', code: 'encrypted' });
-    const file = await File.findOne({ slug: req.params.slug }, { expiry_at: 1 }).lean() as any;
+    const file = await File.findOne({ slug: req.params.slug }, { expiry_at: 1, access: 1, storage_mode: 1 }).lean() as any;
     if (!file) return res.status(404).json({ error: 'Drop not found.' });
     const body = req.body ?? {};
     let expires = parseExpiry(body, file.expiry_at);
@@ -191,7 +212,10 @@ router.post('/mydrops/:slug/links', async (req, res) => {
       label: String(body.label ?? '').trim().slice(0, 60), expires_at: expires, max_downloads: max ?? null,
       ...(pw && { password_hash: await bcrypt.hash(pw, BCRYPT_COST) }),
     });
-    res.status(201).json(publicLink(doc.toObject()));
+    // A link nobody can open is useless: making one takes the drop off Restricted.
+    const opened = effectiveAccess(file) === 'restricted';
+    if (opened) await File.updateOne({ slug: req.params.slug }, { $set: { access: 'links' } });
+    res.status(201).json(publicLink(doc.toObject(), { off: false, access: opened ? 'links' : effectiveAccess(file), was_restricted: opened }));
   } catch (err: any) {
     console.error('[links] create:', err?.message);
     res.status(500).json({ error: 'Could not create the link.' });
@@ -205,9 +229,10 @@ router.get('/links', async (req, res) => {
   const slugs = [...new Set(list.map((l) => l.slug))];
   const rows = await UserFile.find({ user_id: auth.id, slug: { $in: slugs } }, { slug: 1, name: 1, mimetype: 1, size: 1, trashed_at: 1 }).lean() as any[];
   const bySlug = new Map(rows.map((r) => [r.slug, r]));
+  const files = new Map((await File.find({ slug: { $in: slugs } }, { slug: 1, access: 1, storage_mode: 1 }).lean() as any[]).map((f) => [f.slug, f]));
   res.json({ links: list.map((l) => {
     const f = bySlug.get(l.slug);
-    return publicLink(l, { file: f ? { name: f.name, mimetype: f.mimetype, size: f.size, trashed: !!f.trashed_at } : null });
+    return publicLink(l, { off: isOff(l, files.get(l.slug)), file: f ? { name: f.name, mimetype: f.mimetype, size: f.size, trashed: !!f.trashed_at } : null });
   }) });
 });
 
@@ -218,7 +243,7 @@ router.patch('/links/:id', async (req, res) => {
     const link = await ShareLink.findOne({ _id: req.params.id, user_id: auth.id });
     if (!link) return res.status(404).json({ error: 'Link not found.' });
     const body = req.body ?? {};
-    const file = await File.findOne({ slug: link.slug }, { expiry_at: 1 }).lean() as any;
+    const file = await File.findOne({ slug: link.slug }, { expiry_at: 1, access: 1, storage_mode: 1 }).lean() as any;
     const expires = parseExpiry(body, file?.expiry_at);
     if (expires === 'bad') return res.status(400).json({ error: 'Bad expiry.' });
     if (expires !== undefined) link.expires_at = expires;
@@ -232,7 +257,7 @@ router.patch('/links/:id', async (req, res) => {
     if (body.revoked === false) link.revoked_at = null; // Undo
     if (body.revoked === true && !link.revoked_at) link.revoked_at = new Date();
     await link.save();
-    res.json(publicLink(link.toObject()));
+    res.json(publicLink(link.toObject(), { off: isOff(link.toObject(), file) }));
   } catch (err: any) {
     console.error('[links] edit:', err?.message);
     res.status(500).json({ error: 'Could not change the link.' });
@@ -278,6 +303,7 @@ async function openLink(req: Request, res: Response): Promise<{ link: IShareLink
     UserFile.findOne({ slug: link.slug, user_id: link.user_id }, { trashed_at: 1 }).lean() as any,
   ]);
   if (!file || !own || own.trashed_at) return gone('removed');
+  if (effectiveAccess(file as any) === 'restricted') return gone('revoked'); // off, for whoever has it
   if ((file as any).expiry_at && new Date((file as any).expiry_at).getTime() <= Date.now()) return gone('expired');
   return { link, file };
 }

@@ -37,7 +37,7 @@ async function readPassword() {
 }
 
 const row = (l) => [l.token, l.label || '-', l.has_password ? 'password' : 'open', l.expires_at ? relTime(l.expires_at) : 'never',
-  l.max_downloads ? `${l.downloads}/${l.max_downloads}` : String(l.downloads), l.state];
+  l.max_downloads ? `${l.downloads}/${l.max_downloads}` : String(l.downloads), l.off ? 'off (restricted)' : l.state];
 const HEAD = ['TOKEN', 'LABEL', 'ACCESS', 'EXPIRES', 'DOWNLOADS', 'STATE'];
 const withUrl = (l) => ({ ...l, url: linkUrl(l.token) });
 
@@ -90,6 +90,7 @@ export const share = {
     return {
       data: l,
       human: [l.url, `expires  ${l.expires_at ? relTime(l.expires_at) : 'never'}`, `access   ${l.has_password ? 'password' : 'anyone with the link'}`,
+        ...(l.was_restricted ? ['note     the file was restricted; the share links you made now open it'] : []),
         ...(l.max_downloads ? [`max      ${l.max_downloads} downloads`] : [])],
     };
   },

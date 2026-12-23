@@ -1,9 +1,10 @@
-// Per-drop access, like Google Drive: the owner picks "restricted" (only them and the people they
-// add by email) or "link" (anyone with the link). Independent of where the bytes are stored.
+// Per-drop access: the owner picks "restricted" (only them and the people they add by email; every
+// share link is off), "links" (also anyone with a share link the owner made; the normal address stays
+// private) or "link" (anyone with the normal address). Independent of where the bytes are stored.
 import { User, UserFile, type IUser } from './models.js';
 import type { JwtPayload } from './jwtAuth.js';
 
-export type Access = 'restricted' | 'link';
+export type Access = 'restricted' | 'links' | 'link';
 export type Role = 'owner' | 'viewer';
 
 /** Drops from before sharing keep how they worked: Standard links were public, Secure owner-only. */

@@ -1322,7 +1322,10 @@ router.patch('/mydrops/:slug/share', async (req, res) => {
     if (!await UserFile.exists({ slug: req.params.slug, user_id: auth.id })) return res.status(404).json({ error: 'Drop not found.' });
     const set: Record<string, unknown> = {};
     if (req.body?.access !== undefined) {
-      if (req.body.access !== 'link' && req.body.access !== 'restricted') return res.status(400).json({ error: 'Unknown access setting.' });
+      if (!['restricted', 'links', 'link'].includes(req.body.access)) return res.status(400).json({ error: 'Unknown access setting.' });
+      if (req.body.access === 'links' && await UserFile.exists({ slug: req.params.slug, user_id: auth.id, mimetype: ENC_MIME })) {
+        return res.status(400).json({ error: 'Encrypted files are shared with their own link and a passphrase.', code: 'encrypted' });
+      }
       set.access = req.body.access;
     }
     if (req.body?.people !== undefined) {

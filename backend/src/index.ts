@@ -49,7 +49,7 @@ import foldersRouter, { migrateLegacyFolders, isInternalRead } from './folders.j
 import extractRouter from './extract.js';
 import organizeRouter from './organize.js';
 import vaultRouter from './vault.js';
-import shareLinksRouter from './shareLinks.js';
+import shareLinksRouter, { openLinkedDrops } from './shareLinks.js';
 import telegramSyncRouter, { syncActiveUsers } from './telegramSync.js';
 import openapiRouter from './openapi.js';
 import { idempotency } from './idempotency.js';
@@ -228,6 +228,9 @@ app.get('/api/queue-stats', requireAdmin, (req, res) => {
 connectDB()
   .then(async () => {
     if (!isDev) startFleetTelemetry();
+    // Before listening, and not caught: a half-done run must not meet owners already using Restricted.
+    const opened = await openLinkedDrops();
+    if (opened) console.log(`[boot] ${opened} restricted drop(s) with working links now say "Only links you made"`);
     // Pushes to Telegram still "pending"/"uploading" at boot were cut off by the last process (deploy,
     // crash). If their temp file survived they continue from the last part Telegram confirmed; if not,
     // they are discarded like any failed upload (a resumable session with all its bytes can be completed again).
