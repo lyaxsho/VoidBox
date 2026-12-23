@@ -11,7 +11,7 @@ import MediaPreview from './MediaPreview';
 import { FileItem, PageType } from '../types';
 import PreviewSkeleton from './PreviewSkeleton';
 import { AccessLine, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
-import { startDownload } from '../lib/transfers';
+import { startDownload, useTransfers } from '../lib/transfers';
 import { getDownloadUrl, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress, authHeader, NoAccessError, type ShareAccess } from '../lib/api';
 import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl } from '../lib/previewCache';
 import { useToast } from './Toast';
@@ -411,6 +411,20 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readable, vaultStatus, fileInfo]);
 
+  // The server counts a download when it starts: once one of this file has begun, show the new number.
+  const started = useTransfers().downloads.filter((d) => d.slug === initialSlug && d.state !== 'starting').map((d) => d.id).join();
+  const seenStarted = useRef(started);
+  const refreshCount = useCallback(async () => {
+    invalidateFileInfo(initialSlug);
+    const info = await getCachedFileInfo(initialSlug).catch(() => null);
+    if (info) setFileInfo((prev: any) => (prev ? { ...prev, download_count: info.download_count } : prev));
+  }, [initialSlug, setFileInfo]);
+  useEffect(() => {
+    if (seenStarted.current === started) return;
+    seenStarted.current = started;
+    if (started) void refreshCount();
+  }, [started, refreshCount]);
+
   // Offline screen: try again by itself as soon as the connection is back.
   useEffect(() => {
     if (!offline) return;
@@ -696,7 +710,8 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     setDownloadProgress(0);
     startDownload({ name: file.name || fileInfo.name || 'File', size: fileInfo.size, slug });
     toast.success('Download started');
-    setTimeout(() => setDownloading(false), 2000);
+    // Signed out, downloads aren't followed: ask for the new count a moment later.
+    setTimeout(() => { setDownloading(false); if (!user) void refreshCount(); }, 2000);
   };
 
   // Preview rendering

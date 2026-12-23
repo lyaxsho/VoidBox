@@ -12,6 +12,7 @@ import { LOCKED_NAME, engine, entries, getVault, requireVault, subscribeVault } 
 import { createZip, folderZipUrl, zipUrl } from './folders';
 import { discardResumable, forgetResumable, serverHolds } from './resumableUpload';
 import { matchSaved } from './transferMatch';
+import { invalidateFileInfo } from './previewCache';
 
 const KEEP_MS = 24 * 60 * 60 * 1000;
 
@@ -329,6 +330,7 @@ function followDownload(d: Pick<DownloadRow, 'name' | 'slug' | 'folderId' | 'pic
   iframe.src = `${url}${url.includes('?') ? '&' : '?'}t=${id}`;
   document.body.appendChild(iframe);
   setTimeout(() => iframe.remove(), 10_000);
+  if (d.slug) invalidateFileInfo(d.slug); // its download count is about to change
   if (!userId) return;
   setDownloads([...state.downloads, { id, name: d.name, size: d.size ?? 0, slug: d.slug, folderId: d.folderId, pick: d.pick, encrypted: d.encrypted, sent: 0, total: null, state: 'starting', at: Date.now() }]);
   schedule();
