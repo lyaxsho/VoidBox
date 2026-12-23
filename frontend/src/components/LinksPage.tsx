@@ -35,11 +35,16 @@ export default function LinksPage() {
     try { put(await revokeLink(l.id)); toast.success('Link revoked.'); } catch (e: any) { toast.error(e.message); }
   };
   const undo = async (l: ShareLink) => { try { put(await editLink(l.id, { revoked: false } as any)); } catch (e: any) { toast.error(e.message); } };
+  // Asked in the page: window.confirm can be blocked by the browser, and then Revoke silently did nothing.
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const live = [...picked].filter((id) => links?.some((l) => l.id === id && l.state !== 'revoked'));
+  const nLinks = (n: number) => `${n} link${n === 1 ? '' : 's'}`;
   const bulkRevoke = async () => {
-    const ids = [...picked].filter((id) => links?.find((l) => l.id === id)?.state !== 'revoked');
-    if (!ids.length || !window.confirm(`Revoke ${ids.length} link${ids.length === 1 ? '' : 's'}? People using them will see “This link was turned off”.`)) return;
-    try { const r = await revokeLinks(ids); toast.success(`${r.revoked} link${r.revoked === 1 ? '' : 's'} revoked.`); setPicked(new Set()); void load(); }
+    setBusy(true);
+    try { const r = await revokeLinks(live); toast.success(`${nLinks(r.revoked)} revoked.`); setPicked(new Set()); void load(); }
     catch (e: any) { toast.error(e.message); }
+    finally { setBusy(false); setAsking(false); }
   };
   const bulkCopy = async () => {
     const urls = (links ?? []).filter((l) => picked.has(l.id) && l.state === 'active').map((l) => linkUrl(l.token));
@@ -64,11 +69,17 @@ export default function LinksPage() {
           <label className="vbm-field !h-9 ml-auto w-full sm:w-[260px]"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search file, label or token" aria-label="Search links" /></label>
         </div>
         {picked.size > 0 && (
-          <div className="mt-4 flex items-center gap-2 text-[13px]">
-            <span className="text-black/60 dark:text-white/60">{picked.size} selected</span>
-            <button type="button" className="vbm-btn sm" onClick={bulkCopy}>Copy links</button>
-            <button type="button" className="vbm-btn sm vbl-danger" onClick={bulkRevoke}>Revoke</button>
-            <button type="button" className="vbm-text" onClick={() => setPicked(new Set())}>Clear</button>
+          <div role="toolbar" aria-label="Selected links" className="mt-4 flex flex-wrap items-center gap-2 text-[13px]">
+            {asking && live.length > 0 ? (<>
+              <span role="alert" className="text-black/75 dark:text-white/75">Revoke {nLinks(live.length)}? People using {live.length === 1 ? 'it' : 'them'} will see “This link was turned off”.</span>
+              <button type="button" className="vbm-btn sm" autoFocus disabled={busy} onClick={() => setAsking(false)}>Cancel</button>
+              <button type="button" className="vbm-btn sm vbl-danger" disabled={busy} onClick={() => void bulkRevoke()}>{busy ? 'Revoking…' : `Revoke ${nLinks(live.length)}`}</button>
+            </>) : (<>
+              <span className="text-black/60 dark:text-white/60">{picked.size} selected</span>
+              <button type="button" className="vbm-btn sm" onClick={bulkCopy}>Copy links</button>
+              <button type="button" className="vbm-btn sm vbl-danger" onClick={() => (live.length ? setAsking(true) : toast.info(picked.size === 1 ? 'This link is already revoked.' : 'These links are already revoked.'))}>Revoke</button>
+              <button type="button" className="vbm-text" onClick={() => setPicked(new Set())}>Clear</button>
+            </>)}
           </div>
         )}
         <div className="vbl-card mt-5">
