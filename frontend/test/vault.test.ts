@@ -72,3 +72,12 @@ test('passphrase, recovery phrase and file slots', async () => {
   assert.equal(await K.verifier(master), await K.verifier(master));
   assert.throws(() => K.parseRecovery('{}'));
 });
+
+test('sealed text (note drafts) opens only with the same key, unchanged', async () => {
+  const s = await V.sealText(master, 'Bank pin: 4821 ünï');
+  assert.ok(!JSON.stringify(s).includes('4821'));
+  assert.equal(await V.openText(master, s), 'Bank pin: 4821 ünï');
+  await assert.rejects(async () => V.openText(V.random(32), s));
+  const other = await V.sealText(master, 'something else');
+  await assert.rejects(async () => V.openText(master, { head: s.head, box: other.box }));
+});

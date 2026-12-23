@@ -1,18 +1,24 @@
 import { PrimaryAction } from './approved/controls';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Clock } from './icons';
-import { PageType } from '../types';
+import { Clock, FolderOpen, Lock } from './icons';
 import { uploadNote } from '../lib/api';
+import { useFolders } from '../lib/folders';
+import { engine, requireVault, useVault } from '../lib/vault';
 import { EXPIRY_PRESETS as presets, EXPIRY_WORDS, getMinDateTimeString } from '../lib/expiryUtils';
 
 interface TextDropPageProps {
-  onPageChange: (page: PageType) => void;
+  /** Where the note was started; null = My Drops. */
+  folderId: string | null;
+  onSaved: (folderId: string | null) => void;
   onFileAdd: (file: { name: string; type: 'note'; content: string; slug?: string }) => void;
   theme: 'dark' | 'light';
   user?: any;
   triggerLoginModal?: () => void;
 }
+
+/** Refused before anything was sent; the message says why. */
+class NotSaved extends Error {}
 
 type Preset = 'none' | '15m' | '1h' | '1d' | '7d' | '30d' | 'custom';
 interface Draft { title: string; content: string; showExpiry: boolean; preset: Preset; custom: string }
@@ -24,11 +30,13 @@ function readDraft(): Draft | null {
     return raw ? JSON.parse(raw) as Draft : null;
   } catch { return null; }
 }
-function clearDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch { /* blocked */ } }
+function clearDraft(key: string) { try { localStorage.removeItem(key); } catch { /* blocked */ } }
+/** Drafts for encrypted folders are kept apart and sealed: their text never shows on the plain page or in the browser's storage. */
+const sealedKey = (userId?: string) => `vb-note-draft-sealed:${userId ?? ''}`;
 
-const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, user, triggerLoginModal, theme }) => {
+const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAdd, user, triggerLoginModal, theme }) => {
   // The draft survives leaving the page, a failed save or a reload.
-  const [initial] = useState(readDraft);
+  const [initial] = useState(() => (folderId ? null : readDraft()));
   const [title, setTitle] = useState(initial?.title ?? '');
   const [content, setContent] = useState(initial?.content ?? '');
   const [saving, setSaving] = useState(false);
@@ -37,17 +45,68 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
   const [selectedPreset, setSelectedPreset] = useState<Preset>(initial?.preset ?? 'none');
   const [customExpiryDate, setCustomExpiryDate] = useState(initial?.custom ?? '');
   const savedRef = useRef(false);
+  const savingRef = useRef(false);
+
+  const tree = useFolders();
+  const folder = folderId ? tree.byId.get(folderId) : undefined;
+  const encrypted = !!folder?.encrypted;
+  const { status: vaultStatus } = useVault();
+  /** The stored draft is on screen (or there was none), so it may be written over. */
+  const draftRead = useRef(!folderId);
+  const showDraft = (d: Draft | null) => {
+    draftRead.current = true;
+    if (!d) return;
+    setTitle(d.title); setContent(d.content); setShowExpiryInput(d.showExpiry); setSelectedPreset(d.preset); setCustomExpiryDate(d.custom);
+  };
+  const empty = !title.trim() && !content.trim();
+  const emptyRef = useRef(empty);
+  emptyRef.current = empty;
+  // A note in an ordinary folder shares the usual draft.
+  useEffect(() => { if (folder && !encrypted && !draftRead.current) { if (emptyRef.current) showDraft(readDraft()); else draftRead.current = true; } }, [folder, encrypted]);
+  // Encrypted folder: unlocked first, so the draft can be read and kept sealed while writing.
+  useEffect(() => {
+    if (!encrypted || !user) return;
+    if (vaultStatus !== 'open') { void requireVault().catch(() => {}); return; }
+    if (draftRead.current || savingRef.current) return;
+    if (!localStorage.getItem(sealedKey(user.id))) { draftRead.current = true; return; }
+    if (!emptyRef.current) return;
+    let live = true;
+    void (async () => {
+      const raw = localStorage.getItem(sealedKey(user.id));
+      const d = raw ? JSON.parse(await (await engine()).openDraft(JSON.parse(raw))) as Draft : null;
+      if (live && emptyRef.current) showDraft(d);
+    })().catch(() => { /* locked again, or not readable: left as it is */ });
+    return () => { live = false; };
+  }, [encrypted, vaultStatus, user?.id]);
+  // Locked while it was open: the text leaves the screen, unless its last words aren't in the sealed draft yet.
+  const sealedText = useRef('');
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (vaultStatus === 'open') { wasOpen.current = true; return; }
+    if (!encrypted || !wasOpen.current) return;
+    wasOpen.current = false;
+    if (savingRef.current || !sealedText.current || sealedText.current !== JSON.stringify([title, content])) return;
+    draftRead.current = false; sealedText.current = '';
+    setTitle(''); setContent('');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [encrypted, vaultStatus]);
 
   useEffect(() => {
-    if (savedRef.current) return;
-    const timer = setTimeout(() => {
+    if (savedRef.current || (folderId && !folder)) return;
+    const timer = setTimeout(async () => {
+      if (!draftRead.current) return;
+      const draft = JSON.stringify({ title, content, showExpiry: showExpiryInput, preset: selectedPreset, custom: customExpiryDate } satisfies Draft);
+      const key = encrypted ? sealedKey(user?.id) : DRAFT_KEY;
       try {
-        if (!title.trim() && !content.trim()) localStorage.removeItem(DRAFT_KEY);
-        else localStorage.setItem(DRAFT_KEY, JSON.stringify({ title, content, showExpiry: showExpiryInput, preset: selectedPreset, custom: customExpiryDate } satisfies Draft));
+        if (!title.trim() && !content.trim()) return void localStorage.removeItem(key);
+        const value = encrypted ? await (await engine()).sealDraft(draft) : draft;
+        if (!value || savedRef.current) return;
+        localStorage.setItem(key, encrypted ? JSON.stringify(value) : draft);
+        if (encrypted) sealedText.current = JSON.stringify([title, content]);
       } catch { /* storage full or blocked */ }
     }, 400);
     return () => clearTimeout(timer);
-  }, [title, content, showExpiryInput, selectedPreset, customExpiryDate]);
+  }, [title, content, showExpiryInput, selectedPreset, customExpiryDate, folderId, folder?.id, encrypted, user?.id]);
 
   const handlePresetClick = (presetValue: string) => {
     setSelectedPreset(presetValue as any);
@@ -74,8 +133,17 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
     }
     if (content.trim()) {
       setSaving(true);
+      savingRef.current = true;
       setSaveError('');
+      let release: (() => void) | undefined;
       try {
+        // Which folder, and whether it is encrypted, is settled before any text leaves this device.
+        const home = folderId ? folder ?? (await tree.refresh()).find((f) => f.id === folderId) : undefined;
+        if (folderId && !home) throw new NotSaved('This note’s folder no longer exists, so it wasn’t saved. Copy the text, open another folder and start the note there.');
+        if (home?.encrypted) {
+          if (!await requireVault()) throw new NotSaved('Not saved: this folder is encrypted and locked. Unlock it to save the note here.');
+          release = (await engine()).hold();
+        }
         const options: any = {};
         if (user?.id) options.user_id = user.id;
 
@@ -92,9 +160,12 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
         }
         if (expiry_at) options.expiry_at = expiry_at;
 
+        if (home) options.folder_id = home.id;
+        if (home?.encrypted) options.encrypted = true;
+
         const response = await uploadNote(title, content, options);
         savedRef.current = true;
-        clearDraft();
+        if (draftRead.current) clearDraft(home?.encrypted ? sealedKey(user?.id) : DRAFT_KEY);
         onFileAdd({
           name: response.file.name,
           type: 'note',
@@ -107,14 +178,15 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
         setSelectedPreset('none');
         setCustomExpiryDate('');
         setSaving(false);
-        onPageChange('library');
+        onSaved(home?.id ?? null);
       } catch (err) {
         const reason = String((err as Error)?.message || '');
-        setSaveError(!navigator.onLine || /failed to fetch|network/i.test(reason)
+        setSaveError(err instanceof NotSaved || (err as any)?.code ? reason
+          : !navigator.onLine || /failed to fetch|network/i.test(reason)
           ? 'You’re offline, so the note wasn’t saved. It’s kept on this device: try again when you’re back online.'
           : 'The server couldn’t save your note right now. Your text is kept on this device: try again in a moment.');
         setSaving(false);
-      }
+      } finally { savingRef.current = false; release?.(); }
     }
   };
 
@@ -133,6 +205,13 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
           <span className="text-[16px] text-black/70 dark:text-white/75">New note</span>
           <h1 className="font-serif font-normal text-[38px] sm:text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Write it down.</h1>
           <p className="text-[16px] text-black/55 dark:text-white/55">Text, links and snippets, kept in your vault like any other drop.</p>
+          {folder && (
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-[13.5px] text-black/70 dark:text-white/70">
+              {encrypted ? <Lock size={15} className="shrink-0 text-[#5d52c4] dark:text-[#cfc9ff]" /> : <FolderOpen size={15} className="shrink-0" />}
+              <span className="min-w-0 [overflow-wrap:anywhere]">Saves in <b className="font-medium text-black dark:text-white">{folder.name}</b>{encrypted && (vaultStatus === 'open' ? ', encrypted on this device first' : ', which is locked')}</span>
+              {encrypted && vaultStatus !== 'open' && <button type="button" onClick={() => void requireVault().catch(() => {})} className="h-8 rounded-[10px] border border-black/15 px-3 text-[12.5px] font-medium text-black hover:bg-black/[0.04] dark:border-white/[0.14] dark:text-white dark:hover:bg-white/[0.06]">Unlock</button>}
+            </p>
+          )}
         </header>
 
         <section className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">

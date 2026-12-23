@@ -50,7 +50,7 @@ import { Bell } from './components/icons';
 import { BASE_URL } from './lib/api';
 import { syncTelegram } from './lib/telegramFiles';
 import RouteMetadata from './components/RouteMetadata';
-import { useFolders, createFolder, refreshFolders, clearFolders } from './lib/folders';
+import { useFolders, createFolder, refreshFolders, clearFolders, getUploadFolder } from './lib/folders';
 import { folderErrorMessage, isLive } from './lib/folderCopy';
 import { runAt } from './lib/runAt';
 import Modal from './components/Modal';
@@ -227,6 +227,12 @@ function App() {
     requestPasswordChange,
     signOut,
   } = useAuth();
+  // A note goes to the folder it was started from, like uploads: the one open in My Drops. In the address, so a reload keeps it.
+  const onNotePage = pathname.startsWith('/text');
+  useEffect(() => {
+    const from = getUploadFolder();
+    if (user && onNotePage && !folderParam && from) navigate(`/text?folder=${encodeURIComponent(from)}`, { replace: true });
+  }, [user, onNotePage, folderParam, navigate]);
   const [showLinkTelegram, setShowLinkTelegram] = useState(false);
   /** Set when Telegram is being linked again for uploads that wait on it: how many. */
   const [linkWaiting, setLinkWaiting] = useState<number | undefined>();
@@ -568,7 +574,7 @@ function App() {
         return null;
       case 'text':
         return (
-          <TextDropPage onPageChange={handlePageChange} onFileAdd={handleFileAdd} theme={theme} user={user} triggerLoginModal={triggerLoginModal} />
+          <TextDropPage key={folderParam ?? ''} folderId={folderParam} onSaved={openFolder} onFileAdd={handleFileAdd} theme={theme} user={user} triggerLoginModal={triggerLoginModal} />
         );
       case 'library':
         return (

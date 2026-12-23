@@ -109,7 +109,7 @@ function withMime<T extends { name?: string; mimetype?: string } | null | undefi
  *  use the text card, which reads only the first 2 MB. */
 function isNoteLike(info: any, file: any): boolean {
   if (info?.mimetype !== 'text/plain') return false;
-  if (file?.type === 'note') return true;
+  if (file?.type === 'note' || info.type === 'note') return true;
   return !/\.[a-z0-9]{1,8}$/i.test(info.name || "") && (info.size || 0) <= 2 * 1024 * 1024;
 }
 

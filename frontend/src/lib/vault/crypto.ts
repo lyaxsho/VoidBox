@@ -21,7 +21,8 @@ const NONCE = 24;
 const META_PLAIN = HEADER_BYTES - PRELUDE_BYTES - NONCE - TAG;
 const FINAL_BIT = 0x80000000;
 
-export interface FileMeta { name: string; type: string; size: number; notes?: string }
+/** `note`: written on the Notes page (the server only sees an encrypted drop). */
+export interface FileMeta { name: string; type: string; size: number; notes?: string; note?: boolean }
 export class VaultCryptoError extends Error {}
 export const ready = () => sodium.ready;
 
@@ -90,13 +91,23 @@ export async function sealMeta(fileKey: Uint8Array, prelude: Uint8Array, meta: F
 }
 export async function openMeta(fileKey: Uint8Array, prelude: Uint8Array, box: Uint8Array): Promise<FileMeta> {
   const m = JSON.parse(td.decode(open(await metaKeyFor(fileKey, prelude), box, metaAad(prelude, 'meta'))));
-  return { name: String(m.name), type: String(m.type || 'application/octet-stream'), size: Number(m.size), ...(m.notes && { notes: String(m.notes) }) };
+  return { name: String(m.name), type: String(m.type || 'application/octet-stream'), size: Number(m.size), ...(m.notes && { notes: String(m.notes) }), ...(m.note && { note: true }) };
 }
 export async function sealThumb(fileKey: Uint8Array, prelude: Uint8Array, dataUrl: string): Promise<Bytes> {
   return seal(await metaKeyFor(fileKey, prelude), te.encode(dataUrl), metaAad(prelude, 'thumb'));
 }
 export async function openThumb(fileKey: Uint8Array, prelude: Uint8Array, box: Uint8Array): Promise<string> {
   return td.decode(open(await metaKeyFor(fileKey, prelude), box, metaAad(prelude, 'thumb')));
+}
+
+/** A text kept on this device, e.g. an unsaved note: readable with the master key only. */
+export async function sealText(master: Uint8Array, text: string): Promise<{ head: string; box: string }> {
+  const prelude = newPrelude(), key = await fileKeyFor(master, prelude);
+  return { head: toB64(prelude), box: toB64(seal(await metaKeyFor(key, prelude), te.encode(text), metaAad(prelude, 'text'))) };
+}
+export async function openText(master: Uint8Array, s: { head: string; box: string }): Promise<string> {
+  const prelude = fromB64(s.head), key = await fileKeyFor(master, prelude);
+  return td.decode(open(await metaKeyFor(key, prelude), fromB64(s.box), metaAad(prelude, 'text')));
 }
 
 export async function buildHeader(fileKey: Uint8Array, prelude: Uint8Array, meta: FileMeta): Promise<Bytes> {

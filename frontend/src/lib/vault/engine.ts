@@ -1,7 +1,7 @@
 /** Encrypted folders, the working part: the master key in memory, unlocking, auto-lock, service worker. */
 import { BASE_URL, authHeader, getDownloadToken } from '../api';
 import { forgetDecrypted } from '../previewCache';
-import { EncryptedSource, HEADER_BYTES, decryptRange, fileIdOf, fileKeyFor, fromB64, openMeta, plainSize, random, ready, sealMeta, splitHeader, toB64, wipe, type FileMeta } from './crypto';
+import { EncryptedSource, HEADER_BYTES, decryptRange, fileIdOf, fileKeyFor, fromB64, openMeta, openText, plainSize, random, ready, sealMeta, sealText, splitHeader, toB64, wipe, type FileMeta } from './crypto';
 import { MASTER, RECOVERY, cleanPhrase, fileSlot, kdf, lockKey, parseRecovery, unlockKey, verifier, type Kdf, type RecoveryFile, type Slot } from './keys';
 import { ENC_MIME, entries, getVault, lockSettings, setVault, type Entry, type VaultInfo } from './index';
 import type { FileItem } from '../../types';
@@ -209,9 +209,21 @@ export async function setFilePassphrase(slug: string, pass: string | null) {
   const slot = pass ? await lockKey(e!.key, pass, fileSlot(fileIdOf(fromB64(e!.head))), slowKdf) : null;
   await call('PUT', `/mydrops/${encodeURIComponent(slug)}/passphrase`, { slot });
 }
-export async function encryptFile(file: File, notes?: string): Promise<EncryptedSource> {
+export async function encryptFile(file: File, notes?: string, note = false): Promise<EncryptedSource> {
   if (!master) throw new Error('Unlock your encrypted folders to upload here.');
-  return EncryptedSource.create(master, file, { name: file.name.slice(0, 255), type: (file.type || 'application/octet-stream').slice(0, 120), size: file.size, ...(notes && { notes: notes.slice(0, 5000) }) });
+  return EncryptedSource.create(master, file, { name: file.name.slice(0, 255), type: (file.type || 'application/octet-stream').slice(0, 120), size: file.size, ...(notes && { notes: notes.slice(0, 5000) }), ...(note && { note }) });
+}
+/** An unsaved note for an encrypted folder, as this browser may store it. Null while locked. */
+export async function sealDraft(text: string) {
+  const key = master;
+  if (!key) return null;
+  await ready();
+  return sealText(key, text);
+}
+export async function openDraft(sealed: { head: string; box: string }) {
+  if (!master) throw new Error('Unlock your encrypted folders first.');
+  await ready();
+  return openText(master, sealed);
 }
 
 // ── Reading: the service worker streams; without one, the whole file goes through memory ──

@@ -477,7 +477,8 @@ export async function flagFile({ slug, file_id, reason }: { slug?: string; file_
   return res.json();
 }
 
-export async function uploadNote(title: string, content: string, options?: { expiry_at?: string; expiry_days?: number; user_id?: string }) {
+/** `encrypted`: the folder is an encrypted one, so the note is sealed here first. If that can't be done this throws; it never sends the text. */
+export async function uploadNote(title: string, content: string, options?: { expiry_at?: string; expiry_days?: number; user_id?: string; folder_id?: string; encrypted?: boolean }) {
   const formData = new FormData();
   // Format note: bold title if present, then content
   let noteText = '';
@@ -488,19 +489,29 @@ export async function uploadNote(title: string, content: string, options?: { exp
   } else {
     noteText = content;
   }
-  const blob = new Blob([noteText], { type: 'text/plain' });
-  formData.append('file', blob, filename);
+  const file = new File([noteText], filename, { type: 'text/plain' });
+  if (options?.encrypted) {
+    const source = await (await engine()).encryptFile(file, undefined, true);
+    formData.append('file', await source.read(0, source.size), source.name);
+    formData.append('enc', JSON.stringify(await source.record()));
+  } else {
+    formData.append('file', file, filename);
+    formData.append('is_note', 'true');
+  }
+  if (options?.folder_id) formData.append('folder_id', options.folder_id);
   if (options?.expiry_at) formData.append('expiry_at', options.expiry_at);
   if (options?.expiry_days) formData.append('expiry_days', String(options.expiry_days));
   if (options?.user_id) formData.append('user_id', options.user_id);
-  formData.append('is_note', 'true');
   const token = localStorage.getItem('voidbox_token');
   const res = await fetch(`${BASE_URL}/upload`, {
     method: 'POST',
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     body: formData,
   });
-  if (!res.ok) throw new Error('Note upload failed');
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw Object.assign(new Error(data?.error || 'Note upload failed'), { code: data?.code });
+  }
   return res.json() as Promise<UploadResponse>;
 } 
 // ── Sharing (Drive-style) ───────────────────────────────────────────────────────────────────

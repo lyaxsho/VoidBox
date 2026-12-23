@@ -35,14 +35,14 @@ export function vaultUrl(slug: string, preview?: boolean): string | null {
   return e.blobUrl ?? `/__vault/f/${encodeURIComponent(slug)}/${encodeURIComponent(e.meta.name)}?${preview ? 'preview=1' : 'dl=1'}`;
 }
 
-type Row = Pick<FileItem, 'id' | 'slug' | 'name' | 'mimetype' | 'size' | 'encrypted' | 'stored_size' | 'has_enc_thumb' | 'notes' | 'thumbnail'>;
+type Row = Pick<FileItem, 'id' | 'slug' | 'name' | 'mimetype' | 'size' | 'encrypted' | 'stored_size' | 'has_enc_thumb' | 'notes' | 'thumbnail' | 'type'>;
 export const isEncrypted = (f: { mimetype?: string; encrypted?: boolean } | null | undefined) => !!f && (!!f.encrypted || f.mimetype === ENC_MIME);
 /** The row as this browser may show it: real details when open, a neutral name when locked. */
 export function overlay<T extends Row>(f: T): T {
   if (!isEncrypted(f)) return f;
   const slug = f.slug || f.id, e = entries.get(slug), stored = f.stored_size ?? f.size;
   return { ...f, encrypted: true, stored_size: stored, name: e?.meta.name ?? LOCKED_NAME, mimetype: e?.meta.type ?? ENC_MIME, size: e?.meta.size ?? stored,
-    notes: e?.meta.notes, thumbnail: e && f.has_enc_thumb && state.sw ? `/__vault/t/${encodeURIComponent(slug)}` : undefined };
+    ...(e?.meta.note && { type: 'note' as const }), notes: e?.meta.notes, thumbnail: e && f.has_enc_thumb && state.sw ? `/__vault/t/${encodeURIComponent(slug)}` : undefined };
 }
 /** Rows with their encrypted ones opened (when the vault is) and labelled. */
 export function useVaultRows(rows: FileItem[]): FileItem[] {
