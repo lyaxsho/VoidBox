@@ -24,7 +24,7 @@ import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import rateLimit from 'express-rate-limit';
 import { extractAuth } from './jwtAuth.js';
-import { resolveSecureMode, uploadMaxBytes, handleUpload, TELEGRAM_RECONNECT } from './routes.js';
+import { resolveSecureMode, uploadMaxBytes, handleUpload, EMPTY_FILE, TELEGRAM_RECONNECT } from './routes.js';
 import { discardFailedUpload, hasRoomToPark, resumeInterruptedPushes } from './telegramPush.js';
 import { File, UserFile, FileChunk } from './models.js';
 import { getActiveTempPaths } from './bgUploadStore.js';
@@ -123,6 +123,7 @@ router.post('/upload/resumable', sessionLimiter, async (req: Request, res: Respo
   const lastModified = Number(body.lastModified) || 0;
   const mimetype = typeof body.mimetype === 'string' && body.mimetype && body.mimetype.length <= 255 ? body.mimetype : 'application/octet-stream';
   if (!name || !Number.isSafeInteger(size) || size < 0) return res.status(400).json({ error: 'File name and size are required.' });
+  if (size === 0) return res.status(400).json(EMPTY_FILE);
   const maxSize = uploadMaxBytes(secure);
   if (size > maxSize) return res.status(413).json({ error: `File too large (max ${Math.round(maxSize / 1024 ** 3)} GB per upload).` });
   await fs.mkdir(RESUMABLE_DIR, { recursive: true });

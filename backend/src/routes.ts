@@ -202,6 +202,9 @@ export const TELEGRAM_RECONNECT = {
 // Failed pushes: discardFailedUpload lives in telegramPush.ts (it also deletes parts already sent).
 export { discardFailedUpload } from './telegramPush.js';
 
+/** Telegram can't hold a file with no bytes: it would wait in storage forever. */
+export const EMPTY_FILE = { error: 'File is empty (0 bytes)', code: 'empty_file' };
+
 /** Largest upload this account may send now (also checked when a resumable session starts). */
 export function uploadMaxBytes(secure: boolean): number {
   return secure || isBotMtprotoConfigured() ? MAX_UPLOAD_BYTES : STANDARD_MAX_BYTES;
@@ -264,6 +267,10 @@ export async function handleUpload(req: Request, res: Response) {
 
   // Files larger than Telegram's per-file limit are stored as several parts, so the only cap is
   // the server's temp disk (MAX_UPLOAD_BYTES). Standard over the legacy Bot API keeps its 2 GB cap.
+  if (size === 0) {
+    if (tempPath) fs.unlink(tempPath).catch(() => {});
+    return res.status(400).json(EMPTY_FILE);
+  }
   const maxSize = uploadMaxBytes(secure);
   if (size > maxSize) {
     if (tempPath) fs.unlink(tempPath).catch(() => {});

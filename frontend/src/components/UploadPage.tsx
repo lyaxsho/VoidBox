@@ -15,7 +15,7 @@ import { File as FileIcon, LinkIcon, X, AlertTriangle, RefreshCw, Shield, Plus, 
 import FolderClashDialog, { type ClashChoice } from './FolderClashDialog';
 import { engine, requireVault, useVault } from '../lib/vault';
 import type { EncryptedSource } from '../lib/vault/crypto';
-import { useFolders, getFoldersSnapshot, refreshFolders, getUploadFolder, onUploadFolder as onFolderOpened, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
+import { useFolders, getFoldersSnapshot, refreshFolders, getUploadFolder, UPLOAD_FOLDER_KEY, onUploadFolder as onFolderOpened, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
 import { collectFromEntries, collectFromRelativePaths, cleanDir, cleanSegment, numberedName, folderItemCount, MAX_FOLDER_ITEMS, type CollectedFolder } from '../lib/folderUpload';
 import UploadFolder from './UploadFolder';
 import { TiltCard } from './physics/TiltCard';
@@ -75,6 +75,11 @@ function formatDuration(ms: number): string {
 /** The server's words for a waiting Secure upload that ran out of time (telegramPush.ts). */
 const EXPIRED = 'Telegram was not reconnected within 24 hours.';
 
+// Files that can never be stored as they are: refused before sending, and not offered a Retry.
+const TOO_LARGE = 'File is too large';
+const EMPTY_FILE = 'File is empty (0 bytes)';
+const cantStore = (error?: string) => error === TOO_LARGE || error === EMPTY_FILE;
+
 /** A short, plain reason for a failed row. The full server text stays available on expand. */
 function plainReason(error?: string): string {
   const e = (error || '').toLowerCase();
@@ -86,6 +91,10 @@ function plainReason(error?: string): string {
   if (e.includes('restart')) return 'Server restarted';
   return error!.length <= 40 ? error! : 'Upload failed';
 }
+
+/** Upload settings kept for this tab, so they survive a reload but not a new visit. */
+const kept = (key: string) => { try { return sessionStorage.getItem(key) ?? ''; } catch { return ''; } };
+const keep = (key: string, value: string) => { try { if (value) sessionStorage.setItem(key, value); else sessionStorage.removeItem(key); } catch { /* blocked */ } };
 
 const UploadPage: React.FC<UploadPageProps> = ({
   onPageChange,
@@ -210,9 +219,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const [tagDraft, setTagDraft] = useState('');
   const taggedSlugs = useRef<Set<string>>(new Set());
   const [showNoteInput, setShowNoteInput] = useState(false);
-  const [selectedPreset, setSelectedPreset] = useState<ExpiryPreset['value']>('none');
+  const [selectedPreset, setSelectedPreset] = useState<ExpiryPreset['value']>(() => (kept('vb-upload-expiry') as ExpiryPreset['value']) || 'none');
   // "Store in": a folder id from the tree (null = My Drops). Folder uploads land inside it too.
-  const [targetId, setTargetId] = useState<string | null>(getUploadFolder);
+  const [targetId, setTargetId] = useState<string | null>(() => getUploadFolder() ?? (kept(UPLOAD_FOLDER_KEY) || null));
   const tree = useFolders();
   const [folderOpen, setFolderOpen] = useState(false);
   const reduce = useReducedMotion();
@@ -222,7 +231,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const [dropName, setDropName] = useState('Drop to upload');
   const prevQueueLen = useRef(0);
   const [changingStorage, setChangingStorage] = useState(false);
-  const [customExpiryDate, setCustomExpiryDate] = useState('');
+  const [customExpiryDate, setCustomExpiryDate] = useState(() => kept('vb-upload-expiry-date'));
+  // A reload must not quietly send the next file somewhere else, or without its expiry.
+  useEffect(() => { keep(UPLOAD_FOLDER_KEY, targetId ?? ''); }, [targetId]);
+  useEffect(() => { keep('vb-upload-expiry', selectedPreset === 'none' ? '' : selectedPreset); keep('vb-upload-expiry-date', customExpiryDate); }, [selectedPreset, customExpiryDate]);
 
   const invalidExpiry = selectedPreset === 'custom' && !(new Date(customExpiryDate).getTime() > Date.now());
   // A folder deleted meanwhile falls back to My Drops (only once the tree is known).
@@ -233,7 +245,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const walk = (parent: string | null, path: string[]) => {
       for (const f of tree.children(parent) as FolderNode[]) {
         const p = [...path, f.name];
-        out.push({ value: f.id, label: p.join(' / ') });
+        // A long path keeps its start and its own name; cut at the end, a folder and its subfolder look the same.
+        const full = p.join(' / ');
+        const short = path.length && full.length > 42 ? `${path[0].length > 14 ? `${path[0].slice(0, 13)}…` : path[0]} / ${path.length > 1 ? '… / ' : ''}${f.name}` : full;
+        out.push({ value: f.id, label: short });
         if (path.length < 40) walk(f.id, p);
       }
     };
@@ -318,7 +333,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
         toast.error(`${file.name}: exceeds ${limitLabel} limit`);
         continue;
       }
-      items.push(newItem(file));
+      // Telegram can't hold a file with nothing in it. Say so at once; the other files go on.
+      items.push(newItem(file, file.size === 0 ? { status: 'error', error: EMPTY_FILE } : undefined));
     }
     for (const item of items) {
       if (!/^(image|video|text)\//.test(item.file.type) && !/\.(pdf|txt|md|csv|json|log|ya?ml|js|jsx|ts|tsx|py|css|html?|sh|sql)$/i.test(item.file.name)) continue;
@@ -499,10 +515,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
             if (choice.mode === 'merge' && choice.dup === 'skip') { duplicates++; continue; }
             upload = new File([file], numberedName(file.name, names), { type: file.type, lastModified: file.lastModified });
           } else names.add(file.name.toLowerCase());
-          const tooLarge = file.size > maxUploadBytes;
+          const refused = file.size > maxUploadBytes ? TOO_LARGE : file.size === 0 ? EMPTY_FILE : undefined;
           items.push(newItem(upload, {
             groupId: g.id, dir: key, folderId: made.map[key] ?? made.root_id, pickName: upload === file ? undefined : file.name,
-            ...(tooLarge ? { status: 'error' as const, error: 'File is too large' } : {}),
+            ...(refused ? { status: 'error' as const, error: refused } : {}),
           }));
         }
         const dirs = [...new Set(items.map((it) => it.dir!))].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b, undefined, { numeric: true })));
@@ -1147,20 +1163,19 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const expiryNow = useMemo(() => computeExpiryAt(selectedPreset, customExpiryDate), [selectedPreset, customExpiryDate]);
   const [linkOpen, setLinkOpen] = useState(false);
   const speedNote = (it: QueueItem) => [getUploadSpeedString(it), getUploadEtaString(it).replace(' remaining', ' left').replace(/^calculating…$/, '')].filter(Boolean).join(', ');
-  const TOO_LARGE = 'File is too large';
   useEffect(() => {
     if (!user) return;
     const rows = queue.filter((it) => it.status !== 'cancelled').map((it): UploadRow => ({
       id: it.id, name: it.file.name, size: it.file.size, bytes: it.uploadedBytes, slug: it.slug, canPause: Boolean(it.resumable),
       state: it.expired ? 'expired' : it.held ? 'held' : ({ pending: 'waiting', uploading: 'sending', processing: 'saving', done: 'done', error: 'failed', paused: 'paused', asking: 'asking' } as const)[it.status as Exclude<QueueStatus, 'cancelled'>],
       note: it.status === 'error' ? plainReason(it.error) : it.status === 'uploading' ? it.waiting ?? (it.checking !== undefined ? 'Checking for a copy' : speedNote(it)) : undefined,
-      final: it.error === TOO_LARGE,
+      final: cantStore(it.error),
     }));
     const s = securePushes.state;
     const groupName = new Map(groups.map((g) => [g.id, g.name]));
     publishUploads(rows, s?.count ? { count: s.count, bytes: s.bytes, keepUntil: s.keep_until, needsReconnect: Boolean(s.paused?.needs_reconnect) } : null,
       // Encrypted uploads can't go on after a reload (their key isn't kept), and their names stay in this tab.
-      queue.filter((it) => !isEncryptedFolder(destOf(it))).filter((it) => (['pending', 'uploading', 'paused', 'asking', 'processing'].includes(it.status) && !it.held) || (it.status === 'error' && !it.expired && it.error !== TOO_LARGE)).map((it) => ({
+      queue.filter((it) => !isEncryptedFolder(destOf(it))).filter((it) => (['pending', 'uploading', 'paused', 'asking', 'processing'].includes(it.status) && !it.held) || (it.status === 'error' && !it.expired && !cantStore(it.error))).map((it) => ({
         id: it.id, name: it.file.name, size: it.file.size, lastModified: it.file.lastModified, pickName: it.pickName,
         bytes: it.resumable ? it.uploadedBytes : 0, dir: it.dir, group: it.groupId ? { id: it.groupId, name: groupName.get(it.groupId) ?? 'Folder' } : undefined,
         folderId: destOf(it),
@@ -1171,7 +1186,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       })));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, queue, groups, securePushes.state, target, shareAccess, expiryNow, notes]);
-  const retryAllFailed = () => requeue(new Set(queueRef.current.filter((it) => it.status === 'error' && !it.expired && it.error !== TOO_LARGE).map((it) => it.id)));
+  const retryAllFailed = () => requeue(new Set(queueRef.current.filter((it) => it.status === 'error' && !it.expired && !cantStore(it.error)).map((it) => it.id)));
   useEffect(() => {
     setUploadActions({
       pause: pauseItem, retry: retryItem, remove: removeItem, retryAll: retryAllFailed, clearFinished,
@@ -1669,10 +1684,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
                             <AlertTriangle size={16} aria-hidden="true" /> Failed · {plainReason(item.error)}
                           </span>
                           <span className="inline-flex items-center gap-2">
-                            <button type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Retry ${item.file.name}`}
+                            {!cantStore(item.error) && (<button type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Retry ${item.file.name}`}
                               className="!min-h-[45px] lg:!min-h-9 h-[45px] lg:h-9 px-3.5 rounded-[11px] inline-flex items-center gap-1.5 text-[13px] font-medium text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105 disabled:opacity-50">
                               <RefreshCw size={14} aria-hidden="true" /> Retry
-                            </button>
+                            </button>)}
                             <button type="button" onClick={() => removeItem(item.id)} aria-label={`Remove ${item.file.name}`}
                               className="!min-h-[45px] lg:!min-h-9 h-[45px] lg:h-9 px-3.5 rounded-[11px] text-[13px] text-black/75 dark:text-white/75 border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] hover:bg-black/[0.07] dark:hover:bg-white/[0.08]">
                               Remove

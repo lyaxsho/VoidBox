@@ -181,11 +181,14 @@ export function moveDropToFolder(slug: string, folderId: string | null) {
 // The folder open in My Drops is where the next upload goes: files dropped, pasted or picked from there must
 // not land in My Drops, least of all unencrypted when that folder is an encrypted one.
 let uploadFolder: string | null = null;
+/** Where the upload page keeps its folder across a reload (this tab only). */
+export const UPLOAD_FOLDER_KEY = 'vb-upload-folder-id';
 const UPLOAD_FOLDER_EVENT = 'vb-upload-target';
 export const getUploadFolder = () => uploadFolder;
 export function setUploadFolder(id: string | null) {
   if (id === uploadFolder) return;
   uploadFolder = id;
+  try { if (id) sessionStorage.setItem(UPLOAD_FOLDER_KEY, id); else sessionStorage.removeItem(UPLOAD_FOLDER_KEY); } catch { /* blocked */ }
   window.dispatchEvent(new CustomEvent(UPLOAD_FOLDER_EVENT, { detail: id }));
 }
 export function onUploadFolder(fn: (id: string | null) => void) {
