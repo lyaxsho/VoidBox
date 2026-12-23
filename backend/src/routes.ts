@@ -16,7 +16,7 @@ import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
 import { ENC_MIME, PLAIN_IN_VAULT, cleanEnc, cleanEncThumb } from './vault.js';
-import { resolveFolderTarget, Folder, isInternalRead, restoreFolders } from './folders.js';
+import { resolveFolderTarget, Folder, isInternalRead } from './folders.js';
 import {
   streamBotFileToResponse,
   downloadBotFileBuffer,
@@ -31,7 +31,7 @@ import {
   STANDARD_CHUNK_SIZE,
 } from './standardStorage.js';
 import { extractAuth, usesSecureStorage, signDownloadToken } from './jwtAuth.js';
-import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Role } from './sharing.js';
+import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Role, inTrash, sharedPeople, accessEnds, MAX_SHARED_PEOPLE } from './sharing.js';
 import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MAX_SOURCE } from './videoPreview.js';
 import { sendShareInvite } from './email.js';
 import { queueProbes } from './mediaLibrary.js';
@@ -138,7 +138,7 @@ function cleanThumbnail(v: unknown): string | undefined {
 
 /** In lite mode (?lite=1) lists carry has_thumbnail instead of the image itself; the app loads
  *  each one from /thumb/:slug, so the list stays a few KB instead of tens of KB per drop. */
-function liteRows<T extends { thumbnail?: string | null; enc_thumb?: string; enc_slot?: unknown }>(rows: T[]) {
+export function liteRows<T extends { thumbnail?: string | null; enc_thumb?: string; enc_slot?: unknown }>(rows: T[]) {
   return rows.map(({ thumbnail, enc_thumb: _t, enc_slot: _s, ...rest }) => ({ ...rest, has_thumbnail: Boolean(thumbnail) }));
 }
 
@@ -561,7 +561,7 @@ router.get('/file/:slug', async (req, res) => {
     }
     const auth = extractAuth(req);
     const role = await roleFor(file, auth);
-    if (!role) return denyAccess(res, auth);
+    if (!role) return denyAccess(res, auth, req.params.slug);
     // What the browser needs to decrypt it, once it has the vault or the file's passphrase.
     const sealed = file.mimetype === ENC_MIME ? await UserFile.findOne({ slug }, { enc: 1, enc_slot: 1, enc_thumb: 1 }).lean() : null;
 
@@ -569,7 +569,7 @@ router.get('/file/:slug', async (req, res) => {
       role,
       ...(sealed && { enc: sealed.enc ?? null, enc_slot: sealed.enc_slot ?? null, has_enc_thumb: !!sealed.enc_thumb }),
       access: effectiveAccess(file),
-      ...(role === 'owner' && { shared_count: file.shared_with?.length ?? 0 }),
+      ...(role === 'owner' && { shared_count: sharedPeople(file).length }),
       name: file.name,
       size: file.size,
       mimetype: file.mimetype,
@@ -627,7 +627,7 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
       return res.status(410).json({ error: 'File expired.' });
     }
     const role = await roleFor(file, auth);
-    if (!role) return denyAccess(res, auth);
+    if (!role) return denyAccess(res, auth, req.params.slug);
     if (countsAsDownload(req)) await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
     await streamDrop(req, res, file, role, auth);
   } catch (err: any) {
@@ -835,7 +835,8 @@ async function secureSource(file: any, role: Role, auth: ReturnType<typeof extra
 }
 
 /** 403 for signed-in people without access, 401 when signing in might help. */
-function denyAccess(res: Response, auth: ReturnType<typeof extractAuth>) {
+async function denyAccess(res: Response, auth: ReturnType<typeof extractAuth>, slug: string) {
+  if (await inTrash(slug)) return res.status(410).json({ error: 'The owner removed this drop.', code: 'removed' });
   return res.status(auth ? 403 : 401).json({ error: auth ? 'You need access to open this drop.' : 'Sign in to open this drop.', code: 'no_access', signed_in: !!auth });
 }
 
@@ -951,7 +952,7 @@ router.get('/note-content/:slug', async (req, res) => {
     if (!file) return res.status(404).json({ error: 'File not found.' });
     if (file.expiry_at && new Date(file.expiry_at) < new Date()) return res.status(410).json({ error: 'File expired.' });
     const role = await roleFor(file, auth);
-    if (!role) return denyAccess(res, auth);
+    if (!role) return denyAccess(res, auth, req.params.slug);
     if ((file.size || 0) > MAX_TEXT_READ_BYTES) return res.status(413).json({ error: 'File too large to show as text. Download it instead.' });
 
     let buffer = Buffer.alloc(0);
@@ -1021,7 +1022,7 @@ router.get('/zip-list/:slug', async (req, res) => {
     if (!file) return res.status(404).json({ error: 'File not found.' });
     if (file.expiry_at && new Date(file.expiry_at) < new Date()) return res.status(410).json({ error: 'File expired.' });
     const role = await roleFor(file, auth);
-    if (!role) return denyAccess(res, auth);
+    if (!role) return denyAccess(res, auth, req.params.slug);
     if (file.mimetype !== 'application/zip' && file.mimetype !== 'application/x-zip-compressed') {
       return res.status(400).json({ error: 'Not a ZIP file.' });
     }
@@ -1094,7 +1095,7 @@ router.get('/thumb/:slug', mydropsLimiter, async (req, res) => {
     const row = await UserFile.findOne({ slug: req.params.slug }, { thumbnail: 1, user_id: 1, storage_mode: 1 }).lean();
     const m = row?.thumbnail && /^data:(image\/(?:jpeg|png|webp));base64,(.*)$/s.exec(row.thumbnail);
     if (!row || !m) return res.status(404).end();
-    const file = await File.findOne({ slug: req.params.slug }, { slug: 1, access: 1, storage_mode: 1, shared_with: 1 }).lean();
+    const file = await File.findOne({ slug: req.params.slug }, { slug: 1, access: 1, storage_mode: 1, shared_with: 1, shared_until: 1 }).lean();
     const isPublic = !!file && effectiveAccess(file as any) === 'link';
     if (!file || !await roleFor(file as any, extractAuth(req))) return res.status(404).end();
     res.setHeader('Content-Type', m[1]);
@@ -1140,63 +1141,11 @@ router.get('/mydrops', mydropsLimiter, async (req, res) => {
   }
 });
 
-// Trash changes a vault entry only. Existing share links keep their expiry and access rules.
-router.get('/mydrops/trash', mydropsLimiter, async (req, res) => {
-  const owner = extractAuth(req);
-  if (!owner) return res.status(401).json({ error: 'Authentication required' });
-  try {
-    const files = await UserFile.find({ user_id: owner.id, trashed_at: { $ne: null } }).sort({ trashed_at: -1 }).lean();
-    res.json({ files: req.query.lite === '1' ? liteRows(files) : files });
-  } catch {
-    res.status(500).json({ error: 'Could not load Trash' });
-  }
-});
+// Trash itself (list, restore, delete forever, the 30-day clean-up) is in trash.ts.
+/** After this long, rows go even if Telegram still refuses to delete the message (channel gone, no rights). */
+const PURGE_GIVE_UP_MS = 24 * 60 * 60 * 1000;
 
-router.post('/mydrops/trash', async (req, res) => {
-  const owner = extractAuth(req);
-  if (!owner) return res.status(401).json({ error: 'Authentication required' });
-  const slugs = req.body?.slugs as unknown;
-  const operation = req.body?.operation as unknown;
-  if (!Array.isArray(slugs) || !slugs.length || slugs.length > 100 ||
-    slugs.some(s => typeof s !== 'string' || !s || s.length > 128) ||
-    typeof operation !== 'string' || !/^[a-f0-9-]{36}$/i.test(operation)) {
-    return res.status(400).json({ error: 'Invalid Trash request' });
-  }
-  try {
-    const scope = { user_id: owner.id, slug: { $in: slugs } };
-    await UserFile.updateMany({ ...scope, trashed_at: null },
-      { $set: { trashed_at: new Date(), trash_operation: operation } });
-    const files = await UserFile.find({ ...scope, trash_operation: operation }).select('slug -_id').lean();
-    res.json({ moved: files.map(file => file.slug), operation });
-  } catch {
-    res.status(500).json({ error: 'Could not move files to Trash' });
-  }
-});
-
-router.post('/mydrops/trash/restore', async (req, res) => {
-  const owner = extractAuth(req);
-  if (!owner) return res.status(401).json({ error: 'Authentication required' });
-  const { slug, operation } = req.body ?? {};
-  const bySlug = typeof slug === 'string' && slug.length > 0 && slug.length <= 128;
-  const byOperation = typeof operation === 'string' && /^[a-f0-9-]{36}$/i.test(operation);
-  if (bySlug === byOperation) return res.status(400).json({ error: 'Specify one file or move operation' });
-  try {
-    const result = await UserFile.updateMany(
-      { user_id: owner.id, trashed_at: { $ne: null }, trash_purging: { $ne: true }, ...(bySlug ? { slug } : { trash_operation: operation }) },
-      { $unset: { trashed_at: 1, trash_operation: 1 } },
-    );
-    // Undo of a folder delete: its folders come back too (same ids).
-    if (byOperation) await restoreFolders(owner.id, operation);
-    // Restored into a folder that was deleted meanwhile: back to the top level.
-    const live = await Folder.find({ user_id: owner.id }).distinct('_id');
-    await UserFile.updateMany({ user_id: owner.id, trashed_at: null, folder_id: { $nin: [null, ...live] } }, { $set: { folder_id: null } });
-    res.json({ restored: result.modifiedCount });
-  } catch {
-    res.status(500).json({ error: 'Could not restore files' });
-  }
-});
-
-async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promise<{ ok: boolean; reason?: string }> {
+export async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promise<{ ok: boolean; reason?: string }> {
   dropPreview(slug); void dropMedia(slug);
   const userFile = await UserFile.findOne({ slug, user_id: auth.id, ...(fromTrash ? { trash_purging: true } : { trash_purging: { $ne: true } }) });
   if (!userFile) return { ok: false, reason: 'not_found' };
@@ -1206,6 +1155,7 @@ async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promi
   const shared = fileMeta ? await bytesSharedElsewhere(fileMeta) : false;
   if (fileMeta?.push_paused_at) await forgetParkedPush(fileMeta);
   if (fileMeta && shared) await FileChunk.deleteMany({ file_slug: slug });
+  let telegramLeft = false; // Telegram still holds the bytes
   if (fileMeta && !shared) {
     try {
       const dbUser = await User.findById(auth.id);
@@ -1213,15 +1163,18 @@ async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promi
 
       const delSession: string | undefined = auth.session || (dbUser as any)?.telegram_session || undefined;
       if (fileMeta.storage_mode === 'secure' && delSession && candidateChannels.length > 0) {
+        telegramLeft = true;
         const client = await acquireClient(delSession);
         try {
           // A multi-part Secure file is several messages; delete every part.
-          const ids = fileMeta.is_chunked
+          // (None yet when it never reached Telegram.)
+          const ids = (fileMeta.is_chunked
             ? (await FileChunk.find({ file_slug: slug })).map((c) => parseInt(c.telegram_message_id, 10))
-            : [parseInt(fileMeta.telegram_message_id, 10)];
+            : [parseInt(fileMeta.telegram_message_id, 10)]).filter((id) => id > 0);
           for (const channelId of candidateChannels) {
             try {
               for (const id of ids) await deleteMessage(client, channelId, id);
+              telegramLeft = false;
               if (fileMeta.is_chunked) await FileChunk.deleteMany({ file_slug: slug });
               break;
             } catch (err) {
@@ -1235,16 +1188,19 @@ async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promi
         if (fileMeta.is_chunked) {
           const chunks = await FileChunk.find({ file_slug: slug });
           for (const chunk of chunks) {
-            await deleteBotMessage(chunk.telegram_message_id).catch(() => {});
+            await deleteBotMessage(chunk.telegram_message_id).catch(() => { telegramLeft = true; });
           }
-          await FileChunk.deleteMany({ file_slug: slug });
-        } else {
-          await deleteBotMessage(fileMeta.telegram_message_id).catch(() => {});
+          if (!telegramLeft || !fromTrash) await FileChunk.deleteMany({ file_slug: slug });
+        } else if (fileMeta.telegram_message_id) {
+          await deleteBotMessage(fileMeta.telegram_message_id).catch(() => { telegramLeft = true; });
         }
       }
     } catch (tgErr: any) {
+      telegramLeft = true;
       console.error('Telegram delete error (non-fatal):', tgErr?.message);
     }
+    // From Trash the rows stay until Telegram is clean too; trash.ts tries again.
+    if (fromTrash && telegramLeft && Date.now() - new Date(userFile.trash_purge_at ?? Date.now()).getTime() < PURGE_GIVE_UP_MS) return { ok: false, reason: 'telegram' };
     if (localUploadDir && fileMeta.temp_file_path && path.dirname(path.resolve(fileMeta.temp_file_path)) === localUploadDir) {
       await fs.unlink(fileMeta.temp_file_path).catch(error => { if (error.code !== 'ENOENT') throw error; });
     }
@@ -1253,25 +1209,6 @@ async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promi
   await UserFile.deleteOne({ slug, user_id: auth.id });
   return { ok: true };
 }
-
-router.delete('/mydrops/trash/:slug', async (req, res) => {
-  const owner = extractAuth(req);
-  if (!owner) return res.status(401).json({ error: 'Authentication required' });
-  const scope = { user_id: owner.id, slug: req.params.slug };
-  try {
-    const claim = await UserFile.findOneAndUpdate(
-      { ...scope, trashed_at: { $ne: null }, trash_purging: { $ne: true } },
-      { $set: { trash_purging: true } },
-    );
-    if (!claim) return res.status(404).json({ error: 'File unavailable in Trash' });
-    await deleteUserDrop(req.params.slug, owner, true);
-    res.json({ success: true });
-  } catch (error) {
-    await UserFile.updateOne(scope, { $unset: { trash_purging: 1 } }).catch(() => {});
-    console.error('[trash] delete failed:', error);
-    res.status(500).json({ error: 'Could not permanently delete file' });
-  }
-});
 
 router.delete('/mydrops/:slug', async (req, res) => {
   try {
@@ -1320,14 +1257,14 @@ const cleanName = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, MAX
 // Store expiry on File, the record used by downloads and cleanup.
 // ── Sharing (Drive-style): owner reads/sets who can open a drop ──────────────────────────────
 async function sharePayload(file: any) {
-  const emails: string[] = file.shared_with ?? [];
+  const emails = sharedPeople(file);
   const users = emails.length ? await User.find({ email: { $in: emails } }, { email: 1, first_name: 1, last_name: 1 }).lean() : [];
   const byEmail = new Map(users.map((u: any) => [u.email, u]));
   return {
     access: effectiveAccess(file),
     people: emails.map((email) => {
       const u: any = byEmail.get(email);
-      return { email, name: u ? `${u.first_name || ''} ${u.last_name || ''}`.trim() || null : null, has_account: !!u };
+      return { email, name: u ? `${u.first_name || ''} ${u.last_name || ''}`.trim() || null : null, has_account: !!u, until: accessEnds(file, email) };
     }),
     ...(file.mimetype === ENC_MIME && { encrypted: true, has_passphrase: !!await UserFile.exists({ slug: file.slug, enc_slot: { $ne: null } }) }),
   };
@@ -1351,24 +1288,28 @@ router.get('/mydrops/:slug/share', async (req, res) => {
 const INVITES_PER_DAY = 30;
 const inviteLog = new Map<string, number[]>();
 
-async function inviteNewPeople(auth: NonNullable<ReturnType<typeof extractAuth>>, file: any, emails: string[]) {
+/** How many of `want` invite emails this owner may still send today (and counts them). */
+function takeInvites(owner: string, want: number): number {
+  const now = Date.now();
+  const sent = (inviteLog.get(owner) ?? []).filter((t) => now - t < 86_400_000);
+  const n = Math.min(want, INVITES_PER_DAY - sent.length);
+  inviteLog.set(owner, [...sent, ...Array<number>(Math.max(0, n)).fill(now)]);
+  return Math.max(0, n);
+}
+async function mailInvites(userId: string, file: any, emails: string[], message: string, until: Date | null) {
   try {
-    const existing = new Set((await User.find({ email: { $in: emails } }, { email: 1 }).lean()).map((u: any) => u.email));
-    const strangers = emails.filter((email) => !existing.has(email));
-    if (!strangers.length) return;
-    const owner = await User.findById(auth.id, { email: 1, first_name: 1, last_name: 1 }).lean() as any;
+    const [members, owner] = await Promise.all([
+      User.find({ email: { $in: emails } }, { email: 1 }).lean(),
+      User.findById(userId, { email: 1, first_name: 1, last_name: 1 }).lean() as any,
+    ]);
     if (!owner?.email) return;
-    const now = Date.now();
-    const sent = (inviteLog.get(String(auth.id)) ?? []).filter((t) => now - t < 86_400_000);
-    for (const to of strangers) {
-      if (sent.length >= INVITES_PER_DAY) { console.warn(`[share] invite cap reached for ${auth.id}`); break; }
-      sent.push(now);
+    const existing = new Set(members.map((u: any) => u.email));
+    for (const to of emails) {
       await sendShareInvite(to, {
         fromName: `${owner.first_name || ''} ${owner.last_name || ''}`.trim(), fromEmail: owner.email,
-        fileName: file.name, slug: file.slug,
+        fileName: file.mimetype === ENC_MIME ? 'an encrypted file' : file.name, slug: file.slug, hasAccount: existing.has(to), message, until,
       }).catch((err) => console.error('[share] invite email failed:', err?.message || err));
     }
-    inviteLog.set(String(auth.id), sent);
   } catch (err: any) {
     console.error('[share] invite error:', err?.message || err);
   }
@@ -1390,13 +1331,37 @@ router.patch('/mydrops/:slug/share', async (req, res) => {
       const own = auth.email?.toLowerCase();
       set.shared_with = people.filter((email) => email !== own);
     }
-    const before = await File.findOneAndUpdate({ slug: req.params.slug }, { $set: set }, { new: false }).lean();
+    // invite {emails, message, days}: adds people to those already there, and emails them.
+    let invited: string[] = [], until: Date | null = null, message = '';
+    const inv = req.body?.invite;
+    if (inv !== undefined) {
+      const emails = cleanEmails(inv?.emails), days = inv?.days ?? 0;
+      if (!emails?.length) return res.status(400).json({ error: 'Enter full email addresses (up to 50 people).' });
+      if (days !== 0 && days !== 7 && days !== 30) return res.status(400).json({ error: 'Access can end after 7 or 30 days, or never.' });
+      if (set.shared_with) return res.status(400).json({ error: 'Send people or invite, not both.' });
+      invited = emails.filter((email) => email !== auth.email?.toLowerCase());
+      message = typeof inv.message === 'string' ? inv.message.trim().slice(0, 500) : '';
+      until = days ? new Date(Date.now() + days * 86_400_000) : null;
+    }
+    const before = await File.findOne({ slug: req.params.slug }).lean() as any;
     if (!before) return res.status(404).json({ error: 'Drop not found.' });
+    const now = sharedPeople(before);
+    const people = invited.length ? [...new Set([...now, ...invited])] : (set.shared_with as string[] | undefined) ?? now;
+    if (people.length > MAX_SHARED_PEOPLE) return res.status(400).json({ error: `Up to ${MAX_SHARED_PEOPLE} people can have access.` });
+    if (invited.length || set.shared_with) {
+      set.shared_with = people;
+      set.shared_until = [
+        ...(before.shared_until ?? []).filter((x: any) => people.includes(x.email) && !invited.includes(x.email)),
+        ...(until ? invited.map((email) => ({ email, until })) : []),
+      ];
+    }
+    await File.updateOne({ slug: req.params.slug }, { $set: set });
     const file = { ...before, ...set } as any;
-    res.json(await sharePayload(file));
-    // People just added who have no VoidBox account get an invite email (best effort, after replying).
-    const added = ((set.shared_with as string[] | undefined) ?? []).filter((email) => !(before.shared_with ?? []).includes(email));
-    if (added.length) void inviteNewPeople(auth, file, added);
+    // Older app versions add people without `invite`: those without an account still get the email.
+    const added = invited.length ? invited : people.filter((email) => !now.includes(email));
+    const allowed = added.slice(0, takeInvites(String(auth.id), added.length));
+    res.json({ ...await sharePayload(file), ...(invited.length && { emailed: allowed.length }) });
+    if (allowed.length) void mailInvites(auth.id, file, allowed, message, until);
   } catch (err) {
     console.error('share update error:', err);
     res.status(500).json({ error: 'Could not save sharing.' });
@@ -1413,12 +1378,13 @@ router.get('/shared-with-me', mydropsLimiter, async (req, res) => {
     const files = await File.find({
       shared_with: me.email.toLowerCase(),
       $or: [{ expiry_at: null }, { expiry_at: { $exists: false } }, { expiry_at: { $gt: new Date() } }],
-    }, { slug: 1, name: 1, size: 1, mimetype: 1, storage_mode: 1, created_at: 1, expiry_at: 1, access: 1 }).sort({ created_at: -1 }).limit(500).lean();
-    const rows = await UserFile.find({ slug: { $in: files.map((f) => f.slug) } }, { slug: 1, user_id: 1, type: 1, thumbnail: 1 }).lean();
+    }, { slug: 1, name: 1, size: 1, mimetype: 1, storage_mode: 1, created_at: 1, expiry_at: 1, access: 1, shared_with: 1, shared_until: 1 }).sort({ created_at: -1 }).limit(500).lean();
+    const rows = await UserFile.find({ slug: { $in: files.map((f) => f.slug) } }, { slug: 1, user_id: 1, type: 1, thumbnail: 1, trashed_at: 1 }).lean();
     const rowBySlug = new Map(rows.map((r: any) => [r.slug, r]));
     const owners = await User.find({ _id: { $in: [...new Set(rows.map((r: any) => r.user_id))] } }, { first_name: 1, last_name: 1, email: 1 }).lean();
     const ownerById = new Map(owners.map((u: any) => [String(u._id), u]));
-    res.json({ files: files.map((f: any) => {
+    // What the owner put in Trash waits there: nobody else can open it meanwhile.
+    res.json({ files: files.filter((f: any) => !(rowBySlug.get(f.slug) as any)?.trashed_at && sharedPeople(f).includes(me.email!.toLowerCase())).map((f: any) => {
       const row: any = rowBySlug.get(f.slug);
       const owner: any = row && ownerById.get(String(row.user_id));
       return {

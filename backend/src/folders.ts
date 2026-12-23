@@ -16,6 +16,7 @@ import jwt from 'jsonwebtoken';
 import { File, User, UserFile } from './models.js';
 import { extractAuth, buildJwtPayload, JWT_SECRET } from './jwtAuth.js';
 import { roleFor } from './sharing.js';
+import { purgeDate } from './trash.js';
 
 // archiver 7 is CommonJS; its typings don't line up with an ESM default import.
 const archiver = createRequire(import.meta.url)('archiver') as (format: 'zip', opts?: Record<string, unknown>) => any;
@@ -35,6 +36,7 @@ export interface IFolder {
    *  operation brings the folder back with the same id. Hidden from every query below. */
   deleted_at?: Date;
   trash_operation?: string;
+  trash_purge_at?: Date;
   /** Phase 6: starred folders sort first; colour + icon tint the folder art (preset names only). */
   starred?: boolean;
   color?: string;
@@ -52,6 +54,7 @@ const folderSchema = new Schema<IFolder>({
   created_at: { type: Date, default: Date.now },
   deleted_at: { type: Date },
   trash_operation: { type: String, index: true, sparse: true },
+  trash_purge_at: { type: Date },
   starred: { type: Boolean },
   color: { type: String },
   icon: { type: String },
@@ -272,12 +275,12 @@ router.delete('/folders/:id', safe(async (req, res) => {
   const auth = requireAuth(req, res); if (!auth) return;
   const ids = (await subtree(auth.id, req.params.id)).map((f) => f._id);
   if (!ids.length) return res.status(404).json({ error: 'Folder not found' });
-  const operation = crypto.randomUUID();
+  const operation = crypto.randomUUID(), now = new Date(), trash_purge_at = purgeDate();
   const r = await UserFile.updateMany(
     { user_id: auth.id, folder_id: { $in: ids }, trashed_at: null },
-    { $set: { trashed_at: new Date(), trash_operation: operation } },
+    { $set: { trashed_at: now, trash_operation: operation, trash_purge_at } },
   );
-  await Folder.collection.updateMany({ user_id: auth.id, _id: { $in: ids } } as any, { $set: { deleted_at: new Date(), trash_operation: operation } });
+  await Folder.collection.updateMany({ user_id: auth.id, _id: { $in: ids } } as any, { $set: { deleted_at: now, trash_operation: operation, trash_purge_at } });
   res.json({ folders_deleted: ids.length, trashed: r.modifiedCount, operation });
 }));
 
@@ -522,19 +525,21 @@ router.get('/zip/:id', safe(async (req, res) => {
  * Undo of a folder delete: bring back the folders deleted with `operation` (same ids). A name taken
  * meanwhile by a new sibling gets a number; a parent that is still gone puts the folder at the top.
  */
-export async function restoreFolders(userId: string, operation: string): Promise<number> {
+export async function restoreFolders(userId: string, operation: string): Promise<{ id: string; name: string }[]> {
   const docs = await Folder.collection.find({ user_id: userId, trash_operation: operation, deleted_at: { $exists: true } } as any).toArray() as any[];
   const ids = new Set(docs.map((d) => d._id));
   // Parents first.
   const depth = (d: any): number => { let n = 0; for (let p = d; p && ids.has(p.parent_id) && n < 256; p = docs.find((x) => x._id === p.parent_id), n++); return n; };
   docs.sort((a, b) => depth(a) - depth(b));
+  const roots: { id: string; name: string }[] = [];
   for (const d of docs) {
     let parent = d.parent_id as string | null;
     if (parent && !ids.has(parent) && !(await Folder.exists({ _id: parent, user_id: userId }))) parent = null;
     const name = await freeName(userId, parent, d.name);
-    await Folder.collection.updateOne({ _id: d._id } as any, { $set: { parent_id: parent, name, name_key: nameKey(name) }, $unset: { deleted_at: '', trash_operation: '' } });
+    await Folder.collection.updateOne({ _id: d._id } as any, { $set: { parent_id: parent, name, name_key: nameKey(name) }, $unset: { deleted_at: '', trash_operation: '', trash_purge_at: '' } });
+    if (!ids.has(d.parent_id)) roots.push({ id: d._id, name });
   }
-  return docs.length;
+  return roots;
 }
 
 export default router;

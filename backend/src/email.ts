@@ -176,8 +176,8 @@ function passwordResetEmailHtml(link: string, email: string): string {
 
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
-/** Someone shared a drop with an email that has no VoidBox account yet: invite them to sign up. */
-export async function sendShareInvite(to: string, opts: { fromName: string; fromEmail: string; fileName: string; slug: string }): Promise<void> {
+/** Someone shared a drop with this email. Without a VoidBox account they are invited to sign up. */
+export async function sendShareInvite(to: string, opts: { fromName: string; fromEmail: string; fileName: string; slug: string; hasAccount?: boolean; message?: string; until?: Date | null }): Promise<void> {
   const link = `${APP_URL}/file/${encodeURIComponent(opts.slug)}`;
   const from = opts.fromName && opts.fromName !== opts.fromEmail ? `${opts.fromName} (${opts.fromEmail})` : opts.fromEmail;
   if (!resend) {
@@ -188,10 +188,13 @@ export async function sendShareInvite(to: string, opts: { fromName: string; from
   const name = escapeHtml(opts.fileName);
   const html = verifyEmailHtml(link, to)
     .replace('Verify your email — VoidBox', 'A file was shared with you — VoidBox')
-    .replace('Confirm your email', `${escapeHtml(opts.fromName || opts.fromEmail)} shared a file with you`)
-    .replace(/Click the button below to verify[\s\S]*?This link expires in&nbsp;24&nbsp;hours\./,
+    .replace('Confirm your email', () => `${escapeHtml(opts.fromName || opts.fromEmail)} shared a file with you`)
+    // A function, so a "$" in someone's text is only a "$".
+    .replace(/Click the button below to verify[\s\S]*?This link expires in&nbsp;24&nbsp;hours\./, () =>
       `<strong class="em-email" style="color:#222222;">${who}</strong> shared <strong class="em-email" style="color:#222222;">${name}</strong> with you on VoidBox. ` +
-      `Create a free account with <strong class="em-email" style="color:#222222;">${escapeHtml(to)}</strong> to open it.<br><br>` +
+      (opts.message ? `<br><br>&ldquo;${escapeHtml(opts.message).replace(/\r?\n/g, '<br>')}&rdquo;<br><br>` : '') +
+      `${opts.hasAccount ? 'Sign in as' : 'Create a free account with'} <strong class="em-email" style="color:#222222;">${escapeHtml(to)}</strong> to open it.` +
+      (opts.until ? ` Your access ends on ${opts.until.toUTCString().slice(5, 16)}.` : '') + '<br><br>' +
       `VoidBox is a private vault for files and notes: big uploads, previews for almost any file, expiring links, and sharing you control.`)
     .replace(/Verify email &rarr;/, 'Open the file &rarr;')
     .replace("If you didn't create a VoidBox account, you can safely ignore this email.",

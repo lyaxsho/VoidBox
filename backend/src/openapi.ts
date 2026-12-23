@@ -25,7 +25,8 @@ const OPS: Op[] = [
   ['patch', '/mydrops/{slug}/expiry', 'Drops', 'Change expiry', { scope: W, idem: true }],
   ['delete', '/mydrops/{slug}', 'Drops', 'Move a drop to Trash', { scope: W, idem: true }],
   ['get', '/mydrops/trash', 'Drops', 'List Trash', { scope: R }],
-  ['post', '/mydrops/trash/restore', 'Drops', 'Restore from Trash', { scope: W, idem: true }],
+  ['post', '/mydrops/trash/restore', 'Drops', 'Restore from Trash', { scope: W, idem: true, body: { slugs: 'array', operations: 'array' } }],
+  ['post', '/mydrops/trash/purge', 'Drops', 'Delete forever, Telegram included', { scope: W, body: { slugs: 'array', operations: 'array', all: 'boolean' } }],
   ['post', '/mydrops/{slug}/extract', 'Drops', 'Extract a ZIP drop into a folder', { scope: W, idem: true }],
   ['get', '/extract-jobs/{id}', 'Drops', 'Extract job status', { scope: R }],
 

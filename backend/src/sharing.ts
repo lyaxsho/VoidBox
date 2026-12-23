@@ -27,6 +27,13 @@ export function cleanEmails(value: unknown): string[] | null {
   return [...out];
 }
 
+type Shared = { shared_with?: string[] | null; shared_until?: { email: string; until: Date }[] | null };
+export const accessEnds = (file: Shared, email: string): Date | null => file.shared_until?.find((x) => x.email === email)?.until ?? null;
+/** The people who can open it now (without those whose access has ended). */
+export function sharedPeople(file: Shared, now = Date.now()): string[] {
+  return (file.shared_with ?? []).filter((email) => { const end = accessEnds(file, email); return !end || new Date(end).getTime() > now; });
+}
+
 async function emailOf(auth: JwtPayload): Promise<string | undefined> {
   // Download-scope tokens (in <video>/<img> URLs) carry only the user id.
   if (auth.email) return auth.email.toLowerCase();
@@ -34,16 +41,20 @@ async function emailOf(auth: JwtPayload): Promise<string | undefined> {
   return user?.email?.toLowerCase();
 }
 
+/** In Trash, a drop is only its owner's: shared people and links wait until it is restored. */
+export const inTrash = async (slug: string) => !!(await UserFile.exists({ slug, trashed_at: { $ne: null } }));
+
 /** 'owner', 'viewer', or null when this request may not open the drop. */
 export async function roleFor(
-  file: { slug: string; access?: Access | null; storage_mode?: string; shared_with?: string[] | null },
+  file: { slug: string; access?: Access | null; storage_mode?: string } & Shared,
   auth: JwtPayload | null,
 ): Promise<Role | null> {
   if (auth && await UserFile.exists({ slug: file.slug, user_id: auth.id })) return 'owner';
+  if (await inTrash(file.slug)) return null;
   if (effectiveAccess(file) === 'link') return 'viewer';
   if (auth && file.shared_with?.length) {
     const email = await emailOf(auth);
-    if (email && file.shared_with.includes(email)) return 'viewer';
+    if (email && sharedPeople(file).includes(email)) return 'viewer';
   }
   return null;
 }

@@ -44,6 +44,7 @@ const UPLOAD_TEMP_DIR_PATH = process.env.UPLOAD_TEMP_DIR || path.join(os.tmpdir(
 import router, { isMediaRead } from './routes.js';
 import resumableRouter, { recoverInterruptedUploads } from './resumableUpload.js';
 import tokensRouter, { patAuth } from './apiTokens.js';
+import trashRouter, { startTrashClock, sweepTrash } from './trash.js';
 import foldersRouter, { migrateLegacyFolders, isInternalRead } from './folders.js';
 import extractRouter from './extract.js';
 import organizeRouter from './organize.js';
@@ -187,6 +188,7 @@ app.use('/api', trackDownload);
 app.get('/api/download-progress', transferPollLimiter, downloadProgress);
 app.use('/api', resumableRouter);
 app.use('/api', remoteUploadRouter);
+app.use('/api', trashRouter);
 app.use('/api', foldersRouter);
 app.use('/api', organizeRouter);
 app.use('/api', vaultRouter);
@@ -261,7 +263,10 @@ connectDB()
     process.on('SIGTERM', () => handleShutdown('SIGTERM'));
 
     // Run expired-file cleanup every minute (disabled in dev to prevent session conflicts)
+    await startTrashClock().catch((err) => console.error('[trash] clock:', err));
     if (!isDev) {
+      void sweepTrash();
+      setInterval(() => void sweepTrash(), 60 * 1000);
       cleanupExpiredFiles().catch(err => console.error('[cron] initial cleanup error:', err));
       setInterval(() => {
         cleanupExpiredFiles().catch(err => console.error('[cron] cleanup error:', err));

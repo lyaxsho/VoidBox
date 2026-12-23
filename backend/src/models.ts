@@ -33,6 +33,8 @@ export interface IFile extends Document {
     access?: 'restricted' | 'link';
     /** Lowercase emails the owner shared the drop with. */
     shared_with?: string[];
+    /** People in shared_with whose access ends on a date. No entry = it doesn't end. */
+    shared_until?: { email: string; until: Date }[];
     /** SHA-256 (hex) of the whole file, set before it is pushed to Telegram. Unset on older drops. */
     sha256?: string;
     /** The push plan: byte range + SHA-256 of every Telegram part. Kept until the push is done, so a
@@ -76,6 +78,7 @@ const fileSchema = new Schema<IFile>({
     channel_id: { type: Number },
     access: { type: String, enum: ['restricted', 'link'] },
     shared_with: { type: [String], default: undefined, index: true },
+    shared_until: { type: [{ _id: false, email: String, until: Date }], default: undefined },
     sha256: { type: String },
     part_plan: { type: [{ _id: false, offset: Number, size: Number, sha256: String }], default: undefined },
     tg_filename: { type: String },
@@ -202,6 +205,8 @@ export interface IUserFile extends Document {
     trashed_at?: Date;
     trash_operation?: string;
     trash_purging?: boolean;
+    /** When it leaves Trash for good (trash.ts). */
+    trash_purge_at?: Date;
     /** Legacy flat folder name (before nested folders); see folder_id. */
     folder?: string;
     /** Folder (folders.ts) the drop is in; unset/null = top level. */
@@ -234,7 +239,8 @@ const userFileSchema = new Schema<IUserFile>({
     expiry_at: { type: Date },
     trashed_at: { type: Date },
     trash_operation: { type: String },
-    trash_purging: { type: Boolean },
+    trash_purging: { type: Boolean, index: true, sparse: true },
+    trash_purge_at: { type: Date, index: true, sparse: true },
     folder: { type: String, default: '' },
     folder_id: { type: String, default: null, index: true },
     starred: { type: Boolean, default: false },
