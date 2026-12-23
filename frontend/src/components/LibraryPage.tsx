@@ -1261,7 +1261,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
             {activeFolder && !pathEditing && <MobileFolderHeader currentId={activeFolder} onOpen={onOpenFolder}
               onEditPath={() => setPathEditing(true)} countText={insideText} />}
             <div className={`flex min-w-0 items-center gap-3.5 ${activeFolder ? 'max-sm:hidden' : ''}`}>
-              <h1 title={activeFolder ? folderName(activeFolder) : undefined} className="min-w-0 font-serif font-normal text-[36px] sm:text-[44px] md:text-[56px] leading-none truncate tracking-[-0.025em] text-black dark:text-white">{activeFolder ? folderName(activeFolder) : 'My Drops'}</h1>
+              <h1 title={activeFolder ? folderName(activeFolder) : undefined} className="min-w-0 font-serif font-normal text-[36px] sm:text-[44px] md:text-[56px] leading-none truncate pb-[0.25em] -mb-[0.25em] tracking-[-0.025em] text-black dark:text-white">{activeFolder ? folderName(activeFolder) : 'My Drops'}</h1>
               {(filesFetched && !(filesError && files.length === 0)) || filter === 'shared'
                 ? <span className="shrink-0 whitespace-nowrap text-[13px] px-[11px] py-1 rounded-full border border-black/15 dark:border-white/14 tabular">
                     {searchAll || filter === 'shared' ? `${filteredFiles.length} ${filteredFiles.length === 1 ? 'drop' : 'drops'}` : insideText}
