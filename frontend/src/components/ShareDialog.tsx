@@ -6,6 +6,7 @@ import { ChevronDown, Globe, Lock, ShieldCheck, Users, X } from './icons';
 import { getShare, updateShare, type ShareAccess, type ShareState } from '../lib/api';
 import { useToast } from './Toast';
 import { ShareLinksSection } from './ShareLinks';
+import FilePassphrase from './FilePassphrase';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -188,7 +189,9 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
             </span>
           </div>
 
-          <ShareLinksSection slug={slug} access={state.access} onCopyDefault={copy} defaultCopied={copied} />
+          {state.encrypted
+            ? <FilePassphrase slug={slug} initial={!!state.has_passphrase} />
+            : <ShareLinksSection slug={slug} access={state.access} onCopyDefault={copy} defaultCopied={copied} />}
 
           {storageMode === 'secure' && (
             <p className="vbm-note mt-3.5"><ShieldCheck size={16} /><span>This drop stays in your private Telegram channel. People you share it with open it through VoidBox’s server, which reads it with your linked session.</span></p>

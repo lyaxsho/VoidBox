@@ -278,3 +278,15 @@ button.vbm-link:disabled { opacity: .55; cursor: default; }
 html:not(.dark) .vbl-card { background: rgba(0,0,0,.02); }
 .vbl-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; word-break: break-all; }
 @media (max-width: 520px) { .vbl-row { flex-wrap: wrap; } .vbl-acts { margin-left: 42px; } }
+
+/* Encrypted folders (EncryptionDialogs, EncryptionGroup) */
+.vbm-words { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; counter-reset: w; }
+.vbm-words li { counter-increment: w; padding: 7px 10px; border-radius: 10px; background: var(--vbm-chip); font-size: 13.5px; user-select: all; overflow-wrap: anywhere; }
+.vbm-words li::before { content: counter(w); display: inline-block; min-width: 18px; margin-right: 4px; color: var(--vbm-faint); font-size: 11.5px; user-select: none; }
+.vbm-check { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 13.5px; cursor: pointer; }
+.vbm-check input { width: 18px; height: 18px; flex: none; accent-color: #a89de9; }
+.vbm-check:has(input:disabled) { opacity: .55; cursor: default; }
+.vbm-facts { display: grid; gap: 6px; padding-left: 16px; list-style: disc; font-size: 12.5px; line-height: 1.5; color: var(--vbm-muted); }
+.vbm-area { width: 100%; padding: 11px 13px; border-radius: 14px; border: 1px solid var(--vbm-line, rgba(128,128,128,.3)); background: transparent; color: inherit; font-size: 14.5px; line-height: 1.5; resize: none; }
+.vbm-area:focus { outline: none; border-color: #a89de9; box-shadow: 0 0 0 3px rgba(168,157,233,.28); }
+.vbm-select { height: 32px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--vbm-line, rgba(128,128,128,.3)); background: var(--vbm-surface); color: var(--vbm-ink); font-size: 12.5px; }

@@ -1,16 +1,22 @@
 import { Trash2, RefreshCw, X, FileText } from './icons';
 import { useEffect, useState } from 'react';
 import { trashRequest } from '../lib/trash';
+import { useVaultRows } from '../lib/vault';
+import type { FileItem } from '../types';
 import Modal from './Modal';
 import { DeleteHold } from './approved/controls';
 
 type Entry = { slug: string; name: string; trashed_at: string };
 
+const NONE: Entry[] = [];
+
 export default function TrashPanel({ close, restore }: {
   close: () => void;
   restore: (selection: { slug: string }) => Promise<void>;
 }) {
-  const [entries, setEntries] = useState<Entry[]>();
+  const [rows, setEntries] = useState<Entry[]>();
+  const named = useVaultRows((rows ?? NONE) as unknown as FileItem[]) as unknown as Entry[];
+  const entries = rows && named;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState('');

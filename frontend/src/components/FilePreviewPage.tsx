@@ -15,6 +15,8 @@ import { startDownload } from '../lib/transfers';
 import { getDownloadUrl, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress, authHeader, NoAccessError } from '../lib/api';
 import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl } from '../lib/previewCache';
 import { useToast } from './Toast';
+import EncryptedGate from './EncryptedGate';
+import { useVault, useVaultEntry } from '../lib/vault';
 import type { User } from '../hooks/useAuth';
 import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import { formatSize } from './DropsList';
@@ -430,6 +432,20 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     return () => { cancelled = true; };
   }, [file, retryKey]);
 
+  // Encrypted drop: load it again when it is unlocked, and drop what is on screen when it locks.
+  const readable = useVaultEntry((file as any).slug || file.id);
+  const { status: vaultStatus } = useVault();
+  const triedAs = useRef('');
+  useEffect(() => {
+    const as = `${readable}|${vaultStatus}`; // once per change: a damaged file stays closed
+    if (!fileInfo?.encrypted || triedAs.current === as || (fileInfo.locked ? !readable && !(vaultStatus === 'open' && fileInfo.role === 'owner') : readable)) return;
+    triedAs.current = as;
+    invalidateFileInfo((file as any).slug || file.id);
+    setPreviewUrl(null);
+    setRetryKey((k) => k + 1);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readable, vaultStatus, fileInfo]);
+
   // Offline screen: try again by itself as soon as the connection is back.
   useEffect(() => {
     if (!offline) return;
@@ -731,7 +747,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   // Preview rendering
   const tooLargeToPreview = fileInfo ? fileInfo.size > previewLimit(fileInfo.mimetype, fileInfo.name) : false;
   const kind = previewKind(fileInfo);
-  const canExtract = isOwner && !isChannelMismatch && isExtractable(fileInfo?.name || file.name);
+  const canExtract = isOwner && !isChannelMismatch && !fileInfo?.encrypted && isExtractable(fileInfo?.name || file.name);
   const streamUrl = getDownloadUrl((file as any).slug || file.id, { preview: true });
   let preview: React.ReactNode = null;
   const slug = (file as any).slug || file.id;
@@ -1032,6 +1048,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       <button type="button" className="vb-primary mt-5 inline-flex items-center gap-2" onClick={() => setRetryKey((k) => k + 1)}><RefreshCw size={15} />Retry</button>
     </section>
   );
+  if (fileInfo?.encrypted && !readable) return <EncryptedGate what="file" info={fileInfo} slug={slug} />;
   if (error) return <section className="p-8 text-center"><h1 className="font-serif font-normal text-3xl">File unavailable</h1><p role="status" className="mt-3 text-neutral-600 dark:text-neutral-400">{error}</p><button className="vb-primary mt-5" onClick={() => onPageChange('library')}>{user ? 'Back to My Drops' : 'Back to Home'}</button></section>;
 
   return (

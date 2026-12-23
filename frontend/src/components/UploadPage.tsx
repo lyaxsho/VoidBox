@@ -11,9 +11,11 @@ import StatusMark from './approved/StatusMark/StatusMark';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import LinkUploadDialog from './LinkUploadDialog';
-import { File as FileIcon, LinkIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock } from './icons';
+import { File as FileIcon, LinkIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock, Lock } from './icons';
 import FolderClashDialog, { type ClashChoice } from './FolderClashDialog';
-import { useFolders, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
+import { engine, requireVault, useVault } from '../lib/vault';
+import type { EncryptedSource } from '../lib/vault/crypto';
+import { useFolders, getFoldersSnapshot, refreshFolders, getUploadFolder, onUploadFolder as onFolderOpened, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
 import { collectFromEntries, collectFromRelativePaths, cleanDir, cleanSegment, numberedName, folderItemCount, MAX_FOLDER_ITEMS, type CollectedFolder } from '../lib/folderUpload';
 import UploadFolder from './UploadFolder';
 import { TiltCard } from './physics/TiltCard';
@@ -128,6 +130,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
     dir?: string;
     /** Folder the drop goes into (folder uploads); single files use "Store in" at upload time. */
     folderId?: string | null;
+    /** Waiting when another folder was opened: keeps the "Store in" it was queued with (folderId). */
+    pinned?: boolean;
     /** Phase 6: this file is already in the vault (same SHA-256 + size). */
     dup?: { match: DupMatch; sha256: string; outcome?: 'skipped' | 'instant' };
     /** 0..1 while hashing to look for a copy (only when a drop of the same size exists). */
@@ -208,7 +212,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const [showNoteInput, setShowNoteInput] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<ExpiryPreset['value']>('none');
   // "Store in": a folder id from the tree (null = My Drops). Folder uploads land inside it too.
-  const [targetId, setTargetId] = useState<string | null>(null);
+  const [targetId, setTargetId] = useState<string | null>(getUploadFolder);
   const tree = useFolders();
   const [folderOpen, setFolderOpen] = useState(false);
   const reduce = useReducedMotion();
@@ -350,7 +354,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       abortControllersRef.current.delete(id);
     }
     // Bytes kept on the server for resuming are freed too (a stored drop is left alone by the server).
-    if (item && item.status !== 'processing' && item.status !== 'done') void discardResumable(item.file);
+    if (item && item.status !== 'processing' && item.status !== 'done') void discardResumable(sent(item));
     if (item && (item.status === 'uploading' || item.status === 'processing')) {
       updateItem(id, { status: 'cancelled', error: 'Cancelled' });
     } else {
@@ -425,7 +429,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const items = groupItems(groupId);
     const unsent = new Set(items.filter((it) => it.status === 'pending' || it.status === 'paused').map((it) => it.id));
     for (const it of items) {
-      if (it.status === 'paused') void discardResumable(it.file);
+      if (it.status === 'paused') void discardResumable(sent(it));
       if (it.status === 'uploading') abortControllersRef.current.get(it.id)?.abort();
     }
     const cancel = (it: QueueItem): QueueItem => (unsent.has(it.id) ? { ...it, status: 'cancelled', error: 'Cancelled' } : it);
@@ -760,6 +764,25 @@ const UploadPage: React.FC<UploadPageProps> = ({
     for (const it of queueRef.current) if (it.id === id || (forRest && answer !== 'upload' && it.status === 'asking')) apply(it);
   };
 
+  /** Where a queued file goes. */
+  const destOf = (it: QueueItem) => (it.groupId || it.settings || it.pinned ? it.folderId ?? null : target);
+  useEffect(() => onFolderOpened((id) => aimRef.current(id)), []);
+  const aimRef = useRef<(id: string | null) => void>(() => {});
+  aimRef.current = (id) => {
+    if (id === target) return;
+    setQueue((q) => q.map((it) => (it.status === 'pending' && !it.groupId && !it.settings && !it.pinned ? { ...it, folderId: target, pinned: true } : it)));
+    setTargetId(id);
+  };
+
+  /** Files going into an encrypted folder: the encrypted form of each, kept so pause and retry continue the same bytes. */
+  const sealed = useRef(new Map<string, EncryptedSource>());
+  const sent = (item: QueueItem) => sealed.current.get(item.id) ?? item.file;
+  const isEncryptedFolder = (id?: string | null) => !!id && !!getFoldersSnapshot().find((f) => f.id === id)?.encrypted;
+  // Locked: the names of files already in an encrypted folder leave the list too.
+  const vaultStatus = useVault().status;
+  useEffect(() => { if (vaultStatus === 'locked') setQueue((q) => q.filter((it) => !(it.status === 'done' && isEncryptedFolder(it.folderId)))); }, [vaultStatus]);
+  const LOCKED = 'Unlock encrypted folders first';
+
   const uploadOne = async (item: QueueItem): Promise<boolean> => {
     setCurrentUploadId(item.uploadId);
     const startMs = Date.now();
@@ -768,15 +791,28 @@ const UploadPage: React.FC<UploadPageProps> = ({
     abortControllersRef.current.set(item.id, ac);
     runIds.current.add(item.id);
     if (!item.settings) {
-      item = { ...item, folderId: item.groupId ? item.folderId : target,
+      item = { ...item, folderId: item.groupId || item.pinned ? item.folderId : target,
         settings: { access: shareAccess, expiryAt: computeExpiryAt(selectedPreset, customExpiryDate), notes: notes.trim() || undefined } };
     }
     const settings = item.settings!;
+    let release: (() => void) | undefined;
     updateItem(item.id, { settings, folderId: item.folderId, status: 'uploading', error: undefined, waiting: undefined, ...(item.resumable ? {} : { progress: 0, uploadedBytes: 0 }) });
     try {
+      // A folder made elsewhere a moment ago: know whether it is encrypted before any byte leaves this device.
+      if (item.folderId && !getFoldersSnapshot().some((f) => f.id === item.folderId)
+        && !(await refreshFolders()).some((f) => f.id === item.folderId)) throw new Error('That folder no longer exists');
+      const encrypted = isEncryptedFolder(item.folderId);
+      if (encrypted && !sealed.current.has(item.id) && !await requireVault()) {
+        // Asked once for the whole queue, not once per file.
+        const rest = new Set(queueRef.current.filter((it) => it.id === item.id || (it.status === 'pending' && isEncryptedFolder(destOf(it)))).map((it) => it.id));
+        queueRef.current = queueRef.current.map((it) => (rest.has(it.id) ? { ...it, status: 'error', error: LOCKED } : it));
+        for (const id of rest) updateItem(id, { status: 'error', error: LOCKED });
+        return false;
+      }
+      if (encrypted) release = (await engine()).hold();
       // Phase 6: same size already in the vault → hash it here and look for that exact file. Folder
       // uploads and resumed files skip this (their rows don't ask), and a failed check just uploads.
-      if (user && !item.groupId && !item.noDupCheck && !item.resumable && item.file.size > 0) {
+      if (user && !encrypted && !item.groupId && !item.noDupCheck && !item.resumable && item.file.size > 0) {
         const found = await findCopy(item, ac.signal);
         if (found) {
           const choice = dupForRest.current ?? (dupMode === 'ask' ? null : dupMode);
@@ -785,6 +821,13 @@ const UploadPage: React.FC<UploadPageProps> = ({
           updateItem(item.id, { status: 'asking', checking: undefined, dup: found });
           return false;
         }
+      }
+      const thumbnailOf = async () => thumbnails.current.get(item.file)
+        ?? (item.groupId && thumbable(item.file) ? generateThumbnail(item.file).catch(() => undefined) : undefined);
+      let source = sealed.current.get(item.id);
+      if (encrypted && !source) {
+        source = await (await engine()).encryptFile(item.file, settings.notes);
+        sealed.current.set(item.id, source);
       }
       const options: Parameters<typeof uploadFileWithRetry>[1] = {
         upload_id: item.uploadId,
@@ -811,8 +854,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       if (settings.notes) options.notes = settings.notes;
       if (user?.id) options.user_id = user.id;
       // Folder files make their preview just before they go (thousands at once would queue up first).
-      options.thumbnail = await (thumbnails.current.get(item.file)
-        ?? (item.groupId && thumbable(item.file) ? generateThumbnail(item.file).catch(() => undefined) : undefined));
+      options.thumbnail = await thumbnailOf();
       // Resume sessions are keyed by name + size + date: an identical copy in another subfolder must not
       // pick up the session (and stored result) of the one sent before it.
       const same = (f: File) => f !== item.file && f.name === item.file.name && f.size === item.file.size && f.lastModified === item.file.lastModified;
@@ -821,12 +863,14 @@ const UploadPage: React.FC<UploadPageProps> = ({
       let response: UploadResponse;
       try {
         // Chunked and resumable: a dropped connection, a pause or a reload continues from the server's offset.
-        response = await uploadResumable(item.file, {
+        response = await uploadResumable(source ?? item.file, {
           userId: user?.id,
           signal: ac.signal,
           fields: {
             upload_id: item.uploadId, access: options.access, expiry_at: options.expiry_at, folder_id: options.folder_id ?? undefined,
-            notes: options.notes, user_id: options.user_id, thumbnail: options.thumbnail,
+            user_id: options.user_id,
+            ...(source ? { enc: JSON.stringify(await source.record()), enc_thumb: options.thumbnail && await source.thumb(options.thumbnail) }
+              : { notes: options.notes, thumbnail: options.thumbnail }),
           },
           onStart: (offset) => updateItem(item.id, { resumable: true, startBytes: offset, uploadedBytes: offset, totalBytes: size,
             progress: size ? Math.min(99, (offset / size) * 100) : 0 }),
@@ -835,7 +879,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
           onWaiting: (reason) => updateItem(item.id, { waiting: reason ?? undefined }),
         });
       } catch (err) {
-        if (!(err instanceof ResumableUnsupported)) throw err;
+        if (!(err instanceof ResumableUnsupported) || source) throw err;
         // Older server: one request for the whole file.
         response = await uploadFileWithRetry(item.file, {
           ...options,
@@ -857,8 +901,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
       });
       const durationMs = Date.now() - startMs;
       // Kept while Telegram storage runs: if the server restarts meanwhile, Retry completes from its saved bytes.
-      if (response.bg_upload) markReceived(item.file);
-      else forgetResumable(item.file);
+      if (response.bg_upload) markReceived(sent(item));
+      else forgetResumable(sent(item));
       updateItem(item.id, {
         waiting: undefined,
         status: response.bg_upload ? 'processing' : 'done',
@@ -874,7 +918,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         else updateItem(item.id, { status: 'cancelled', error: 'Cancelled', waiting: undefined });
         return false;
       }
-      if (err?.status === 404) forgetResumable(item.file); // session expired: Retry starts over
+      if (err?.status === 404) forgetResumable(sent(item)); // session expired: Retry starts over
       if (err?.code === 'telegram_link_required') {
         onRequestLinkTelegram?.();
         updateItem(item.id, { status: 'error', error: 'Telegram link required' });
@@ -899,6 +943,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       updateItem(item.id, { status: 'error', error: err?.message || 'Upload failed', waiting: undefined });
       return false;
     } finally {
+      release?.();
       abortControllersRef.current.delete(item.id);
       setUploadStartTime(null);
     }
@@ -1088,7 +1133,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
     for (const it of queue) {
       if (it.status === 'done' && it.resumable && !forgotten.current.has(it.file)) {
         forgotten.current.add(it.file);
-        forgetResumable(it.file);
+        forgetResumable(sent(it));
+        sealed.current.delete(it.id);
       }
     }
   }, [queue]);
@@ -1113,10 +1159,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const s = securePushes.state;
     const groupName = new Map(groups.map((g) => [g.id, g.name]));
     publishUploads(rows, s?.count ? { count: s.count, bytes: s.bytes, keepUntil: s.keep_until, needsReconnect: Boolean(s.paused?.needs_reconnect) } : null,
-      queue.filter((it) => (['pending', 'uploading', 'paused', 'asking', 'processing'].includes(it.status) && !it.held) || (it.status === 'error' && !it.expired && it.error !== TOO_LARGE)).map((it) => ({
+      // Encrypted uploads can't go on after a reload (their key isn't kept), and their names stay in this tab.
+      queue.filter((it) => !isEncryptedFolder(destOf(it))).filter((it) => (['pending', 'uploading', 'paused', 'asking', 'processing'].includes(it.status) && !it.held) || (it.status === 'error' && !it.expired && it.error !== TOO_LARGE)).map((it) => ({
         id: it.id, name: it.file.name, size: it.file.size, lastModified: it.file.lastModified, pickName: it.pickName,
         bytes: it.resumable ? it.uploadedBytes : 0, dir: it.dir, group: it.groupId ? { id: it.groupId, name: groupName.get(it.groupId) ?? 'Folder' } : undefined,
-        folderId: it.groupId || it.settings ? it.folderId ?? null : target,
+        folderId: destOf(it),
         access: it.settings?.access ?? shareAccess,
         expiryAt: it.settings ? it.settings.expiryAt : expiryNow,
         notes: (it.settings ? it.settings.notes : notes.trim()) || undefined,
@@ -1505,10 +1552,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 <span className="font-medium text-[15.5px] whitespace-nowrap">Store in</span>
                 <div className="ml-auto relative min-w-0">
                   <GlideSelect ariaLabel="Store in" value={target ?? ''} options={folderOptions} disabled={!user || isUploading}
-                    onChange={(value) => setTargetId(value || null)} align="right"
+                    onChange={(value) => { setTargetId(value || null); setQueue((q) => q.map((it) => (it.pinned && it.status === 'pending' ? { ...it, pinned: false } : it))); }} align="right"
                     surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
                 </div>
               </div>
+              {!!target && tree.byId.get(target)?.encrypted && <p className="flex gap-2 text-[12.5px] leading-[1.5] text-black/55 dark:text-white/55"><Lock size={14} className="mt-[2px] shrink-0" />Encrypted folder: files are locked on this device before they’re sent. Keep this page open until they finish.</p>}
             </div>
 
           </div>

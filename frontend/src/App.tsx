@@ -43,6 +43,8 @@ const NewFolderDialog = lazy(() => import('./components/NewFolderDialog'));
 const TrashPanel = lazy(() => import('./components/TrashPanel'));
 import { trashRequest } from './lib/trash';
 import { ShareHost } from './components/ShareDialog';
+import EncryptionDialogHost from './components/EncryptionDialogs';
+import { resetVault } from './lib/vault';
 import PreviewSkeleton from './components/PreviewSkeleton';
 import BootSplash from './components/BootSplash';
 import { Bell } from './components/icons';
@@ -380,6 +382,9 @@ function App() {
     window.addEventListener('vb-open-login', open);
     return () => window.removeEventListener('vb-open-login', open);
   }, [signOut]);
+
+  // Signing out or switching account forgets the encryption key.
+  useEffect(() => resetVault, [user?.id]);
 
   // Phase 6: an organisation import changed stars/tags/folders server side: reload the list.
   useEffect(() => {
@@ -808,6 +813,7 @@ function App() {
           </>
         } />
       </Routes>
+      {user && <EncryptionDialogHost />}
       {user && <ShareHost onChanged={(slug, state) => setUserFiles(files.map((f) => (f.slug || f.id) === slug
         ? { ...f, access: state.access, shared_count: state.people.length } : f))} />}
       {user && trashOpen && <Suspense fallback={null}><TrashPanel close={() => setTrashOpen(false)} restore={async (selection) => {
