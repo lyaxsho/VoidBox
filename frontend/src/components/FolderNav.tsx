@@ -12,7 +12,7 @@ import Glass from './Glass';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, Copy, FolderOpen, Home, MoreHorizontal, Pencil } from './icons';
 import { FolderGlyph } from './MoveDialog';
 import { useFolders, type FolderNode } from '../lib/folders';
-import { countLabel } from '../lib/folderCopy';
+import { folderCount } from '../lib/folderCopy';
 
 /** Deeper than this many folders, the middle crumbs fold into "…". */
 const MAX_LEVELS = 4;
@@ -183,7 +183,7 @@ export function FolderPathBar({ currentId, onGo, onCancel }: { currentId: string
                   onMouseEnter={() => setActive(i)} onClick={() => onGo(s.f.id)}
                   className={`flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left font-mono text-[13.5px] ${i === active ? 'bg-black/[0.05] dark:bg-white/[0.07]' : ''}`}>
                   <FolderGlyph size={16} /><span className="min-w-0 flex-1 truncate">{s.path}</span>
-                  <small className="ml-auto shrink-0 font-sans text-[12px] text-black/55 dark:text-white/55">{countLabel(s.f.subfolders, s.f.drops)}</small>
+                  <small className="ml-auto shrink-0 font-sans text-[12px] text-black/55 dark:text-white/55">{folderCount(tree.folders, s.f)}</small>
                 </button>
               ))}
             </div>

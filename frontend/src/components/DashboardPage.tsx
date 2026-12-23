@@ -15,7 +15,7 @@ import { TiltCard } from './physics/TiltCard';
 import DashboardSearch from './DashboardSearch';
 import { useFolders, folderHex } from '../lib/folders';
 import { useFolderStars } from '../hooks/useFolderStars';
-import { countLabel, subtreeTotals } from '../lib/folderCopy';
+import { countLabel, isLive, subtreeTotals } from '../lib/folderCopy';
 
 interface Props {
   files: FileItem[];
@@ -67,7 +67,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
   const stars = useFolderStars(userId, tree.folders, tree.loaded);
   const pinned = useMemo(() => new Set(stars.starred), [stars.starred]);
   const [hoverFolder, setHoverFolder] = React.useState<string | null>(null);
-  const live = useMemo(() => files.filter((f) => !f.expiry_at || new Date(f.expiry_at).getTime() > Date.now()), [files]);
+  const live = useMemo(() => files.filter(isLive), [files]);
   const stats = useMemo(() => {
     const now = Date.now();
     const created = (f: FileItem) => new Date(f.created_at || f.uploadedAt || 0).getTime();

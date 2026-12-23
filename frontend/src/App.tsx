@@ -51,7 +51,7 @@ import { BASE_URL } from './lib/api';
 import { syncTelegram } from './lib/telegramFiles';
 import RouteMetadata from './components/RouteMetadata';
 import { useFolders, createFolder, refreshFolders, clearFolders } from './lib/folders';
-import { folderErrorMessage } from './lib/folderCopy';
+import { folderErrorMessage, isLive } from './lib/folderCopy';
 import Modal from './components/Modal';
 
 const PoliciesPage = lazy(() => import('./components/PoliciesPage'));
@@ -805,9 +805,10 @@ function App() {
                   onChangeName={user ? changeName : undefined}
                   onRequestPasswordChange={user ? requestPasswordChange : undefined}
                   stats={user ? (() => {
-                    const used = files.reduce((n, f) => n + (f.size || 0), 0);
-                    const secure = files.filter((f) => f.storage_mode === 'secure').reduce((n, f) => n + (f.size || 0), 0);
-                    return { usedBytes: used, secureBytes: secure, drops: files.length };
+                    const live = files.filter(isLive);
+                    const used = live.reduce((n, f) => n + (f.size || 0), 0);
+                    const secure = live.filter((f) => f.storage_mode === 'secure').reduce((n, f) => n + (f.size || 0), 0);
+                    return { usedBytes: used, secureBytes: secure, drops: live.length };
                   })() : undefined}
                 /></Suspense>
             )}

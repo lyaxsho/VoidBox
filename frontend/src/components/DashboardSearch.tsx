@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileItem } from '../types';
 import { useFolders, type FolderNode } from '../lib/folders';
-import { countLabel } from '../lib/folderCopy';
+import { folderCount } from '../lib/folderCopy';
 import { Search, FolderOpen, X } from './icons';
 import { dropSize, fileKind } from './DropsList';
 
@@ -77,7 +77,7 @@ export default function DashboardSearch({ files, onOpenFile, onOpenFolder, onSee
             const label = h.kind === 'folder' ? h.folder.name : h.file.name || 'Untitled note';
             const inFolder = h.kind === 'file' && h.file.folder_id ? tree.byId.get(h.file.folder_id)?.name : undefined;
             const meta = h.kind === 'folder'
-              ? [tree.pathTo(h.folder.parent_id).map((f) => f.name).join(' / '), countLabel(h.folder.subfolders, h.folder.drops)].filter(Boolean).join(' · ')
+              ? [tree.pathTo(h.folder.parent_id).map((f) => f.name).join(' / '), folderCount(tree.folders, h.folder)].filter(Boolean).join(' · ')
               : `${dropSize(h.file)}${inFolder ? ` · ${inFolder}` : ''}`;
             const Icon = h.kind === 'folder' ? FolderOpen : fileKind(h.file).Icon;
             return (

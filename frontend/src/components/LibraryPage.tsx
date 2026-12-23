@@ -34,7 +34,7 @@ import EncryptedGate from './EncryptedGate';
 import { engine, loadVault, requireVault, useVault } from '../lib/vault';
 import { FolderBreadcrumb, FolderPathBar, MobileFolderHeader } from './FolderNav';
 import { useFolders, createFolder, renameFolder, moveFolder, deleteFolder, folderHex, setUploadFolder, type FolderNode } from '../lib/folders';
-import { countLabel, folderErrorMessage, subtreeTotals } from '../lib/folderCopy';
+import { countLabel, folderCount, folderErrorMessage, isLive, subtreeTotals } from '../lib/folderCopy';
 import { useFolderStars } from '../hooks/useFolderStars';
 import { FileItem, PageType } from '../types';
 import { startDownload, startZip } from '../lib/transfers';
@@ -918,7 +918,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     [filter, sharedFiles, activeFolder, files, searchAll]);
   const childFolders = useMemo(() => [...tree.children(activeFolder)]
     .sort((a, b) => starredOnTop ? Number(!!b.starred) - Number(!!a.starred) : 0), [tree, activeFolder, starredOnTop]);
-  const liveFiles = useMemo(() => files.filter((f) => !(f.expiry_at && new Date(f.expiry_at).getTime() <= Date.now())), [files]);
+  const liveFiles = useMemo(() => files.filter(isLive),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [files, minute]);
   const dupes = useMemo(() => duplicateKeys(liveFiles), [liveFiles]);
   const smartCounts = useMemo(() => Object.fromEntries(SMART_VIEWS.map((v) => [v.id, liveFiles.filter((f) => smartMatch(v.id, f, dupes)).length])) as Record<SmartView, number>, [liveFiles, dupes]);
   const topTags = useMemo(() => {
@@ -926,7 +928,18 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     for (const f of liveFiles) for (const t of f.tags ?? []) n.set(t, (n.get(t) ?? 0) + 1);
     return [...n].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t]) => t);
   }, [liveFiles]);
-  const hereDrops = useMemo(() => files.filter((f) => (f.folder_id ?? null) === activeFolder && !(f.expiry_at && new Date(f.expiry_at).getTime() <= Date.now())).length, [files, activeFolder]);
+  const hereDrops = useMemo(() => liveFiles.filter((f) => (f.folder_id ?? null) === activeFolder).length, [liveFiles, activeFolder]);
+  /** Everything inside, however deep: the number the Dashboard, Account and folder cards show. */
+  const insideDrops = useMemo(() => {
+    if (!activeFolder) return liveFiles.length;
+    const ids = tree.descendants(activeFolder);
+    return liveFiles.filter((f) => f.folder_id && ids.has(f.folder_id)).length;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveFiles, activeFolder, tree.folders]);
+  const insideText = insideDrops ? countLabel(0, insideDrops) : countLabel(childFolders.length, 0);
+  const whereText = childFolders.length
+    ? `${hereDrops} here, ${insideDrops - hereDrops} in ${countLabel(childFolders.length, 0)}.`
+    : activeFolder ? 'Files in this folder.' : 'Everything you uploaded, in one place.';
   const expiringSoon = useMemo(() => scoped.filter((f) => f.expiry_at && new Date(f.expiry_at).getTime() - Date.now() < WEEK && new Date(f.expiry_at).getTime() > Date.now()).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [scoped, minute]);
@@ -1233,17 +1246,17 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               </div>
             )}
             {activeFolder && !pathEditing && <MobileFolderHeader currentId={activeFolder} onOpen={onOpenFolder}
-              onEditPath={() => setPathEditing(true)} countText={countLabel(childFolders.length, hereDrops)} />}
+              onEditPath={() => setPathEditing(true)} countText={insideText} />}
             <div className={`flex min-w-0 items-center gap-3.5 ${activeFolder ? 'max-sm:hidden' : ''}`}>
               <h1 title={activeFolder ? folderName(activeFolder) : undefined} className="min-w-0 font-serif font-normal text-[36px] sm:text-[44px] md:text-[56px] leading-none truncate tracking-[-0.025em] text-black dark:text-white">{activeFolder ? folderName(activeFolder) : 'My Drops'}</h1>
               {(filesFetched && !(filesError && files.length === 0)) || filter === 'shared'
                 ? <span className="shrink-0 whitespace-nowrap text-[13px] px-[11px] py-1 rounded-full border border-black/15 dark:border-white/14 tabular">
-                    {searchAll || filter === 'shared' ? `${filteredFiles.length} ${filteredFiles.length === 1 ? 'drop' : 'drops'}` : countLabel(childFolders.length, hereDrops)}
+                    {searchAll || filter === 'shared' ? `${filteredFiles.length} ${filteredFiles.length === 1 ? 'drop' : 'drops'}` : insideText}
                   </span>
                 : <span className="h-[26px] w-16 rounded-full bg-black/[0.05] dark:bg-white/[0.06] animate-pulse" aria-hidden="true" />}
             </div>
             <p className="hidden sm:block text-[15px] text-black/52 dark:text-white/52">
-              {activeFolder ? 'Files in this folder.' : 'Everything you uploaded, in one place.'}{expiringSoon > 0 && ` ${expiringSoon} expire${expiringSoon === 1 ? 's' : ''} this week.`}
+              {whereText}{expiringSoon > 0 && ` ${expiringSoon} will be deleted within a week.`}
             </p>
           </div>
           <div className="flex w-full sm:w-auto items-center gap-2">
@@ -1403,7 +1416,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                       onKeyDown={event => { if (event.key === 'F2') { event.preventDefault(); setRenamingFolder(id); } else if (event.key === 'Delete') { event.preventDefault(); void deleteFolders([id]); } }}
                       className={`vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-end sm:justify-center gap-0.5 sm:gap-1 rounded-2xl border bg-black/[0.025] pb-3 pl-3 pr-3 pt-[76px] sm:pb-0 sm:pl-40 sm:pr-4 sm:pt-8 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.06] ${selectedFolders.has(id) ? 'border-[#cfc9ff] ring-1 ring-[#cfc9ff]/40' : 'border-black/10 dark:border-white/10'}`}>
                       <strong title={name} className="max-w-full line-clamp-2 [overflow-wrap:anywhere] text-[13.5px] sm:text-sm font-medium leading-[1.35]">{name}</strong>
-                      <span className="text-[11.5px] sm:text-xs text-neutral-600 dark:text-neutral-400">{node.encrypted && <Lock size={12} aria-label="Encrypted" className="mr-1 inline-block align-[-1px]" />}{countLabel(node.subfolders, node.drops)}</span>
+                      <span className="text-[11.5px] sm:text-xs text-neutral-600 dark:text-neutral-400">{node.encrypted && <Lock size={12} aria-label="Encrypted" className="mr-1 inline-block align-[-1px]" />}{folderCount(tree.folders, node)}</span>
                       {overOk && <span className="mt-1 hidden items-center gap-1.5 text-[12px] font-medium text-[#5d52c4] dark:text-[#cfc9ff] sm:flex"><FolderMove size={14} />Move {dragCount === 1 ? '1 item' : `${dragCount} items`} into {name}</span>}
                     </button>
                     )}

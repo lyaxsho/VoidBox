@@ -4,8 +4,8 @@ import Modal from './Modal';
 import { CloseButton, FieldError, ModalPanel } from './ModalKit';
 import Folder from './approved/Folder/Folder';
 import { Book, Briefcase, Camera, Code, Film, Gamepad, GraduationCap, Heart, Home, Lock, Music, Plane, Receipt, type IconProps } from './icons';
-import { FOLDER_COLORS, FOLDER_ICONS, folderHex, setFolderLook, type FolderColor, type FolderIcon, type FolderNode } from '../lib/folders';
-import { countLabel } from '../lib/folderCopy';
+import { FOLDER_COLORS, FOLDER_ICONS, folderHex, getFoldersSnapshot, setFolderLook, type FolderColor, type FolderIcon, type FolderNode } from '../lib/folders';
+import { folderCount } from '../lib/folderCopy';
 
 /** Folder icon glyphs (preset names stored on the server). */
 export const FOLDER_GLYPH: Record<Exclude<FolderIcon, ''>, ComponentType<IconProps>> = {
@@ -52,7 +52,7 @@ export default function FolderLookDialog({ folder, onClose }: { folder: FolderNo
             </div>
             <div className="min-w-0">
               <b className="block font-medium [overflow-wrap:anywhere]">{folder.name}</b>
-              <span className="vbm-row-t2">{countLabel(folder.subfolders, folder.drops)}</span>
+              <span className="vbm-row-t2">{folderCount(getFoldersSnapshot(), folder)}</span>
             </div>
           </div>
           <div>
