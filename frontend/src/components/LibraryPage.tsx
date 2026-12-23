@@ -943,7 +943,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     return scoped.filter(file => {
       if (filter === 'images' && tileKind(file) !== 'image') return false;
       if (filter === 'videos' && tileKind(file) !== 'video') return false;
-      if (filter === 'documents' && tileKind(file) !== 'doc') return false;
+      if (filter === 'documents' && tileKind(file) !== 'doc' && !/\.json$/i.test(file.name || '')) return false;
       if (filter === 'archives' && tileKind(file) !== 'archive') return false;
       if (filter === 'notes' && file.type !== 'note') return false;
       if (filter === 'starred' && !file.starred) return false;

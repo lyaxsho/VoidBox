@@ -48,7 +48,7 @@ function bucketOf(f: FileItem): Bucket {
   const ext = (f.name || '').split('.').pop()?.toLowerCase() || '';
   if (m.startsWith('video/')) return 'Videos';
   if (['zip', 'rar', 'tar', 'gz', '7z', 'bz2'].includes(ext)) return 'Archives';
-  if (f.type === 'note' || m === 'application/pdf' || m.startsWith('text/') || ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'md', 'txt'].includes(ext)) return 'Documents';
+  if (f.type === 'note' || m === 'application/pdf' || m.startsWith('text/') || ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'md', 'txt', 'json'].includes(ext)) return 'Documents';
   return 'Images and other';
 }
 const BUCKET_COLOR: Record<Bucket, string> = {
