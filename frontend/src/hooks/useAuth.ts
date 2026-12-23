@@ -24,6 +24,12 @@ export interface User {
   download_token?: string;
 }
 
+export type LinkQrState =
+  | { state: 'waiting'; url: string }
+  | { state: 'linking' | 'linked' | 'expired' | 'offline' }
+  | { state: 'password'; tempToken: string }
+  | { state: 'failed'; error: string };
+
 function authHeaders(): HeadersInit {
   const token = localStorage.getItem(TOKEN_KEY);
   return token
@@ -322,6 +328,33 @@ export function useAuth() {
     [persistSession]
   );
 
+  /** Link by QR code: a login URL to draw, then a long poll that says when it was scanned. */
+  const startLinkQr = useCallback(async (): Promise<{ id: string; url: string } | { error: string }> => {
+    try {
+      const res = await fetch(`${BASE_URL}/api/auth/link-telegram/qr`, { method: 'POST', headers: authHeaders() });
+      const data = await res.json();
+      return res.ok ? data : { error: data.error || "Couldn't get a code from Telegram. Try again." };
+    } catch {
+      return { error: "Couldn't reach VoidBox. Check your connection and try again." };
+    }
+  }, []);
+
+  const waitLinkQr = useCallback(async (id: string, url: string): Promise<LinkQrState> => {
+    try {
+      const res = await fetch(`${BASE_URL}/api/auth/link-telegram/qr/wait`, { method: 'POST', headers: authHeaders(), body: JSON.stringify({ id, url }) });
+      if (!res.ok) return { state: 'offline' };
+      const data = await res.json();
+      if (data.state === 'linked') persistSession(data.token, data.user);
+      return data;
+    } catch {
+      return { state: 'offline' };
+    }
+  }, [persistSession]);
+
+  const cancelLinkQr = useCallback((id: string) => {
+    void fetch(`${BASE_URL}/api/auth/link-telegram/qr/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() }).catch(() => {});
+  }, []);
+
   const unlinkTelegram = useCallback(async () => {
     try {
       const res = await fetch(`${BASE_URL}/api/auth/link-telegram`, {
@@ -401,6 +434,9 @@ export function useAuth() {
     sendLinkCode,
     verifyLinkCode,
     verifyLink2FA,
+    startLinkQr,
+    waitLinkQr,
+    cancelLinkQr,
     changeName,
     requestPasswordChange,
     signOut,

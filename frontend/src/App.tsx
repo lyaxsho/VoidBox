@@ -217,6 +217,9 @@ function App() {
     sendLinkCode,
     verifyLinkCode,
     verifyLink2FA,
+    startLinkQr,
+    waitLinkQr,
+    cancelLinkQr,
     changeName,
     requestPasswordChange,
     signOut,
@@ -638,6 +641,9 @@ function App() {
                   onSendCode={sendLinkCode}
                   onVerifyCode={verifyLinkCode}
                   onVerify2FA={verifyLink2FA}
+                  onQrStart={startLinkQr}
+                  onQrWait={waitLinkQr}
+                  onQrCancel={cancelLinkQr}
                   waiting={linkWaiting}
                   onClose={() => setShowLinkTelegram(false)}
                 /></Suspense>

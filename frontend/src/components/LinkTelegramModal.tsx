@@ -3,7 +3,9 @@ import Stepper, { Step as GuideStep } from './approved/Stepper/Stepper';
 import CodeSlots, { type CodeSlotsStatus } from './approved/CodeSlots/CodeSlots';
 import { CloseButton, FieldError, ModalPanel, codeSlotColors, focusSoon, formatCountdown, useCountdown, useIsDark } from './ModalKit';
 import { PrimaryAction } from './approved/controls';
-import { Check, Eye, EyeOff, Lock, Send } from './icons';
+import { Check, Eye, EyeOff, Lock, Phone, QrCode, Send } from './icons';
+import { QRCodeSVG } from 'qrcode.react';
+import type { LinkQrState } from '../hooks/useAuth';
 
 interface LinkTelegramModalProps {
   onSendCode: (phone: string) => Promise<{
@@ -20,13 +22,16 @@ interface LinkTelegramModalProps {
     data: { requiresPassword?: boolean; tempToken?: string } | null;
   }>;
   onVerify2FA: (password: string, tempToken: string) => Promise<{ error: { message: string } | null }>;
+  onQrStart: () => Promise<{ id: string; url: string } | { error: string }>;
+  onQrWait: (id: string, url: string) => Promise<LinkQrState>;
+  onQrCancel: (id: string) => void;
   onSuccess?: () => void;
   /** Linking again because Secure uploads wait on it: how many wait. Unset = a first link. */
   waiting?: number;
   onClose: () => void;
 }
 
-type Step = 'phone' | 'code' | '2fa' | 'done';
+type Step = 'qr' | 'phone' | 'code' | '2fa' | 'done';
 
 const CODE_LENGTH = 5;
 const digits = (s: string) => s.replace(/\D/g, '');
@@ -59,11 +64,16 @@ function guessCallingCode(): string {
   return '91';
 }
 
-export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2FA, onSuccess, waiting, onClose }: LinkTelegramModalProps) {
+export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2FA, onQrStart, onQrWait, onQrCancel, onSuccess, waiting, onClose }: LinkTelegramModalProps) {
   const again = waiting !== undefined;
   const waitingFiles = waiting === 1 ? '1 file is' : `${(waiting ?? 0).toLocaleString()} files are`;
   const dark = useIsDark();
-  const [step, setStep] = useState<Step>('phone');
+  // A phone can't scan its own screen: it starts with the number, everything else with the code.
+  const [step, setStep] = useState<Step>(() => (window.matchMedia?.('(pointer: coarse)').matches ? 'phone' : 'qr'));
+  const [byQr, setByQr] = useState(step === 'qr');
+  const [qrUrl, setQrUrl] = useState('');
+  const [qrScanned, setQrScanned] = useState(false);
+  const [qrTry, setQrTry] = useState(0);
   const [needs2FA, setNeeds2FA] = useState(false);
   const [cc, setCc] = useState(guessCallingCode);
   const [num, setNum] = useState('');
@@ -81,20 +91,58 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
   const doneTimer = useRef<ReturnType<typeof setTimeout>>();
 
   // First render only (see focusSoon).
-  useEffect(() => focusSoon(() => (cc ? numRef : ccRef).current), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => (step === 'phone' ? focusSoon(() => (cc ? numRef : ccRef).current) : undefined), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => clearTimeout(doneTimer.current), []);
 
   const phone = `+${cc}${digits(num)}`;
   const phoneValid = !!cc && cc.length + digits(num).length >= 8;
   const prettyPhone = `+${cc} ${num.trim()}`;
-  const labels = needs2FA ? ['Phone', 'Code', 'Password'] : ['Phone', 'Code'];
-  const stepNumber = step === 'phone' ? 1 : step === 'code' ? 2 : step === '2fa' ? 3 : labels.length + 1;
+  const labels = byQr ? ['Scan', 'Password'] : needs2FA ? ['Phone', 'Code', 'Password'] : ['Phone', 'Code'];
+  const stepNumber = step === 'phone' ? 1 : step === 'code' ? 2 : step === '2fa' ? labels.length : labels.length + 1;
 
   const finish = () => {
     setStep('done');
     setError('');
     onSuccess?.();
     doneTimer.current = setTimeout(onClose, 1500);
+  };
+
+  // Keep a fresh code on screen until it is scanned, the dialog closes or the number is used instead.
+  useEffect(() => {
+    if (step !== 'qr') return;
+    let live = true, id = '';
+    setQrUrl(''); setQrScanned(false); setError('');
+    const run = async () => {
+      const started = await onQrStart();
+      if ('error' in started) { if (live) setError(started.error); return; }
+      id = started.id;
+      if (!live) { onQrCancel(id); return; }
+      let url = started.url;
+      setQrUrl(url);
+      for (let offline = 0; live && offline < 6;) {
+        const r = await onQrWait(id, url);
+        if (!live) return;
+        if (r.state === 'offline') { offline++; await new Promise((ok) => setTimeout(ok, 2500)); continue; }
+        offline = 0;
+        if (r.state === 'waiting') { url = r.url; setQrUrl(url); }
+        else if (r.state === 'linking') setQrScanned(true);
+        else if (r.state === 'linked') { finish(); return; }
+        else if (r.state === 'password') { setTempToken(r.tempToken); setNeeds2FA(true); setStep('2fa'); return; }
+        else { setQrUrl(''); setQrScanned(false); setError(r.state === 'failed' ? r.error : 'That code expired. Get a new one to go on.'); return; }
+      }
+      if (live) { setQrUrl(''); setError("Couldn't reach VoidBox. Check your connection and get a new code."); }
+    };
+    // A moment's delay: switching back and forth must not leave two attempts racing.
+    const timer = setTimeout(() => void run(), 60);
+    return () => { live = false; clearTimeout(timer); if (id) onQrCancel(id); };
+  }, [step, qrTry]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const switchTo = (next: 'qr' | 'phone') => {
+    setByQr(next === 'qr');
+    setNeeds2FA(false);
+    setError('');
+    setStep(next);
+    if (next === 'phone') focusSoon(() => (cc ? numRef : ccRef).current);
   };
 
   const onPhonePaste = (e: ClipboardEvent<HTMLInputElement>) => {
@@ -171,7 +219,7 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
 
   const spinner = <span className="vbm-spin" aria-hidden="true" />;
 
-  const steps = (
+  const steps = byQr && !needs2FA ? null : (
     <Stepper step={stepNumber} showFooter={false} frame={false} width="100%" linear transition="none" disableStepIndicators theme={dark ? 'dark' : 'light'} className="vbm-steps">
       {labels.map((label) => <GuideStep key={label} title={label} />)}
     </Stepper>
@@ -201,6 +249,26 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
       </div>
       {steps}
       <div className="vbm-sep" />
+
+      {step === 'qr' && (
+        <div className="vbm-stack">
+          <div className="vbm-qr" aria-busy={!qrUrl && !error}>
+            <div className="vbm-qr-code">
+              {qrUrl && <QRCodeSVG value={qrUrl} size={188} level="M" bgColor="#ffffff" fgColor="#111111" title="Telegram login code" style={{ opacity: qrScanned ? .12 : 1 }} />}
+              {(qrScanned || (!qrUrl && !error)) && <span className="vbm-qr-busy">{spinner}</span>}
+              {!qrUrl && error && <button type="button" className="vbm-btn vbm-qr-new" onClick={() => setQrTry((n) => n + 1)}>New code</button>}
+            </div>
+            <ol className="vbm-qr-how">
+              <li>Open Telegram on your phone</li>
+              <li>Go to <b>Settings</b>, then <b>Devices</b></li>
+              <li>Tap <b>Link Desktop Device</b> and point it at this code</li>
+            </ol>
+          </div>
+          <div role="status" className="empty:hidden">{qrScanned && <p className="vbm-sub text-center">Scanned. Linking your account…</p>}</div>
+          {error && <FieldError center>{error}</FieldError>}
+          <button type="button" className="vbm-btn full" onClick={() => switchTo('phone')} disabled={qrScanned}><Phone size={15} />Use my phone number</button>
+        </div>
+      )}
 
       {step === 'phone' && (
         <form className="vbm-stack" onSubmit={(e) => void sendCode(e)} noValidate>
@@ -256,6 +324,7 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
           <PrimaryAction type="submit" className="vbm-primary" disabled={loading || !phoneValid}>
             {loading ? <>{spinner}Sending code…</> : 'Send code'}
           </PrimaryAction>
+          <button type="button" className="vbm-btn full" onClick={() => switchTo('qr')} disabled={loading}><QrCode size={15} />Scan a QR code instead</button>
         </form>
       )}
 
