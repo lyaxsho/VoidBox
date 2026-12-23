@@ -207,7 +207,7 @@ export function SectionTabs({ tab, onTab, notes }: { tab: PreviewTab; onTab: (t:
   );
 }
 
-/** Label/value rows of the Details tab. `action` renders after the value (e.g. "Change" for Expires). */
+/** Label/value rows of the Details tab. `action` renders after the value (e.g. "Change" for Deletes). */
 export function InfoList({ rows }: { rows: { label: string; value: React.ReactNode; action?: React.ReactNode }[] }) {
   return (
     <dl className="mt-2.5">

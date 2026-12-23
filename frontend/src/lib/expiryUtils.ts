@@ -13,11 +13,17 @@ export const EXPIRY_PRESETS: ExpiryPreset[] = [
   { label: 'Custom', value: 'custom', ms: null }
 ];
 
-export function getMinDateTimeString(): string {
-  const d = new Date();
+/** The same choices in full words. A file is "deleted" at a time; "expires" is said of links only. */
+export const EXPIRY_WORDS: Record<ExpiryPreset['value'], string> = { none: 'Never', '15m': '15 minutes', '1h': '1 hour', '1d': '1 day', '7d': '7 days', '30d': '30 days', custom: 'On a date' };
+
+/** A date as a datetime-local field wants it (local time, to the minute). */
+export function toDateTimeField(date: string | Date): string {
+  const d = new Date(date);
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
   return d.toISOString().slice(0, 16);
 }
+
+export const getMinDateTimeString = () => toDateTimeField(new Date());
 
 export function computeExpiryAt(
   selectedPreset: 'none' | '15m' | '1h' | '1d' | '7d' | '30d' | 'custom',

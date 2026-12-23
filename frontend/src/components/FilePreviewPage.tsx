@@ -18,7 +18,7 @@ import { useToast } from './Toast';
 import EncryptedGate from './EncryptedGate';
 import { useVault, useVaultEntry } from '../lib/vault';
 import type { User } from '../hooks/useAuth';
-import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
+import { EXPIRY_PRESETS, EXPIRY_WORDS, computeExpiryAt, getMinDateTimeString, toDateTimeField, type ExpiryPreset } from '../lib/expiryUtils';
 import { formatSize } from './DropsList';
 
 const PdfPreview = lazy(() => import('./PdfPreview'));
@@ -873,7 +873,11 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       setSaving(false);
     }
   }
+  /** The editor opens on what the file has now, so saving it untouched changes nothing. */
+  const currentExpiry = { choice: (fileInfo?.expiry_at ? 'custom' : 'none') as ExpiryPreset['value'], date: fileInfo?.expiry_at ? toDateTimeField(fileInfo.expiry_at) : '' };
+  const expiryUntouched = expiryChoice === currentExpiry.choice && (expiryChoice !== 'custom' || expiryDate === currentExpiry.date);
   async function saveExpiry() {
+    if (expiryUntouched) return;
     const expiry = computeExpiryAt(expiryChoice, expiryDate) ?? null;
     const response = await fetch(`${BASE_URL}/mydrops/${encodeURIComponent(slug)}/expiry`, {
       method: 'PATCH',
@@ -886,7 +890,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     setFileInfo((info: any) => ({ ...info, expiry_at: result.expiry_at }));
     onRefresh?.();
   }
-  const invalidCustomExpiry = expiryChoice === 'custom' && !(new Date(expiryDate).getTime() > Date.now());
+  const invalidCustomExpiry = !expiryUntouched && expiryChoice === 'custom' && !(new Date(expiryDate).getTime() > Date.now());
 
   async function rename(next: string) {
     if (!onUpdateFile) return;
@@ -944,19 +948,26 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     ? <RenameField name={fileName} onSave={(next) => void rename(next)} onCancel={() => setRenaming(false)} />
     : <PreviewTitle name={fileName} />;
   const expiryEditor = editor === 'expiry' ? (
-    <form className="vb-glass rounded-2xl p-3 mt-2 space-y-2 max-w-[420px]" onSubmit={(e) => { e.preventDefault(); if (!invalidCustomExpiry) void saveDetails(saveExpiry); }}
+    <form className="vb-glass rounded-2xl p-3.5 mt-2 space-y-2 max-w-[420px]" onSubmit={(e) => { e.preventDefault(); if (!invalidCustomExpiry) void saveDetails(saveExpiry); }}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setEditor(null); } }}>
-      <label className="block text-xs font-medium">Delete after
+      <label className="block text-[12.5px] text-black/60 dark:text-white/60">Delete this file
         <select className="vb-field mt-1" value={expiryChoice} onChange={(e) => setExpiryChoice(e.target.value as ExpiryPreset['value'])}>
           <option value="none">Never</option>
-          {EXPIRY_PRESETS.map((preset) => <option key={preset.value} value={preset.value}>{preset.label}</option>)}
+          {EXPIRY_PRESETS.map((preset) => <option key={preset.value} value={preset.value}>{preset.value === 'custom' ? '' : 'In '}{EXPIRY_WORDS[preset.value]}</option>)}
         </select>
       </label>
-      {expiryChoice === 'custom' && <input aria-label="Custom expiry" type="datetime-local" className="vb-field" min={getMinDateTimeString()} value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />}
-      <button className="vb-primary" disabled={saving || invalidCustomExpiry}>Save expiry</button>
+      {expiryChoice === 'custom' && <input aria-label="Delete on" type="datetime-local" className="vb-field" min={getMinDateTimeString()} value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />}
+      <p className="text-[12.5px] leading-snug text-black/55 dark:text-white/55">The file goes for everyone, and its links stop working. To end only a link, open Sharing.</p>
+      <div className="flex justify-end gap-2 pt-1.5">
+        <button type="button" onClick={() => setEditor(null)} className="h-10 px-4 rounded-xl border border-black/12 dark:border-white/12 text-[13.5px] font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.06]">Cancel</button>
+        <button type="submit" disabled={saving || invalidCustomExpiry} className="h-10 px-5 rounded-full text-[13.5px] font-semibold text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105 disabled:opacity-50">{saving ? 'Saving…' : 'Save'}</button>
+      </div>
     </form>
   ) : null;
-  const changeExpiry = canEdit ? () => setEditor(editor === 'expiry' ? null : 'expiry') : undefined;
+  const changeExpiry = canEdit ? () => {
+    setExpiryChoice(currentExpiry.choice); setExpiryDate(currentExpiry.date);
+    setEditor(editor === 'expiry' ? null : 'expiry');
+  } : undefined;
   const sizeText = formatSize(fileInfo?.size ?? file.size);
   const addedText = fileInfo?.created_at ? dateTime(fileInfo.created_at) : '—';
   const expiresText = fileInfo?.expiry_at ? dateTime(fileInfo.expiry_at) : 'Never';
@@ -1233,7 +1244,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                   { label: 'Size', value: sizeText },
                   { label: 'Added', value: addedText },
                   { label: 'Stored', value: isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel' },
-                  { label: 'Expires', value: expiresText, action: changeExpiry && <button type="button" onClick={changeExpiry} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Change</button> },
+                  { label: 'Deletes', value: expiresText, action: changeExpiry && <button type="button" onClick={changeExpiry} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Change</button> },
                   ...extraRows,
                 ]} />
                 {expiryEditor}

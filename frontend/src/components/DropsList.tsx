@@ -206,7 +206,7 @@ const DropsList: React.FC<Props> = (p) => {
     <div className="overflow-x-auto -mx-2 px-2 pb-24">
       <div className="min-w-0 md:min-w-[860px] flex flex-col gap-1">
         <div className="hidden md:grid grid-cols-[28px_minmax(0,2.6fr)_80px_110px_110px_110px_90px_110px_36px] items-center gap-4 px-4 py-2 text-[12.5px] text-neutral-600 dark:text-neutral-400">
-          <span /><span>Name</span><span>Type</span><span>Access</span><span>Stored</span><span>Expires</span><span>Size</span><span>Added</span><span />
+          <span /><span>Name</span><span>Type</span><span>Access</span><span>Stored</span><span>Deletes</span><span>Size</span><span>Added</span><span />
         </div>
         <VaultRows items={p.files} rowKey={f => f.slug || f.id} render={f => {
           const slug = f.slug || f.id;

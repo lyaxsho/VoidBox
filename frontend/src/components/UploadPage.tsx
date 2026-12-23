@@ -23,14 +23,14 @@ import { PageType } from '../types';
 import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL, authHeader, type UploadResponse } from '../lib/api';
 import { getTransfers, openTransfers, publishUploads, setUploadActions, takeSaved, useTransferSummary, type UploadRow } from '../lib/transfers';
 import { uploadResumable, ResumableUnsupported, forgetResumable, discardResumable, markReceived, unfinishedUploads } from '../lib/resumableUpload';
-import { EXPIRY_PRESETS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
+import { EXPIRY_PRESETS, EXPIRY_WORDS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import type { User } from '../hooks/useAuth';
 import { useToast } from './Toast';
 import { getDupMode, setDupMode, knownSizes, hashFile, lookupDuplicate, copyDrop, type DupMatch, type DupMode } from '../lib/organize';
 
 const expiryChoices: ExpiryPreset[] = [
   { label: 'Never', value: 'none', ms: null },
-  ...EXPIRY_PRESETS.map((choice) => ({ ...choice, label: ({ '1h': '1 hour', '1d': '1 day', '7d': '7 days', '30d': '30 days' } as Record<string, string>)[choice.value] ?? choice.label })),
+  ...EXPIRY_PRESETS.map((choice) => ({ ...choice, label: EXPIRY_WORDS[choice.value] })),
 ];
 
 interface UploadPageProps {
@@ -1548,15 +1548,15 @@ const UploadPage: React.FC<UploadPageProps> = ({
             <div className={`${panel} px-[18px] py-3.5 flex flex-col justify-center gap-3 lg:grow`}>
               <div className="flex items-center gap-3">
                 <Calendar size={18} />
-                <span className="font-medium text-[15.5px]">Delete after</span>
+                <span className="font-medium text-[15.5px]">Delete files after</span>
                 <div className="ml-auto relative">
-                  <GlideSelect ariaLabel="Delete after" value={selectedPreset} options={expiryChoices}
+                  <GlideSelect ariaLabel="Delete files after" value={selectedPreset} options={expiryChoices}
                     onChange={(value) => setSelectedPreset(value as typeof selectedPreset)} disabled={isUploading}
                     align="right" surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
                 </div>
               </div>
               {selectedPreset === 'custom' && (
-                <input aria-label="Custom expiry" type="datetime-local" value={customExpiryDate} min={getMinDateTimeString()}
+                <input aria-label="Delete on" type="datetime-local" value={customExpiryDate} min={getMinDateTimeString()}
                   onChange={(e) => setCustomExpiryDate(e.target.value)} className="vb-field" />
               )}
             </div>

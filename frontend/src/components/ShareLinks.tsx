@@ -57,14 +57,14 @@ export function LinkForm({ initial, busy, onSubmit, onCancel, submitLabel }: {
     <form className="vbl-form" onSubmit={submit}>
       <label className="vbm-label" htmlFor="vbl-label">Label (optional)</label>
       <div className="vbm-field"><input id="vbl-label" value={label} maxLength={60} placeholder="e.g. Client review" onChange={(e) => setLabel(e.target.value)} autoFocus /></div>
-      <span className="vbm-label mt-3">Expires</span>
-      <div className="vbl-seg" role="radiogroup" aria-label="Expires">
+      <span className="vbm-label mt-3">Link expires</span>
+      <div className="vbl-seg" role="radiogroup" aria-label="Link expires">
         {initial && <button type="button" role="radio" aria-checked={preset === 'keep'} className={preset === 'keep' ? 'on' : ''} onClick={() => setPreset('keep')}>Keep · {shortWhen(initial.expires_at)}</button>}
         {PRESETS.map(([t, d]) => (
           <button key={t} type="button" role="radio" aria-checked={preset === d} className={preset === d ? 'on' : ''} onClick={() => setPreset(d)}>{t}</button>
         ))}
       </div>
-      {preset === null && <div className="vbm-field mt-2"><input type="datetime-local" aria-label="Custom expiry" value={custom} onChange={(e) => setCustom(e.target.value)} /></div>}
+      {preset === null && <div className="vbm-field mt-2"><input type="datetime-local" aria-label="Link expires on" value={custom} onChange={(e) => setCustom(e.target.value)} /></div>}
       <label className="vbl-check mt-3"><input type="checkbox" checked={pwOn} onChange={(e) => setPwOn(e.target.checked)} />Require a password</label>
       {pwOn && (
         <div className="vbm-field mt-2"><Lock size={16} />

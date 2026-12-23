@@ -75,7 +75,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
     ['Size', dropSize(file)],
     ['Uploaded', relativeTime(file.created_at || file.uploadedAt)],
     ['Stored', file.storage_mode === 'secure' ? 'Secure' : 'Standard'],
-    ['Expires', exp.text],
+    ['Deletes', exp.text],
     ['Folder', folderPath || 'My Drops'],
   ];
   const isAudio = kindWord === 'audio';

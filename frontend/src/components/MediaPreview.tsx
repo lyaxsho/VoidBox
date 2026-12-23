@@ -500,7 +500,7 @@ const MediaPreview: React.FC<Props> = (p) => {
               ...(file.media?.vc ? [{ label: 'Video', value: [mediaCodec(file.media.vc), file.media.hdr ? 'HDR' : 'SDR', file.media.fps ? `${file.media.fps} fps` : ''].filter(Boolean).join(' · ') }] : []),
               ...(file.media?.ac || engine.tracks?.audio[0] ? [{ label: 'Audio', value: [mediaCodec(file.media?.ac || engine.tracks?.audio[0]?.codec), channelsLabel(file.media?.ch || engine.tracks?.audio[0]?.channels)].filter(Boolean).join(' · ') }] : []),
               { label: 'Stored', value: p.isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel' },
-              { label: 'Expires', value: p.expiresText, action: p.onChangeExpiry && <button type="button" onClick={p.onChangeExpiry} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Change</button> },
+              { label: 'Deletes', value: p.expiresText, action: p.onChangeExpiry && <button type="button" onClick={p.onChangeExpiry} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Change</button> },
               ...(p.extraRows ?? []),
             ]} />
             {p.expiryEditor}

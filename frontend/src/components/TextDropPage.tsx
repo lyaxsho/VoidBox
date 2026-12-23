@@ -4,7 +4,7 @@ import { motion } from 'framer-motion';
 import { Clock } from './icons';
 import { PageType } from '../types';
 import { uploadNote } from '../lib/api';
-import { EXPIRY_PRESETS as presets, getMinDateTimeString } from '../lib/expiryUtils';
+import { EXPIRY_PRESETS as presets, EXPIRY_WORDS, getMinDateTimeString } from '../lib/expiryUtils';
 
 interface TextDropPageProps {
   onPageChange: (page: PageType) => void;
@@ -167,7 +167,7 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
             <div className={`${panel} p-[18px] flex flex-col gap-3`}>
               <div className="flex items-center gap-3">
                 <Clock size={18} />
-                <span className="font-medium text-[15.5px]">Delete after</span>
+                <span className="font-medium text-[15.5px]">Delete note after</span>
                 {showExpiryInput && (
                   <button type="button" className="ml-auto text-[13px] text-black/55 dark:text-white/55 hover:text-black dark:hover:text-white"
                     onClick={() => { setShowExpiryInput(false); setSelectedPreset('none'); setCustomExpiryDate(''); }}>Keep forever</button>
@@ -176,7 +176,7 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
               {!showExpiryInput ? (
                 <button type="button" onClick={() => { setShowExpiryInput(true); handlePresetClick('7d'); }}
                   className="self-start h-9 px-3.5 rounded-full border border-black/12 dark:border-white/12 text-[13.5px] text-black/75 dark:text-white/80 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]">
-                  Never · add expiry
+                  Never · choose a time
                 </button>
               ) : (
                 <div className="flex flex-wrap gap-2">
@@ -185,13 +185,13 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ onPageChange, onFileAdd, us
                       className={`h-9 px-3.5 rounded-full border text-[13.5px] transition-colors ${selectedPreset === preset.value
                         ? 'border-[#cfc9ff]/50 bg-gradient-to-b from-[#cfc9ff]/[0.22] to-[#cfc9ff]/[0.06] text-black dark:text-white'
                         : 'border-black/10 dark:border-white/10 text-black/70 dark:text-white/70 hover:text-black dark:hover:text-white'}`}>
-                      {preset.label}
+                      {EXPIRY_WORDS[preset.value]}
                     </button>
                   ))}
                 </div>
               )}
               {showExpiryInput && selectedPreset === 'custom' && (
-                <input type="datetime-local" aria-label="Custom expiry" value={customExpiryDate} min={getMinDateTimeString()}
+                <input type="datetime-local" aria-label="Delete on" value={customExpiryDate} min={getMinDateTimeString()}
                   onChange={(e) => setCustomExpiryDate(e.target.value)}
                   className="h-11 rounded-[13px] border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] px-3.5 text-[14px]" />
               )}
