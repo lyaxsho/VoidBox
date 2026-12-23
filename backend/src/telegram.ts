@@ -430,12 +430,15 @@ class RateLimiter {
 // ── Reused download connections ────────────────────────────────────────────────
 // Opening senders costs ~0.25-1 s, and a video player sends a Range request per buffer/seek, so
 // senders are pooled per client + DC and closed after a quiet minute.
-interface SenderPool { ready: Promise<any[]>; users: number; timer?: ReturnType<typeof setTimeout> }
+interface SenderPool { opened: Promise<any>[]; users: number; dropped?: boolean; timer?: ReturnType<typeof setTimeout> }
 const senderPools = new WeakMap<TelegramClient, Map<number, SenderPool>>();
 const POOL_IDLE_MS = 60_000;
 
 const GETFILE_TIMEOUT = 'GETFILE_TIMEOUT';
 const GETFILE_TIMEOUT_MS = 20_000;
+/** An answer this small normally takes well under a second: after this long the connection is taken for dead. */
+const SMALL_ANSWER = 1024 * 1024;
+const SMALL_TIMEOUT_MS = 5_000;
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout;
   return Promise.race([
@@ -444,44 +447,48 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   ]).finally(() => clearTimeout(timer));
 }
 
+/** Opens only as many connections as asked for (one after another), so a small file waits for one. */
 async function borrowSenders(client: TelegramClient, dcId: number, count: number) {
   let byDc = senderPools.get(client);
   if (!byDc) { byDc = new Map(); senderPools.set(client, byDc); }
-  let pool = byDc.get(dcId);
-  if (!pool) {
-    const made: SenderPool = {
-      users: 0,
-      ready: (async () => {
-        const senders: any[] = [];
-        for (let i = 0; i < count; i++) {
-          const sender = (client as any)._createExportedSender(dcId);
-          await (client as any)._connectSender(sender, dcId);
-          senders.push(sender);
-        }
-        return senders;
-      })(),
-    };
-    made.ready.catch(() => { if (byDc!.get(dcId) === made) byDc!.delete(dcId); });
-    byDc.set(dcId, made);
-    pool = made;
-  }
-  const p = pool;
+  const p: SenderPool = byDc.get(dcId) ?? { opened: [], users: 0 };
+  byDc.set(dcId, p);
+  const open = async (after?: Promise<any>) => {
+    await after;
+    const sender = (client as any)._createExportedSender(dcId);
+    await (client as any)._connectSender(sender, dcId);
+    return sender;
+  };
+  while (p.opened.length < count) p.opened.push(open(p.opened.at(-1)));
   p.users++;
   if (p.timer) { clearTimeout(p.timer); p.timer = undefined; }
-  const close = () => {
-    if (byDc!.get(dcId) === p) byDc!.delete(dcId);
-    p.ready.then((ss) => ss.forEach((x) => x.disconnect().catch(() => {}))).catch(() => {});
+  // New downloads get fresh connections at once; ones still using these are not cut off.
+  const drop = () => { p.dropped = true; if (byDc!.get(dcId) === p) byDc!.delete(dcId); };
+  const close = () => { drop(); p.opened.forEach((o) => o.then((x) => x.disconnect()).catch(() => {})); };
+  let released = false;
+  const release = (broken = false) => {
+    if (released) return;
+    released = true;
+    p.users--;
+    if (broken) drop();
+    if (p.users > 0) return;
+    if (p.dropped) close(); else p.timer = setTimeout(close, POOL_IDLE_MS);
   };
-  let senders: any[];
-  try { senders = await p.ready; } catch (err) { p.users--; throw err; }
-  return {
-    senders: senders.slice(0, count),
-    release(broken = false) {
-      p.users--;
-      if (broken) return close();
-      if (p.users === 0) p.timer = setTimeout(close, POOL_IDLE_MS);
-    },
-  };
+  try { return { senders: await withTimeout(Promise.all(p.opened.slice(0, count)), GETFILE_TIMEOUT_MS), release, drop }; }
+  catch (err) { release(true); throw err; }
+}
+
+/** The lookup is tiny. No answer means the main connection died quietly (GramJS needs up to ~40 s to
+ *  notice): reconnect it, which also re-sends whatever was waiting on it, and ask once more. */
+async function lookUpMessage(client: TelegramClient, channelId: number, messageId: number) {
+  const first = getChannelMessage(client, channelId, messageId);
+  try { return await withTimeout(first, SMALL_TIMEOUT_MS); }
+  catch (err: any) {
+    if (err?.message !== GETFILE_TIMEOUT) throw err;
+    console.warn('[download] Telegram did not answer a file lookup: reconnecting');
+    (client as any)._sender?.reconnect?.();
+    return withTimeout(Promise.race([first, getChannelMessage(client, channelId, messageId)]), GETFILE_TIMEOUT_MS);
+  }
 }
 
 // Message lookups are cached briefly: every Range request needs the file location.
@@ -493,7 +500,7 @@ async function cachedChannelMessage(client: TelegramClient, channelId: number, m
   const key = `${channelId}:${messageId}`;
   const hit = m.get(key);
   if (!fresh && hit && Date.now() - hit.at < MESSAGE_TTL_MS) return hit.msg;
-  const msg = await getChannelMessage(client, channelId, messageId);
+  const msg = await lookUpMessage(client, channelId, messageId);
   if (m.size > 500) m.clear();
   m.set(key, { msg, at: Date.now() });
   return msg;
@@ -560,6 +567,7 @@ export async function streamFileToResponse(
 
   let senders: any[] = [];
   let releaseSenders: (broken?: boolean) => void = () => {};
+  let dropSenders = () => {};
   const completedChunks = new Map<number, Buffer>();
   let nextBlockToWrite = firstBlock;
   let isWriting = false;
@@ -636,7 +644,17 @@ export async function streamFileToResponse(
   let windowWaiters: (() => void)[] = [];
   const wakeWindow = () => { const w = windowWaiters; windowWaiters = []; w.forEach((fn) => fn()); };
 
-  async function worker(sender: any) {
+  // One silent connection must not fail the download: its requests go on over fresh ones, once.
+  let renewed: Promise<any[]> | null = null;
+  const renew = () => renewed ??= (async () => {
+    dropSenders();
+    const again = await borrowSenders(client, targetDcId, concurrency), old = releaseSenders;
+    releaseSenders = (broken) => { old(true); again.release(broken); };
+    return again.senders;
+  })();
+
+  async function worker(sender: any, n: number) {
+    let fresh = false;
     while (nextIndexToDownload < blockIndices.length && !aborted) {
       const blockIdx = blockIndices[nextIndexToDownload++];
       const offset = blockIdx * CHUNK_SIZE;
@@ -651,6 +669,7 @@ export async function streamFileToResponse(
       try {
         let retries = 5;
         let chunkBytes: Buffer | null = null;
+        const small = fileSize <= SMALL_ANSWER;
         while (retries > 0 && !aborted) {
           try {
             const resObj = await withTimeout(client.invokeWithSender(
@@ -660,13 +679,18 @@ export async function streamFileToResponse(
                 limit: CHUNK_SIZE,
               }),
               sender
-            ), GETFILE_TIMEOUT_MS) as any;
+            ), small && !fresh ? SMALL_TIMEOUT_MS : GETFILE_TIMEOUT_MS) as any;
             chunkBytes = resObj.bytes;
             break;
           } catch (err: any) {
             retries--;
-            // A silent dead connection (idle TCP dropped by the network) never answers: give up on it,
-            // so the pool is dropped and the browser's retry gets fresh connections.
+            // A silent dead connection (idle TCP dropped by the network) never answers: leave it, and
+            // give up only when a fresh one doesn't answer either.
+            if (err?.message === GETFILE_TIMEOUT && !fresh && !aborted) {
+              sender = (await renew())[n];
+              fresh = true;
+              continue;
+            }
             if (retries === 0 || err?.message === GETFILE_TIMEOUT) throw err;
             if (/FILE_REFERENCE/.test(err?.message || '')) {
               // Cached message is stale: fetch a fresh file reference.
@@ -696,18 +720,18 @@ export async function streamFileToResponse(
 
   try {
     // 1. Borrow pooled senders (TCP connections), opened once per client + DC
-    const maxConcurrency = Math.max(envConcurrency, 1);
-    const borrowed = await borrowSenders(client, targetDcId, maxConcurrency);
-    senders = borrowed.senders.slice(0, concurrency);
+    const borrowed = await borrowSenders(client, targetDcId, concurrency);
+    senders = borrowed.senders;
     releaseSenders = borrowed.release;
+    dropSenders = borrowed.drop;
 
     if (aborted) {
       throw new Error('Download aborted by client');
     }
 
     // 2. Start workers: inflightPerSender per connection
-    const workerPromises = senders.flatMap((sender) =>
-      Array.from({ length: inflightPerSender }, () => worker(sender)));
+    const workerPromises = senders.flatMap((sender, n) =>
+      Array.from({ length: inflightPerSender }, () => worker(sender, n)));
     await Promise.all(workerPromises);
 
     if (downloadError) {
