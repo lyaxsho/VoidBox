@@ -842,7 +842,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const [starredOnTop, setStarredOnTop] = useStarredOnTop();
   const [smart, setSmart] = useState<SmartView | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const [savedActive, setSavedActive] = useState<{ id: string; name: string } | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(null);
   const savedSearches = useSavedSearches();
 
   // Grid shortcuts (Drive): Esc clears the selection, Delete trashes it, Ctrl/Cmd+A selects all,
@@ -980,7 +980,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scoped, filter, search, sortKey, sortDir, minute, tree, starredOnTop, smart, tagFilter, dupes]);
-  const clearViews = () => { setSmart(null); setTagFilter(null); setSavedActive(null); };
+  const clearViews = () => { setSmart(null); setTagFilter(null); setSavedId(null); };
+  const clearSaved = () => { setSearchInput(''); setFilter('all'); clearViews(); };
   const pickView = (p: ViewsPick) => {
     if ('smart' in p) {
       clearViews(); setSmart(p.smart);
@@ -989,13 +990,14 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     else {
       const q = p.saved.query;
       clearViews();
-      setSavedActive({ id: p.saved.id, name: p.saved.name });
+      setSavedId(p.saved.id);
       setSearchInput(q.q ?? '');
       setFilter((q.kind as typeof filter) ?? 'all');
       if (q.sort && SORT_KEYS.includes(q.sort as SortKey)) { setSortKey(q.sort as SortKey); setSortDir(q.sort === 'name' || q.sort === 'type' ? 'asc' : 'desc'); }
       if (q.smart) setSmart(q.smart);
       if (q.tags?.[0]) setTagFilter(q.tags[0]);
-      if (q.folder_id !== undefined && tree.byId.has(q.folder_id)) onOpenFolder(q.folder_id);
+      const folder = q.folder_id && tree.byId.has(q.folder_id) ? q.folder_id : null;
+      if (folder !== activeFolder) onOpenFolder(folder);
     }
   };
   const currentQuery: SavedQuery = {
@@ -1003,6 +1005,17 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     ...(tagFilter && { tags: [tagFilter] }), ...(activeFolder && { folder_id: activeFolder }),
     ...(sortKey !== 'date' && { sort: sortKey }), ...(smart && { smart }),
   };
+  // A saved search is "on" only while the page still shows what it keeps (sorting changes nothing in it).
+  const saved = savedSearches.find((s) => s.id === savedId);
+  const savedActive = saved && (saved.query.q ?? '').trim() === (currentQuery.q ?? '') && (saved.query.kind ?? 'all') === filter
+    && saved.query.smart === currentQuery.smart && saved.query.tags?.[0] === currentQuery.tags?.[0]
+    && (saved.query.folder_id && tree.byId.has(saved.query.folder_id) ? saved.query.folder_id : null) === activeFolder ? saved : null;
+  // Deleted while it is on: its filters go with it.
+  const wasOn = useRef(false);
+  useEffect(() => {
+    if (savedId && !saved) { if (wasOn.current) clearSaved(); else setSavedId(null); }
+    wasOn.current = !!savedActive;
+  });
   const describeQuery = [
     currentQuery.q && `“${currentQuery.q}”`, currentQuery.kind && currentQuery.kind[0].toUpperCase() + currentQuery.kind.slice(1),
     currentQuery.smart && SMART_VIEWS.find((v) => v.id === currentQuery.smart)?.label, currentQuery.tags?.[0] && `#${currentQuery.tags[0]}`,
@@ -1321,7 +1334,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
           ))}
           <span aria-hidden="true" className="mx-0.5 hidden h-[22px] w-px shrink-0 self-center bg-black/10 dark:bg-white/10 lg:block" />
           <ViewsMenu counts={smartCounts} saved={savedSearches} tags={topTags} activeLabel={activeView}
-            onPick={pickView} onClear={() => { if (savedActive) { setSearchInput(''); setFilter('all'); } clearViews(); }}
+            onPick={pickView} onClear={savedActive ? clearSaved : clearViews}
             currentQuery={currentQuery} describe={describeQuery} />
           </div>
           <div className="ml-auto flex items-center gap-2">

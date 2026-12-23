@@ -32,16 +32,28 @@ export default function ViewsMenu({ counts, saved, tags, activeLabel, onPick, on
 }) {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** The saved search whose bin was pressed: its row asks before deleting. */
+  const [asking, setAsking] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const askingRef = useRef<string | null>(null);
+  askingRef.current = asking;
+  const focusItem = (id: string) => requestAnimationFrame(() => (root.current?.querySelector<HTMLElement>(`[data-saved="${id}"]`) ?? root.current?.querySelector<HTMLElement>('[role="menuitem"]'))?.focus());
+  const ask = (id: string) => { setFailed(false); setAsking(id); };
+  const keep = () => { const id = askingRef.current; setAsking(null); if (id) focusItem(id); };
+  const remove = async (id: string) => {
+    try { await deleteSavedSearch(id); setAsking(null); focusItem(id); }
+    catch { setFailed(true); }
+  };
   const root = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open) { setAsking(null); return; }
     const down = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); btn.current?.focus(); } };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { if (askingRef.current) { keep(); return; } setOpen(false); btn.current?.focus(); } };
     document.addEventListener('pointerdown', down);
     document.addEventListener('keydown', key);
-    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus());
-    return () => { document.removeEventListener('pointerdown', down); document.removeEventListener('keydown', key); };
+    const frame = requestAnimationFrame(() => { if (!askingRef.current) root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus(); });
+    return () => { cancelAnimationFrame(frame); document.removeEventListener('pointerdown', down); document.removeEventListener('keydown', key); };
   }, [open]);
   const move = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -72,7 +84,7 @@ export default function ViewsMenu({ counts, saved, tags, activeLabel, onPick, on
         </button>
         {open && (
           <div role="menu" aria-label="Views" onKeyDown={move}
-            className="vb-glass-strong absolute left-0 top-[calc(100%+8px)] z-50 w-[300px] max-w-[calc(100vw-2.5rem)] max-h-[min(70vh,560px)] overflow-y-auto rounded-[16px] p-1.5 shadow-[0_24px_60px_rgba(0,0,0,.45)]">
+            className="vb-glass-strong absolute left-0 top-[calc(100%+8px)] z-50 w-[330px] max-w-[calc(100vw-2.5rem)] max-h-[min(70vh,560px)] overflow-y-auto rounded-[16px] p-1.5 shadow-[0_24px_60px_rgba(0,0,0,.45)]">
             <div className={head}>Smart views</div>
             {SMART_VIEWS.map((v) => {
               const I = SMART_ICON[v.id];
@@ -86,13 +98,20 @@ export default function ViewsMenu({ counts, saved, tags, activeLabel, onPick, on
             {saved.length > 0 && <>
               <div role="separator" className="my-1 h-px bg-black/[0.08] dark:bg-white/[0.1]" />
               <div className={head}>Saved searches</div>
-              {saved.map((s) => (
+              {saved.map((s) => asking === s.id ? (
+                <div key={`ask-${s.id}`} role="group" aria-label={`Delete saved search ${s.name}?`} className="flex items-center gap-2 rounded-[10px] bg-black/[0.05] px-2.5 py-2 text-[13.5px] text-black/80 dark:bg-white/[0.08] dark:text-white/85">
+                  <span className="min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]"><span className="line-clamp-2">Delete “{s.name}”?</span>
+                    <span className="block text-[12px] text-black/50 dark:text-white/50" role={failed ? 'alert' : undefined}>{failed ? 'Couldn’t delete it. Try again.' : 'Your files stay.'}</span></span>
+                  <button type="button" autoFocus onClick={keep} className="h-8 flex-none rounded-[10px] border border-black/15 px-3 text-[12.5px] font-medium hover:bg-black/[0.04] dark:border-white/[0.14] dark:hover:bg-white/[0.06]">Keep</button>
+                  <button type="button" onClick={() => void remove(s.id)} className="h-8 flex-none rounded-[10px] bg-[#d92d20] px-3 text-[12.5px] font-medium text-white hover:bg-[#c0271b]">Delete</button>
+                </div>
+              ) : (
                 <div key={s.id} className="group flex items-center">
-                  <button type="button" role="menuitem" tabIndex={-1} className={item} onClick={() => pick({ saved: s })} title={s.name}>
+                  <button type="button" role="menuitem" data-saved={s.id} tabIndex={-1} className={item} onClick={() => pick({ saved: s })} title={s.name}>
                     <Bookmark size={16} /><span className="min-w-0 flex-1 truncate">{s.name}</span>
                   </button>
                   <button type="button" aria-label={`Delete saved search ${s.name}`} title="Delete"
-                    onClick={() => void deleteSavedSearch(s.id).catch(() => {})}
+                    onClick={() => ask(s.id)}
                     className="ml-0.5 grid size-8 flex-none place-items-center rounded-lg text-black/45 opacity-60 hover:bg-black/5 hover:text-[var(--vb-danger,#d92d20)] group-hover:opacity-100 dark:text-white/45 dark:hover:bg-white/10"><Trash2 size={14} /></button>
                 </div>
               ))}
