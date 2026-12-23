@@ -170,6 +170,7 @@ export async function generateThumbnail(file: File): Promise<string | undefined>
 }
 
 export interface UploadResponse {
+  storage_mode?: string;
   bg_upload?: boolean;
   backend?: 'local';
   slug: string;

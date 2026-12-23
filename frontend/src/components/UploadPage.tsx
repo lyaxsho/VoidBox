@@ -131,6 +131,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
     thumbnail?: string;
     thumbnailPending?: boolean;
     slug?: string;
+    /** Stored as Secure or Standard, fixed when it is sent; undefined while waiting (follows the setting). */
+    secure?: boolean;
     error?: string;
     uploadDurationMs?: number; // total time taken for a completed upload
     /** Part of a folder upload (FolderGroup.id). */
@@ -682,7 +684,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   // ── Smart warning for large/slow uploads ──────────────────────────────────
   const getUploadWarning = (item: QueueItem): { msg: string; kind: 'slowspeed' | 'throttle' | 'longtime' } | null => {
     if (item.status !== 'uploading') return null;
-    if (!secureEnabled) return null;
+    if (!item.secure) return null;
 
     const startTime = uploadStartTime;
     if (!startTime || Date.now() - startTime < 8000) return null; // wait 8s before showing any warning
@@ -760,7 +762,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     try {
       const { expiryAt, notes: note } = item.settings ?? {}; // set when the check ran (uploadOne)
       const r = await copyDrop(found.match.slug, { sha256: found.sha256, name: item.file.name, folder_id: item.folderId ?? null, ...(expiryAt && { expiry_at: expiryAt }), ...(note && { notes: note }) });
-      updateItem(item.id, { status: 'done', progress: 100, uploadedBytes: item.file.size, slug: r.slug, checking: undefined, dup: { ...found, outcome: 'instant' }, uploadDurationMs: Date.now() - startMs });
+      updateItem(item.id, { status: 'done', secure: r.storage_mode === 'secure', progress: 100, uploadedBytes: item.file.size, slug: r.slug, checking: undefined, dup: { ...found, outcome: 'instant' }, uploadDurationMs: Date.now() - startMs });
       refreshDropsSoon();
       return true;
     } catch (e) {
@@ -812,7 +814,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     }
     const settings = item.settings!;
     let release: (() => void) | undefined;
-    updateItem(item.id, { settings, folderId: item.folderId, status: 'uploading', error: undefined, waiting: undefined, ...(item.resumable ? {} : { progress: 0, uploadedBytes: 0 }) });
+    updateItem(item.id, { settings, secure: secureEnabled, folderId: item.folderId, status: 'uploading', error: undefined, waiting: undefined, ...(item.resumable ? {} : { progress: 0, uploadedBytes: 0 }) });
     try {
       // A folder made elsewhere a moment ago: know whether it is encrypted before any byte leaves this device.
       if (item.folderId && !getFoldersSnapshot().some((f) => f.id === item.folderId)
@@ -923,6 +925,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         waiting: undefined,
         status: response.bg_upload ? 'processing' : 'done',
         progress: 100, slug: response.slug, uploadDurationMs: durationMs,
+        ...(response.storage_mode && { secure: response.storage_mode === 'secure' }),
         backendTrace: response.bg_upload
           ? ['File received', 'Waiting for Telegram storage']
           : ['File received', response.backend === 'local' ? 'Saved to local storage' : 'Storage confirmed'],
@@ -1125,12 +1128,12 @@ const UploadPage: React.FC<UploadPageProps> = ({
             return;
           }
           if (!response.ok) return;
-          const { tg_upload_status: stage } = await response.json();
+          const { tg_upload_status: stage, storage_mode: mode } = await response.json();
           if (!stage || controller.signal.aborted) return;
           const trace = ['File received', stage === 'pending' ? 'Waiting for Telegram storage' : 'Sending to Telegram storage'];
           if (stage === 'done') trace.push('Storage confirmed');
           if (stage === 'failed') { removed = true; trace.push('Telegram storage failed'); }
-          settle(slug, { backendTrace: trace, held: stage === 'pending' && Boolean(progress?.paused), status: stage === 'done' ? 'done' : stage === 'failed' ? 'error' : 'processing',
+          settle(slug, { backendTrace: trace, ...(mode && { secure: mode === 'secure' }), held: stage === 'pending' && Boolean(progress?.paused), status: stage === 'done' ? 'done' : stage === 'failed' ? 'error' : 'processing',
             error: stage === 'failed' ? 'Telegram storage failed. The drop was not saved.' : undefined });
         } catch { /* Retry observation on the next poll. */ }
       }));
@@ -1654,7 +1657,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                     </div>
                     <span className="flex flex-col gap-0.5 min-w-0">
                       <span className="text-[14px] lg:text-[14.5px] leading-snug line-clamp-2 [overflow-wrap:anywhere] lg:line-clamp-none lg:truncate" title={item.file.name}>{item.file.name}</span>
-                      <span className="text-[12.5px] text-black/50 dark:text-white/50">{formatBytes(item.file.size)} · {secureEnabled ? 'Secure' : 'Standard'}</span>
+                      <span className="text-[12.5px] text-black/50 dark:text-white/50">{formatBytes(item.file.size)} · {item.secure ?? secureEnabled ? 'Secure' : 'Standard'}</span>
                     </span>
                     <div className="col-start-2 col-end-4 lg:col-auto h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${item.file.name} progress`}>
                       <motion.div className={`h-full rounded-full ${item.status === 'error' ? 'bg-danger' : item.held ? 'bg-black/30 dark:bg-white/30' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
