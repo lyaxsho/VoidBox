@@ -1,3 +1,4 @@
+import { engine, entries } from './vault';
 import { BASE_URL, getFileInfo, getDownloadUrl, pdfThumbFromData, textThumbFromString } from './api';
 
 const TTL_MS = 5 * 60 * 1000;
@@ -62,6 +63,13 @@ function authHeaders(): HeadersInit {
 export async function getCachedNoteContent(slug: string): Promise<string> {
   const hit = getEntry(noteContentCache, slug);
   if (hit !== null) return hit;
+  if (entries.has(slug)) { // encrypted: the server can't read it, so the text comes decrypted, first 2 MB
+    const res = await fetch(getDownloadUrl(slug, { preview: true }), entries.get(slug)!.meta.size ? { headers: { Range: `bytes=0-${2 * 1024 * 1024 - 1}` } } : undefined);
+    if (!res.ok) throw new Error('Could not load the text');
+    const text = await res.text();
+    if (entries.has(slug)) setEntry(noteContentCache, slug, text);
+    return text;
+  }
   const res = await fetch(`${BASE_URL}/note-content/${slug}`, { headers: authHeaders() });
   if (!res.ok) throw new Error('Could not load note');
   const text = await res.text();
@@ -72,6 +80,7 @@ export async function getCachedNoteContent(slug: string): Promise<string> {
 export async function getCachedZipList(slug: string): Promise<string[]> {
   const hit = getEntry(zipListCache, slug);
   if (hit) return hit;
+  if (entries.has(slug)) throw new Error('Encrypted: only the browser can read it');
   const res = await fetch(`${BASE_URL}/zip-list/${slug}`, { headers: authHeaders() });
   const data = await res.json();
   const files: string[] = data.files || [];
@@ -83,6 +92,7 @@ export async function getCachedPreviewUrl(slug: string): Promise<string> {
   const hit = getEntry(previewUrlCache, slug, true);
   if (hit) return hit;
 
+  if (entries.has(slug)) await engine().then((e) => e.prepare(slug));
   const url = getDownloadUrl(slug, { preview: true });
   const res = await fetch(url);
   if (!res.ok) throw new Error('Failed to fetch preview data');
@@ -146,6 +156,13 @@ export function clearAllPreviewCache(): void {
     } catch {}
   }
   previewUrlCache.clear();
+}
+
+/** Encrypted folders were locked: drop every preview made from decrypted bytes. */
+export function forgetDecrypted(): void {
+  clearAllPreviewCache();
+  docThumbs.clear();
+  videoPosters.clear();
 }
 
 const videoPosters = new Map<string, Promise<string | undefined>>();
@@ -243,7 +260,8 @@ export function getDocThumb(slug: string, kind: 'pdf' | 'text', size = 0): Promi
   const existing = docThumbs.get(slug);
   if (existing) return existing;
   const work = (async () => {
-    try {
+    const secret = entries.has(slug); // decrypted art never goes to the browser's storage
+    if (!secret) try {
       const stored = sessionStorage.getItem(key);
       if (stored) return stored;
     } catch { /* storage blocked */ }
@@ -271,7 +289,7 @@ export function getDocThumb(slug: string, kind: 'pdf' | 'text', size = 0): Promi
       const timer = setTimeout(() => controller.abort(), 8000);
       try { url = textThumbFromString(await getQuickPreviewText(slug, controller.signal)); } finally { clearTimeout(timer); }
     }
-    if (url) { try { sessionStorage.setItem(key, url); } catch { /* full */ } }
+    if (url && !secret) { try { sessionStorage.setItem(key, url); } catch { /* full */ } }
     return url;
   })().catch(() => undefined);
   docThumbs.set(slug, work);

@@ -6,6 +6,7 @@
  * localStorage, so after a reload, picking or dropping the same file again resumes it.
  */
 import { BASE_URL, type UploadResponse } from './api';
+import type { EncryptedSource } from './vault/crypto';
 
 const CHUNK_BYTES = 8 * 1024 * 1024;
 const STORE_KEY = 'vb-resumable-v1';
@@ -20,6 +21,10 @@ interface Saved { id: string; userId?: string; name: string; size: number; saved
 type FileKey = Pick<File, 'name' | 'size' | 'lastModified'>;
 const fingerprint = (file: FileKey) => `${file.name}|${file.size}|${file.lastModified}`;
 
+/** Encrypted uploads: their key is gone after a reload, so their session is remembered only in this tab. */
+const tabOnly = new Map<string, Saved>();
+const savedFor = (file: FileKey) => tabOnly.get(fingerprint(file)) ?? readAll()[fingerprint(file)];
+
 function readAll(): Record<string, Saved> {
   try {
     const all = JSON.parse(localStorage.getItem(STORE_KEY) || '{}') as Record<string, Saved>;
@@ -33,18 +38,20 @@ function readAll(): Record<string, Saved> {
 function writeAll(all: Record<string, Saved>) {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(all)); } catch { /* storage full or blocked: resume just won't survive a reload */ }
 }
-function remember(file: File, id: string, userId?: string) {
+function remember(file: FileKey, id: string, userId?: string) {
+  if ('read' in file) { tabOnly.set(fingerprint(file), { id, userId, name: file.name, size: file.size, savedAt: Date.now() }); return; }
   const all = readAll();
   all[fingerprint(file)] = { id, userId, name: file.name, size: file.size, savedAt: Date.now() };
   writeAll(all);
 }
 /** Forget the session for this file (it is stored, removed, or gone on the server). */
 export function forgetResumable(file: FileKey) {
+  if (tabOnly.delete(fingerprint(file))) return;
   const all = readAll();
   if (all[fingerprint(file)]) { delete all[fingerprint(file)]; writeAll(all); }
 }
 /** Nothing left to send for this file. Its session stays, so Retry can still finish from the server's copy. */
-export function markReceived(file: File): void {
+export function markReceived(file: FileKey): void {
   const all = readAll();
   const s = all[fingerprint(file)];
   if (s) { s.received = true; writeAll(all); }
@@ -186,9 +193,9 @@ export class ResumableUnsupported extends Error {}
  * every byte and handed the file to storage. Abort with signal.abort('pause') to pause: the session
  * stays, and calling this again for the same file continues it.
  */
-export async function uploadResumable(file: File, opts: ResumableOptions): Promise<UploadResponse> {
+export async function uploadResumable(file: File | EncryptedSource, opts: ResumableOptions): Promise<UploadResponse> {
   const { signal } = opts;
-  const saved = readAll()[fingerprint(file)];
+  const saved = savedFor(file);
   let init: any;
   try {
     init = await jsonFetch(`${BASE_URL}/upload/resumable`, {
@@ -241,7 +248,8 @@ export async function uploadResumable(file: File, opts: ResumableOptions): Promi
 
   while (offset < file.size) {
     try {
-      const blob = file.slice(offset, Math.min(file.size, offset + chunkBytes));
+      const end = Math.min(file.size, offset + chunkBytes);
+      const blob = 'read' in file ? await file.read(offset, end) : file.slice(offset, end);
       const next = await putChunk(id, offset, blob, (n) => { opts.onProgress?.(n, file.size); }, signal, await chunkSha256(blob));
       if (failures || next > offset) opts.onWaiting?.(null);
       failures = 0;
@@ -272,7 +280,7 @@ export async function uploadResumable(file: File, opts: ResumableOptions): Promi
 
 /** What the server really holds of an unfinished file. Null when this device knows no session, or can't ask now. */
 export async function serverHolds(file: FileKey): Promise<{ offset: number; result?: UploadResponse & { bg_upload_id?: string } } | null> {
-  const saved = readAll()[fingerprint(file)];
+  const saved = savedFor(file);
   if (!saved) return null;
   try {
     const s = await jsonFetch(`${BASE_URL}/upload/resumable/${encodeURIComponent(saved.id)}`, { headers: authHeaders() });
@@ -286,7 +294,7 @@ export async function serverHolds(file: FileKey): Promise<{ offset: number; resu
 
 /** Remove: stop keeping this file's bytes on the server. */
 export async function discardResumable(file: FileKey): Promise<void> {
-  const saved = readAll()[fingerprint(file)];
+  const saved = savedFor(file);
   forgetResumable(file);
   if (!saved) return;
   await fetch(`${BASE_URL}/upload/resumable/${encodeURIComponent(saved.id)}`, { method: 'DELETE', headers: authHeaders() }).catch(() => {});

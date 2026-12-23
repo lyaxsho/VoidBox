@@ -1,3 +1,5 @@
+import { engine, entries, getVault, isEncrypted, overlay, vaultUrl } from './vault';
+
 export const BASE_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000/api';
 
 /**
@@ -323,7 +325,13 @@ export async function getFileInfo(slug: string) {
     if (body.code === 'no_access') throw new NoAccessError(Boolean(body.signed_in));
   }
   if (!res.ok) throw new Error('File not found');
-  return res.json();
+  const info = await res.json();
+  if (!isEncrypted(info)) return info;
+  // Encrypted: the real name, type and size when this browser holds the key; `locked` when it doesn't.
+  const row = { ...info, id: slug, slug };
+  if (info.role === 'owner' && getVault().status === 'open') await engine().then((e) => e.openRows([row]));
+  if (entries.has(slug)) await engine().then((e) => e.prepare(slug));
+  return { ...overlay(row), locked: !entries.has(slug) };
 }
 
 /** Download-only token from the stored user (never the login token: URLs get shared and logged). */
@@ -337,6 +345,8 @@ export function getDownloadToken(): string | null {
 
 /** `preview` marks in-app viewing so it is not counted as a download. */
 export function getDownloadUrl(slug: string, opts: { preview?: boolean } = {}) {
+  const decrypted = vaultUrl(slug, opts.preview);
+  if (decrypted) return decrypted;
   const token = getDownloadToken();
   const params = new URLSearchParams();
   if (token) params.set('token', token);
@@ -495,7 +505,7 @@ export async function uploadNote(title: string, content: string, options?: { exp
 // ── Sharing (Drive-style) ───────────────────────────────────────────────────────────────────
 export type ShareAccess = 'restricted' | 'link';
 export interface SharePerson { email: string; name: string | null; has_account: boolean }
-export interface ShareState { access: ShareAccess; people: SharePerson[] }
+export interface ShareState { access: ShareAccess; people: SharePerson[]; encrypted?: boolean; has_passphrase?: boolean }
 
 function jsonAuthHeaders(): HeadersInit {
   const token = localStorage.getItem('voidbox_token');

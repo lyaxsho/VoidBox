@@ -35,6 +35,13 @@ export interface FileItem {
   /** Set on drops someone else shared with you (read-only here). */
   shared_with_me?: boolean;
   owner_name?: string | null;
+  /** Encrypted drop (lib/vault): name, type and size here are the real ones only while unlocked. */
+  encrypted?: boolean;
+  enc?: { head: string; box: string };
+  has_enc_thumb?: boolean;
+  has_passphrase?: boolean;
+  /** Size of the encrypted bytes (size is the readable file's). */
+  stored_size?: number;
 }
 
 export interface AppState {

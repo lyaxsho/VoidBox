@@ -21,6 +21,8 @@ export interface FolderNode {
   starred?: boolean;
   color?: FolderColor;
   icon?: FolderIcon;
+  /** Files in it (and in its subfolders) are encrypted in the browser: lib/vault. */
+  encrypted?: boolean;
 }
 
 export type FolderColor = 'default' | 'mist' | 'sky' | 'sage' | 'sand' | 'ember' | 'rose' | 'graphite';
@@ -119,8 +121,8 @@ export function useFolders() {
 // ── Calls ──────────────────────────────────────────────────────────────────────────────────────
 
 export type OnConflict = 'error' | 'keep_both' | 'reuse';
-export async function createFolder(name: string, parentId: string | null, onConflict: OnConflict = 'error') {
-  const r = await call<{ folder: { id: string; parent_id: string | null; name: string }; reused?: boolean }>('POST', '/folders', { name, parent_id: parentId, on_conflict: onConflict });
+export async function createFolder(name: string, parentId: string | null, onConflict: OnConflict = 'error', encrypted = false) {
+  const r = await call<{ folder: { id: string; parent_id: string | null; name: string }; reused?: boolean }>('POST', '/folders', { name, parent_id: parentId, on_conflict: onConflict, ...(encrypted && { encrypted }) });
   void refreshFolders().catch(() => {});
   return r.folder;
 }
@@ -175,6 +177,22 @@ export function moveDropToFolder(slug: string, folderId: string | null) {
 }
 
 // ── Archives ───────────────────────────────────────────────────────────────────────────────────
+
+// The folder open in My Drops is where the next upload goes: files dropped, pasted or picked from there must
+// not land in My Drops, least of all unencrypted when that folder is an encrypted one.
+let uploadFolder: string | null = null;
+const UPLOAD_FOLDER_EVENT = 'vb-upload-target';
+export const getUploadFolder = () => uploadFolder;
+export function setUploadFolder(id: string | null) {
+  if (id === uploadFolder) return;
+  uploadFolder = id;
+  window.dispatchEvent(new CustomEvent(UPLOAD_FOLDER_EVENT, { detail: id }));
+}
+export function onUploadFolder(fn: (id: string | null) => void) {
+  const on = (e: Event) => fn((e as CustomEvent<string | null>).detail);
+  window.addEventListener(UPLOAD_FOLDER_EVENT, on);
+  return () => window.removeEventListener(UPLOAD_FOLDER_EVENT, on);
+}
 
 export const EXTRACTABLE = /\.(zip|tar|tar\.gz|tgz)$/i;
 export interface ExtractJob {

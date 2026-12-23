@@ -2,9 +2,12 @@ import { useRef, useState } from 'react';
 import { FileItem } from '../types';
 import { BASE_URL, getDownloadToken } from '../lib/api';
 import { refreshFolders } from '../lib/folders';
+import { engine, isEncrypted, useVaultRows } from '../lib/vault';
 
 export function useUserFiles() {
-  const [files, setFiles] = useState<FileItem[]>([]);
+  const [rows, setFiles] = useState<FileItem[]>([]);
+  // Encrypted drops get their real names here, and only here: locking takes them back everywhere.
+  const files = useVaultRows(rows);
   const [loading, setLoading] = useState(false);
   const [hasFetched, setHasFetched] = useState(false);
   // Last load failed (offline, server error). The previous list stays on screen; pages show a Retry.
@@ -76,6 +79,13 @@ export function useUserFiles() {
 
   /** Apply the server-confirmed update without rolling back edits to other drops. */
   const updateFile = async (slug: string, patch: Partial<Pick<FileItem, 'folder' | 'folder_id' | 'starred' | 'tags' | 'name'>>) => {
+    if (patch.name !== undefined && isEncrypted(rows.find((f) => (f.slug || f.id) === slug))) {
+      const enc = await (await engine()).rename(slug, patch.name);
+      setFiles((prev) => prev.map((f) => ((f.slug || f.id) === slug ? { ...f, enc } : f)));
+      const { name: _sealed, ...rest } = patch;
+      if (!Object.keys(rest).length) return;
+      patch = rest;
+    }
     const res = await fetch(`${BASE_URL}/mydrops/${encodeURIComponent(slug)}`, { method: 'PATCH', headers: authHeaders(), body: JSON.stringify(patch) });
     if (!res.ok) {
       throw new Error((await res.json().catch(() => ({}))).error || 'Could not update the drop');

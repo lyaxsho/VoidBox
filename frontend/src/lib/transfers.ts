@@ -7,7 +7,8 @@
  *  - downloads: run by the browser, their progress is counted by the server (backend/src/downloadProgress.ts).
  */
 import { useSyncExternalStore } from 'react';
-import { BASE_URL, authHeader, getDownloadUrl } from './api';
+import { BASE_URL, authHeader, getDownloadUrl, getFileInfo } from './api';
+import { LOCKED_NAME, engine, entries, getVault, requireVault, subscribeVault } from './vault';
 import { folderZipUrl } from './folders';
 import { discardResumable, forgetResumable, serverHolds } from './resumableUpload';
 import { matchSaved } from './transferMatch';
@@ -42,6 +43,8 @@ export interface LinkRow {
 }
 export interface DownloadRow {
   id: string; name: string; size: number; slug?: string; folderId?: string;
+  /** Decrypted by the service worker, which reports its progress itself; never written to storage. */
+  encrypted?: boolean;
   sent: number; total: number | null; state: 'starting' | 'sending' | 'done' | 'stopped' | 'failed'; at: number;
 }
 export interface Waiting { count: number; bytes: number; keepUntil: string | null; needsReconnect: boolean }
@@ -290,21 +293,49 @@ function loadDownloads(): DownloadRow[] {
 }
 function setDownloads(downloads: DownloadRow[]) {
   set({ downloads });
-  try { sessionStorage.setItem(DOWNLOADS_KEY, JSON.stringify(downloads)); } catch { /* the list just won't survive a reload */ }
+  try { sessionStorage.setItem(DOWNLOADS_KEY, JSON.stringify(downloads.filter((d) => !d.encrypted))); } catch { /* the list just won't survive a reload */ }
 }
 /** Start a browser download of a file (slug) or a folder as ZIP (folderId) and follow it. */
 export function startDownload(d: { name: string; size?: number; slug?: string; folderId?: string }) {
+  if (d.slug && (entries.has(d.slug) || d.name === LOCKED_NAME)) return void startEncrypted(d.slug);
+  followDownload(d, d.folderId ? folderZipUrl(d.folderId) : getDownloadUrl(d.slug!));
+}
+/** Encrypted drop: unlock first when needed, then the service worker streams it, decrypted, to a normal download. */
+async function startEncrypted(slug: string) {
+  try {
+    if (!entries.has(slug)) {
+      if (!await requireVault()) return;
+      await getFileInfo(slug); // opens it
+      if (!entries.has(slug)) return;
+    }
+    await (await engine()).prepare(slug);
+    const { meta, blobUrl } = entries.get(slug)!;
+    if (blobUrl) return Object.assign(document.createElement('a'), { href: blobUrl, download: meta.name }).click();
+    followDownload({ name: meta.name, size: meta.size, slug, encrypted: true }, getDownloadUrl(slug));
+  } catch (e) { console.warn('[encryption] download', (e as Error)?.message); }
+}
+function followDownload(d: { name: string; size?: number; slug?: string; folderId?: string; encrypted?: boolean }, url: string) {
   const id = crypto.randomUUID();
-  const url = d.folderId ? folderZipUrl(d.folderId) : getDownloadUrl(d.slug!);
   const iframe = document.createElement('iframe');
   iframe.style.display = 'none';
   iframe.src = `${url}${url.includes('?') ? '&' : '?'}t=${id}`;
   document.body.appendChild(iframe);
   setTimeout(() => iframe.remove(), 10_000);
   if (!userId) return;
-  setDownloads([...state.downloads, { id, name: d.name, size: d.size ?? 0, slug: d.slug, folderId: d.folderId, sent: 0, total: null, state: 'starting', at: Date.now() }]);
+  setDownloads([...state.downloads, { id, name: d.name, size: d.size ?? 0, slug: d.slug, folderId: d.folderId, encrypted: d.encrypted, sent: 0, total: null, state: 'starting', at: Date.now() }]);
   schedule();
 }
+subscribeVault(() => { // locked: finished ones go, with their names
+  if (getVault().status === 'locked' && state.downloads.some((d) => d.encrypted && d.state === 'done')) setDownloads(state.downloads.filter((d) => !d.encrypted || d.state !== 'done'));
+});
+const holds = new Map<string, () => void>(); // no auto-lock while one runs
+window.addEventListener('vb-vault-download', (e) => {
+  const p = (e as CustomEvent<{ id: string; sent: number; total: number; state: DownloadRow['state'] }>).detail;
+  if (!state.downloads.some((d) => d.id === p.id)) return;
+  setDownloads(state.downloads.map((d) => (d.id === p.id ? { ...d, sent: p.sent, total: p.total, state: p.state, at: Date.now() } : d)));
+  if (p.state !== 'sending') { holds.get(p.id)?.(); holds.delete(p.id); }
+  else if (!holds.has(p.id)) { holds.set(p.id, () => {}); void engine().then((v) => { if (holds.has(p.id)) holds.set(p.id, v.hold()); }); }
+});
 export const removeDownload = (id: string) => setDownloads(state.downloads.filter((d) => d.id !== id));
 export function retryDownload(id: string) {
   const d = state.downloads.find((x) => x.id === id);
@@ -313,7 +344,7 @@ export function retryDownload(id: string) {
   startDownload(d);
 }
 /** A stopped download is asked about a little longer: browsers resume by themselves after a dropped connection. */
-const following = (d: DownloadRow) => d.state === 'starting' || d.state === 'sending' || (d.state === 'stopped' && Date.now() - d.at < 60_000);
+const following = (d: DownloadRow) => !d.encrypted && (d.state === 'starting' || d.state === 'sending' || (d.state === 'stopped' && Date.now() - d.at < 60_000));
 async function pollDownloads() {
   const ids = state.downloads.filter(following).map((d) => d.id).slice(0, 50);
   if (!ids.length) return;
