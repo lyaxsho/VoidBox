@@ -224,9 +224,8 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                   color="#e2e2e2" trailColor="#8c8c8c" radius={22} borderColor="var(--vb-pinned-edge)"
                   backgroundColor="transparent" glow={0.25} sparkle={false} />}
                 <span className="absolute z-10 right-6 top-5 pointer-events-none" aria-hidden="true" {...{ inert: '' }}>
-                  <Folder size={0.3} variant="matte" items={live.filter(file => file.folder_id === f.id).slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))}
+                  <Folder size={0.3} badge={f.icon && <FolderBadge icon={f.icon} size={14} />} variant="matte" items={live.filter(file => file.folder_id === f.id).slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))}
                     open={hoverFolder === f.id && !reduce} tilt={0} intro={false} draggable={false} zoomOnClick={false} color={f.color && f.color !== 'default' ? folderHex(f.color) : '#aca4bd'} />
-                  {f.icon && <span className="absolute left-1/2 top-[60%] -translate-x-1/2 -translate-y-1/2"><FolderBadge icon={f.icon} size={14} /></span>}
                 </span>
               <button type="button" onClick={() => onOpenFolder(f.id)} className={`${panel} group relative overflow-hidden h-full w-full p-5 flex flex-col justify-end gap-1 text-left`}>
                 <svg aria-hidden="true" viewBox="0 0 300 118" preserveAspectRatio="none" className="absolute inset-0 w-full h-full opacity-60 group-hover:opacity-100 transition-opacity duration-500"><path d="M120 118 C 170 60, 230 40, 300 50" fill="none" className="stroke-black/30 dark:stroke-[#e6e2ff]/60" /><path d="M130 118 C 180 70, 236 52, 300 62" fill="none" className="stroke-black/15 dark:stroke-[#e6e2ff]/30" /></svg>

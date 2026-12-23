@@ -47,8 +47,7 @@ export default function FolderLookDialog({ folder, onClose }: { folder: FolderNo
           </div>
           <div className="flex items-center gap-4 rounded-2xl p-3" style={{ background: 'var(--vbm-chip)' }}>
             <div className="relative grid h-[76px] w-[104px] flex-none place-items-center">
-              <Folder size={0.36} variant="matte" color={folderHex(color)} paperColor="#ece6f5" tilt={0} intro={false} draggable={false} zoomOnClick={false} />
-              <span className="pointer-events-none absolute left-1/2 top-[58%] -translate-x-1/2 -translate-y-1/2"><FolderBadge icon={icon} size={20} /></span>
+              <Folder size={0.36} badge={icon && <FolderBadge icon={icon} size={20} />} variant="matte" color={folderHex(color)} paperColor="#ece6f5" tilt={0} intro={false} draggable={false} zoomOnClick={false} />
             </div>
             <div className="min-w-0">
               <b className="block font-medium [overflow-wrap:anywhere]">{folder.name}</b>

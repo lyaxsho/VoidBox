@@ -1412,10 +1412,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                       radius={16} color="#e2e2e2" trailColor="#8c8c8c" backgroundColor="transparent"
                       borderColor="var(--vb-pinned-edge)" glow={0.25} sparkle={false} />}
                     <div aria-hidden="true" {...{ inert: '' }} className={`vb-folder-art pointer-events-none absolute z-[3] flex items-center justify-center overflow-visible ${isPhone ? 'left-3 top-3 h-14 w-20' : 'inset-y-0 left-5 w-36'}`}>
-                      <Folder size={isPhone ? 0.26 : 0.45} variant="matte" color={folderHex(node.color)} paperColor="#ece6f5" tilt={0} intro={false}
+                      <Folder size={isPhone ? 0.26 : 0.45} badge={node.icon && <FolderBadge icon={node.icon} size={isPhone ? 13 : 22} />} variant="matte" color={folderHex(node.color)} paperColor="#ece6f5" tilt={0} intro={false}
                         draggable={false} zoomOnClick={false} open={(overOk || (previewFolder === id && contents.length > 0)) && !reducedMotion}
                         items={contents.slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))} />
-                      {node.icon && <span className="pointer-events-none absolute left-1/2 top-[60%] z-[5] -translate-x-1/2 -translate-y-1/2"><FolderBadge icon={node.icon} size={isPhone ? 13 : 22} /></span>}
                     </div>
                     {renamingFolder === id ? (
                       <div className="vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-center gap-1 rounded-2xl border border-[#cfc9ff]/50 bg-black/[0.025] pl-3 pr-3 pt-[76px] sm:pl-40 sm:pr-4 sm:pt-8 dark:bg-white/[0.025]">

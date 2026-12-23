@@ -29,6 +29,8 @@ export type FolderEntry = FolderItem | string | number | ReactElement;
 export interface FolderProps {
   items?: FolderEntry[];
   label?: string;
+  /** Drawn on the front panel, so it tips and fades with it. */
+  badge?: ReactNode;
   mode?: 'flap' | 'book';
   variant?: 'solid' | 'glass' | 'matte';
   color?: string;
@@ -1063,6 +1065,7 @@ const placeFlap = (
 const Folder = ({
   items,
   label,
+  badge,
   mode = 'flap',
   variant = 'solid',
   color = '#3d8bff',
@@ -2202,7 +2205,7 @@ const Folder = ({
         {book && <span ref={shadeRef} className="folder-layer folder-shade" aria-hidden="true" />}
 
         <div ref={frontRef} className="folder-layer folder-front" data-face="outer" aria-hidden="true">
-          <div className="folder-face folder-face-outer" />
+          <div className="folder-face folder-face-outer">{badge && <span className="folder-badge">{badge}</span>}</div>
           {book && (
             <div className="folder-face folder-face-inner">
               <span className="folder-inner-gutter" />

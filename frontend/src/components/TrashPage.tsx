@@ -215,13 +215,12 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 2xl:grid-cols-4">
             {shownFolders.map(f => {
               const on = picked.has(f.operation), days = daysLeft(f);
-              const art = (scale: number) => <Folder size={scale} variant="matte" color={folderHex(f.color)} paperColor="#ece6f5" tilt={0} intro={false} draggable={false} zoomOnClick={false} open={false} items={[]} />;
+              const art = (scale: number) => <Folder size={scale} badge={f.icon && <FolderBadge icon={f.icon} size={16} />} variant="matte" color={folderHex(f.color)} paperColor="#ece6f5" tilt={0} intro={false} draggable={false} zoomOnClick={false} open={false} items={[]} />;
               return (
                 <button key={f.operation} type="button" aria-pressed={on} onClick={e => toggle(f.operation, e.shiftKey)}
                   className={`relative flex min-w-0 items-center gap-4 rounded-2xl border bg-black/[0.025] p-3 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.05] sm:min-h-[174px] sm:gap-5 sm:p-5 ${edge(on)}`}>
                   <span aria-hidden="true" {...{ inert: '' }} className="pointer-events-none relative grid h-12 w-16 flex-none place-items-center sm:h-24 sm:w-32">
                     <span className="-translate-y-1 sm:hidden">{art(0.18)}</span><span className="hidden sm:block">{art(0.42)}</span>
-                    {f.icon && <span className="absolute left-1/2 top-[60%] z-[5] -translate-x-1/2 -translate-y-1/2"><FolderBadge icon={f.icon} size={16} /></span>}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
                     <strong title={f.name} className="line-clamp-2 max-w-full text-[14px] font-medium leading-[1.35] [overflow-wrap:anywhere]">{f.name}</strong>

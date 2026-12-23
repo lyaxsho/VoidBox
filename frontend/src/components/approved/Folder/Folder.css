@@ -191,6 +191,13 @@
   border-radius: var(--folder-front-radius);
 }
 
+.folder-badge {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
 .folder-face::after {
   content: '';
   position: absolute;
