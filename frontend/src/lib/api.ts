@@ -474,7 +474,9 @@ export const revokeLink = (id: string) => jsonReq<ShareLink>(`/links/${encodeURI
 export const revokeLinks = (ids: string[]) => jsonReq<{ revoked: number }>('/links/revoke', { method: 'POST', body: JSON.stringify({ ids }) }, 'Could not revoke the links.');
 
 // Public side (/s/:token): no auth needed; the owner's own token rides along so their downloads don't count.
-export interface PublicLink { label: string; needs_password: boolean; unlocked: boolean; expires_at: string | null; downloads_left: number | null; name: string; size: number; mimetype?: string; download_path: string }
+/** With a password still to give there is nothing about the file, only who shares it (when they gave a name). */
+export type PublicLink = { needs_password: true; unlocked: false; shared_by?: string | null }
+  | { label: string; needs_password: boolean; unlocked: true; expires_at: string | null; downloads_left: number | null; name: string; size: number; mimetype?: string; download_path: string };
 export const openPublicLink = (token: string, grant?: string) =>
   jsonReq<PublicLink>(`/s/${encodeURIComponent(token)}`, { credentials: 'include', headers: { ...jsonAuthHeaders(), ...(grant && { 'X-Link-Grant': grant }) } as any });
 export const unlockPublicLink = (token: string, password: string) =>

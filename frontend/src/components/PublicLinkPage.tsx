@@ -68,7 +68,7 @@ export default function PublicLinkPage() {
   };
 
   const mm = Math.max(0, Math.ceil((lockedUntil - now) / 1000));
-  const kind = info?.mimetype ?? '';
+  const kind = (info?.unlocked && info.mimetype) || '';
   const preview = info?.unlocked && publicLinkDownloadUrl(token, { grant: urlGrant, preview: true });
 
   return (
@@ -86,10 +86,9 @@ export default function PublicLinkPage() {
         </>) : !info ? <p role="status" className="vbm-sub">Opening link…</p> : !info.unlocked ? (
           <form onSubmit={unlock}>
             <span className="vbl-ic !w-11 !h-11 !rounded-2xl"><Lock size={20} /></span>
-            <h1 className="font-serif text-[30px] leading-tight mt-4">This link has a password</h1>
-            <p className="vbm-sub mt-1.5">Enter the password the person who shared it gave you.</p>
-            <p className="mt-4 text-[14px] break-words [overflow-wrap:anywhere]"><b className="font-medium">{info.name}</b> <span className="vbm-row-t2">· {formatSize(info.size)}</span></p>
-            <div className="vbm-field mt-3" data-invalid={err ? 'true' : undefined} data-busy={locked ? 'true' : undefined}>
+            <h1 className="font-serif text-[30px] leading-tight mt-4 [overflow-wrap:anywhere]">{info.shared_by ? `${info.shared_by} shared a file with you` : 'This link has a password'}</h1>
+            <p className="vbm-sub mt-1.5 [overflow-wrap:anywhere]">{info.shared_by ? `Enter the password ${info.shared_by.split(' ')[0]} gave you to see it.` : 'Enter the password the person who shared it gave you. You’ll see the file after that.'}</p>
+            <div className="vbm-field mt-4" data-invalid={err ? 'true' : undefined} data-busy={locked ? 'true' : undefined}>
               <Lock size={16} />
               <input type={show ? 'text' : 'password'} aria-label="Password" autoFocus autoComplete="off" value={pw} disabled={locked}
                 onChange={(e) => { setPw(e.target.value); if (err) setErr(''); }} aria-invalid={!!err} />
