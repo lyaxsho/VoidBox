@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Lock, Eye, EyeOff, Check } from './icons';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { dropSession } from '../hooks/useAuth';
 import { useToast } from './Toast';
 
 const BASE_URL = (import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000/api').replace(/\/api$/, '');
@@ -45,8 +46,9 @@ const ChangePasswordPage: React.FC = () => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
 
-  const queryParams = new URLSearchParams(location.search);
-  const token = queryParams.get('token');
+  // Read once, then out of the address bar and the browser's history.
+  const [token] = useState(() => new URLSearchParams(location.search).get('token'));
+  useEffect(() => { if (token && location.search) window.history.replaceState(window.history.state, '', window.location.pathname); }, [token, location.search]);
 
   useEffect(() => {
     if (!token) {
@@ -82,6 +84,7 @@ const ChangePasswordPage: React.FC = () => {
         setError(data.error || 'Failed to update password.');
       } else {
         setSuccess(true);
+        dropSession(); // the new password ended every login, this one too
         toast.success('Password updated successfully!');
         setTimeout(() => {
           navigate('/');
