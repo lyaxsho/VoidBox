@@ -71,6 +71,7 @@ export async function invalidateClient(sessionStr: string): Promise<void> {
 
 function cleanupIdleClients(): void {
   const now = Date.now();
+  for (const [key, hit] of limitCache) if (now - hit.at > LIMIT_CACHE_MS) limitCache.delete(key);
   for (const [key, entry] of pool.entries()) {
     if (now - entry.lastUsed > IDLE_MS) {
       pool.delete(key);
@@ -87,10 +88,9 @@ setInterval(cleanupIdleClients, CLEANUP_INTERVAL_MS).unref();
 export const TELEGRAM_FILE_MAX = 2000 * 1024 * 1024;
 export const TELEGRAM_PREMIUM_FILE_MAX = 4000 * 1024 * 1024;
 
-/** Largest upload VoidBox accepts in total (any mode). The whole file sits on the server's disk
- *  until Telegram has it, so keep this below the free temp space. Override with MAX_UPLOAD_GB. */
-export const MAX_UPLOAD_BYTES = Math.round(parseFloat(process.env.MAX_UPLOAD_GB || '8') * 1024 ** 3);
+/** By poolKey: a session is a login, so it is never kept as text here. */
 const limitCache = new Map<string, { bytes: number; at: number }>();
+const LIMIT_CACHE_MS = 30 * 60_000;
 
 /**
  * Largest single Telegram file (one part) the linked account can store in its channel. Secure uploads are sent as one
@@ -98,8 +98,9 @@ const limitCache = new Map<string, { bytes: number; at: number }>();
  * Cached for 30 minutes per session; falls back to the non-Premium limit if Telegram can't be asked.
  */
 export async function secureMaxBytes(sessionStr: string): Promise<number> {
-  const hit = limitCache.get(sessionStr);
-  if (hit && Date.now() - hit.at < 30 * 60_000) return hit.bytes;
+  const key = poolKey(sessionStr);
+  const hit = limitCache.get(key);
+  if (hit && Date.now() - hit.at < LIMIT_CACHE_MS) return hit.bytes;
   let bytes = TELEGRAM_FILE_MAX;
   try {
     const client = await acquireClient(sessionStr);
@@ -108,6 +109,6 @@ export async function secureMaxBytes(sessionStr: string): Promise<number> {
       if (me?.premium) bytes = TELEGRAM_PREMIUM_FILE_MAX;
     } finally { releaseClient(sessionStr); }
   } catch { /* keep the safe default */ }
-  limitCache.set(sessionStr, { bytes, at: Date.now() });
+  limitCache.set(key, { bytes, at: Date.now() });
   return bytes;
 }

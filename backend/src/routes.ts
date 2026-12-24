@@ -11,7 +11,8 @@ import {
   downloadParts,
   deleteMessage,
 } from './telegram.js';
-import { acquireClient, releaseClient, invalidateClient, MAX_UPLOAD_BYTES, TELEGRAM_FILE_MAX } from './telegramPool.js';
+import { acquireClient, releaseClient, invalidateClient, TELEGRAM_FILE_MAX } from './telegramPool.js';
+import { MAX_UPLOAD_BYTES } from './limits.js';
 import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto.js';
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
