@@ -58,7 +58,7 @@ export const EXTRACT = {
 };
 
 /** File bytes being sent to browsers. A Telegram stream holds about 8 MB of memory. */
-export const STREAMS = { running: 40, perViewer: 12, waiting: 400, waitMs: 20_000 };
+export const STREAMS = { running: 40, perViewer: 12, waiting: 400, waitMs: 20_000, idleMs: 5 * 60_000 };
 
 /** ffprobe and ffmpeg. */
 export const MEDIA = {

@@ -12,7 +12,7 @@ import {
   deleteMessage,
 } from './telegram.js';
 import { acquireClient, releaseClient, invalidateClient, TELEGRAM_FILE_MAX } from './telegramPool.js';
-import { MAX_UPLOAD_BYTES } from './limits.js';
+import { MAX_UPLOAD_BYTES, STREAMS } from './limits.js';
 import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto.js';
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
@@ -42,7 +42,7 @@ import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, 
 import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
 import { registerBgUpload, failBgUpload } from './bgUploadStore.js';
 import crypto from 'crypto';
-import { registerSseClient, unregisterSseClient } from './sse.js';
+import { registerSseClient, sendSse, unregisterSseClient } from './sse.js';
 import path from 'path';
 import AdmZip from 'adm-zip';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
@@ -652,8 +652,46 @@ export function countsAsDownload(req: Request): boolean {
   return req.query.preview !== '1' && !isInternalRead(req) && (!rangeHdr || /^bytes=0-/.test(rangeHdr));
 }
 
-/** Send a drop's bytes (Range-aware) to someone already allowed to read it. Throws on failure. */
-export async function streamDrop(req: Request, res: Response, file: any, role: Role, auth: ReturnType<typeof extractAuth>) {
+const streams = new FairQueue({ running: STREAMS.running, perUser: STREAMS.perViewer, waiting: STREAMS.waiting });
+
+/**
+ * Send a drop's bytes (Range-aware) to someone already allowed to read it. Throws on failure. Each viewer
+ * gets a share of the places; a page with more pictures than that waits a moment for the rest.
+ */
+export async function streamDrop(req: Request, res: Response, file: any, role: Role, auth: ReturnType<typeof extractAuth>): Promise<void> {
+  const leave = new AbortController();
+  const late = setTimeout(() => leave.abort(), STREAMS.waitMs);
+  const closed = new Promise<void>((r) => res.once('close', () => { leave.abort(); r(); }));
+  try {
+    await streams.run(viewer(req, auth), async () => {
+      clearTimeout(late);
+      if (res.destroyed) return;
+      const stopWatching = dropIdle(res);
+      try {
+        await sendDrop(req, res, file, role, auth);
+        if (!res.writableFinished) await closed; // the place is taken until the last byte is out
+      } finally { stopWatching(); }
+    }, leave.signal);
+  } catch (err) {
+    if (!(err instanceof QueueFull)) throw err;
+    if (res.headersSent || res.destroyed) return;
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({ error: 'Many files are being opened right now. Try again in a moment.', code: 'busy' });
+  } finally { clearTimeout(late); }
+}
+
+/** End a stream whose reader took nothing for a long time (a sleeping phone, a paused player: it asks again for the rest). */
+function dropIdle(res: Response): () => void {
+  let seen = -1, since = Date.now();
+  const timer = setInterval(() => {
+    const now = res.socket?.bytesWritten ?? 0;
+    if (now !== seen) { seen = now; since = Date.now(); } else if (Date.now() - since > STREAMS.idleMs) res.destroy();
+  }, 30_000);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
+async function sendDrop(req: Request, res: Response, file: any, role: Role, auth: ReturnType<typeof extractAuth>) {
     const slug: string = file.slug;
     cachePreview(req, res);
 
@@ -1495,25 +1533,18 @@ router.get('/notifications/active', async (_req, res) => {
 
 // GET /api/notifications/stream
 router.get('/notifications/stream', (req, res) => {
+  // 204 tells the browser's EventSource not to come back; the page asks again when it is reloaded.
+  if (!registerSseClient(res, ipKeyGenerator(req.ip || 'anon'))) return res.status(204).end();
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
+  res.setTimeout(0);
 
-  registerSseClient(res);
-
-  // Send an initial comment to establish connection
-  res.write(': sse-keep-alive\n\n');
-
-  const interval = setInterval(() => {
-    try {
-      res.write(': sse-keep-alive\n\n');
-    } catch {
-      clearInterval(interval);
-    }
-  }, 30000);
-
-  req.on('close', () => {
+  // An initial comment establishes the connection.
+  sendSse(res, ': sse-keep-alive\n\n');
+  const interval = setInterval(() => sendSse(res, ': sse-keep-alive\n\n'), 30_000);
+  res.on('close', () => {
     clearInterval(interval);
     unregisterSseClient(res);
   });

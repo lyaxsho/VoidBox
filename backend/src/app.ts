@@ -10,11 +10,11 @@ import rateLimit from 'express-rate-limit';
 import pkg from 'body-parser';
 import os from 'os';
 const { json } = pkg;
-import router, { isMediaRead } from './routes.js';
+import router from './routes.js';
 import resumableRouter from './resumableUpload.js';
 import tokensRouter, { patAuth } from './apiTokens.js';
 import trashRouter from './trash.js';
-import foldersRouter, { isInternalRead } from './folders.js';
+import foldersRouter from './folders.js';
 import extractRouter from './extract.js';
 import organizeRouter from './organize.js';
 import vaultRouter from './vault.js';
@@ -26,6 +26,7 @@ import { mediaLibraryRouter } from './mediaLibrary.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
 import { LOCAL_DEV } from './mode.js';
+import { hasOwnLimit, heavyLimiter, libraryLimiter } from './rateRules.js';
 import { uploadBody } from './uploadBody.js';
 import { allowedOrigins } from './origins.js';
 import remoteUploadRouter from './remoteUpload.js';
@@ -76,19 +77,12 @@ app.use(rateLimit({
   max: LOCAL_DEV ? 10_000 : 300,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: (req) => {
-    const url = req.originalUrl || req.url || '';
-    // Previews, thumbnails and video ranges have their own per-minute limiter in routes.ts.
-    const apiPath = url.split('?')[0].replace(/^\/api(?=\/)/, '');
-    // Resumable chunks (one file = many PUTs) have their own per-minute limiter in resumableUpload.ts;
-    // starting and completing a resumable upload still count here, like one POST /upload.
-    const resumableChunk = req.method === 'PUT' && apiPath.startsWith('/upload/resumable/');
-    const linkBytes = req.method === 'GET' && /^\/s\/[0-9a-f]{32}\/download$/.test(apiPath); // own per-minute limiter
-    // The transfer center asks every few seconds while something moves; both have their own per-minute limiter.
-    const transferPoll = req.method === 'GET' && (apiPath === '/upload/url' || apiPath === '/download-progress');
-    return transferPoll || url.includes('/upload-progress/') || url.includes('/mydrops') || resumableChunk || linkBytes || isMediaRead(req.method, apiPath) || isInternalRead(req);
-  },
+  skip: hasOwnLimit,
 }));
+
+app.use('/api/mydrops', libraryLimiter);
+app.post(['/api/mydrops/:slug/copy', '/api/mydrops/:slug/extract', '/api/mydrops/trash/restore', '/api/mydrops/trash/purge', '/api/zip', '/api/folders/tree', '/api/me/organisation/import'], heavyLimiter);
+app.get('/api/mydrops/trash', heavyLimiter);
 
 // Tighter rate limit on auth endpoints that trigger Telegram API calls
 const authSensitiveLimiter = rateLimit({
