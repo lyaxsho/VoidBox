@@ -7,6 +7,7 @@
  */
 import crypto from 'crypto';
 import { Api, type TelegramClient } from 'telegram';
+import { TELEGRAM } from './limits.js';
 import type { StringSession } from 'telegram/sessions/index.js';
 
 export type QrState =
@@ -29,7 +30,11 @@ export const loginUrl = (token: Uint8Array) => `tg://login?token=${Buffer.from(t
 
 function set(a: Attempt, now: QrState): void {
   a.now = now;
-  if (now.state !== 'waiting') clearTimeout(a.renew);
+  if (now.state !== 'waiting') {
+    // Nobody may ever ask for the result: it doesn't keep a connection, or a login, open for good.
+    clearTimeout(a.renew);
+    a.renew = setTimeout(() => drop(a), TELEGRAM.qrKeepMs).unref();
+  }
   for (const w of [...a.wake]) w();
 }
 

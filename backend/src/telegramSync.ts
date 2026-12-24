@@ -26,6 +26,8 @@ import { recoverChannel } from './channelRecovery.js';
 import { resolveFolderTarget } from './folders.js';
 import { ENC_MIME, ENC_NAME, PLAIN_IN_VAULT } from './vault.js';
 import { LOCAL_DEV } from './mode.js';
+import { FairQueue, QueueFull } from './fairQueue.js';
+import { TELEGRAM } from './limits.js';
 
 const PAGE = 100;
 /** One sync request works at most this long, then answers {more: true} and the app asks again. */
@@ -36,13 +38,14 @@ const OPEN_SYNC_EVERY_MS = 60_000;
 export const MAX_IMPORT = 10;
 
 /** How far a channel has been read: every message up to last_id was looked at. */
-interface ITgSync { _id: string; user_id: string; channel_id: number; last_id: number; checked_at?: Date }
+interface ITgSync { _id: string; user_id: string; channel_id: number; last_id: number; checked_at?: Date; /** An unfinished check goes on after this drop. */ check_from?: string }
 const TgSync = mongoose.model<ITgSync>('TgSync', new Schema<ITgSync>({
   _id: { type: String, required: true }, // <user>:<channel>
   user_id: { type: String, required: true },
   channel_id: { type: Number, required: true },
   last_id: { type: Number, default: 0 },
   checked_at: { type: Date },
+  check_from: { type: String },
 }));
 
 // ── What a message holds ──────────────────────────────────────────────────────────────────────
@@ -180,9 +183,26 @@ const pageAfter = async (client: TelegramClient, peer: any, after: number): Prom
 const saveProgress = (userId: string, channelId: number, last_id: number) =>
   TgSync.updateOne({ _id: `${userId}:${channelId}` }, { $set: { user_id: userId, channel_id: channelId }, $max: { last_id } }, { upsert: true });
 
-/** Drops whose Telegram message was deleted get tg_missing; ones that are back lose it. Returns how many are newly missing. */
-async function markMissing(client: TelegramClient, peer: any, userId: string, channelId: number): Promise<number> {
-  const slugs = await UserFile.find({ user_id: userId, storage_mode: 'secure' }).distinct('slug');
+/**
+ * Drops whose Telegram message was deleted get tg_missing; ones that are back lose it. Goes through the
+ * drops in order until `until`, and on from there the next time (`more`).
+ */
+export async function markMissing(client: TelegramClient, peer: any, userId: string, channelId: number, from: string | undefined, until: number): Promise<{ missing: number; more: boolean }> {
+  const slugs = (await UserFile.find({ user_id: userId, storage_mode: 'secure', ...(from && { slug: { $gt: from } }) }).distinct('slug') as string[]).sort();
+  const key = { _id: `${userId}:${channelId}` }, who = { user_id: userId, channel_id: channelId };
+  let missing = 0;
+  for (let i = 0; i < slugs.length; i += PAGE) {
+    if (Date.now() > until) {
+      await TgSync.updateOne(key, { $set: { ...who, check_from: slugs[i - 1] ?? from } }, { upsert: true });
+      return { missing, more: true };
+    }
+    missing += await checkDrops(client, peer, userId, channelId, slugs.slice(i, i + PAGE));
+  }
+  await TgSync.updateOne(key, { $set: { ...who, checked_at: new Date() }, $unset: { check_from: 1 } }, { upsert: true });
+  return { missing, more: false };
+}
+
+async function checkDrops(client: TelegramClient, peer: any, userId: string, channelId: number, slugs: string[]): Promise<number> {
   const files = await File.find({ slug: { $in: slugs }, channel_id: channelId, tg_upload_status: 'done' }).select('slug is_chunked telegram_message_id').lean();
   const chunks = await FileChunk.find({ file_slug: { $in: files.filter((f) => f.is_chunked).map((f) => f.slug) } }).select('file_slug telegram_message_id').lean();
   const refs = [
@@ -201,7 +221,6 @@ async function markMissing(client: TelegramClient, peer: any, userId: string, ch
   await UserFile.updateMany({ user_id: userId, slug: { $in: back }, tg_missing: { $ne: null } }, { $unset: { tg_missing: 1 } });
   const marked = await UserFile.updateMany({ user_id: userId, slug: { $in: [...lost] }, tg_missing: null }, { $set: { tg_missing: new Date() } });
   await File.updateMany({ slug: { $in: [...lost] } }, { $unset: { tg_source: 1 } }); // can be imported again
-  await TgSync.updateOne({ _id: `${userId}:${channelId}` }, { $set: { user_id: userId, channel_id: channelId, checked_at: new Date() } }, { upsert: true });
   return marked.modifiedCount;
 }
 
@@ -224,13 +243,11 @@ async function withClient<T>(session: string, fn: (client: TelegramClient) => Pr
   } finally { releaseClient(session); }
 }
 
-/** Sync, import and rebuild of one account take turns, so a message never becomes two drops. */
-const locks = new Map<string, Promise<unknown>>();
-async function inTurn<T>(userId: string, fn: () => Promise<T>): Promise<T> {
-  const mine = (locks.get(userId) ?? Promise.resolve()).then(fn, fn);
-  locks.set(userId, mine);
-  try { return await mine; } finally { if (locks.get(userId) === mine) locks.delete(userId); }
-}
+/** Sync, import and rebuild of one account take turns, so a message never becomes two drops. A few accounts
+ *  at once; an account with several requests in line already is told to wait. */
+const reading = new FairQueue(TELEGRAM.reading);
+const inTurn = <T>(userId: string, fn: () => Promise<T>): Promise<T> =>
+  reading.run(userId, fn).catch((err) => { throw err instanceof QueueFull ? new Busy() : err; });
 
 /** Run on each channel the user has had. One that is gone or belongs to another account is passed over. */
 async function eachChannel(client: TelegramClient, channels: number[], fn: (peer: any, channelId: number) => Promise<void>): Promise<void> {
@@ -244,7 +261,16 @@ async function eachChannel(client: TelegramClient, channels: number[], fn: (peer
 }
 
 export interface SyncResult { added: number; missing: number; more: boolean; synced_at: Date }
+const syncing = new Map<string, Promise<SyncResult>>();
+/** Asking again while a sync is running or in line gets that one's answer. */
 export function syncUser(userId: string, opts: { manual?: boolean } = {}): Promise<SyncResult> {
+  const now = syncing.get(userId);
+  if (now) return now;
+  const run = readChannels(userId, opts).finally(() => syncing.delete(userId));
+  syncing.set(userId, run);
+  return run;
+}
+function readChannels(userId: string, opts: { manual?: boolean }): Promise<SyncResult> {
   return inTurn(userId, async () => {
     const { session, channels } = await linked(userId);
     const until = Date.now() + SYNC_BUDGET_MS;
@@ -262,7 +288,11 @@ export function syncUser(userId: string, opts: { manual?: boolean } = {}): Promi
         if (Date.now() > until) { out.more = true; return; }
       }
       const checked = saved?.checked_at ? new Date(saved.checked_at).getTime() : 0;
-      if (opts.manual || Date.now() - checked > MISSING_CHECK_EVERY_MS) out.missing += await markMissing(client, peer, userId, channelId);
+      if (opts.manual || saved?.check_from || Date.now() - checked > MISSING_CHECK_EVERY_MS) {
+        const r = await markMissing(client, peer, userId, channelId, saved?.check_from, until);
+        out.missing += r.missing;
+        out.more ||= r.more;
+      }
     }));
     if (!out.more) await User.updateOne({ _id: userId }, { $set: { tg_synced_at: out.synced_at } });
     if (out.added || out.missing) console.log(`[tg-sync] user=${userId} | added ${out.added} | missing ${out.missing}${out.more ? ' | more to read' : ''}`);
