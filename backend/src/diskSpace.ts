@@ -91,6 +91,12 @@ export function moveClaim(id: string, file: string, bytes: number): void {
   c.bytes = Math.max(0, c.bytes - bytes);
   claims.set(file, { user: c.user, bytes, file, open: false });
 }
+/** Whether `user` may put one more file on the disk (unpacking waits here until some are stored). */
+export async function roomForFile(user: string): Promise<boolean> {
+  if (spaceUsed(user).files < DISK.filesPerUser && claims.size < DISK.filesTotal) return true;
+  await sweep(1000);
+  return spaceUsed(user).files < DISK.filesPerUser && claims.size < DISK.filesTotal;
+}
 export function releaseSpace(id: string): void { claims.delete(id); }
 
 /** At start: files that were already waiting when the server stopped. */

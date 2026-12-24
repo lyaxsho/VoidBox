@@ -12,7 +12,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import fsp from 'fs/promises';
-import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
 import { pipeline } from 'stream/promises';
@@ -26,10 +25,12 @@ import { extractAuth, buildJwtPayload, JWT_SECRET } from './jwtAuth.js';
 import { Folder, cleanFolderName, nameKey, internalDownload } from './folders.js';
 import { handleUpload } from './routes.js';
 import { PLAIN_IN_VAULT } from './vault.js';
+import { EXTRACT } from './limits.js';
+import { FairQueue, QueueFull } from './fairQueue.js';
+import { claimIsFile, claimSpace, moveClaim, NO_ROOM, NoSpace, releaseSpace, roomForFile, TEMP_DIR } from './diskSpace.js';
 
-export const EXTRACT_MAX_ENTRIES = 10_000;
-export const EXTRACT_MAX_BYTES = Math.round(parseFloat(process.env.EXTRACT_MAX_GB || '4') * 1024 ** 3);
-const TEMP_DIR = process.env.UPLOAD_TEMP_DIR || path.join(os.tmpdir(), 'voidbox-uploads');
+export const EXTRACT_MAX_ENTRIES = EXTRACT.maxEntries;
+export const EXTRACT_MAX_BYTES = EXTRACT.maxBytes;
 const SKIP_NAMES = /(^|\/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini|\.git)(\/|$)/i;
 
 type Kind = 'zip' | 'tar' | 'tgz';
@@ -116,13 +117,13 @@ async function ensureDir(userId: string, cache: Map<string, string | null>, root
 }
 
 /** Copy `src` to a new temp file, stopping past `max` bytes (the entry lied about its size). */
-async function spool(src: Readable, max: number): Promise<{ path: string; size: number }> {
+async function spool(src: Readable, max: number, signal: AbortSignal): Promise<{ path: string; size: number }> {
   await fsp.mkdir(TEMP_DIR, { recursive: true });
   const out = path.join(TEMP_DIR, `extract-${crypto.randomBytes(8).toString('hex')}`);
   let n = 0;
   const cap = new Transform({ transform(c: Buffer, _e, cb) { n += c.length; if (n > max) return cb(new Error('ENTRY_TOO_LARGE')); cb(null, c); } });
   try {
-    await pipeline(src, cap, fs.createWriteStream(out, { flags: 'wx' }));
+    await pipeline(src, cap, fs.createWriteStream(out, { flags: 'wx' }), { signal });
   } catch (err) {
     await fsp.unlink(out).catch(() => {});
     throw err;
@@ -130,9 +131,24 @@ async function spool(src: Readable, max: number): Promise<{ path: string; size: 
   return { path: out, size: n };
 }
 
+const srcFile = (id: string) => path.join(TEMP_DIR, `extract-src-${id}`);
+/** What a .tar.gz may unpack to while it is read: the files that are kept, plus headers and skipped ones. */
+const READ_MAX = EXTRACT.maxBytes + 256 * 1024 ** 2;
+function atMost(max: number): Transform {
+  let n = 0;
+  return new Transform({ transform(c: Buffer, _e, cb) { n += c.length; cb(n > max ? new Error('The archive unpacks to more than the limit.') : null, c); } });
+}
+
 async function runJob(job: ExtractJob, user: any, newFolder: boolean) {
   job.state = 'running';
-  const srcPath = path.join(TEMP_DIR, `extract-src-${job.id}`);
+  const srcPath = srcFile(job.id);
+  const budget = `extract:${job.id}`;
+  const clock = AbortSignal.timeout(EXTRACT.maxMs);
+  /** The unpacked files share one claim, made before the first is written; each takes its part along. */
+  const claimFor = async (bytes: number) => {
+    const no = await claimSpace(budget, job.user_id, Math.min(bytes, EXTRACT.maxBytes));
+    if (no) throw new NoSpace(no);
+  };
   const dirCache = new Map<string, string | null>();
   let rootId = job.folder_id;
   try {
@@ -140,7 +156,8 @@ async function runJob(job: ExtractJob, user: any, newFolder: boolean) {
     await fsp.mkdir(TEMP_DIR, { recursive: true });
     const dl = await internalDownload(job.user_id, user, job.slug);
     if (dl.statusCode !== 200) { dl.resume(); throw new Error(`Could not read the archive (HTTP ${dl.statusCode}).`); }
-    await pipeline(dl, fs.createWriteStream(srcPath));
+    await pipeline(dl, fs.createWriteStream(srcPath), { signal: clock });
+    claimIsFile(srcPath, srcPath);
 
     // 2. Optional new folder named after the archive (numbered if taken).
     const base = cleanFolderName(archiveBaseName(job.archive)) || 'Extracted';
@@ -162,18 +179,25 @@ async function runJob(job: ExtractJob, user: any, newFolder: boolean) {
 
     const handleEntry = async (rel: string, stream: Readable, declared: number | null) => {
       if (job.done + job.skipped_total >= EXTRACT_MAX_ENTRIES) { job.limit_reached = true; stream.resume(); return; }
+      if (rel.split('/').length > EXTRACT.maxDepth) { skip(job, rel, 'too many folders deep'); stream.resume(); return; }
+      while (!(await roomForFile(job.user_id))) {
+        if (clock.aborted) throw new Error('Unpacking took too long.');
+        await new Promise((r) => setTimeout(r, 2000)); // earlier files are still on their way to Telegram
+      }
       const room = EXTRACT_MAX_BYTES - job.bytes;
       if (room <= 0 || (declared !== null && declared > room)) { job.limit_reached = true; skip(job, rel, 'size limit'); stream.resume(); return; }
       let spooled: { path: string; size: number };
       try {
-        spooled = await spool(stream, room);
+        spooled = await spool(stream, room, clock);
       } catch (err: any) {
+        if (clock.aborted) throw new Error('Unpacking took too long.');
         // Bad entry (unsupported compression, wrong size, too large): skip it, keep going.
         if (err?.message === 'ENTRY_TOO_LARGE') job.limit_reached = true;
         skip(job, rel, err?.message === 'ENTRY_TOO_LARGE' ? 'size limit' : (err?.message || 'unreadable').slice(0, 80));
         return;
       }
       job.bytes += spooled.size;
+      moveClaim(budget, spooled.path, spooled.size);
       const placed = place(rel);
       const slash = placed.lastIndexOf('/');
       const folderId = await ensureDir(job.user_id, dirCache, rootId, slash >= 0 ? placed.slice(0, slash) : '');
@@ -209,6 +233,7 @@ async function runJob(job: ExtractJob, user: any, newFolder: boolean) {
         }
         job.total = Math.min(good.length, EXTRACT_MAX_ENTRIES);
         decide(good.map((g) => g.rel));
+        await claimFor(good.reduce((n, g) => n + g.e.uncompressedSize, 0));
         for (const { e, rel } of good) {
           if (job.limit_reached) { skip(job, rel, 'limit'); continue; }
           let stream: Readable;
@@ -219,19 +244,20 @@ async function runJob(job: ExtractJob, user: any, newFolder: boolean) {
         }
       } finally { zip.close(); }
     } else {
-      const names: string[] = [];
+      await claimFor(job.kind === 'tgz' ? EXTRACT.maxBytes : (await fsp.stat(srcPath)).size);
+      let headers = 0;
       const extract = tarStream.extract();
       const collect = new Promise<void>((resolve, reject) => {
         extract.on('entry', (header, stream, next) => {
           const rel = header.type === 'file' || header.type === 'contiguous-file' ? sanitizeEntryPath(header.name) : null;
           const run = async () => {
+            if (++headers > EXTRACT_MAX_ENTRIES + 1000) throw new Error('Too many entries.');
             if (header.type !== 'file' && header.type !== 'contiguous-file') {
               if (header.type !== 'directory' && !/pax|gnu/i.test(header.type)) skip(job, header.name, header.type);
               stream.resume(); return;
             }
             if (!rel) { skip(job, header.name, 'unsafe path'); stream.resume(); return; }
             if (SKIP_NAMES.test(rel)) { stream.resume(); return; }
-            names.push(rel);
             // TAR is read once, start to end: paths are kept as they are (no top-folder strip).
             await handleEntry(rel, stream as unknown as Readable, header.size ?? null);
           };
@@ -243,7 +269,7 @@ async function runJob(job: ExtractJob, user: any, newFolder: boolean) {
       const src = fs.createReadStream(srcPath);
       try {
         await Promise.all([
-          job.kind === 'tgz' ? pipeline(src, zlib.createGunzip(), extract) : pipeline(src, extract),
+          job.kind === 'tgz' ? pipeline(src, zlib.createGunzip(), atMost(READ_MAX), extract, { signal: clock }) : pipeline(src, extract, { signal: clock }),
           collect,
         ]);
       } catch (err) {
@@ -255,10 +281,11 @@ async function runJob(job: ExtractJob, user: any, newFolder: boolean) {
     job.state = 'done';
   } catch (err: any) {
     job.state = 'failed';
-    job.error = String(err?.message || err).slice(0, 300);
+    job.error = clock.aborted ? 'Unpacking took too long.' : String(err?.message || err).slice(0, 300);
     console.error(`[extract] job ${job.id} failed:`, job.error);
   } finally {
     job.finished_at = Date.now();
+    releaseSpace(budget); releaseSpace(srcPath);
     await fsp.unlink(srcPath).catch(() => {});
     setTimeout(() => jobs.delete(job.id), 6 * 3600_000).unref?.();
     console.log(`[extract] ${job.archive} → ${job.done} file(s), ${job.skipped_total} skipped | state=${job.state}`);
@@ -266,7 +293,7 @@ async function runJob(job: ExtractJob, user: any, newFolder: boolean) {
 }
 
 /** One extraction at a time per server (it is disk- and CPU-heavy on a small VM); others queue. */
-let chain: Promise<void> = Promise.resolve();
+const queue = new FairQueue({ running: 1, waitingPerUser: EXTRACT.waitingPerUser, waiting: EXTRACT.waiting });
 
 const router = Router();
 
@@ -283,19 +310,29 @@ router.post('/mydrops/:slug/extract', async (req, res) => {
   if (destId && await Folder.exists({ _id: destId, user_id: auth.id, encrypted: true })) return res.status(400).json(PLAIN_IN_VAULT);
   const user = await User.findById(auth.id);
   if (!user) return res.status(401).json({ error: 'Authentication required' });
-  // The archive and the unpacked files sit on the server's disk until they reach Telegram.
-  const disk = await fsp.statfs(TEMP_DIR).catch(() => null);
-  if (disk && disk.bavail * disk.bsize < uf.size * 3 + 512 * 1024 ** 2) {
-    return res.status(507).json({ error: 'Not enough space on the server to extract this right now.', code: 'disk_full' });
-  }
   const running = [...jobs.values()].filter((j) => j.user_id === auth.id && (j.state === 'running' || j.state === 'queued')).length;
-  if (running >= 3) return res.status(429).json({ error: 'Three extractions are already running. Try again when one finishes.' });
+  if (running >= EXTRACT.waitingPerUser) return res.status(429).json({ error: 'Three extractions are already running. Try again when one finishes.' });
   const job: ExtractJob = {
     id: `ext_${crypto.randomUUID()}`, user_id: auth.id, slug: uf.slug, archive: uf.name, kind, state: 'queued',
     folder_id: destId, folder_name: null, total: null, done: 0, bytes: 0, skipped: [], skipped_total: 0, started_at: Date.now(),
   };
   jobs.set(job.id, job);
-  chain = chain.then(() => runJob(job, user, req.body?.new_folder !== false));
+  // The archive and the unpacked files sit on the server's disk until they reach Telegram. Room for the
+  // archive is claimed now, for its files once it is known how large they are.
+  await fsp.mkdir(TEMP_DIR, { recursive: true });
+  await fsp.writeFile(srcFile(job.id), '');
+  const drop = async () => { jobs.delete(job.id); releaseSpace(srcFile(job.id)); await fsp.unlink(srcFile(job.id)).catch(() => {}); };
+  const no = await claimSpace(srcFile(job.id), auth.id, uf.size, { file: srcFile(job.id) });
+  if (no) {
+    await drop();
+    return no === 'user' ? res.status(NO_ROOM.user.status).json(NO_ROOM.user.body)
+      : res.status(507).json({ error: 'Not enough space on the server to extract this right now.', code: 'disk_full' });
+  }
+  const started = queue.run(auth.id, () => runJob(job, user, req.body?.new_folder !== false));
+  // Refused at once when too many are waiting already.
+  const full = await Promise.race([started.then(() => false, (err) => err instanceof QueueFull), new Promise<boolean>((r) => setImmediate(() => r(false)))]);
+  if (full) { await drop(); return res.status(503).json({ error: 'Many archives are waiting to be unpacked. Try again in a few minutes.', code: 'busy' }); }
+  started.catch(() => {});
   res.status(202).json({ job: publicJob(job) });
 });
 
