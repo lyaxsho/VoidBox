@@ -1,6 +1,7 @@
 import { Api } from '../api.mjs';
-import { saveLogin, clearLogin, resolveConfig, maskToken, DEFAULT_API } from '../config.mjs';
-import { CliError, EXIT, usageError } from '../output.mjs';
+import { saveLogin, clearLogin, resolveConfig, maskToken, checkApi, DEFAULT_API } from '../config.mjs';
+import { readSecret } from '../secret.mjs';
+import { usageError } from '../output.mjs';
 
 const describe = (me) => ({
   user: me.user,
@@ -9,12 +10,16 @@ const describe = (me) => ({
 
 export const login = {
   summary: 'Validate a personal access token and save it',
-  usage: 'login --token <vbp_...> [--api <url>]',
-  options: { token: { type: 'string', description: 'personal access token (vbp_...)' }, api: { type: 'string', description: 'API base URL' } },
-  async run({ args }) {
-    const token = args.token;
-    if (!token || !token.startsWith('vbp_')) throw usageError('--token <vbp_...> is required', 'create one in VoidBox settings');
-    const api = (args.api || process.env.VOIDBOX_API || DEFAULT_API).replace(/\/+$/, '');
+  usage: 'login [--api <url>]  (asks for the token; piped stdin also works)',
+  options: { token: { type: 'string', description: 'personal access token; other programs on this computer can see it here, so prefer the prompt or stdin' }, api: { type: 'string', description: 'API base URL' } },
+  async run({ args, json }) {
+    const api = checkApi(args.api || process.env.VOIDBOX_API || DEFAULT_API);
+    if (!json) {
+      if (args.token) process.stderr.write('note: a token in the command stays in your shell history; run `voidbox login` and paste it instead\n');
+      if (api !== DEFAULT_API) process.stderr.write(`note: the token goes to ${api}\n`);
+    }
+    const token = args.token ?? (await readSecret('Token (vbp_...)')).trim();
+    if (!token.startsWith('vbp_')) throw usageError('that is not a VoidBox token (vbp_...)', 'create one in VoidBox settings');
     const me = await new Api({ api, token }).json('/tokens/me');
     saveLogin({ api, token });
     return {

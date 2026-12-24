@@ -1,5 +1,6 @@
 import { CliError, EXIT, usageError, relTime, table } from '../output.mjs';
 import { DEFAULT_SITE } from '../config.mjs';
+import { readSecret } from '../secret.mjs';
 
 export const linkUrl = (token) => `${(process.env.VOIDBOX_SITE || DEFAULT_SITE).replace(/\/+$/, '')}/s/${token}`;
 
@@ -12,28 +13,6 @@ export function parseExpires(v) {
   const days = Number(m[1]) * { m: 1 / 1440, h: 1 / 24, d: 1, w: 7 }[m[2]];
   if (!(days > 0) || days > 3650) throw usageError('--expires out of range');
   return { expires_in_days: days };
-}
-
-/** The link password: a hidden prompt on a terminal, else the first line of stdin. Never argv (shell history). */
-async function readPassword() {
-  if (!process.stdin.isTTY) {
-    let s = ''; for await (const c of process.stdin) s += c;
-    return s.split(/\r?\n/)[0];
-  }
-  process.stderr.write('Link password: ');
-  process.stdin.setRawMode(true); process.stdin.resume(); process.stdin.setEncoding('utf8');
-  return await new Promise((resolve, reject) => {
-    let pw = '';
-    const done = (fn) => { process.stdin.setRawMode(false); process.stdin.pause(); process.stdin.off('data', on); process.stderr.write('\n'); fn(); };
-    const on = (ch) => {
-      for (const c of ch) {
-        if (c === '\r' || c === '\n') return done(() => resolve(pw));
-        if (c === '\u0003') return done(() => reject(usageError('cancelled')));
-        if (c === '\u007f' || c === '\b') pw = pw.slice(0, -1); else pw += c;
-      }
-    };
-    process.stdin.on('data', on);
-  });
 }
 
 const row = (l) => [l.token, l.label || '-', l.has_password ? 'password' : 'open', l.expires_at ? relTime(l.expires_at) : 'never',
@@ -82,7 +61,7 @@ export const share = {
       body.max_downloads = n;
     }
     if (args.password) {
-      body.password = await readPassword();
+      body.password = await readSecret('Link password');
       if (body.password.length < 8) throw usageError('password must be at least 8 characters');
     }
     const l = withUrl(await api.json(`/mydrops/${encodeURIComponent(first)}/links`, {
