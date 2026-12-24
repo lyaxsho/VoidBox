@@ -363,6 +363,11 @@ The backend loads a root `.env` first, then `backend/.env`, which wins. Start fr
 | `ADMIN_SECRET` | no | Optional secret for the admin login check |
 | `UPLOAD_TEMP_DIR` | no | Temp uploads, resumable sessions, media cache (default: OS temp dir) |
 | `MAX_UPLOAD_GB` | no | Max upload size (default 8) |
+| `DISK_RESERVE_GB` | no | Disk that uploads always leave free (default 3) |
+| `UPLOAD_SPACE_GB` | no | Disk all uploads together may use while they wait for Telegram (default 36) |
+| `UPLOAD_SPACE_PER_USER_GB` | no | The same for one account (default 20, never less than one largest upload) |
+| `UPLOAD_IDLE_SECONDS` | no | An upload that sends nothing for this long is given up (default 60) |
+| `UPLOAD_WORKER_SILENCE_MIN` | no | A send to Telegram without progress for this long starts again (default 10) |
 | `STANDARD_UPLOAD_CONCURRENCY` | no | Standard upload workers (default 4, scaled down under memory pressure) |
 | `STANDARD_TRANSPORT` | no | `bot_api` forces Bot API chunks instead of bot-over-MTProto |
 | `BOT_MTPROTO_SESSION_FILE` | no | Where the bot's MTProto session is cached |
@@ -428,7 +433,7 @@ All routes are under `/api`. "Auth" means a `Authorization: Bearer <JWT>` header
 | `DELETE /link-telegram` | Unlink Telegram |
 | `POST /request-password-change` | Email a 15-minute reset link |
 | `POST /reset-password` | Set a new password with the emailed token |
-| `GET /queue-status` | Standard upload queue status |
+| `GET /queue-status` | Standard upload queue status (admins) |
 
 ### 📤 Uploads
 | Method & path | Purpose |

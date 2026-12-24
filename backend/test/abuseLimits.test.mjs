@@ -5,7 +5,7 @@ import { account, api, drop, models, stop } from './helpers/app.mjs';
 import { raw } from './helpers/memoryDb.mjs';
 import { IDEMPOTENCY, TELEGRAM } from '../dist/limits.js';
 import { startQr, waitQr } from '../dist/telegramQr.js';
-import { markMissing } from '../dist/telegramSync.js';
+import * as sync from '../dist/telegramSync.js';
 after(stop);
 
 test('one phone number gets few Telegram codes, whichever account asks', async () => {
@@ -71,10 +71,10 @@ test('the check for deleted Telegram messages stops at its time and goes on from
   const clock = mock.method(Date, 'now', () => now);
   const client = { invoke: async (r) => { asked += r.id.length; now += 10; return { messages: r.id.map(({ id }) => ({ id, className: id % 50 ? 'Message' : 'MessageEmpty' })) }; } };
   const progress = () => raw('tgsyncs')[0];
-  const first = await markMissing(client, {}, me.id, 5, undefined, 5);
+  const first = await sync.markMissing(client, {}, me.id, 5, undefined, 5);
   assert.deepEqual([first.more, first.missing, asked], [true, 2, 100]);
   assert.equal(progress().check_from, 'm099');
-  const rest = await markMissing(client, {}, me.id, 5, progress().check_from, 1000);
+  const rest = await sync.markMissing(client, {}, me.id, 5, progress().check_from, 1000);
   clock.mock.restore();
   assert.deepEqual([rest.more, rest.missing, asked], [false, 3, 250]);
   assert.equal(progress().check_from, undefined); assert.ok(progress().checked_at);
