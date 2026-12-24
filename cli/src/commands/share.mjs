@@ -83,7 +83,7 @@ export const share = {
     }
     if (args.password) {
       body.password = await readPassword();
-      if (body.password.length < 4) throw usageError('password must be at least 4 characters');
+      if (body.password.length < 8) throw usageError('password must be at least 8 characters');
     }
     const l = withUrl(await api.json(`/mydrops/${encodeURIComponent(first)}/links`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));

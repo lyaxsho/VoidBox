@@ -22,6 +22,7 @@ export default function PublicLinkPage() {
   const [info, setInfo] = useState<PublicLink | null>(null);
   const [ended, setEnded] = useState<string | null>(null);
   const [grant, setGrant] = useState<string | null>(() => sessionStorage.getItem(grantKey(token)));
+  const [urlGrant, setUrlGrant] = useState<string | null>(null);
   const [pw, setPw] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -31,9 +32,17 @@ export default function PublicLinkPage() {
   const [netErr, setNetErr] = useState('');
 
   useEffect(() => {
-    openPublicLink(token, grant ?? undefined).then(setInfo, (e: any) => {
+    let live = true;
+    (async () => {
+      // Unlocking also sets a cookie. Where the browser keeps it, the pass stays out of the addresses below.
+      let i = await openPublicLink(token), pass: string | null = null;
+      if (!i.unlocked && grant) { i = await openPublicLink(token, grant); if (i.unlocked) pass = grant; }
+      if (live) { setUrlGrant(pass); setInfo(i); }
+    })().catch((e: any) => {
+      if (!live) return;
       if (e.status === 410 || e.status === 404) setEnded(e.data?.code ?? 'not_found'); else setNetErr(e.message);
     });
+    return () => { live = false; };
   }, [token, grant]);
   useEffect(() => {
     if (lockedUntil <= Date.now()) return;
@@ -60,7 +69,7 @@ export default function PublicLinkPage() {
 
   const mm = Math.max(0, Math.ceil((lockedUntil - now) / 1000));
   const kind = info?.mimetype ?? '';
-  const preview = info?.unlocked && publicLinkDownloadUrl(token, { grant, preview: true });
+  const preview = info?.unlocked && publicLinkDownloadUrl(token, { grant: urlGrant, preview: true });
 
   return (
     <main id="main-content" tabIndex={-1} className="vbm min-h-screen bg-white text-black dark:bg-black dark:text-white flex flex-col items-center px-5 py-10">
@@ -98,7 +107,7 @@ export default function PublicLinkPage() {
           <h1 className="font-serif text-[28px] leading-tight break-words [overflow-wrap:anywhere]">{info.name}</h1>
           <p className="vbm-sub mt-1">{formatSize(info.size)}{info.expires_at ? ` · link ends ${fullDate(info.expires_at)}` : ''}
             {info.downloads_left != null ? ` · ${info.downloads_left} download${info.downloads_left === 1 ? '' : 's'} left` : ''}</p>
-          <a href={publicLinkDownloadUrl(token, { grant })} className="vb-primary mt-6 inline-flex w-full justify-center items-center gap-2"><Download size={16} />Download</a>
+          <a href={publicLinkDownloadUrl(token, { grant: urlGrant })} className="vb-primary mt-6 inline-flex w-full justify-center items-center gap-2"><Download size={16} />Download</a>
           <p className="vbm-row-t2 mt-4">Shared with VoidBox. <Link to="/" className="underline">What’s this?</Link></p>
         </>)}
       </div>

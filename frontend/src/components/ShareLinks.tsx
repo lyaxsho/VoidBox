@@ -42,7 +42,7 @@ export function LinkForm({ initial, busy, onSubmit, onCancel, submitLabel }: {
       body.expires_at = d.toISOString();
     } else if (preset !== 'keep') body.expires_in_days = preset;
     if (pwOn && (pw || !initial?.has_password)) {
-      if (pw.length < 4) return setErr('Password needs at least 4 characters.');
+      if (pw.length < 8) return setErr('Password needs at least 8 characters.');
       body.password = pw;
     } else if (!pwOn && initial?.has_password) body.password = null;
     if (max) {
@@ -69,7 +69,7 @@ export function LinkForm({ initial, busy, onSubmit, onCancel, submitLabel }: {
       {pwOn && (
         <div className="vbm-field mt-2"><Lock size={16} />
           <input type={showPw ? 'text' : 'password'} aria-label="Link password" autoComplete="new-password" value={pw} maxLength={128}
-            placeholder={initial?.has_password ? 'Leave empty to keep the current password' : 'At least 4 characters'} onChange={(e) => setPw(e.target.value)} />
+            placeholder={initial?.has_password ? 'Leave empty to keep the current password' : 'At least 8 characters'} onChange={(e) => setPw(e.target.value)} />
           <button type="button" className="vbl-icon" aria-label={showPw ? 'Hide password' : 'Show password'} onClick={() => setShowPw((s) => !s)}><Eye size={16} /></button>
         </div>
       )}
