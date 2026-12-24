@@ -115,14 +115,26 @@ function forget(tokenId: string) {
   for (const [h, v] of cache) if (v.value.tokenId === tokenId) cache.delete(h);
 }
 
-/** Paths a token may never use, whatever its scopes. */
-function forbiddenPath(method: string, path: string): boolean {
+/** The path as the router reads it: any letter case, any number of slashes at the end. */
+export const routePath = (url: string) => url.split('?')[0].toLowerCase().replace(/\/+$/, '');
+
+/** Paths a token may never use, whatever its scopes. `path` comes from routePath. */
+export function forbiddenPath(method: string, path: string): boolean {
   if (path.startsWith('/api/admin')) return true;
   if (path.startsWith('/api/tokens')) return !(method === 'GET' && path === '/api/tokens/me');
   if (path.startsWith('/api/auth')) return true; // account + login routes (some mint long-lived JWTs)
-  if (/^\/api\/(vault|mydrops\/[^/]+\/(enc|passphrase))(\/|$)/i.test(path)) return true; // vault keys
+  if (/^\/api\/(vault|mydrops\/[^/]+\/(enc|passphrase))(\/|$)/.test(path)) return true; // vault keys
   if (path.startsWith('/api/telegram')) return true; // lists the owner's Telegram chats
   return false;
+}
+
+const LINK_WRITE = /^\/api\/(links(\/|$)|mydrops\/[^/]+\/links$)/;
+/** Null when the scopes allow this request, else the scope it needs. */
+export function missingScope(method: string, path: string, scopes: readonly string[]): Scope | null {
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return scopes.includes('files:read') ? null : 'files:read';
+  if (scopes.includes('files:write')) return null;
+  if (!LINK_WRITE.test(path)) return 'files:write';
+  return scopes.includes('share') ? null : 'share';
 }
 
 /** Express middleware: turn `Authorization: Bearer vbp_…` into the owner's short-lived JWT. */
@@ -133,15 +145,12 @@ export async function patAuth(req: Request, res: Response, next: NextFunction) {
   try {
     const r = await resolve(token);
     if (!r) return res.status(401).json({ error: 'Invalid, expired or revoked access token.', code: 'invalid_token' });
-    const path = (req.originalUrl || req.url).split('?')[0];
+    const path = routePath(req.originalUrl || req.url);
     if (forbiddenPath(req.method, path)) {
       return res.status(403).json({ error: 'Access tokens cannot use this endpoint.', code: 'token_forbidden' });
     }
-    const need: Scope = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS' ? 'files:read' : 'files:write';
-    const linkWrite = need === 'files:write' && /^\/api\/(links(\/|$)|mydrops\/[^/]+\/links$)/.test(path);
-    if (linkWrite ? !(r.scopes.includes('share') || r.scopes.includes('files:write')) : !r.scopes.includes(need)) {
-      return res.status(403).json({ error: `This token lacks the ${linkWrite ? 'share' : need} scope.`, code: 'insufficient_scope' });
-    }
+    const missing = missingScope(req.method, path, r.scopes);
+    if (missing) return res.status(403).json({ error: `This token lacks the ${missing} scope.`, code: 'insufficient_scope' });
     req.headers.authorization = `Bearer ${r.jwt}`;
     (req as any).pat = r.meta;
     const last = lastUsedWrites.get(r.tokenId) ?? 0;
