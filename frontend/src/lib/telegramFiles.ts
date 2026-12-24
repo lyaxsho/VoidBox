@@ -4,8 +4,9 @@
  * Server: backend/src/telegramSync.ts.
  */
 import { useSyncExternalStore } from 'react';
-import { onLeaveAccount, sameAccount } from './account';
-import { BASE_URL, authHeader } from './api';
+import { nextWait, STUCK_AFTER } from './telegramPace.ts';
+import { onLeaveAccount, sameAccount } from './account.ts';
+import { BASE_URL, authHeader } from './api.ts';
 
 export class TelegramFilesError extends Error {
   constructor(message: string, public code?: string) { super(message); }
@@ -48,10 +49,12 @@ export function syncTelegram(manual = false) {
   const run = async () => {
     const total = { added: 0, missing: 0 };
     try {
-      for (let more = true, first = true; more; first = false) {
+      // Each answer brings something new; one that keeps saying "more" without any is left for the next visit.
+      for (let more = true, first = true, empty = 0; more && empty < STUCK_AFTER; first = false) {
         const r = await call<{ added: number; missing: number; more: boolean; synced_at: string | null }>('POST', '/sync', { manual: manual && first });
         if (!same()) return total;
         total.added += r.added; total.missing += r.missing; more = r.more;
+        empty = r.added || r.missing ? 0 : empty + 1;
         set({ syncedAt: r.synced_at });
       }
       return total;
@@ -111,6 +114,7 @@ export async function importFiles(chat: string, ids: number[], folderId: string 
   const out: ImportResult = { added: 0, already: 0, failed: [] };
   let left = ids;
   const same = sameAccount();
+  let stuck = 0;
   try {
     while (left.length && !signal.aborted && same()) {
       const { results, retry_after } = await call<{ results: { id: number; ok: boolean; already?: boolean; error?: string }[]; retry_after?: number }>(
@@ -123,7 +127,12 @@ export async function importFiles(chat: string, ids: number[], folderId: string 
       const answered = new Set(results.map((r) => r.id));
       left = left.filter((id) => !answered.has(id));
       const done = ids.length - left.length;
-      const wait = retry_after ?? (answered.size ? 0 : 5); // never ask again in a tight loop
+      const wait = nextWait(retry_after, answered.size);
+      stuck = answered.size ? 0 : stuck + 1;
+      if (stuck >= STUCK_AFTER) { // nothing gets through any more: say so instead of asking for ever
+        for (const id of left) out.failed.push({ id, error: "Couldn't import" });
+        left = [];
+      }
       onProgress({ done, total: ids.length, ...(wait && left.length ? { waitUntil: Date.now() + wait * 1000 } : {}) });
       if (wait && left.length) {
         await new Promise<void>((ok) => {
