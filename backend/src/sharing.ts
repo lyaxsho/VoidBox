@@ -44,6 +44,8 @@ export async function roleFor(
   file: { slug: string; access?: Access | null; storage_mode?: string } & Shared,
   auth: JwtPayload | null,
 ): Promise<Role | null> {
+  // Deleted forever, or by an admin: closed for everybody while the bytes go.
+  if (await UserFile.exists({ slug: file.slug, trash_purging: true })) return null;
   if (auth && await UserFile.exists({ slug: file.slug, user_id: auth.id })) return 'owner';
   if (await inTrash(file.slug)) return null;
   if (effectiveAccess(file) === 'link') return 'viewer';

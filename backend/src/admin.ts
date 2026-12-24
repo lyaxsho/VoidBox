@@ -4,7 +4,8 @@ import os from 'node:os';
 import type { Server } from 'node:http';
 import { User, UserFile, Notification } from './models.js';
 import { extractAuth } from './jwtAuth.js';
-import { Vault } from './vault.js';
+import { removeAccount, removeDrop } from './accountRemoval.js';
+import { sweepTrash } from './trash.js';
 import { broadcastSseMessage } from './sse.js';
 import { standardUploadQueue } from './uploadQueue.js';
 import { LOCAL_DEV } from './mode.js';
@@ -76,7 +77,7 @@ router.get('/stats', requireAdmin, async (_req, res) => {
   try {
     const [totalUsers, verifiedUsers, telegramUsers, totalFiles, secureFiles, storageResult] =
       await Promise.all([
-        User.countDocuments(),
+        User.countDocuments({ deleted_at: null }),
         User.countDocuments({ email_verified: true }),
         User.countDocuments({ telegram_id: { $exists: true } }),
         UserFile.countDocuments(),
@@ -102,7 +103,7 @@ router.get('/users', requireAdmin, async (req, res) => {
     const limit = Math.min(100, parseInt(req.query.limit as string) || 20);
     const q     = typeof req.query.q === 'string' ? req.query.q.trim() : '';
 
-    const filter: Record<string, unknown> = {};
+    const filter: Record<string, unknown> = { deleted_at: null };
     if (q) filter.email = { $regex: literal(q), $options: 'i' };
 
     const [users, total] = await Promise.all([
@@ -141,7 +142,7 @@ router.get('/users', requireAdmin, async (req, res) => {
 router.patch('/users/:id', requireAdmin, async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
-    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!user || user.deleted_at) return res.status(404).json({ error: 'User not found' });
 
     const { action } = req.body;
     if (action === 'toggle_admin' && user.is_admin && extractAuth(req)?.id === req.params.id) {
@@ -173,12 +174,9 @@ router.delete('/users/:id', requireAdmin, async (req, res) => {
     if (extractAuth(req)?.id === req.params.id) {
       return res.status(400).json({ error: 'You cannot delete your own account here' });
     }
-    await Promise.all([
-      User.deleteOne({ _id: req.params.id }),
-      UserFile.deleteMany({ user_id: req.params.id }),
-      Vault.deleteOne({ _id: req.params.id }),
-    ]);
+    if (!await removeAccount(req.params.id)) return res.status(404).json({ error: 'User not found' });
     res.json({ success: true });
+    void sweepTrash(); // the bytes follow, with retries
   } catch (err: any) {
     console.error('[Admin] Error deleting user:', err);
     res.status(500).json({ error: 'Failed to delete user', details: err?.message });
@@ -192,7 +190,7 @@ router.get('/files', requireAdmin, async (req, res) => {
     const limit = Math.min(100, parseInt(req.query.limit as string) || 20);
     const q     = typeof req.query.q === 'string' ? req.query.q.trim() : '';
 
-    const filter: Record<string, unknown> = {};
+    const filter: Record<string, unknown> = { trash_purging: { $ne: true } };
     if (q) filter.name = { $regex: literal(q), $options: 'i' };
     const sort = sortParam(req.query.sort, ['created_at', 'name', 'size', 'download_count'], { created_at: -1, _id: 1 });
 
@@ -220,8 +218,9 @@ router.get('/files', requireAdmin, async (req, res) => {
 // DELETE /api/admin/files/:id
 router.delete('/files/:id', requireAdmin, async (req, res) => {
   try {
-    await UserFile.deleteOne({ _id: req.params.id });
+    if (!await removeDrop(req.params.id)) return res.status(404).json({ error: 'File not found' });
     res.json({ success: true });
+    void sweepTrash(); // the bytes follow, with retries
   } catch (err: any) {
     console.error('[Admin] Error deleting file:', err);
     res.status(500).json({ error: 'Failed to delete file', details: err?.message });

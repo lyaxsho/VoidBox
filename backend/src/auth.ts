@@ -635,7 +635,7 @@ router.get('/me', async (req, res) => {
     }
 
     let user = await User.findById(auth.id);
-    if (!user) {
+    if (!user || user.deleted_at) {
       return res.status(401).json({ error: 'User not found' });
     }
 

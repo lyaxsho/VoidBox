@@ -7,6 +7,7 @@ import { Router, type Request, type Response } from 'express';
 import { UserFile } from './models.js';
 import { extractAuth } from './jwtAuth.js';
 import { Folder, restoreFolders } from './folders.js';
+import { clearRemovedAccounts, finishRemovedAccounts } from './accountRemoval.js';
 import { deleteUserDrop, liteRows } from './routes.js';
 
 const router = Router();
@@ -142,6 +143,7 @@ export function sweepTrash(): Promise<void> {
   return sweeping;
 }
 async function sweepOnce() {
+  await clearRemovedAccounts();
   const now = new Date();
   await UserFile.updateMany({ trashed_at: { $ne: null }, trash_purge_at: { $lte: now }, trash_purging: { $ne: true } }, { $set: { trash_purging: true } });
   await Folder.collection.deleteMany({ deleted_at: { $exists: true }, trash_purge_at: { $lte: now } } as any);
@@ -151,6 +153,7 @@ async function sweepOnce() {
     const r = await deleteUserDrop(slug, { id: user_id }, true).catch((err) => { console.error(`[trash] ${slug}:`, err?.message); return { ok: false }; });
     if (r.ok) nextTry.delete(slug); else nextTry.set(slug, Date.now() + RETRY_MS);
   }
+  await finishRemovedAccounts();
 }
 
 export default router;

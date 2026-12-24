@@ -144,7 +144,7 @@ function expr(e, doc) {
 function project(doc, spec) {
   if (!spec || !Object.keys(spec).length) return copy(doc);
   const keys = Object.entries(spec);
-  const include = keys.some(([k, v]) => k !== '_id' && v !== 0 && v !== false);
+  const include = keys.some(([k, v]) => (k !== '_id' || keys.length === 1) && v !== 0 && v !== false);
   if (!include) { const out = copy(doc); for (const [k] of keys) unsetPath(out, k); return out; }
   const out = {};
   if (doc._id !== undefined && spec._id !== 0 && spec._id !== false) out._id = copy(doc._id);

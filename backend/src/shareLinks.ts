@@ -22,6 +22,8 @@ import { File, UserFile } from './models.js';
 import { ENC_MIME } from './vault.js';
 import { extractAuth, JWT_SECRET } from './jwtAuth.js';
 import { effectiveAccess } from './sharing.js';
+import { ShareLink, type IShareLink } from './shareLinkModel.js';
+export { ShareLink, type IShareLink };
 import { streamDrop, countsAsDownload, downloadLimiter } from './routes.js';
 import { LOCAL_DEV } from './mode.js';
 
@@ -31,43 +33,6 @@ export const TRY_WINDOW_MS = 5 * 60_000;
 export const GRANT_MS = 30 * 60_000;
 const DEFAULT_DAYS = 7;
 const MAX_LINKS_PER_DROP = 50;
-
-export interface IShareLink {
-  _id: string;
-  token: string;
-  slug: string;
-  user_id: string;
-  label: string;
-  password_hash?: string;
-  expires_at?: Date | null;
-  revoked_at?: Date | null;
-  max_downloads?: number | null;
-  downloads: number;
-  created_at: Date;
-  last_used_at?: Date;
-}
-
-const shareLinkSchema = new Schema<IShareLink>({
-  _id: { type: String, required: true },
-  token: { type: String, required: true, unique: true },
-  slug: { type: String, required: true, index: true },
-  user_id: { type: String, required: true, index: true },
-  label: { type: String, default: '', maxlength: 60 },
-  password_hash: { type: String },
-  expires_at: { type: Date, default: null },
-  revoked_at: { type: Date, default: null },
-  max_downloads: { type: Number, default: null },
-  downloads: { type: Number, default: 0 },
-  created_at: { type: Date, default: Date.now },
-  last_used_at: { type: Date },
-}, { _id: false });
-
-// Ended links stay listed for 30 days, then go (TTL ignores docs where the date is null).
-shareLinkSchema.index({ revoked_at: 1 }, { expireAfterSeconds: 30 * 86400 });
-shareLinkSchema.index({ expires_at: 1 }, { expireAfterSeconds: 30 * 86400 });
-
-export const ShareLink = mongoose.models.ShareLink as mongoose.Model<IShareLink>
-  ?? mongoose.model<IShareLink>('ShareLink', shareLinkSchema);
 
 export const newToken = () => crypto.randomBytes(16).toString('hex');
 export const TOKEN_RE = /^[0-9a-f]{32}$/;
