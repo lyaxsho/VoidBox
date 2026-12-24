@@ -90,6 +90,24 @@ const EMAIL_CODE_TTL_MS = 10 * 60 * 1000;
  *  so requesting fresh codes every 30 s cannot buy more guesses. */
 const EMAIL_CODE_MAX_ATTEMPTS = 5;
 const EMAIL_CODE_WINDOW_MS = 60 * 60 * 1000;
+/** Tokens in emailed links are stored only like this: a copy of the database holds no working link. */
+const hashLinkToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
+
+/**
+ * At start: removes link tokens stored as plain text by earlier versions. A password link that is still
+ * good for a few minutes keeps working. Safe to run again.
+ */
+export async function expireOldLinks(): Promise<number> {
+  const now = new Date();
+  for (const u of await User.find({ password_reset_token: { $exists: true }, password_reset_expires_at: { $gt: now } }).lean()) {
+    await User.updateOne({ _id: u._id, password_reset_token: u.password_reset_token }, { $set: { password_reset_hash: hashLinkToken(u.password_reset_token!) }, $unset: { password_reset_token: 1 } });
+  }
+  const r = await User.updateMany(
+    { $or: [{ password_reset_token: { $exists: true } }, { magic_link_token: { $exists: true } }, { email_verify_token: { $exists: true } }] },
+    { $unset: { password_reset_token: 1, magic_link_token: 1, magic_link_expires_at: 1, email_verify_token: 1 } },
+  );
+  return r.modifiedCount;
+}
 const hashEmailCode = (email: string, code: string) =>
   crypto.createHmac('sha256', JWT_SECRET).update(`${email}:${code}`).digest('hex');
 
@@ -118,6 +136,10 @@ async function issueEmailCode(user: IUser, purpose: 'verify' | 'signin') {
   }
 }
 
+/** For answers that must not show, by words or by time, whether an account exists. */
+const sendCodeLater = (user: IUser, purpose: 'verify' | 'signin') =>
+  void issueEmailCode(user, purpose).catch((err) => console.error(`[email-code:${purpose}]`, err?.message));
+
 /** Answers every address the same way when this server has no way to send mail. */
 const needsEmail: RequestHandler = (_req, res, next) => {
   if (canEmail) return next();
@@ -142,12 +164,9 @@ router.post('/resend-verification', needsEmail, async (req, res) => {
     if (!email) return res.status(400).json({ error: 'Email required' });
     const normalizedEmail = String(email).toLowerCase().trim();
     const user = await User.findOne({ email: normalizedEmail });
-    // Don't leak whether email exists; silently succeed for unknown emails
-    if (!user || user.email_verified) {
-      return res.json({ message: 'If that email is pending verification, a new code has been sent.' });
-    }
-    await issueEmailCode(user, 'verify');
-    res.json({ message: 'We sent a new code. Check your inbox.' });
+    // The same answer, at once, for unknown, confirmed and waiting addresses.
+    if (user && !user.email_verified) sendCodeLater(user, 'verify');
+    res.json({ message: 'If that email is pending verification, a new code has been sent.' });
   } catch (err) {
     console.error('resend-verification error:', err);
     res.status(500).json({ error: 'Failed to resend' });
@@ -243,7 +262,7 @@ router.post('/magic-link/request', needsEmail, async (req, res) => {
     const normalizedEmail = String(email).toLowerCase().trim();
     const user = await User.findOne({ email: normalizedEmail });
     // Always return generic success to not leak whether email exists.
-    if (user) await issueEmailCode(user, 'signin');
+    if (user) sendCodeLater(user, 'signin');
     res.json({ message: 'If that email is registered, a sign-in code is on its way.' });
   } catch (err) {
     console.error('magic-link/request error:', err);
@@ -294,56 +313,10 @@ router.post('/email-code/verify', async (req, res) => {
   }
 });
 
-router.get('/magic-link/verify', async (req, res) => {
-  try {
-    // Must be a plain string: ?token[$ne]=x would otherwise match any user's token.
-    const token = typeof req.query.token === 'string' ? req.query.token : '';
-    if (!token) return res.status(400).json({ error: 'Missing token' });
-    const user = await User.findOne({ magic_link_token: token });
-    if (!user) return res.status(400).json({ error: 'Invalid or expired sign-in link' });
-    if (!user.magic_link_expires_at || user.magic_link_expires_at.getTime() < Date.now()) {
-      return res.status(400).json({ error: 'This sign-in link has expired. Request a new one.' });
-    }
-    // Consume the token. Also auto-verify email if not yet — magic link click proves email ownership.
-    await User.updateOne(
-      { _id: user._id },
-      {
-        $set: provenNow(),
-        $unset: { magic_link_token: 1, magic_link_expires_at: 1 },
-      }
-    );
-    const refreshed = await User.findById(user._id);
-    const { token: jwtToken, user: u } = await issueTokenForUser(refreshed!, refreshed?.telegram_session);
-    res.json({ success: true, token: jwtToken, user: u });
-  } catch (err) {
-    console.error('magic-link/verify error:', err);
-    res.status(500).json({ error: 'Magic link verification failed' });
-  }
-});
-
-router.get('/verify-email', async (req, res) => {
-  try {
-    const token = typeof req.query.token === 'string' ? req.query.token : '';
-    if (!token) {
-      return res.status(400).json({ error: 'Missing verification token' });
-    }
-
-    const user = await User.findOne({ email_verify_token: token });
-    if (!user) {
-      return res.status(400).json({ error: 'Invalid or expired verification link' });
-    }
-
-    await User.updateOne(
-      { _id: user._id },
-      { $set: { email_verified: true }, $unset: { email_verify_token: 1 } }
-    );
-
-    const { token: jwt, user: u } = await issueTokenForUser(user);
-    res.json({ success: true, token: jwt, user: u });
-  } catch (err) {
-    console.error('verify-email error:', err);
-    res.status(500).json({ error: 'Verification failed' });
-  }
+// Links from before codes replaced them. None are made any more, and the ones still in old mails
+// no longer sign anybody in (expireOldLinks clears what was stored for them).
+router.get(['/magic-link/verify', '/verify-email'], (_req, res) => {
+  res.status(400).json({ error: 'This link has expired. Sign in with your email and we will send you a code.' });
 });
 
 // ——— Secure Upload preference ———
@@ -808,7 +781,7 @@ router.post('/request-password-change', needsEmail, async (req, res) => {
 
     await User.updateOne(
       { _id: user._id },
-      { $set: { password_reset_token: token, password_reset_expires_at: expiresAt } }
+      { $set: { password_reset_hash: hashLinkToken(token), password_reset_expires_at: expiresAt }, $unset: { password_reset_token: 1 } }
     );
 
     try {
@@ -819,7 +792,7 @@ router.post('/request-password-change', needsEmail, async (req, res) => {
       try {
         await User.updateOne(
           { _id: user._id },
-          { $unset: { password_reset_token: "", password_reset_expires_at: "" } }
+          { $unset: { password_reset_hash: 1, password_reset_expires_at: 1 } }
         );
       } catch (rollbackErr) {
         console.error('Failed to rollback password reset token:', rollbackErr);
@@ -843,23 +816,25 @@ router.post('/reset-password', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 8 characters long' });
     }
 
-    const user = await User.findOne({ password_reset_token: token });
+    const hash = hashLinkToken(token);
+    const user = await User.findOne({ password_reset_hash: hash });
     if (!user) {
       return res.status(400).json({ error: 'Invalid or expired password reset link.' });
     }
 
-    if (!user.password_reset_expires_at || user.password_reset_expires_at.getTime() < Date.now()) {
-      return res.status(400).json({ error: 'This link has expired. Request a new password change.' });
-    }
+    const expired = () => res.status(400).json({ error: 'This link has expired. Request a new password change.' });
+    if (!user.password_reset_expires_at || user.password_reset_expires_at.getTime() < Date.now()) return expired();
 
     const password_hash = await bcrypt.hash(String(password), 12);
-    await User.updateOne(
-      { _id: user._id },
+    // Only for the link that is still there: of two requests with the same link, one wins.
+    const { modifiedCount } = await User.updateOne(
+      { _id: user._id, password_reset_hash: hash, password_reset_expires_at: { $gt: new Date() } },
       {
-        $set: { password_hash },
-        $unset: { password_reset_token: 1, password_reset_expires_at: 1 }
+        $set: { password_hash, ...provenNow() }, // the link came by email
+        $unset: { password_reset_hash: 1, password_reset_token: 1, password_reset_expires_at: 1 }
       }
     );
+    if (!modifiedCount) return expired();
 
     res.json({ success: true, message: 'Password updated successfully. You can now log in.' });
   } catch (err) {

@@ -120,6 +120,8 @@ export interface IUser {
     is_admin?: boolean;
     telegram_id?: number;
     telegram_session?: string;  // MTProto session string — persisted so re-login preserves secure upload
+    /** sha256 of the token in the emailed link. password_reset_token is the plain one of earlier versions. */
+    password_reset_hash?: string;
     password_reset_token?: string;
     password_reset_expires_at?: Date;
     first_name: string;
@@ -155,6 +157,7 @@ const userSchema = new Schema<IUser>({
     is_admin: { type: Boolean, default: false },
     telegram_id: { type: Number, unique: true, sparse: true },
     telegram_session: { type: String },
+    password_reset_hash: { type: String, index: true, sparse: true },
     password_reset_token: { type: String, index: true, sparse: true },
     password_reset_expires_at: { type: Date },
     first_name: { type: String, required: true },

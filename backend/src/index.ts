@@ -41,6 +41,7 @@ import { UPLOAD_TEMP_DIR_PATH } from './uploadBody.js';
 import { recoverInterruptedUploads } from './resumableUpload.js';
 import { startTrashClock, sweepTrash } from './trash.js';
 import { migrateLegacyFolders } from './folders.js';
+import { expireOldLinks } from './auth.js';
 import { openLinkedDrops } from './shareLinks.js';
 import { syncActiveUsers } from './telegramSync.js';
 import { connectDB } from './db.js';
@@ -60,6 +61,7 @@ connectDB()
     // Before listening, and not caught: a half-done run must not meet owners already using Restricted.
     const opened = await openLinkedDrops();
     if (opened) console.log(`[boot] ${opened} restricted drop(s) with working links now say "Only links you made"`);
+    await expireOldLinks().catch((err) => console.error('[boot] could not clear old link tokens:', err));
     // Pushes to Telegram still "pending"/"uploading" at boot were cut off by the last process (deploy,
     // crash). If their temp file survived they continue from the last part Telegram confirmed; if not,
     // they are discarded like any failed upload (a resumable session with all its bytes can be completed again).
