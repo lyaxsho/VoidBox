@@ -6,6 +6,7 @@
  * A drop's folder is UserFile.folder_id (null / missing = top level, "My Drops").
  */
 import { useSyncExternalStore } from 'react';
+import { onLeaveAccount, sameAccount } from './account';
 import { BASE_URL, authHeader, getDownloadToken } from './api';
 
 export interface FolderNode {
@@ -66,14 +67,16 @@ export function refreshFolders(): Promise<FolderNode[]> {
   if (inflight) return inflight;
   if (!authHeader().Authorization) { emit({ folders: [], loaded: true }); return Promise.resolve([]); }
   emit({ loading: true });
-  inflight = call<{ folders: FolderNode[] }>('GET', '/folders')
-    .then((r) => { emit({ folders: r.folders, loaded: true, loading: false, error: null }); return r.folders; })
-    .catch((e) => { emit({ loading: false, error: e.message }); throw e; })
-    .finally(() => { inflight = null; });
-  return inflight;
+  const same = sameAccount();
+  const run: Promise<FolderNode[]> = call<{ folders: FolderNode[] }>('GET', '/folders')
+    .then((r) => { if (!same()) return []; emit({ folders: r.folders, loaded: true, loading: false, error: null }); return r.folders; })
+    .catch((e) => { if (same()) emit({ loading: false, error: e.message }); throw e; })
+    .finally(() => { if (inflight === run) inflight = null; });
+  return (inflight = run);
 }
 /** Sign-out: forget everything. */
-export function clearFolders() { emit({ folders: [], loaded: false, loading: false, error: null }); }
+export function clearFolders() { inflight = null; setUploadFolder(null); emit({ folders: [], loaded: false, loading: false, error: null }); }
+onLeaveAccount(clearFolders);
 
 export function getFoldersSnapshot(): FolderNode[] { return state.folders; }
 
@@ -114,7 +117,7 @@ export function folderHelpers(folders: FolderNode[]) {
 /** Subscribe to the folder tree. Loads it on first use. */
 export function useFolders() {
   const snap = useSyncExternalStore(subscribe, () => state, () => state);
-  if (!snap.loaded && !snap.loading && !inflight && authHeader().Authorization) void refreshFolders().catch(() => {});
+  if (!snap.loaded && !snap.loading && !inflight && authHeader().Authorization) queueMicrotask(() => { if (!state.loaded) void refreshFolders().catch(() => {}); });
   return { ...snap, ...folderHelpers(snap.folders), refresh: refreshFolders };
 }
 

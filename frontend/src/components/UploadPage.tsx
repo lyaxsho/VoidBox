@@ -13,6 +13,7 @@ import { motion } from 'framer-motion';
 import LinkUploadDialog from './LinkUploadDialog';
 import { File as FileIcon, LinkIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock, Lock } from './icons';
 import FolderClashDialog, { type ClashChoice } from './FolderClashDialog';
+import { onLeaveAccount } from '../lib/account';
 import { engine, requireVault, useVault } from '../lib/vault';
 import { openShareDialog } from './ShareDialog';
 import type { EncryptedSource } from '../lib/vault/crypto';
@@ -195,17 +196,18 @@ const UploadPage: React.FC<UploadPageProps> = ({
 
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
 
-  // Reset queue and states when user logs out
+  /** The account was left: nothing more goes out from here. App starts a new page for the next one. */
+  const over = useRef(false);
   useEffect(() => {
-    if (!user) {
-      setQueue([]);
-      setGroups([]);
-      setIsUploading(false);
-      cancelRemainingRef.current = false;
-      setCurrentUploadId('');
-      setUploadStartTime(null);
-    }
-  }, [user]);
+    const stop = () => {
+      over.current = true;
+      cancelRemainingRef.current = true;
+      for (const ac of abortControllersRef.current.values()) ac.abort();
+    };
+    over.current = false;
+    const off = onLeaveAccount(stop);
+    return () => { off(); stop(); };
+  }, []);
 
   const [notes, setNotes] = useState('');
   // Phase 6: what to do when a file is already in the vault (remembered per device).
@@ -507,7 +509,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
         }
       }
       try {
+        if (over.current) return;
         const made = await createFolderTree(parent, g.name, f.dirs.map(cleanDir).filter(Boolean), choice.mode);
+        if (over.current) return;
         const items: QueueItem[] = [];
         const taken = new Map<string, Set<string>>();
         let duplicates = 0;
@@ -741,7 +745,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshDropsSoon = () => {
     if (refreshTimer.current) return;
-    refreshTimer.current = setTimeout(() => { refreshTimer.current = null; onFileAdd({ name: '', type: 'file', fileType: 'file' }); }, 2000);
+    refreshTimer.current = setTimeout(() => { refreshTimer.current = null; if (!over.current) onFileAdd({ name: '', type: 'file', fileType: 'file' }); }, 2000);
   };
 
   /** Returns the matching drop when this exact file is already stored, else null (errors → null). */
@@ -807,6 +811,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const intoEncrypted = !!target && !!tree.byId.get(target)?.encrypted;
 
   const uploadOne = async (item: QueueItem): Promise<boolean> => {
+    if (over.current) return false;
     setCurrentUploadId(item.uploadId);
     const startMs = Date.now();
     setUploadStartTime(startMs);
@@ -840,6 +845,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         if (found) {
           const choice = dupForRest.current ?? (dupMode === 'ask' ? null : dupMode);
           if (choice === 'skip') { updateItem(item.id, { status: 'cancelled', error: 'Already in your vault', checking: undefined, dup: { ...found, outcome: 'skipped' } }); return false; }
+          if (ac.signal.aborted) return false;
           if (choice === 'instant') return await addInstantly(item, found, startMs);
           updateItem(item.id, { status: 'asking', checking: undefined, dup: found });
           return false;
@@ -914,6 +920,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         });
       }
       // Server responded 201 — file is accepted. Telegram push runs in background.
+      if (over.current) return true;
       if (item.groupId) refreshDropsSoon();
       else onFileAdd({
         name: response.file.name,
@@ -988,7 +995,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const tried = triedRef.current = new Set<string>();
     let successCount = 0;
     for (;;) {
-      if (cancelRemainingRef.current) break;
+      if (cancelRemainingRef.current || over.current) break;
       const next = queueRef.current.find((it) => wanted(it) && !tried.has(it.id));
       if (!next) break;
       tried.add(next.id);
@@ -999,6 +1006,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         await new Promise((r) => setTimeout(r, 300));
       }
     }
+    if (over.current) return;
     uploadingRef.current = false;
     runOnly.current = null;
     setIsUploading(false);

@@ -1,6 +1,7 @@
+import { onLeaveAccount, sameAccount } from './account';
 import { engine, entries } from './vault';
 import { isShowable } from './safeType';
-import { BASE_URL, getFileInfo, getDownloadUrl, pdfThumbFromData, textThumbFromString } from './api';
+import { BASE_URL, NoAccessError, getFileInfo, getDownloadUrl, pdfThumbFromData, textThumbFromString } from './api';
 
 const TTL_MS = 5 * 60 * 1000;
 /** Image bytes for tiles and previews stay longer: they never change for a slug. */
@@ -51,10 +52,23 @@ export function peekPreviewUrl(slug: string): string | null {
 export async function getCachedFileInfo(slug: string): Promise<any> {
   const hit = getEntry(fileInfoCache, slug);
   if (hit) return hit;
-  const info = await getFileInfo(slug);
-  setEntry(fileInfoCache, slug, info);
-  return info;
+  return refreshFileInfo(slug);
 }
+/** Asks the server, whatever is kept: what somebody may open can change at any time. */
+export async function refreshFileInfo(slug: string): Promise<any> {
+  const same = sameAccount();
+  try {
+    const info = await getFileInfo(slug);
+    if (same()) setEntry(fileInfoCache, slug, info);
+    return info;
+  } catch (err) {
+    // The server answered and said no (or that it is gone): nothing kept of it may show again.
+    if (err instanceof NoAccessError || (err as { gone?: boolean })?.gone) invalidatePreviewCache(slug);
+    throw err;
+  }
+}
+/** Read a moment ago: no need to ask again. */
+export const fileInfoIsNew = (slug: string) => (fileInfoCache.get(slug)?.expiresAt ?? 0) - TTL_MS > Date.now() - 5000;
 
 function authHeaders(): HeadersInit {
   const token = localStorage.getItem('voidbox_token');
@@ -64,17 +78,18 @@ function authHeaders(): HeadersInit {
 export async function getCachedNoteContent(slug: string): Promise<string> {
   const hit = getEntry(noteContentCache, slug);
   if (hit !== null) return hit;
+  const same = sameAccount();
   if (entries.has(slug)) { // encrypted: the server can't read it, so the text comes decrypted, first 2 MB
     const res = await fetch(getDownloadUrl(slug, { preview: true }), entries.get(slug)!.meta.size ? { headers: { Range: `bytes=0-${2 * 1024 * 1024 - 1}` } } : undefined);
     if (!res.ok) throw new Error('Could not load the text');
     const text = await res.text();
-    if (entries.has(slug)) setEntry(noteContentCache, slug, text);
+    if (entries.has(slug) && same()) setEntry(noteContentCache, slug, text);
     return text;
   }
   const res = await fetch(`${BASE_URL}/note-content/${slug}`, { headers: authHeaders() });
   if (!res.ok) throw new Error('Could not load note');
   const text = await res.text();
-  setEntry(noteContentCache, slug, text);
+  if (same()) setEntry(noteContentCache, slug, text);
   return text;
 }
 
@@ -82,10 +97,11 @@ export async function getCachedZipList(slug: string): Promise<string[]> {
   const hit = getEntry(zipListCache, slug);
   if (hit) return hit;
   if (entries.has(slug)) throw new Error('Encrypted: only the browser can read it');
+  const same = sameAccount();
   const res = await fetch(`${BASE_URL}/zip-list/${slug}`, { headers: authHeaders() });
   const data = await res.json();
   const files: string[] = data.files || [];
-  setEntry(zipListCache, slug, files);
+  if (same()) setEntry(zipListCache, slug, files);
   return files;
 }
 
@@ -93,12 +109,14 @@ export async function getCachedPreviewUrl(slug: string): Promise<string> {
   const hit = getEntry(previewUrlCache, slug, true);
   if (hit) return hit;
 
+  const same = sameAccount();
   if (entries.has(slug)) await engine().then((e) => e.prepare(slug));
   const url = getDownloadUrl(slug, { preview: true });
   const res = await fetch(url);
   if (!res.ok) throw new Error('Failed to fetch preview data');
   const blob = await res.blob();
   if (!isShowable(blob.type)) return url; // an SVG draws from its own address, never from one that belongs to the app
+  if (!same()) throw new Error('Signed out');
   const objectUrl = URL.createObjectURL(blob);
   setEntry(previewUrlCache, slug, objectUrl, PREVIEW_TTL_MS);
   return objectUrl;
@@ -160,14 +178,16 @@ export function clearAllPreviewCache(): void {
   previewUrlCache.clear();
 }
 
-/** Encrypted folders were locked: drop every preview made from decrypted bytes. */
+/** Encrypted folders were locked, or the account left: drop every preview. */
 export function forgetDecrypted(): void {
   clearAllPreviewCache();
   docThumbs.clear();
   videoPosters.clear();
 }
 
+const docThumbs = new Map<string, Promise<string | undefined>>();
 const videoPosters = new Map<string, Promise<string | undefined>>();
+onLeaveAccount(forgetDecrypted);
 // Two posters decode at once: one slow video no longer holds up every tile behind it.
 const POSTER_SLOTS = 2;
 let posterBusy = 0;
@@ -232,7 +252,6 @@ export function getVideoPoster(slug: string): Promise<string | undefined> {
   return poster;
 }
 
-const docThumbs = new Map<string, Promise<string | undefined>>();
 const DOC_THUMB_PDF_MAX = 8 * 1024 * 1024;
 
 /** Data saver on, or a 2G-class link: drawing PDF tile art (pdf.js + worker + whole file) is not worth it. */
@@ -261,6 +280,7 @@ export function getDocThumb(slug: string, kind: 'pdf' | 'text', size = 0): Promi
   const key = `vb-thumb:${slug}`;
   const existing = docThumbs.get(slug);
   if (existing) return existing;
+  const same = sameAccount();
   const work = (async () => {
     const secret = entries.has(slug); // decrypted art never goes to the browser's storage
     if (!secret) try {
@@ -291,7 +311,7 @@ export function getDocThumb(slug: string, kind: 'pdf' | 'text', size = 0): Promi
       const timer = setTimeout(() => controller.abort(), 8000);
       try { url = textThumbFromString(await getQuickPreviewText(slug, controller.signal)); } finally { clearTimeout(timer); }
     }
-    if (url && !secret) { try { sessionStorage.setItem(key, url); } catch { /* full */ } }
+    if (url && !secret && same()) { try { sessionStorage.setItem(key, url); } catch { /* full */ } }
     return url;
   })().catch(() => undefined);
   docThumbs.set(slug, work);

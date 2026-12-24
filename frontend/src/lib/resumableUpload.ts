@@ -5,6 +5,7 @@
  * continues from there. The session id is remembered per file (name + size + lastModified) in
  * localStorage, so after a reload, picking or dropping the same file again resumes it.
  */
+import { onLeaveAccount, savedUser } from './account';
 import { BASE_URL, type UploadResponse } from './api';
 import type { EncryptedSource } from './vault/crypto';
 
@@ -23,7 +24,10 @@ const fingerprint = (file: FileKey) => `${file.name}|${file.size}|${file.lastMod
 
 /** Encrypted uploads: their key is gone after a reload, so their session is remembered only in this tab. */
 const tabOnly = new Map<string, Saved>();
-const savedFor = (file: FileKey) => tabOnly.get(fingerprint(file)) ?? readAll()[fingerprint(file)];
+onLeaveAccount(() => tabOnly.clear());
+/** Only what the signed-in account started: another one's unfinished upload is neither continued nor forgotten. */
+const mine = (s?: Saved) => (s && s.userId === savedUser()?.id ? s : undefined);
+const savedFor = (file: FileKey) => mine(tabOnly.get(fingerprint(file))) ?? mine(readAll()[fingerprint(file)]);
 
 function readAll(): Record<string, Saved> {
   try {
@@ -48,18 +52,18 @@ function remember(file: FileKey, id: string, userId?: string) {
 export function forgetResumable(file: FileKey) {
   if (tabOnly.delete(fingerprint(file))) return;
   const all = readAll();
-  if (all[fingerprint(file)]) { delete all[fingerprint(file)]; writeAll(all); }
+  if (mine(all[fingerprint(file)])) { delete all[fingerprint(file)]; writeAll(all); }
 }
 /** Nothing left to send for this file. Its session stays, so Retry can still finish from the server's copy. */
 export function markReceived(file: FileKey): void {
   const all = readAll();
-  const s = all[fingerprint(file)];
+  const s = mine(all[fingerprint(file)]);
   if (s) { s.received = true; writeAll(all); }
 }
 
 /** Unfinished uploads saved on this device for this account (to tell the user they can resume them). */
 export function unfinishedUploads(userId?: string): Saved[] {
-  return Object.values(readAll()).filter((s) => !s.received).filter((s) => !userId || !s.userId || s.userId === userId);
+  return Object.values(readAll()).filter((s) => !s.received).filter((s) => !!userId && s.userId === userId);
 }
 
 function authHeaders(): Record<string, string> {

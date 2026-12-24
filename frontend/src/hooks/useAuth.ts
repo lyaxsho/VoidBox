@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { onLeaveAccount, sameAccount, savedUser, setAccount } from '../lib/account';
 
 const BASE_URL = (import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000/api').replace(/\/api$/, '');
 const TOKEN_KEY = 'voidbox_token';
@@ -39,25 +40,62 @@ function authHeaders(): HeadersInit {
     : { 'Content-Type': 'application/json' };
 }
 
+/** Save a session. Whatever another account left in this browser goes first. */
+export function saveSession(token: string | undefined, u: User) {
+  setAccount(u.id);
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  localStorage.setItem(USER_KEY, JSON.stringify(u));
+}
+/** Forget the session in this browser. */
+export function dropSession() {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+  setAccount(null);
+}
+/** An answer about an account counts only while that account is still the one signed in. */
+export const stillFor = (same: () => boolean, u?: User | null): u is User => !!u && same() && !!localStorage.getItem(TOKEN_KEY) && (savedUser()?.id ?? u.id) === u.id;
+
+/** End the login on the server too. Leaves with the page if it must, and tries again after a lost connection. */
+export async function endOnServer(token: string, waits = [2000, 10_000, 60_000]): Promise<void> {
+  for (const wait of [...waits, 0]) {
+    try {
+      const res = await fetch(`${BASE_URL}/api/auth/sign-out`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true });
+      if (res.status < 500 && res.status !== 429) return;
+    } catch { /* offline */ }
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+  }
+}
+
 export function useAuth() {
   const [user, setUser] = useState<User | null>(() => {
     // A corrupted saved user (e.g. the string "undefined") used to crash the whole app on start.
-    try {
-      const parsed = JSON.parse(localStorage.getItem(USER_KEY) || 'null');
-      return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch {
-      localStorage.removeItem(USER_KEY);
-      return null;
-    }
+    const saved = savedUser() as User | null;
+    if (!saved) localStorage.removeItem(USER_KEY);
+    return saved;
   });
   // With a saved user the app renders at once and /me revalidates in the background. Waiting on
   // the API round trip before the first paint left phones on a blank screen on slow mobile data.
   const [loading, setLoading] = useState(() => Boolean(localStorage.getItem(TOKEN_KEY)) && !user);
 
-  const persistSession = useCallback((token: string, u: User) => {
-    localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(USER_KEY, JSON.stringify(u));
-    setUser(u);
+  const persistSession = useCallback((token: string | undefined, u: User) => { saveSession(token, u); setUser(u); }, []);
+  /** The same for an answer to a request made while signed in: a late one changes nothing. */
+  const renewSession = useCallback((same: () => boolean, data: { token?: string; user?: User }) => {
+    if (stillFor(same, data.user)) persistSession(data.token, data.user);
+  }, [persistSession]);
+
+  // Left somewhere else: by the change-password page, or in another tab.
+  useEffect(() => onLeaveAccount(() => setUser(null)), []);
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== TOKEN_KEY && e.key !== USER_KEY && e.key !== null) return;
+      const saved = localStorage.getItem(TOKEN_KEY) ? savedUser() as User | null : null;
+      // Signing in writes the token, then the user: wait for both.
+      if (e.key === TOKEN_KEY && e.newValue) return;
+      setAccount(saved?.id ?? null);
+      setUser(saved);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
   }, []);
 
   useEffect(() => {
@@ -67,31 +105,25 @@ export function useAuth() {
       return;
     }
 
+    const same = sameAccount();
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), 8000);
     fetch(`${BASE_URL}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal })
       .then(async (res) => {
         if (res.status === 401 || res.status === 403) {
-          // The session really is gone: sign out.
-          localStorage.removeItem(TOKEN_KEY);
-          localStorage.removeItem(USER_KEY);
-          setUser(null);
+          // The session really is gone: sign out. Unless somebody signed in since.
+          if (localStorage.getItem(TOKEN_KEY) === token) { dropSession(); setUser(null); }
           return;
         }
         if (!res.ok) return; // server hiccup: keep the saved session
-        const data = await res.json();
-        setUser(data.user);
-        localStorage.setItem(USER_KEY, JSON.stringify(data.user));
-        // /me returns a refreshed token when it upgrades a session-less JWT
-        if (data.token) {
-          localStorage.setItem(TOKEN_KEY, data.token);
-        }
+        // With a token when it upgrades one from an earlier version.
+        renewSession(same, await res.json());
       })
       // Offline, timeout or flaky mobile data: keep the saved session instead of signing out.
       .catch(() => {})
       .finally(() => { window.clearTimeout(timer); setLoading(false); });
     return () => { window.clearTimeout(timer); };
-  }, []);
+  }, [renewSession]);
 
   // The download token in <img>/<video>/PDF URLs lives 12 h. Phones keep tabs alive for days, so
   // previews and thumbnails silently 401 after that. Fetch a fresh one when it is close to expiry.
@@ -103,21 +135,17 @@ export function useAuth() {
     const refresh = () => {
       const token = localStorage.getItem(TOKEN_KEY);
       if (!token || document.visibilityState === 'hidden' || expiresAt - Date.now() > 30 * 60 * 1000) return;
+      const same = sameAccount();
       fetch(`${BASE_URL}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
         .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (!data?.user) return;
-          localStorage.setItem(USER_KEY, JSON.stringify(data.user));
-          if (data.token) localStorage.setItem(TOKEN_KEY, data.token);
-          setUser(data.user);
-        })
+        .then((data) => { if (data) renewSession(same, data); })
         .catch(() => {});
     };
     refresh();
     const timer = window.setInterval(refresh, 5 * 60 * 1000);
     document.addEventListener('visibilitychange', refresh);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [downloadToken]);
+  }, [downloadToken, renewSession]);
 
   const signUp = useCallback(
     async (email: string, password: string, firstName?: string, lastName?: string) => {
@@ -165,6 +193,7 @@ export function useAuth() {
 
   const setSecureUpload = useCallback(
     async (enabled: boolean) => {
+      const same = sameAccount();
       try {
         const res = await fetch(`${BASE_URL}/api/auth/secure-upload`, {
           method: 'PATCH',
@@ -177,18 +206,13 @@ export function useAuth() {
             error: { message: data.error || 'Failed to update setting', code: data.code },
           };
         }
-        if (data.token) {
-          persistSession(data.token, data.user);
-        } else {
-          setUser(data.user);
-          localStorage.setItem(USER_KEY, JSON.stringify(data.user));
-        }
+        renewSession(same, data);
         return { error: null, user: data.user as User };
       } catch {
         return { error: { message: 'Network error' } };
       }
     },
-    [persistSession]
+    [renewSession]
   );
 
   const checkEmail = useCallback(async (email: string): Promise<{ exists: boolean } | { error: string }> => {
@@ -284,6 +308,7 @@ export function useAuth() {
       phoneCodeHash: string,
       tempToken: string
     ) => {
+      const same = sameAccount();
       try {
         const res = await fetch(`${BASE_URL}/api/auth/link-telegram/verify`, {
           method: 'POST',
@@ -300,17 +325,18 @@ export function useAuth() {
             data: { requiresPassword: true, tempToken: data.tempToken as string },
           };
         }
-        persistSession(data.token, data.user);
+        renewSession(same, data);
         return { error: null, data: { user: data.user } };
       } catch {
         return { error: { message: 'Network error' }, data: null };
       }
     },
-    [persistSession]
+    [renewSession]
   );
 
   const verifyLink2FA = useCallback(
     async (password: string, tempToken: string) => {
+      const same = sameAccount();
       try {
         const res = await fetch(`${BASE_URL}/api/auth/link-telegram/verify`, {
           method: 'POST',
@@ -321,13 +347,13 @@ export function useAuth() {
         if (!res.ok) {
           return { error: { message: data.error || '2FA verification failed' } };
         }
-        persistSession(data.token, data.user);
+        renewSession(same, data);
         return { error: null };
       } catch {
         return { error: { message: 'Network error' } };
       }
     },
-    [persistSession]
+    [renewSession]
   );
 
   /** Link by QR code: a login URL to draw, then a long poll that says when it was scanned. */
@@ -342,38 +368,41 @@ export function useAuth() {
   }, []);
 
   const waitLinkQr = useCallback(async (id: string, url: string): Promise<LinkQrState> => {
-    try {
+    const same = sameAccount();
+      try {
       const res = await fetch(`${BASE_URL}/api/auth/link-telegram/qr/wait`, { method: 'POST', headers: authHeaders(), body: JSON.stringify({ id, url }) });
       if (!res.ok) return { state: 'offline' };
       const data = await res.json();
-      if (data.state === 'linked') persistSession(data.token, data.user);
+      if (data.state === 'linked') renewSession(same, data);
       return data;
     } catch {
       return { state: 'offline' };
     }
-  }, [persistSession]);
+  }, [renewSession]);
 
   const cancelLinkQr = useCallback((id: string) => {
     void fetch(`${BASE_URL}/api/auth/link-telegram/qr/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() }).catch(() => {});
   }, []);
 
   const unlinkTelegram = useCallback(async () => {
-    try {
+    const same = sameAccount();
+      try {
       const res = await fetch(`${BASE_URL}/api/auth/link-telegram`, {
         method: 'DELETE',
         headers: authHeaders(),
       });
       const data = await res.json();
       if (!res.ok) return { error: { message: data.error || 'Failed to unlink' } };
-      persistSession(data.token, data.user);
+      renewSession(same, data);
       return { error: null };
     } catch {
       return { error: { message: 'Network error' } };
     }
-  }, [persistSession]);
+  }, [renewSession]);
 
   const changeName = useCallback(
     async (firstName: string, lastName?: string) => {
+      const same = sameAccount();
       try {
         const res = await fetch(`${BASE_URL}/api/auth/change-name`, {
           method: 'PATCH',
@@ -384,13 +413,13 @@ export function useAuth() {
         if (!res.ok) {
           return { error: { message: data.error || 'Failed to update name' } };
         }
-        persistSession(data.token, data.user);
+        renewSession(same, data);
         return { error: null, user: data.user as User };
       } catch {
         return { error: { message: 'Network error' } };
       }
     },
-    [persistSession]
+    [renewSession]
   );
 
   const requestPasswordChange = useCallback(async () => {
@@ -410,9 +439,10 @@ export function useAuth() {
   }, []);
 
   const signOut = useCallback(async () => {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
+    const token = localStorage.getItem(TOKEN_KEY);
+    dropSession();
     setUser(null);
+    if (token) void endOnServer(token);
     return { error: null };
   }, []);
 

@@ -4,6 +4,7 @@
  * Server: backend/src/telegramSync.ts.
  */
 import { useSyncExternalStore } from 'react';
+import { onLeaveAccount, sameAccount } from './account';
 import { BASE_URL, authHeader } from './api';
 
 export class TelegramFilesError extends Error {
@@ -38,23 +39,28 @@ const set = (next: Partial<State>) => { state = { ...state, ...next }; subs.forE
 export const useTelegramFiles = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => state, () => state);
 
 let running: Promise<{ added: number; missing: number }> | null = null;
+onLeaveAccount(() => { running = null; set({ syncing: false, syncedAt: null, rebuild: null }); });
 /** Pick up files posted in the VoidBox channel. `manual` also looks for deleted messages at once. */
 export function syncTelegram(manual = false) {
   if (running) return running;
   if (manual) set({ syncing: true });
+  const same = sameAccount();
   const run = async () => {
     const total = { added: 0, missing: 0 };
     try {
       for (let more = true, first = true; more; first = false) {
         const r = await call<{ added: number; missing: number; more: boolean; synced_at: string | null }>('POST', '/sync', { manual: manual && first });
+        if (!same()) return total;
         total.added += r.added; total.missing += r.missing; more = r.more;
         set({ syncedAt: r.synced_at });
       }
       return total;
     } finally {
-      running = null;
-      set({ syncing: false });
-      if (total.added || total.missing) filesChanged();
+      if (same()) {
+        running = null;
+        set({ syncing: false });
+        if (total.added || total.missing) filesChanged();
+      }
     }
   };
   return (running = run());
@@ -64,23 +70,27 @@ let polling = false;
 async function followRebuild() {
   if (polling) return;
   polling = true;
-  const owner = authHeader().Authorization;
+  const same = sameAccount();
   try {
     for (let misses = 0; state.rebuild?.state === 'running' && misses < 10;) {
       await new Promise((ok) => setTimeout(ok, 2500));
-      if (authHeader().Authorization !== owner) { set({ rebuild: null, syncedAt: null }); return; }
+      if (!same()) return;
       try { await loadTelegramStatus(); misses = 0; } catch { misses++; }
     }
     if (state.rebuild?.state === 'done') filesChanged();
   } finally { polling = false; }
 }
 export async function loadTelegramStatus() {
+  const same = sameAccount();
   const r = await call<{ synced_at: string | null; rebuild: Rebuild | null }>('GET', '/status');
+  if (!same()) return;
   set({ syncedAt: r.synced_at, rebuild: r.rebuild });
   if (r.rebuild?.state === 'running') void followRebuild();
 }
 export async function rebuildFromTelegram() {
+  const same = sameAccount();
   const r = await call<{ rebuild: Rebuild }>('POST', '/rebuild');
+  if (!same()) return;
   set({ rebuild: r.rebuild });
   void followRebuild();
 }
@@ -100,8 +110,9 @@ export interface ImportResult { added: number; already: number; failed: { id: nu
 export async function importFiles(chat: string, ids: number[], folderId: string | null, onProgress: (s: ImportState) => void, signal: AbortSignal): Promise<ImportResult> {
   const out: ImportResult = { added: 0, already: 0, failed: [] };
   let left = ids;
+  const same = sameAccount();
   try {
-    while (left.length && !signal.aborted) {
+    while (left.length && !signal.aborted && same()) {
       const { results, retry_after } = await call<{ results: { id: number; ok: boolean; already?: boolean; error?: string }[]; retry_after?: number }>(
         'POST', '/import', { chat, ids: left.slice(0, BATCH), ...(folderId && { folder_id: folderId }) });
       for (const r of results) {

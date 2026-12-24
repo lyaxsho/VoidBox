@@ -13,7 +13,7 @@ import PreviewSkeleton from './PreviewSkeleton';
 import { AccessLine, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
 import { startDownload, useTransfers } from '../lib/transfers';
 import { getDownloadUrl, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress, authHeader, NoAccessError, type ShareAccess } from '../lib/api';
-import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl } from '../lib/previewCache';
+import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl, fileInfoIsNew, refreshFileInfo } from '../lib/previewCache';
 import { useToast } from './Toast';
 import EncryptedGate from './EncryptedGate';
 import { useVault, useVaultEntry } from '../lib/vault';
@@ -379,16 +379,19 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     let cancelled = false;
     const cached = peekFileInfo(slug);
     if (cached) {
+      // On screen at once, and checked with the server all the same: access may have ended meanwhile.
       setFileInfo(cached);
       setLoading(false);
-      return;
-    }
-    setLoading(true);
+      if (fileInfoIsNew(slug)) return;
+    } else setLoading(true);
     setOffline(false);
-    getCachedFileInfo(slug)
-      .then((info) => { if (!cancelled) { setFileInfo(info); setError(null); } })
+    refreshFileInfo(slug)
+      .then((info) => { if (!cancelled) { if (JSON.stringify(info) !== JSON.stringify(cached)) setFileInfo(info); setError(null); } })
       .catch((err) => {
         if (cancelled) return;
+        const refused = err instanceof NoAccessError || err?.gone;
+        if (cached && !refused) return; // offline or a server hiccup: what is on screen stays
+        if (refused) { setFileInfo(null); setPreviewUrl(null); setNoteContent(null); setCodeContent(null); }
         if (err instanceof NoAccessError) setNoAccess(err.signedIn ? 'in' : 'out');
         // fetch() rejects (TypeError) only when the request never got an answer: that is a
         // network problem, not a missing drop, so don't claim "not found".

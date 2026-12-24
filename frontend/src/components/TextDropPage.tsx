@@ -2,7 +2,9 @@ import { PrimaryAction } from './approved/controls';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Clock, FolderOpen, Lock } from './icons';
+import { onLeaveAccount, sameAccount } from '../lib/account';
 import { uploadNote } from '../lib/api';
+import { readDraft, sealedKey, writeDraft } from '../lib/noteDraft';
 import { useFolders } from '../lib/folders';
 import { engine, requireVault, useVault } from '../lib/vault';
 import { EXPIRY_PRESETS as presets, EXPIRY_WORDS, getMinDateTimeString } from '../lib/expiryUtils';
@@ -22,21 +24,10 @@ class NotSaved extends Error {}
 
 type Preset = 'none' | '15m' | '1h' | '1d' | '7d' | '30d' | 'custom';
 interface Draft { title: string; content: string; showExpiry: boolean; preset: Preset; custom: string }
-const DRAFT_KEY = 'vb-note-draft';
-
-function readDraft(): Draft | null {
-  try {
-    const raw = localStorage.getItem(DRAFT_KEY);
-    return raw ? JSON.parse(raw) as Draft : null;
-  } catch { return null; }
-}
-function clearDraft(key: string) { try { localStorage.removeItem(key); } catch { /* blocked */ } }
-/** Drafts for encrypted folders are kept apart and sealed: their text never shows on the plain page or in the browser's storage. */
-const sealedKey = (userId?: string) => `vb-note-draft-sealed:${userId ?? ''}`;
 
 const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAdd, user, triggerLoginModal, theme }) => {
   // The draft survives leaving the page, a failed save or a reload.
-  const [initial] = useState(() => (folderId ? null : readDraft()));
+  const [initial] = useState(() => (folderId ? null : readDraft<Draft>(user?.id)));
   const [title, setTitle] = useState(initial?.title ?? '');
   const [content, setContent] = useState(initial?.content ?? '');
   const [saving, setSaving] = useState(false);
@@ -62,7 +53,7 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
   const emptyRef = useRef(empty);
   emptyRef.current = empty;
   // A note in an ordinary folder shares the usual draft.
-  useEffect(() => { if (folder && !encrypted && !draftRead.current) { if (emptyRef.current) showDraft(readDraft()); else draftRead.current = true; } }, [folder, encrypted]);
+  useEffect(() => { if (folder && !encrypted && !draftRead.current) { if (emptyRef.current) showDraft(readDraft<Draft>(user?.id)); else draftRead.current = true; } }, [folder, encrypted]);
   // Encrypted folder: unlocked first, so the draft can be read and kept sealed while writing.
   useEffect(() => {
     if (!encrypted || !user) return;
@@ -91,18 +82,46 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [encrypted, vaultStatus]);
 
+  const unkept = useRef(false);
+  /** What is on screen but not kept yet: written when the page or the account is left before its turn comes. */
+  const keepNow = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const flush = () => { keepNow.current?.(); keepNow.current = null; };
+    const off = onLeaveAccount(flush);
+    // Text that can't be kept (its encrypted folder is locked) or isn't yet: the browser asks before closing.
+    const ask = (e: BeforeUnloadEvent) => { flush(); if (unkept.current) { e.preventDefault(); e.returnValue = ''; } };
+    window.addEventListener('beforeunload', ask);
+    return () => { off(); flush(); window.removeEventListener('beforeunload', ask); };
+  }, []);
+  // Signed in with a note on screen, and this account kept another one: both stay, one under the other.
+  const writer = useRef(user?.id);
+  useEffect(() => {
+    if (writer.current || !user?.id) return;
+    writer.current = user.id;
+    const kept = folderId ? null : readDraft<Draft>(user.id);
+    if (!kept || (kept.title === title && kept.content === content)) return;
+    if (emptyRef.current) showDraft(kept);
+    else setContent([content, kept.title, kept.content].filter((t) => t.trim()).join('\n\n'));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
   useEffect(() => {
     if (savedRef.current || (folderId && !folder)) return;
+    unkept.current = Boolean(title.trim() || content.trim());
+    const draft: Draft | null = unkept.current ? { title, content, showExpiry: showExpiryInput, preset: selectedPreset, custom: customExpiryDate } : null;
+    const keepPlain = () => { if (draftRead.current && !savedRef.current) { writeDraft(user?.id, draft); unkept.current = false; } };
+    if (!encrypted) keepNow.current = keepPlain;
     const timer = setTimeout(async () => {
       if (!draftRead.current) return;
-      const draft = JSON.stringify({ title, content, showExpiry: showExpiryInput, preset: selectedPreset, custom: customExpiryDate } satisfies Draft);
-      const key = encrypted ? sealedKey(user?.id) : DRAFT_KEY;
+      keepNow.current = null;
+      if (!encrypted) return keepPlain();
       try {
-        if (!title.trim() && !content.trim()) return void localStorage.removeItem(key);
-        const value = encrypted ? await (await engine()).sealDraft(draft) : draft;
-        if (!value || savedRef.current) return;
-        localStorage.setItem(key, encrypted ? JSON.stringify(value) : draft);
-        if (encrypted) sealedText.current = JSON.stringify([title, content]);
+        if (!draft) return void localStorage.removeItem(sealedKey(user?.id));
+        const same = sameAccount();
+        const value = await (await engine()).sealDraft(JSON.stringify(draft));
+        if (!value || savedRef.current || !same()) return;
+        localStorage.setItem(sealedKey(user?.id), JSON.stringify(value));
+        sealedText.current = JSON.stringify([title, content]);
+        unkept.current = false;
       } catch { /* storage full or blocked */ }
     }, 400);
     return () => clearTimeout(timer);
@@ -165,7 +184,8 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
 
         const response = await uploadNote(title, content, options);
         savedRef.current = true;
-        if (draftRead.current) clearDraft(home?.encrypted ? sealedKey(user?.id) : DRAFT_KEY);
+        unkept.current = false; keepNow.current = null;
+        if (draftRead.current) { if (home?.encrypted) localStorage.removeItem(sealedKey(user?.id)); else writeDraft(user?.id, null); }
         onFileAdd({
           name: response.file.name,
           type: 'note',

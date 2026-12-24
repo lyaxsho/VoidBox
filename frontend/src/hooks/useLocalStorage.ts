@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FileItem } from '../types';
+import { onLeaveAccount, sameAccount } from '../lib/account';
 import { BASE_URL, thumbUrl } from '../lib/api';
 import { refreshFolders } from '../lib/folders';
 import { engine, isEncrypted, useVaultRows } from '../lib/vault';
@@ -22,16 +23,25 @@ export function useUserFiles() {
   };
 
   const queued = useRef<Promise<void> | null>(null);
+  useEffect(() => onLeaveAccount(() => {
+    inflight.current = queued.current = null;
+    fetchedAt.current = 0;
+    setFiles([]); setHasFetched(false); setLoading(false); setError(null);
+  }), []);
   /** Always gets fresh data (after uploads, trash, renames). If a load is already running, one more
    *  runs right after it, so changes made meanwhile are included; extra calls share that follow-up. */
   const fetchUserFiles = (_user_id: string): Promise<void> => {
     if (inflight.current) {
-      queued.current ??= inflight.current.catch(() => {}).then(() => { queued.current = null; return fetchUserFiles(_user_id); });
+      queued.current ??= next(_user_id, inflight.current);
       return queued.current;
     }
-    const run = loadFiles().finally(() => { inflight.current = null; });
+    const run: Promise<void> = loadFiles().finally(() => { if (inflight.current === run) inflight.current = null; });
     inflight.current = run;
     return run;
+  };
+  const next = (id: string, after: Promise<void>): Promise<void> => {
+    const same = sameAccount();
+    return after.catch(() => {}).then(() => { if (!same()) return; queued.current = null; return fetchUserFiles(id); });
   };
   /** Page visits and tab focus: reuse a list fetched in the last `maxAgeMs` instead of refetching. */
   const fetchIfStale = (user_id: string, maxAgeMs = 30_000): Promise<void> => {
@@ -42,6 +52,7 @@ export function useUserFiles() {
 
   const loadFiles = async (): Promise<void> => {
     const token = localStorage.getItem('voidbox_token');
+    const same = sameAccount(); // a list that comes after its account left is dropped
     setLoading(true);
     try {
       // lite=1: thumbnails come as small cached image URLs instead of inline data, which kept the
@@ -51,6 +62,7 @@ export function useUserFiles() {
       });
       if (!res.ok) throw new Error(res.status >= 500 ? 'VoidBox couldn’t load your drops right now.' : 'Couldn’t load your drops.');
       const data = await res.json();
+      if (!same()) return;
       const list: FileItem[] = (data.files || []).map((f: FileItem & { has_thumbnail?: boolean }) => {
         if (!f.has_thumbnail || f.thumbnail) return f;
         return { ...f, thumbnail: thumbUrl(f.slug || f.id) };
@@ -61,11 +73,11 @@ export function useUserFiles() {
       void refreshFolders().catch(() => {});
       fetchedAt.current = Date.now();
     } catch (err) {
+      if (!same()) return;
       setError(!navigator.onLine ? 'You’re offline.' : err instanceof Error && !/fetch/i.test(err.message) ? err.message : 'Couldn’t reach VoidBox.');
       throw err;
     } finally {
-      setLoading(false);
-      setHasFetched(true);
+      if (same()) { setLoading(false); setHasFetched(true); }
     }
   };
 

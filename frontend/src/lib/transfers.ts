@@ -7,6 +7,7 @@
  *  - downloads: run by the browser, their progress is counted by the server (backend/src/downloadProgress.ts).
  */
 import { useSyncExternalStore } from 'react';
+import { linksKey, onLeaveAccount, sameAccount } from './account';
 import { BASE_URL, authHeader, getDownloadUrl, getFileInfo } from './api';
 import { LOCKED_NAME, engine, entries, getVault, requireVault, subscribeVault } from './vault';
 import { createZip, folderZipUrl, zipUrl } from './folders';
@@ -81,6 +82,7 @@ export function setInOrder(on: boolean) {
 // ── Account ─────────────────────────────────────────────────────────────────
 let userId: string | null = null;
 let onStored: () => void = () => {};
+onLeaveAccount(() => { set({ inOrder: false }); setTransferUser(null, () => {}); });
 /** Called when the signed-in account changes; signing out forgets this device's list. */
 export function setTransferUser(id: string | null, stored: () => void) {
   onStored = stored;
@@ -89,11 +91,9 @@ export function setTransferUser(id: string | null, stored: () => void) {
   userId = id;
   written.clear();
   set({ uploads: [], saved: [], links: [], downloads: [], waiting: null, ...(id ? {} : { open: false }) });
-  if (before && !id) {
-    localStorage.removeItem(linksKey(before));
-    sessionStorage.removeItem(DOWNLOADS_KEY);
-    void forgetAll(before);
-  }
+  noteOf.clear(); settledLinks.clear();
+  pending = [];
+  if (before) void forgetAll(before);
   if (id) {
     set({ downloads: loadDownloads() });
     void adoptSaved(id);
@@ -210,7 +210,8 @@ export function removeSaved(ids: string[]) {
 interface LinkOptions { access?: string; expiry_at?: string; folder_id?: string; notes?: string }
 /** The server forgets links when it restarts, so this device remembers what it asked for. */
 interface KnownLink { id: string; url: string; name: string; options: LinkOptions; at: number }
-const linksKey = (user: string) => `vb-links-${user}`;
+/** Notes stay in this tab: what is written down is only what a retry can't do without. */
+const noteOf = new Map<string, string>();
 function knownLinks(): KnownLink[] {
   try { return (JSON.parse(localStorage.getItem(linksKey(userId!)) || '[]') as KnownLink[]).filter((l) => Date.now() - l.at < KEEP_MS); } catch { return []; }
 }
@@ -222,12 +223,16 @@ const settledLinks = new Map<string, 'done' | string>();
 
 /** Ask the server to fetch a link. Throws with the reason when it refuses. */
 export async function uploadFromLink(url: string, options: LinkOptions): Promise<void> {
+  const same = sameAccount();
   const res = await fetch(`${BASE_URL}/upload/url`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeader() }, body: JSON.stringify({ url, ...options }),
   }).catch(() => null);
   const body = await res?.json().catch(() => null);
   if (!res?.ok) throw Object.assign(new Error(body?.error || 'Could not reach VoidBox. Check your connection and try again.'), { code: body?.code });
-  rememberLinks([...knownLinks(), { id: body.id, url: body.url, name: body.name, options, at: Date.now() }]);
+  if (!same()) return;
+  const { notes, ...kept } = options;
+  if (notes) noteOf.set(body.id, notes);
+  rememberLinks([...knownLinks(), { id: body.id, url: body.url, name: body.name, options: kept, at: Date.now() }]);
   await pollLinks();
   schedule();
 }
@@ -268,8 +273,8 @@ export async function removeLink(id: string) {
 export async function retryLink(id: string) {
   const row = state.links.find((l) => l.id === id);
   if (!row) return;
-  const options = knownLinks().find((k) => k.id === id)?.options ?? {};
-  await uploadFromLink(row.url, options); // throws: the failed row stays
+  const options = knownLinks().find((k) => k.id === id)?.options ?? {}, notes = noteOf.get(id);
+  await uploadFromLink(row.url, { ...options, ...(notes && { notes }) }); // throws: the failed row stays
   await removeLink(id);
 }
 
@@ -359,9 +364,10 @@ const following = (d: DownloadRow) => !d.encrypted && (d.state === 'starting' ||
 async function pollDownloads() {
   const ids = state.downloads.filter(following).map((d) => d.id).slice(0, 50);
   if (!ids.length) return;
+  const same = sameAccount();
   const res = await fetch(`${BASE_URL}/download-progress?ids=${ids.join(',')}`).catch(() => null);
   const got = res?.ok ? await res.json().catch(() => null) : null;
-  if (!got) return;
+  if (!got || !same()) return;
   setDownloads(state.downloads.map((d) => {
     if (!ids.includes(d.id)) return d;
     const p = got[d.id];
@@ -373,8 +379,10 @@ async function pollDownloads() {
 
 // ── Polling: only while something moves ─────────────────────────────────────
 async function pollSaving() {
+  const same = sameAccount();
   for (const r of state.saved.filter((s) => s.saving && s.slug && s.uploadId)) {
     const s = await storageState(r.slug!, r.uploadId!);
+    if (!same()) return;
     if (s === 'done') { forgetResumable(r); await dropSaved(new Set([r.id])); onStored(); }
     else if (s === 'failed') set({ saved: state.saved.map((x) => (x.id === r.id ? { ...x, saving: false, slug: undefined } : x)) });
   }

@@ -325,7 +325,7 @@ export async function getFileInfo(slug: string) {
     const body = await res.json().catch(() => ({}));
     if (body.code === 'no_access') throw new NoAccessError(Boolean(body.signed_in));
   }
-  if (!res.ok) throw new Error('File not found');
+  if (!res.ok) throw Object.assign(new Error('File not found'), { gone: res.status < 500 && res.status !== 429 });
   const info = await res.json();
   if (!isEncrypted(info)) return info;
   // Encrypted: the real name, type and size when this browser holds the key; `locked` when it doesn't.

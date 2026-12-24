@@ -1,5 +1,6 @@
 import NewFolderDialog from './NewFolderDialog';
 import { MediaBadges, DropWatchBar } from './MediaBits';
+import { onLeaveAccount } from '../lib/account';
 import { useViewMode, isGridMode, useStarredOnTop } from '../lib/viewMode';
 import FolderLookDialog, { FolderBadge } from './FolderLookDialog';
 import { DropsSkeleton } from './Skeletons';
@@ -103,6 +104,7 @@ const tileAspectCache: Record<string, number> = (() => {
   try { return JSON.parse(sessionStorage.getItem(ASPECT_KEY) || '{}'); } catch { return {}; }
 })();
 let aspectSaveTimer: ReturnType<typeof setTimeout> | undefined;
+onLeaveAccount(() => { clearTimeout(aspectSaveTimer); for (const k of Object.keys(tileAspectCache)) delete tileAspectCache[k]; });
 function saveTileAspects() {
   clearTimeout(aspectSaveTimer);
   aspectSaveTimer = setTimeout(() => { try { sessionStorage.setItem(ASPECT_KEY, JSON.stringify(tileAspectCache)); } catch { /* full */ } }, 400);

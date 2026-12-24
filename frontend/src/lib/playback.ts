@@ -1,5 +1,6 @@
 // Phase 4 playback positions (backend mediaLibrary.ts): resume, Continue watching, watch bars.
 import { useEffect, useSyncExternalStore } from 'react';
+import { onLeaveAccount, sameAccount } from './account';
 import { BASE_URL, authHeader } from './api';
 import type { FileItem } from '../types';
 
@@ -12,23 +13,26 @@ const subs = new Set<() => void>();
 const set = (s: Partial<State>) => { state = { ...state, ...s }; subs.forEach((f) => f()); };
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 let inflight: Promise<void> | null = null;
+onLeaveAccount(() => { inflight = null; set({ positions: {}, cont: [], loaded: false }); });
 
 const signedIn = () => !!localStorage.getItem('voidbox_token');
 
 export function refreshPlayback(): Promise<void> {
   if (!signedIn()) return Promise.resolve();
-  inflight ??= fetch(`${BASE_URL}/playback`, { headers: authHeader() })
+  if (inflight) return inflight;
+  const same = sameAccount();
+  const run: Promise<void> = fetch(`${BASE_URL}/playback`, { headers: authHeader() })
     .then((r) => (r.ok ? r.json() : null))
-    .then((j) => { if (j) set({ positions: j.positions || {}, cont: j.continue || [], loaded: true }); })
+    .then((j) => { if (j && same()) set({ positions: j.positions || {}, cont: j.continue || [], loaded: true }); })
     .catch(() => {})
-    .finally(() => { inflight = null; });
-  return inflight;
+    .finally(() => { if (inflight === run) inflight = null; });
+  return (inflight = run);
 }
 
 /** All positions + Continue watching row; loads once per session, refreshed after saves. */
 export function usePlayback() {
   const s = useSyncExternalStore(subscribe, () => state, () => state);
-  useEffect(() => { if (!state.loaded) void refreshPlayback(); }, []);
+  useEffect(() => { if (!s.loaded) void refreshPlayback(); }, [s.loaded]);
   return s;
 }
 
@@ -58,8 +62,9 @@ export function hideFromContinue(slug: string): () => void {
   const item = state.cont.find((c) => c.slug === slug);
   set({ cont: state.cont.filter((c) => c.slug !== slug) });
   void fetch(`${BASE_URL}/playback/${encodeURIComponent(slug)}`, { method: 'DELETE', headers: authHeader() }).catch(() => {});
+  const same = sameAccount();
   return () => {
-    if (!item) return;
+    if (!item || !same()) return;
     set({ cont: [item, ...state.cont].sort((a, b) => String((b as any).watched_at).localeCompare(String((a as any).watched_at))) });
     savePosition(slug, item.position, item.duration);
   };

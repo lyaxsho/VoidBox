@@ -13,6 +13,7 @@ import Glass from './Glass';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, X } from './icons';
 import { FolderGlyph, FolderTreePicker } from './MoveDialog';
 import { formatSize } from './DropsList';
+import { onLeaveAccount, sameAccount } from '../lib/account';
 import { EXTRACTABLE, FolderApiError, extractArchive, getExtractJob, refreshFolders, useFolders, type ExtractJob } from '../lib/folders';
 import type { ZipEntry } from '../lib/zipList';
 
@@ -246,6 +247,8 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 const update = (id: string, patch: Partial<Tracked>) => setTracked(tracked.map((t) => (t.job.id === id ? { ...t, ...patch } : t)));
 const dismiss = (id: string) => setTracked(tracked.filter((t) => t.job.id !== id));
 
+onLeaveAccount(() => setTracked([]));
+
 let mounted = false;
 function ensureHost() {
   if (mounted || typeof document === 'undefined') return;
@@ -263,9 +266,12 @@ export function trackExtract(job: ExtractJob, ctx: { navigate: (to: string) => v
   ensureHost();
   setTracked([...tracked.filter((t) => t.job.id !== job.id), { job, ...ctx }]);
   let misses = 0;
+  const same = sameAccount();
   const poll = async () => {
+    if (!same()) return;
     try {
       const next = await getExtractJob(job.id);
+      if (!same()) return;
       misses = 0;
       update(job.id, { job: next });
       if (finished(next)) {

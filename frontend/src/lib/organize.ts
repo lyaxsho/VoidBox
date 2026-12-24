@@ -3,6 +3,7 @@
  * organisation export/import. Server: backend/src/organize.ts.
  */
 import { useSyncExternalStore } from 'react';
+import { onLeaveAccount, sameAccount } from './account';
 import { BASE_URL, authHeader } from './api';
 
 export class OrgApiError extends Error {
@@ -60,14 +61,16 @@ let state: State = { searches: [], loaded: false };
 const subs = new Set<() => void>();
 const emit = (next: Partial<State>) => { state = { ...state, ...next }; subs.forEach((f) => f()); };
 let inflight: Promise<void> | null = null;
+onLeaveAccount(() => { inflight = null; emit({ searches: [], loaded: false }); });
 export function refreshSavedSearches() {
   if (inflight) return inflight;
   if (!authHeader().Authorization) { emit({ searches: [], loaded: true }); return Promise.resolve(); }
-  inflight = call<{ searches: SavedSearch[] }>('GET', '/saved-searches')
-    .then((r) => emit({ searches: r.searches, loaded: true }))
-    .catch(() => emit({ loaded: true }))
-    .finally(() => { inflight = null; });
-  return inflight;
+  const same = sameAccount();
+  const run: Promise<void> = call<{ searches: SavedSearch[] }>('GET', '/saved-searches')
+    .then((r) => { if (same()) emit({ searches: r.searches, loaded: true }); })
+    .catch(() => { if (same()) emit({ loaded: true }); })
+    .finally(() => { if (inflight === run) inflight = null; });
+  return (inflight = run);
 }
 export function useSavedSearches() {
   const snap = useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => state, () => state);
@@ -75,8 +78,9 @@ export function useSavedSearches() {
   return snap.searches;
 }
 export async function saveSearch(name: string, query: SavedQuery) {
+  const same = sameAccount();
   const r = await call<{ search: SavedSearch }>('POST', '/saved-searches', { name, query });
-  emit({ searches: [...state.searches, r.search] });
+  if (same()) emit({ searches: [...state.searches, r.search] });
   return r.search;
 }
 export async function renameSavedSearch(id: string, name: string) {

@@ -26,6 +26,7 @@ function LinkTelegramModal(props: ComponentProps<LinkTelegramType>) {
   return <Comp {...props} />;
 }
 import ThemeToggle from './components/ThemeToggle';
+import { onLeaveAccount } from './lib/account';
 import { setTransferUser } from './lib/transfers';
 import { useUserFiles } from './hooks/useLocalStorage';
 import { useAuth } from './hooks/useAuth';
@@ -50,7 +51,7 @@ import { Bell } from './components/icons';
 import { BASE_URL } from './lib/api';
 import { syncTelegram } from './lib/telegramFiles';
 import RouteMetadata from './components/RouteMetadata';
-import { useFolders, createFolder, refreshFolders, clearFolders, getUploadFolder } from './lib/folders';
+import { useFolders, createFolder, refreshFolders, getUploadFolder } from './lib/folders';
 import { folderErrorMessage, isLive } from './lib/folderCopy';
 import { runAt } from './lib/runAt';
 import Modal from './components/Modal';
@@ -370,20 +371,27 @@ function App() {
     await fetchUserFiles(user.id);
   };
 
+  // Rises when an account is left, in the same render that has no user any more: pages start over, so nothing
+  // typed or picked stays for the next one. A signed-out visitor who signs in keeps what is on screen.
+  const seen = useRef({ id: user?.id, visit: 0 });
+  if (seen.current.id !== user?.id) seen.current = { id: user?.id, visit: seen.current.visit + (seen.current.id ? 1 : 0) };
+  const visit = seen.current.visit;
+
+  // Lists, folders and caches forget by themselves when an account is left (lib/account.ts).
   const handleSignOut = async () => {
     await signOut();
-    setUserFiles([]);
-    clearFolders();
-    setProfileOpen(false);
     navigate('/');
   };
+  useEffect(() => onLeaveAccount(() => {
+    setPendingDropFiles(null); setSelectedFile(undefined); setProfileOpen(false); setShowLinkTelegram(false); setLinkWaiting(undefined); setNewFolderOpen(false);
+  }), []);
 
   const handleLoginSuccess = () => setShowLoginModal(false);
 
   // A restricted drop's "Sign in" / "Switch account" (FilePreviewPage) opens the sign-in modal in place.
   useEffect(() => {
     const open = async (e: Event) => {
-      if ((e as CustomEvent<{ switchAccount?: boolean }>).detail?.switchAccount) { await signOut(); setUserFiles([]); }
+      if ((e as CustomEvent<{ switchAccount?: boolean }>).detail?.switchAccount) { await signOut(); }
       setShowLoginModal(true);
     };
     window.addEventListener('vb-open-login', open);
@@ -574,7 +582,7 @@ function App() {
         return null;
       case 'text':
         return (
-          <TextDropPage key={folderParam ?? ''} folderId={folderParam} onSaved={openFolder} onFileAdd={handleFileAdd} theme={theme} user={user} triggerLoginModal={triggerLoginModal} />
+          <TextDropPage key={`${visit}:${folderParam ?? ''}`} folderId={folderParam} onSaved={openFolder} onFileAdd={handleFileAdd} theme={theme} user={user} triggerLoginModal={triggerLoginModal} />
         );
       case 'library':
         return (
@@ -748,6 +756,7 @@ function App() {
               {/* Outside <Routes>: opening a file preview used to unmount the Upload page and kill running uploads. */}
               <div style={{ display: knownPage && currentPage === 'upload' ? 'block' : 'none' }}>
                 {(uploadWanted || !!user || currentPage === 'upload') && <Suspense fallback={currentPage === 'upload' ? <BootSplash /> : null}><UploadPage
+                  key={visit}
                   pageDragging={pageDragging}
                   onNewFolder={() => navigate('/library?new=1')}
                   onCreateFolder={user ? createFolderInline : undefined}
@@ -771,7 +780,7 @@ function App() {
                     {(!knownPage || currentPage !== 'upload') && (
                       <AnimatePresence initial={false}>
                         <motion.div
-                          key={knownPage ? currentPage : 'missing'}
+                          key={`${visit}:${knownPage ? currentPage : 'missing'}`}
                           initial={reducedMotion ? false : { opacity: 0, y: 9 }}
                           animate={{ opacity: 1, y: 0 }}
                           transition={{ duration: reducedMotion ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
@@ -787,7 +796,7 @@ function App() {
               </Routes>
             </main>
 
-            {user && <Suspense fallback={null}><TransferCenter /></Suspense>}
+            {user && <Suspense fallback={null}><TransferCenter key={user.id} /></Suspense>}
             {profileOpen && (
                 <Suspense fallback={null}><ProfileMenu
                   open={profileOpen}
@@ -820,8 +829,8 @@ function App() {
           </>
         } />
       </Routes>
-      {user && <EncryptionDialogHost />}
-      {user && <ShareHost onChanged={(slug, state) => setUserFiles(files.map((f) => (f.slug || f.id) === slug
+      {user && <EncryptionDialogHost key={`encryption:${user.id}`} />}
+      {user && <ShareHost key={`share:${user.id}`} onChanged={(slug, state) => setUserFiles(files.map((f) => (f.slug || f.id) === slug
         ? { ...f, access: state.access, shared_count: state.people.length } : f))} />}
       {(newFolderOpen || folderDialogWanted) && <Suspense fallback={null}><NewFolderDialog
         open={newFolderOpen}
