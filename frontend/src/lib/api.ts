@@ -1,6 +1,7 @@
 import { engine, entries, getVault, isEncrypted, overlay, vaultUrl } from './vault';
 
-export const BASE_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000/api';
+/** The live site never talks to a program on the visitor's own computer: without its setting it only asks itself. */
+export const BASE_URL: string = import.meta.env.VITE_BACKEND_URL || (import.meta.env.PROD ? '/api' : 'http://localhost:4000/api');
 
 /**
  * Share or copy a link. On devices with the Web Share API (mostly mobile), opens the native share sheet.
