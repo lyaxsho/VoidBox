@@ -137,7 +137,7 @@ function EncryptionDialog({ mode: first, onClose }: { mode: VaultDialog; onClose
             {mode === 'setup' && <p className="vbm-note"><KeyRound size={16} /><span><b>Before you start:</b> next you’ll save 12 recovery words and a recovery file. If you forget your passphrase, you need both to get back in. Lose either one and your files are gone for good.</span></p>}
             {mode === 'setup' && <ul className="vbm-facts">
               <li>One passphrase opens all your encrypted folders, now and later. Folders don’t get their own.</li>
-              <li>File names, notes and previews are encrypted too. Folder names, tags, dates and sizes are not.</li>
+              <li>File names, tags, notes and previews are encrypted too. Folder names, dates and sizes are not.</li>
               <li>These folders can’t be downloaded as a ZIP, and videos play as they are, with no converting.</li>
             </ul>}
             {(mode === 'unlock' || mode === 'change' || mode === 'recovery') && <PassField id="enc-pass" label={mode === 'change' ? 'Current passphrase' : 'Passphrase'} value={pass} autoComplete="current-password" focus
