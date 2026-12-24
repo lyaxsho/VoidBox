@@ -95,6 +95,14 @@ export function useUserFiles() {
       if (!Object.keys(rest).length) return;
       patch = rest;
     }
+    const row = rows.find((f) => (f.slug || f.id) === slug);
+    if (patch.tags && isEncrypted(row)) { // sealed with the drop, like its name
+      const enc = await (await engine()).setTags(slug, patch.tags);
+      setFiles((prev) => prev.map((f) => ((f.slug || f.id) === slug ? { ...f, enc } : f)));
+      const { tags: _sealed, ...rest } = patch;
+      if (!row?.tags?.length && !Object.keys(rest).length) return;
+      patch = { ...rest, ...(row?.tags?.length && { tags: [] }) }; // readable ones from before are sealed now too
+    }
     const res = await fetch(`${BASE_URL}/mydrops/${encodeURIComponent(slug)}`, { method: 'PATCH', headers: authHeaders(), body: JSON.stringify(patch) });
     if (!res.ok) {
       throw new Error((await res.json().catch(() => ({}))).error || 'Could not update the drop');

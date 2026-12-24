@@ -1,4 +1,5 @@
 /** Encrypted folders, the working part: the master key in memory, unlocking, auto-lock, service worker. */
+import { sameAccount } from '../account';
 import { BASE_URL, authHeader, getDownloadToken } from '../api';
 import { forgetDecrypted } from '../previewCache';
 import { EncryptedSource, HEADER_BYTES, decryptRange, fileIdOf, fileKeyFor, fromB64, openMeta, openText, plainSize, random, ready, sealMeta, sealText, splitHeader, toB64, wipe, type FileMeta } from './crypto';
@@ -24,14 +25,23 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 const slowKdf: Kdf = (pass, salt, m, t) => new Promise((resolve, reject) => {
   let w: Worker;
   try { w = new Worker(new URL('./kdf.worker.ts', import.meta.url), { type: 'module' }); } catch { return resolve(kdf(pass, salt, m, t)); }
+  let started = false;
   const end = () => w.terminate();
-  w.onmessage = (e) => { end(); if (e.data.key) resolve(e.data.key); else reject(new Error(e.data.error)); };
-  w.onerror = () => { end(); resolve(kdf(pass, salt, m, t)); };
+  w.onmessage = (e) => { if (e.data.ready) { started = true; return; } end(); if (e.data.key) resolve(e.data.key); else reject(new Error(e.data.error)); };
+  // Only a worker that never came up: work that broke one would freeze the page too.
+  w.onerror = () => { end(); if (started) reject(new Error('This device couldn’t do that. Close other tabs and try again.')); else resolve(kdf(pass, salt, m, t)); };
   w.postMessage({ pass, salt, m, t });
 });
 
+/** Slow work can outlive the account it was for: then nothing of it is kept. */
+const stay = (same: () => boolean) => { if (!same()) throw new Error('You signed out meanwhile.'); };
 export async function fetchVault() {
+  const same = sameAccount();
   const { vault } = await call<{ vault: VaultInfo | null }>('GET', '/vault');
+  stay(same);
+  // Removed or set up anew on another device: the key in memory opens nothing of it any more.
+  const before = getVault().info;
+  if (master && (!vault || (before && before.id !== vault.id))) lock();
   setVault({ info: vault, status: !vault ? 'none' : master ? 'open' : 'locked' });
 }
 
@@ -59,27 +69,39 @@ export async function draftVault(pass: string): Promise<Draft> {
   return { key, slot, ...rec };
 }
 export async function finishSetup(d: Draft) {
+  const same = sameAccount();
   const { vault } = await call<{ vault: VaultInfo }>('POST', '/vault', { slot: d.slot, verifier: await verifier(d.key) });
+  stay(same);
   begin(d.key.slice(), vault);
 }
 export async function unlock(pass: string) {
+  const same = sameAccount();
   await fetchVault(); // the passphrase may have been changed on another device
   const info = getVault().info;
   if (!info) throw new Error('Encryption isn’t set up on this account.');
-  begin(await unlockKey(info.slot, pass, MASTER, slowKdf), info);
+  const key = await unlockKey(info.slot, pass, MASTER, slowKdf);
+  stay(same);
+  begin(key, info);
 }
-async function rewrap(key: Uint8Array, pass: string) {
+async function rewrap(key: Uint8Array, pass: string, same = sameAccount()) {
   const { vault } = await call<{ vault: VaultInfo }>('PUT', '/vault', { slot: await lockChecked(key, pass), verifier: await verifier(key), rev: getVault().info?.rev });
+  stay(same);
   begin(key, vault);
 }
 export async function changePassphrase(current: string, next: string) {
+  const same = sameAccount();
   await fetchVault();
-  await rewrap(await unlockKey(getVault().info!.slot, current, MASTER, slowKdf), next);
+  const key = await unlockKey(getVault().info!.slot, current, MASTER, slowKdf);
+  stay(same);
+  await rewrap(key, next, same);
 }
 export async function recover(fileText: string, phrase: string, next: string) {
   const file = parseRecovery(fileText);
+  const same = sameAccount();
   await fetchVault();
-  await rewrap(await unlockKey(file.slot, cleanPhrase(phrase), RECOVERY, slowKdf), next);
+  const key = await unlockKey(file.slot, cleanPhrase(phrase), RECOVERY, slowKdf);
+  stay(same);
+  await rewrap(key, next, same);
 }
 export async function newRecovery(pass: string) {
   await fetchVault();
@@ -99,14 +121,22 @@ function begin(key: Uint8Array, info: VaultInfo) {
 // ── Locking ──
 const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('vb-vault');
 if (channel) channel.onmessage = (e) => { if (e.data === 'lock') lock(false); };
+let locks = 0;
+/** Every worker of ours, also one that doesn't serve this page yet. */
+function tellWorkers(msg: unknown) {
+  const sw = navigator.serviceWorker;
+  sw?.controller?.postMessage(msg);
+  void sw?.getRegistrations?.().then((rs) => { for (const r of rs) for (const w of [r.active, r.waiting, r.installing]) if (w && w !== sw.controller) w.postMessage(msg); }).catch(() => {});
+}
 /** Forget every key and everything decrypted. Transfers already running keep their own file's key and finish. */
 export function lock(everywhere = true) {
+  locks++;
   wipe(master);
   master = null;
   for (const e of entries.values()) if (e.blobUrl) URL.revokeObjectURL(e.blobUrl);
   entries.clear();
   forgetDecrypted();
-  navigator.serviceWorker?.controller?.postMessage({ type: 'lock' });
+  tellWorkers({ type: 'lock' });
   if (everywhere) channel?.postMessage('lock');
   setVault({ status: getVault().status === 'open' ? 'locked' : getVault().status });
 }
@@ -167,8 +197,9 @@ export async function openRows(rows: EncRow[]) {
       const head = fromB64(enc.head), fileKey = await fileKeyFor(key, head);
       const meta = await openMeta(fileKey, head, fromB64(enc.box));
       if (meta.size !== plainSize(stored)) throw new Error('size mismatch');
+      const tags = await openTags(key, meta);
       if (master !== key) return; // locked meanwhile
-      entries.set(slug, { slug, key: fileKey, head: enc.head, box: enc.box, stored, meta });
+      entries.set(slug, { slug, key: fileKey, head: enc.head, box: enc.box, stored, meta, tags });
       changed = true;
     } catch (err) { if (r.enc) damaged.add(slug + r.enc.box); console.warn('[encryption] could not open', slug, (err as Error)?.message); }
   }));
@@ -185,34 +216,52 @@ async function repair(key: Uint8Array, slug: string) {
 /** Someone the drop was shared with: the file's own passphrase gives this file's key only. */
 export async function openWithPassphrase(slug: string, info: { enc: { head: string; box: string }; enc_slot: Slot; size: number }, pass: string) {
   await ready();
+  const at = locks, same = sameAccount();
   const head = fromB64(info.enc.head);
   const key = await unlockKey(info.enc_slot, pass, fileSlot(fileIdOf(head)), slowKdf);
   const meta = await openMeta(key, head, fromB64(info.enc.box));
+  if (at !== locks || !same()) throw new Error('Locked meanwhile. Try again.');
   entries.set(slug, { slug, key, head: info.enc.head, box: info.enc.box, stored: info.size, meta, guest: true });
   touch(); watch();
   await ensureSw();
   setVault({});
 }
-async function updateMeta(slug: string, change: Partial<FileMeta>) {
+async function updateMeta(slug: string, change: Partial<FileMeta>, tags?: string[]) {
   const e = entries.get(slug);
   if (!e) throw new Error('Unlock your encrypted folders first.');
   const meta = { ...e.meta, ...change }, head = fromB64(e.head);
   const box = toB64(await sealMeta(e.key, head, meta));
   await call('PUT', `/mydrops/${encodeURIComponent(slug)}/enc`, { head: e.head, box });
-  entries.set(slug, { ...e, meta, box });
-  setVault({});
+  // Locked while it was being saved: saved all the same, but not opened again.
+  if (entries.has(slug)) { entries.set(slug, { ...entries.get(slug)!, meta, box, ...(tags && { tags }) }); setVault({}); }
   return { head: e.head, box };
 }
 export const rename = (slug: string, name: string) => updateMeta(slug, { name: name.replace(/[\u0000-\u001f\u007f/\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200) });
+async function sealTags(key: Uint8Array, tags: string[]): Promise<Pick<FileMeta, 'own'>> {
+  return { own: tags.length ? await sealText(key, JSON.stringify({ tags })) : undefined };
+}
+async function openTags(key: Uint8Array, meta: FileMeta): Promise<string[]> {
+  if (!meta.own) return [];
+  try {
+    const { tags } = JSON.parse(await openText(key, meta.own));
+    return Array.isArray(tags) ? tags.filter((t) => typeof t === 'string') : [];
+  } catch { return []; }
+}
+/** Tags of an encrypted drop: sealed, for its owner only. */
+export async function setTags(slug: string, tags: string[]) {
+  if (!master || entries.get(slug)?.guest) throw new Error('Unlock your encrypted folders first.');
+  return updateMeta(slug, await sealTags(master, tags), tags);
+}
 export async function setFilePassphrase(slug: string, pass: string | null) {
   const e = entries.get(slug);
   if (pass && !e) throw new Error('Unlock your encrypted folders first.');
   const slot = pass ? await lockKey(e!.key, pass, fileSlot(fileIdOf(fromB64(e!.head))), slowKdf) : null;
   await call('PUT', `/mydrops/${encodeURIComponent(slug)}/passphrase`, { slot });
 }
-export async function encryptFile(file: File, notes?: string, note = false): Promise<EncryptedSource> {
+export async function encryptFile(file: File, notes?: string, note = false, tags: string[] = []): Promise<EncryptedSource> {
   if (!master) throw new Error('Unlock your encrypted folders to upload here.');
-  return EncryptedSource.create(master, file, { name: file.name.slice(0, 255), type: (file.type || 'application/octet-stream').slice(0, 120), size: file.size, ...(notes && { notes: notes.slice(0, 5000) }), ...(note && { note }) });
+  const key = master.slice();
+  return EncryptedSource.create(key, file, { name: file.name.slice(0, 255), type: (file.type || 'application/octet-stream').slice(0, 120), size: file.size, ...(notes && { notes: notes.slice(0, 5000) }), ...(note && { note }), ...(tags.length && await sealTags(key, tags)) });
 }
 /** An unsaved note for an encrypted folder, as this browser may store it. Null while locked. */
 export async function sealDraft(text: string) {

@@ -8,31 +8,37 @@ import { decryptRange, fromB64, openThumb, plainSize, ready } from './crypto';
 
 interface Item { key: Uint8Array; head: string; stored: number; name: string; type: string; url: string; thumb: string }
 const sw = self as any;
-const items = new Map<string, Promise<Item | null>>();
+/** What a page answered is good for a minute: after that it is asked again, so a lock or a new sign-in counts
+ *  even where its message didn't arrive. */
+const FRESH_MS = 60_000;
+const items = new Map<string, { at: number; item: Promise<Item | null> }>();
 let epoch = 0;
 
 sw.addEventListener('install', () => sw.skipWaiting());
 sw.addEventListener('activate', (e: any) => e.waitUntil(sw.clients.claim()));
 sw.addEventListener('message', (e: any) => { if (e.data?.type === 'lock') { items.clear(); epoch++; } });
 
-const ask = (client: any, slug: string) => new Promise<Item | null>((resolve) => {
+/** Undefined: no answer. Null: the page has no key for it. */
+const ask = (client: any, slug: string) => new Promise<Item | null | undefined>((resolve) => {
   const { port1, port2 } = new MessageChannel();
-  const t = setTimeout(() => resolve(null), 3000);
+  const t = setTimeout(() => resolve(undefined), 3000);
   port1.onmessage = (m) => { clearTimeout(t); resolve(m.data); };
   client.postMessage({ type: 'vb-key', slug }, [port2]);
 });
 function find(slug: string, clientId: string): Promise<Item | null> {
   const known = items.get(slug);
-  if (known) return known;
+  if (known && Date.now() - known.at < FRESH_MS) return known.item;
   const at = epoch;
   const p = (async () => {
     const all: any[] = await sw.clients.matchAll({ type: 'window' });
     all.sort((a, b) => Number(b.id === clientId) - Number(a.id === clientId));
-    for (const c of all) { const got = await ask(c, slug); if (got) return at === epoch ? got : null; }
-    return null;
+    let silent = false;
+    for (const c of all) { const got = await ask(c, slug); if (got) return at === epoch ? got : null; silent ||= got === undefined; }
+    // A page too busy to answer isn't a locked one: go on with what it said before.
+    return silent && known && at === epoch ? known.item : null;
   })();
-  items.set(slug, p);
-  void p.then((x) => { if (!x && items.get(slug) === p) items.delete(slug); });
+  items.set(slug, { at: Date.now(), item: p });
+  void p.then((x) => { if (!x && items.get(slug)?.item === p) items.delete(slug); });
   return p;
 }
 

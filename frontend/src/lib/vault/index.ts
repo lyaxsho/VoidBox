@@ -4,6 +4,7 @@
  * when someone uses them. Everything here is in memory; locking forgets it.
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { onLeaveAccount, sameAccount } from '../account.ts';
 import type { FileMeta } from './crypto';
 import type { Slot } from './keys';
 import type { FileItem } from '../../types';
@@ -17,7 +18,7 @@ export const ownSize = (stored: number) => { const body = stored - 2048; return 
 
 export interface VaultInfo { id: string; slot: Slot; rev: number; created_at: string }
 /** An encrypted drop we hold the key of. */
-export interface Entry { slug: string; key: Uint8Array; head: string; box: string; stored: number; meta: FileMeta; guest?: boolean; blobUrl?: string }
+export interface Entry { slug: string; key: Uint8Array; head: string; box: string; stored: number; meta: FileMeta; tags?: string[]; guest?: boolean; blobUrl?: string }
 interface State { status: 'unknown' | 'none' | 'locked' | 'open'; info: VaultInfo | null; version: number; sw: boolean }
 
 let state: State = { status: 'unknown', info: null, version: 0, sw: false };
@@ -39,14 +40,14 @@ export function vaultUrl(slug: string, preview?: boolean): string | null {
   return e.blobUrl ?? `/__vault/f/${encodeURIComponent(slug)}/${encodeURIComponent(e.meta.name)}?${preview ? 'preview=1' : 'dl=1'}`;
 }
 
-type Row = Pick<FileItem, 'id' | 'slug' | 'name' | 'mimetype' | 'size' | 'encrypted' | 'stored_size' | 'has_enc_thumb' | 'notes' | 'thumbnail' | 'type'>;
+type Row = Pick<FileItem, 'id' | 'slug' | 'name' | 'mimetype' | 'size' | 'encrypted' | 'stored_size' | 'has_enc_thumb' | 'notes' | 'thumbnail' | 'type' | 'tags'>;
 export const isEncrypted = (f: { mimetype?: string; encrypted?: boolean } | null | undefined) => !!f && (!!f.encrypted || f.mimetype === ENC_MIME);
 /** The row as this browser may show it: real details when open, a neutral name when locked. */
 export function overlay<T extends Row>(f: T): T {
   if (!isEncrypted(f)) return f;
   const slug = f.slug || f.id, e = entries.get(slug), stored = f.stored_size ?? f.size;
   return { ...f, encrypted: true, stored_size: stored, name: e?.meta.name ?? LOCKED_NAME, mimetype: e?.meta.type ?? ENC_MIME, size: e?.meta.size ?? (stored && ownSize(stored)),
-    ...(e?.meta.note && { type: 'note' as const }), notes: e?.meta.notes, thumbnail: e && f.has_enc_thumb && state.sw ? `/__vault/t/${encodeURIComponent(slug)}` : undefined };
+    ...(e?.meta.note && { type: 'note' as const }), notes: e?.meta.notes, ...(e?.tags?.length && { tags: [...new Set([...(f.tags ?? []), ...e.tags])] }), thumbnail: e && f.has_enc_thumb && state.sw ? `/__vault/t/${encodeURIComponent(slug)}` : undefined };
 }
 /** For lists that mix folders (search, Recent, views): while locked, files in encrypted folders are left out. */
 export function withoutLocked<T extends Pick<FileItem, 'folder_id' | 'shared_with_me'>>(files: T[], byId: Map<string, { encrypted?: boolean }>, status: State['status']): T[] {
@@ -69,20 +70,27 @@ let loading: Promise<State> | null = null;
 export function loadVault(): Promise<State> {
   if (state.status !== 'unknown') return Promise.resolve(state);
   // Without the engine: opening Account must not load the crypto libraries.
-  return loading ??= import('../api').then(async ({ BASE_URL, authHeader }) => {
+  if (loading) return loading;
+  const same = sameAccount();
+  const run: Promise<State> = import('../api').then(async ({ BASE_URL, authHeader }) => {
     const res = await fetch(`${BASE_URL}/vault`, { headers: authHeader() });
     if (!res.ok) throw new Error('Couldn’t check your encrypted folders. Try again.');
     const { vault } = await res.json();
-    if (state.status === 'unknown') setVault({ info: vault, status: vault ? 'locked' : 'none' });
+    if (state.status === 'unknown' && same()) setVault({ info: vault, status: vault ? 'locked' : 'none' });
     return state;
-  }).finally(() => { loading = null; });
+  }).finally(() => { if (loading === run) loading = null; });
+  return (loading = run);
 }
 /** Sign-out: keys, names and state all go. */
 export function resetVault() {
+  loading = null;
   if (state.status === 'open' || entries.size) void engine().then((e) => e.lock());
+  for (const e of entries.values()) if (e.blobUrl) URL.revokeObjectURL(e.blobUrl);
   entries.clear();
   setVault({ status: 'unknown', info: null });
 }
+
+onLeaveAccount(resetVault);
 
 // ── Dialogs (components/EncryptionDialogs.tsx, mounted once in App) ──
 export type VaultDialog = 'setup' | 'unlock' | 'recover' | 'change' | 'recovery';

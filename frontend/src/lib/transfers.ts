@@ -340,8 +340,10 @@ function followDownload(d: Pick<DownloadRow, 'name' | 'slug' | 'folderId' | 'pic
   setDownloads([...state.downloads, { id, name: d.name, size: d.size ?? 0, slug: d.slug, folderId: d.folderId, pick: d.pick, encrypted: d.encrypted, sent: 0, total: null, state: 'starting', at: Date.now() }]);
   schedule();
 }
-subscribeVault(() => { // locked: finished ones go, with their names
-  if (getVault().status === 'locked' && state.downloads.some((d) => d.encrypted && d.state === 'done')) setDownloads(state.downloads.filter((d) => !d.encrypted || d.state !== 'done'));
+subscribeVault(() => { // locked: finished ones go, running ones lose their names
+  if (getVault().status === 'locked' && state.downloads.some((d) => d.encrypted && (d.state === 'done' || d.name !== LOCKED_NAME))) {
+    setDownloads(state.downloads.filter((d) => !d.encrypted || d.state !== 'done').map((d) => (d.encrypted ? { ...d, name: LOCKED_NAME } : d)));
+  }
 });
 const holds = new Map<string, () => void>(); // no auto-lock while one runs
 window.addEventListener('vb-vault-download', (e) => {

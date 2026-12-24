@@ -22,7 +22,11 @@ const META_PLAIN = HEADER_BYTES - PRELUDE_BYTES - NONCE - TAG;
 const FINAL_BIT = 0x80000000;
 
 /** `note`: written on the Notes page (the server only sees an encrypted drop). */
-export interface FileMeta { name: string; type: string; size: number; notes?: string; note?: boolean }
+export interface FileMeta {
+  name: string; type: string; size: number; notes?: string; note?: boolean;
+  /** For the owner only: sealed once more with the master key, so a file's own passphrase doesn't open it (sealText). */
+  own?: { head: string; box: string };
+}
 export class VaultCryptoError extends Error {}
 export const ready = () => sodium.ready;
 
@@ -91,7 +95,8 @@ export async function sealMeta(fileKey: Uint8Array, prelude: Uint8Array, meta: F
 }
 export async function openMeta(fileKey: Uint8Array, prelude: Uint8Array, box: Uint8Array): Promise<FileMeta> {
   const m = JSON.parse(td.decode(open(await metaKeyFor(fileKey, prelude), box, metaAad(prelude, 'meta'))));
-  return { name: String(m.name), type: String(m.type || 'application/octet-stream'), size: Number(m.size), ...(m.notes && { notes: String(m.notes) }), ...(m.note && { note: true }) };
+  return { name: String(m.name), type: String(m.type || 'application/octet-stream'), size: Number(m.size), ...(m.notes && { notes: String(m.notes) }), ...(m.note && { note: true }),
+    ...(typeof m.own?.head === 'string' && typeof m.own?.box === 'string' && { own: { head: m.own.head, box: m.own.box } }) };
 }
 export async function sealThumb(fileKey: Uint8Array, prelude: Uint8Array, dataUrl: string): Promise<Bytes> {
   return seal(await metaKeyFor(fileKey, prelude), te.encode(dataUrl), metaAad(prelude, 'thumb'));

@@ -11,6 +11,8 @@ export type Kdf = (pass: string, salt: Uint8Array, m: number, t: number) => Prom
 export const kdf: Kdf = (pass, salt, m, t) =>
   argon2id({ password: te.encode(pass.normalize('NFKC')), salt, parallelism: 1, iterations: t, memorySize: m, hashLength: 32, outputType: 'binary' });
 
+/** Base64 of exactly this many bytes. */
+const sized = (s: unknown, bytes: number) => { try { return typeof s === 'string' && s.length <= bytes * 2 && fromB64(s).length === bytes; } catch { return false; } };
 export async function lockKey(key: Uint8Array, pass: string, what: string, derive: Kdf = kdf): Promise<Slot> {
   await ready();
   const salt = random(16);
@@ -21,8 +23,9 @@ export async function lockKey(key: Uint8Array, pass: string, what: string, deriv
 }
 export async function unlockKey(slot: Slot, pass: string, what: string, derive: Kdf = kdf): Promise<Uint8Array> {
   await ready();
-  // The numbers come from outside: never let them ask for a gigabyte of memory.
-  if (slot?.v !== 1 || !(slot.m >= 8192 && slot.m <= 262144) || !(slot.t >= 1 && slot.t <= 10)) throw new VaultCryptoError('Unknown key format');
+  // The numbers come from outside: they may ask for what lockKey uses (it never used more), not for minutes of work.
+  const whole = (n: unknown, min: number, max: number) => Number.isInteger(n) && (n as number) >= min && (n as number) <= max;
+  if (slot?.v !== 1 || !whole(slot.m, 8192, M) || !whole(slot.t, 1, T) || !sized(slot.salt, 16) || !sized(slot.box, 72)) throw new VaultCryptoError('Unknown key format');
   const kek = await derive(pass, fromB64(slot.salt), slot.m, slot.t);
   try { return open(kek, fromB64(slot.box), te.encode(what)); } finally { kek.fill(0); }
 }

@@ -23,6 +23,8 @@ class Storage {
 }
 const target = () => Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
 export const channels = [];
+const every = globalThis.setInterval;
+globalThis.setInterval = (...a) => { const t = every(...a); t.unref(); return t; }; // a page's timers don't keep the test open
 globalThis.localStorage = new Storage();
 globalThis.sessionStorage = new Storage();
 globalThis.window = Object.assign(target(), { location: { origin: 'https://app.test', href: 'https://app.test/', pathname: '/' }, setTimeout, clearTimeout, setInterval: (f, ms) => { const t = setInterval(f, ms); t.unref(); return t; }, clearInterval });
