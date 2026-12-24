@@ -31,6 +31,7 @@ import {
   STANDARD_CHUNK_SIZE,
 } from './standardStorage.js';
 import { extractAuth, usesSecureStorage, signDownloadToken } from './jwtAuth.js';
+import { protectBytes, servedAs } from './safeServe.js';
 import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Role, inTrash, sharedPeople, accessEnds, MAX_SHARED_PEOPLE } from './sharing.js';
 import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MAX_SOURCE } from './videoPreview.js';
 import { sendShareInvite } from './email.js';
@@ -149,15 +150,17 @@ function isValidDate(d: any) {
 /** Phones often send an empty or generic type. Serve a real one by extension so iOS plays video and shows images. */
 const MIME_BY_EXT: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
-  heic: 'image/heic', heif: 'image/heif', svg: 'image/svg+xml', bmp: 'image/bmp',
-  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', '3gp': 'video/3gpp',
-  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac',
+  heic: 'image/heic', heif: 'image/heif', svg: 'image/svg+xml', bmp: 'image/bmp', ico: 'image/x-icon',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', '3gp': 'video/3gpp', ogv: 'video/ogg',
+  avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', flv: 'video/x-flv', mpg: 'video/mpeg', mpeg: 'video/mpeg', mts: 'video/mp2t', m2ts: 'video/mp2t',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
   pdf: 'application/pdf', txt: 'text/plain', zip: 'application/zip',
 };
-function serveMime(file: { name?: string; mimetype?: string | null }): string {
-  if (file.mimetype && file.mimetype !== 'application/octet-stream') return file.mimetype;
-  const ext = (file.name || '').split('.').pop()?.toLowerCase() || '';
-  return MIME_BY_EXT[ext] || 'application/octet-stream';
+/** The type and disposition a drop is served with: its own type when a browser can show that, else its extension's. */
+function serveType(file: { name?: string; mimetype?: string | null }) {
+  const own = servedAs(file.mimetype);
+  if (own.type !== 'application/octet-stream') return own;
+  return servedAs(MIME_BY_EXT[(file.name || '').split('.').pop()?.toLowerCase() || '']);
 }
 
 function safeFilename(name: string): string {
@@ -653,7 +656,9 @@ export async function streamDrop(req: Request, res: Response, file: any, role: R
 
     const safeName = safeFilename(file.name);
     // In-app previews are shown inline, so phones that open the URL view it instead of saving it.
-    const inline = serveMime(file) === 'application/pdf' || req.query.preview === '1';
+    const { type: mimetype, inline: showable } = serveType(file);
+    const inline = showable && (mimetype === 'application/pdf' || req.query.preview === '1');
+    protectBytes(res, mimetype);
     const tgStatus = (file as any).tg_upload_status ?? 'done';
 
     // ── Temp-file fallback: serve from ephemeral disk while bg upload is in-flight ──
@@ -678,7 +683,7 @@ export async function streamDrop(req: Request, res: Response, file: any, role: R
             });
           });
 
-          res.setHeader('Content-Type', serveMime(file));
+          res.setHeader('Content-Type', mimetype);
           res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${safeName}"`);
           res.setHeader('Accept-Ranges', 'bytes');
           if (range) {
@@ -727,7 +732,7 @@ export async function streamDrop(req: Request, res: Response, file: any, role: R
           if (parts.length !== file.total_chunks) return res.status(500).json({ error: 'File parts missing.' });
           await streamPartsToResponse(client, file.channel_id || candidateChannels[0],
             parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })), res,
-            { fileSize: file.size, mimetype: serveMime(file), filename: safeName, inline, range });
+            { fileSize: file.size, mimetype, filename: safeName, inline, range });
           return;
         }
         for (const channelId of candidateChannels) {
@@ -739,7 +744,7 @@ export async function streamDrop(req: Request, res: Response, file: any, role: R
               res,
               {
                 fileSize: file.size,
-                mimetype: serveMime(file),
+                mimetype,
                 filename: safeName,
                 inline,
                 range,
@@ -781,7 +786,7 @@ export async function streamDrop(req: Request, res: Response, file: any, role: R
       const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, file.size);
       await streamPartsToResponse(await getBotClient(), botChannelId(),
         parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })), res,
-        { fileSize: file.size, mimetype: serveMime(file), filename: safeName, inline, range });
+        { fileSize: file.size, mimetype, filename: safeName, inline, range });
       return;
     }
 
@@ -792,12 +797,12 @@ export async function streamDrop(req: Request, res: Response, file: any, role: R
       }
       const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, file.size);
       await streamChunkedBotFileToResponse(chunks, res, {
-        mimetype: serveMime(file), filename: safeName, inline, fileSize: file.size, range, chunkSize: STANDARD_CHUNK_SIZE,
+        mimetype, filename: safeName, inline, fileSize: file.size, range, chunkSize: STANDARD_CHUNK_SIZE,
       });
     } else {
       const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, file.size);
       await streamBotFileToResponse(file.telegram_file_id, res, {
-        mimetype: serveMime(file), filename: safeName, inline, fileSize: file.size, range,
+        mimetype, filename: safeName, inline, fileSize: file.size, range,
       });
     }
 }
@@ -1005,6 +1010,7 @@ router.get('/note-content/:slug', async (req, res) => {
     }
 
     res.set('Content-Type', 'text/plain; charset=utf-8');
+    protectBytes(res, 'text/plain');
     res.set('Cache-Control', 'private, max-age=604800, immutable'); // a drop's text never changes
     res.send(buffer.toString('utf-8'));
   } catch (err) {

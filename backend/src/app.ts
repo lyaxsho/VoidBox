@@ -41,6 +41,8 @@ const app = express();
 app.set('trust proxy', 1);
 // Plain-string query values only: 'extended' parsing turns ?token[$ne]=x into a Mongo operator.
 app.set('query parser', 'simple');
+app.disable('x-powered-by');
+app.use((_req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 
 const allowedOrigins = process.env.FRONTEND_URL
   ? process.env.FRONTEND_URL.split(',').map(s => s.trim())
