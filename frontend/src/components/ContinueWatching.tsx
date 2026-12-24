@@ -1,6 +1,6 @@
 // Dashboard "Continue watching" row (docs/media-mockups section 2): newest 8 unfinished videos.
 import { useEffect, useState } from 'react';
-import { BASE_URL, getDownloadToken } from '../lib/api';
+import { thumbUrl } from '../lib/api';
 import { usePlayback, hideFromContinue, leftLabel, type ContinueItem } from '../lib/playback';
 import { getVideoPoster } from '../lib/previewCache';
 import { MediaBadges, WatchBar } from './MediaBits';
@@ -8,8 +8,7 @@ import { X } from './icons';
 import type { FileItem } from '../types';
 
 function Thumb({ item }: { item: ContinueItem }) {
-  const dl = getDownloadToken();
-  const stored = item.has_thumbnail ? `${BASE_URL}/thumb/${encodeURIComponent(item.slug)}${dl ? `?token=${encodeURIComponent(dl)}` : ''}` : undefined;
+  const stored = item.has_thumbnail ? thumbUrl(item.slug) : undefined;
   const [src, setSrc] = useState(stored);
   useEffect(() => {
     if (stored) return;

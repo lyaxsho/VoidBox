@@ -2,7 +2,7 @@
 // filmstrip, click-to-zoom 200 % with drag + minimap, details panel. Photos only.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { getDownloadUrl, BASE_URL, getDownloadToken } from '../lib/api';
+import { getDownloadUrl, thumbUrl } from '../lib/api';
 import { formatSize } from './DropsList';
 import { ChevronLeft, ChevronRight, X, Play, Pause, Shuffle, Repeat, Info, ArrowRight } from './icons';
 import type { FileItem } from '../types';
@@ -64,8 +64,7 @@ export default function Lightbox({ items, start, onClose, onOpenFile }: { items:
   }, [i, order, items]);
   if (!f) return null;
 
-  const dl = getDownloadToken();
-  const thumb = (x: Item) => (x.has_thumbnail ? `${BASE_URL}/thumb/${encodeURIComponent(x.slug)}${dl ? `?token=${encodeURIComponent(dl)}` : ''}` : getDownloadUrl(x.slug, { preview: true }));
+  const thumb = (x: Item) => (x.has_thumbnail ? thumbUrl(x.slug) : getDownloadUrl(x.slug, { preview: true }));
   const btn = 'grid size-10 place-items-center rounded-full text-white/80 hover:text-white hover:bg-white/10 aria-pressed:bg-white aria-pressed:text-black';
   const onPointerDown = (e: React.PointerEvent) => { if (!zoom) return; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y }; };
   const onPointerMove = (e: React.PointerEvent) => {

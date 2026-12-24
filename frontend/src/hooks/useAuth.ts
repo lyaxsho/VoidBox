@@ -22,6 +22,8 @@ export interface User {
   created_at: string;
   /** Read-only token for download URLs (12 h). */
   download_token?: string;
+  /** The same for thumbnail addresses, and only those. */
+  thumb_token?: string;
 }
 
 export type LinkQrState =

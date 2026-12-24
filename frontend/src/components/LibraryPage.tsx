@@ -39,7 +39,7 @@ import { useFolderStars } from '../hooks/useFolderStars';
 import { FileItem, PageType } from '../types';
 import { startDownload, startZip } from '../lib/transfers';
 import { syncTelegram } from '../lib/telegramFiles';
-import { shareOrCopy, TEXT_THUMB, fetchSharedWithMe, getDownloadToken, BASE_URL } from '../lib/api';
+import { shareOrCopy, TEXT_THUMB, fetchSharedWithMe, thumbUrl } from '../lib/api';
 import { openShareDialog } from './ShareDialog';
 import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
@@ -577,9 +577,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     let live = true;
     fetchSharedWithMe()
       .then(rows => {
-        const dl = getDownloadToken();
         if (live) setSharedFiles(rows.map(r => ({ ...r, uploadedAt: new Date(r.created_at),
-          thumbnail: r.has_thumbnail ? `${BASE_URL}/thumb/${encodeURIComponent(r.slug)}${dl ? `?token=${encodeURIComponent(dl)}` : ''}` : undefined })));
+          thumbnail: r.has_thumbnail ? thumbUrl(r.slug) : undefined })));
       })
       .catch(error => { if (live) { setSharedFiles([]); toast.error(error.message); } });
     return () => { live = false; };

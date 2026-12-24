@@ -344,6 +344,13 @@ export function getDownloadToken(): string | null {
   }
 }
 
+/** A drop's stored thumbnail. Its token opens thumbnails only (older servers send just the download token). */
+export function thumbUrl(slug: string): string {
+  let token: string | null = null;
+  try { token = JSON.parse(localStorage.getItem('voidbox_user') || 'null')?.thumb_token || getDownloadToken(); } catch { /* signed out */ }
+  return `${BASE_URL}/thumb/${encodeURIComponent(slug)}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+}
+
 /** `preview` marks in-app viewing so it is not counted as a download. */
 export function getDownloadUrl(slug: string, opts: { preview?: boolean } = {}) {
   const decrypted = vaultUrl(slug, opts.preview);

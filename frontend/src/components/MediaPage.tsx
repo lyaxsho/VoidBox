@@ -1,7 +1,7 @@
 // Media gallery (docs/media-mockups section 1): every photo and video, newest upload first,
 // grouped by upload month, 128 per page (backend GET /gallery), month scrubber on the right.
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BASE_URL, authHeader, getDownloadToken } from '../lib/api';
+import { BASE_URL, authHeader, thumbUrl } from '../lib/api';
 import { getCachedPreviewUrl, getVideoPoster } from '../lib/previewCache';
 import { useViewMode, isGridMode } from '../lib/viewMode';
 import { MediaBadges, DropWatchBar } from './MediaBits';
@@ -42,8 +42,7 @@ function Tile({ f, onOpen, extra, still }: { f: Row; onOpen: () => void; extra: 
   const ref = useRef<HTMLElement>(null);
   const Root = (still ? 'span' : 'button') as 'button';
   const isVideo = !!f.mimetype?.startsWith('video/');
-  const dl = getDownloadToken();
-  const stored = f.has_thumbnail ? `${BASE_URL}/thumb/${encodeURIComponent(f.slug)}${dl ? `?token=${encodeURIComponent(dl)}` : ''}` : undefined;
+  const stored = f.has_thumbnail ? thumbUrl(f.slug) : undefined;
   const [src, setSrc] = useState<string | undefined>(stored);
   // Shimmer until the poster/image is known (or known to be missing) and until it has painted.
   const willFetch = !stored && (isVideo || (f.size || 0) <= 8 * 1024 * 1024);

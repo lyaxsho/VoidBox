@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { FileItem } from '../types';
-import { BASE_URL, getDownloadToken } from '../lib/api';
+import { BASE_URL, thumbUrl } from '../lib/api';
 import { refreshFolders } from '../lib/folders';
 import { engine, isEncrypted, useVaultRows } from '../lib/vault';
 
@@ -51,12 +51,9 @@ export function useUserFiles() {
       });
       if (!res.ok) throw new Error(res.status >= 500 ? 'VoidBox couldn’t load your drops right now.' : 'Couldn’t load your drops.');
       const data = await res.json();
-      const dl = getDownloadToken();
       const list: FileItem[] = (data.files || []).map((f: FileItem & { has_thumbnail?: boolean }) => {
         if (!f.has_thumbnail || f.thumbnail) return f;
-        // Restricted drops need the viewer's download token; public ones still cache fine with it.
-        const q = dl ? `?token=${encodeURIComponent(dl)}` : '';
-        return { ...f, thumbnail: `${BASE_URL}/thumb/${encodeURIComponent(f.slug || f.id)}${q}` };
+        return { ...f, thumbnail: thumbUrl(f.slug || f.id) };
       });
       setFiles(list);
       setError(null);
