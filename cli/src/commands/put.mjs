@@ -15,12 +15,13 @@ export function sha256File(file) {
   });
 }
 
-/** Poll until the Telegram push finishes. Returns the final /file/:slug answer. */
+/** Poll until the Telegram push finishes, or for two hours: the server goes on by itself. Returns the last /file/:slug answer. */
 async function waitForPush(api, slug, uploadId, progress) {
-  const pollMs = Number(process.env.VOIDBOX_POLL_MS) || 2000;
+  const pollMs = Math.max(100, Number(process.env.VOIDBOX_POLL_MS) || 2000);
+  const until = Date.now() + (Number(process.env.VOIDBOX_WAIT_MS) || 2 * 60 * 60_000);
   for (;;) {
     const f = await api.json(`/file/${encodeURIComponent(slug)}`);
-    if (f.tg_upload_status === 'done' || f.tg_upload_status === 'failed') return f;
+    if (f.tg_upload_status === 'done' || f.tg_upload_status === 'failed' || Date.now() > until) return f;
     try {
       const p = await api.json(`/upload-progress/${encodeURIComponent(uploadId)}`);
       if (p.totalBytes) progress.update(`pushing to Telegram ${Math.floor((p.processedBytes / p.totalBytes) * 100)}%`);
@@ -34,6 +35,7 @@ export const put = {
   summary: 'Upload files (resumable, integrity-checked)',
   usage: 'put <file...> [--link] [--folder NAME] [--expiry-days N] [--notes TEXT] [--no-wait]',
   auth: true,
+  files: true,
   options: {
     link: { type: 'boolean', description: 'anyone with the link can open it (default: restricted)' },
     folder: { type: 'string', description: 'folder name' },
@@ -79,7 +81,7 @@ export const put = {
           const entry = {
             path, slug: r.slug, url: shareUrl(r.slug), name: remote.name ?? basename(path), size: st.size, storage_mode: r.storage_mode,
             access: fields.access, status: state, sha256: local,
-            verified: args['no-wait'] ? null : sha !== null && sha === local,
+            verified: state !== 'done' ? null : sha !== null && sha === local,
           };
           files.push(entry);
           human.push(`${entry.slug}  ${entry.url}  ${humanSize(st.size)}  ${state}${entry.verified === null ? '' : entry.verified ? '  verified' : '  NOT VERIFIED'}`);
