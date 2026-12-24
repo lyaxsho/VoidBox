@@ -14,7 +14,8 @@ import LinkUploadDialog from './LinkUploadDialog';
 import { File as FileIcon, LinkIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock, Lock } from './icons';
 import FolderClashDialog, { type ClashChoice } from './FolderClashDialog';
 import { onLeaveAccount } from '../lib/account';
-import { engine, requireVault, useVault } from '../lib/vault';
+import { destination, lostItsVault, staysBehind } from '../lib/uploadTarget';
+import { LOCKED_NAME, engine, requireVault, useVault } from '../lib/vault';
 import { openShareDialog } from './ShareDialog';
 import type { EncryptedSource } from '../lib/vault/crypto';
 import { useFolders, getFoldersSnapshot, refreshFolders, getUploadFolder, UPLOAD_FOLDER_KEY, onUploadFolder as onFolderOpened, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
@@ -157,10 +158,14 @@ const UploadPage: React.FC<UploadPageProps> = ({
     expired?: boolean;
     /** "Upload anyway": skip the duplicate check on the next try. */
     noDupCheck?: boolean;
+    /** Queued while "Store in" was an encrypted folder. */
+    vaultOnly?: boolean;
+    /** Meant for an encrypted folder that was locked since: its name and picture stay hidden. */
+    hidden?: boolean;
     /** The file's own name, when a folder upload stores it under another one. */
     pickName?: string;
     /** Fixed at the first try, so Retry and a file picked again after a reload keep what was chosen for them. */
-    settings?: { access: 'restricted' | 'link'; expiryAt?: string; notes?: string };
+    settings?: { access: 'restricted' | 'link'; expiryAt?: string; notes?: string; tags?: string[] };
   }
   /** One folder upload: a grouped row in the queue; its files are ordinary queue items with groupId. */
   interface FolderGroup {
@@ -177,6 +182,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     itemCount: number;
     capped?: boolean;
     error?: string;
+    hidden?: boolean;
   }
   const [queue, setQueue] = useState<QueueItem[]>([]);
   // Latest queue for the upload loop, which runs across renders.
@@ -277,8 +283,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const thumbnails = useRef(new WeakMap<File, Promise<string | undefined>>());
   const thumbnailQueue = useRef<Promise<unknown>>(Promise.resolve());
 
+  const nameOf = (it: QueueItem) => (it.hidden ? LOCKED_NAME : it.file.name);
+  const groupNameOf = (g: FolderGroup) => (g.hidden ? 'Encrypted folder' : g.name);
   const updateItem = (id: string, patch: Partial<QueueItem>) => {
-    setQueue((q) => q.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+    // A picture that was still being made when the folder was locked comes too late.
+    setQueue((q) => q.map((it) => (it.id === id ? { ...it, ...patch, ...(it.hidden && patch.thumbnail && { thumbnail: undefined }) } : it)));
   };
 
   const newItem = (file: File, extra?: Partial<QueueItem>): QueueItem => ({
@@ -289,6 +298,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     uploadedBytes: 0,
     totalBytes: file.size,
     uploadId: crypto.randomUUID(),
+    vaultOnly: intoEncrypted || undefined,
     ...extra,
   });
   const thumbable = (file: File) => /^(image|video|text)\//.test(file.type) || /\.(pdf|txt|md|csv|json|log|ya?ml|js|jsx|ts|tsx|py|css|html?|sh|sql)$/i.test(file.name);
@@ -368,7 +378,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         if (!r.ok && r.status !== 404) throw new Error();
         updateItem(id, { status: 'cancelled', error: 'Cancelled', held: false });
         refreshDropsSoon();
-      }).catch(() => toast.error(`Couldn’t cancel ${item.file.name}. Try again.`));
+      }).catch(() => toast.error(`Couldn’t cancel ${nameOf(item)}. Try again.`));
       return;
     }
     const ac = abortControllersRef.current.get(id);
@@ -790,12 +800,15 @@ const UploadPage: React.FC<UploadPageProps> = ({
   };
 
   /** Where a queued file goes. */
-  const destOf = (it: QueueItem) => (it.groupId || it.settings || it.pinned ? it.folderId ?? null : target);
+  const destOf = (it: QueueItem) => destination(it, target, isEncryptedFolder);
+  /** What the page shows right now: a running upload loop belongs to an earlier render. */
+  const chosen = useRef({ target, shareAccess, selectedPreset, customExpiryDate, notes, uploadTags });
+  chosen.current = { target, shareAccess, selectedPreset, customExpiryDate, notes, uploadTags };
   useEffect(() => onFolderOpened((id) => aimRef.current(id)), []);
   const aimRef = useRef<(id: string | null) => void>(() => {});
   aimRef.current = (id) => {
     if (id === target) return;
-    setQueue((q) => q.map((it) => (it.status === 'pending' && !it.groupId && !it.settings && !it.pinned ? { ...it, folderId: target, pinned: true } : it)));
+    setQueue((q) => q.map((it) => (it.status === 'pending' && staysBehind(it, target, id, isEncryptedFolder) ? { ...it, folderId: target, pinned: true } : it)));
     setTargetId(id);
   };
 
@@ -803,9 +816,25 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const sealed = useRef(new Map<string, EncryptedSource>());
   const sent = (item: QueueItem) => sealed.current.get(item.id) ?? item.file;
   const isEncryptedFolder = (id?: string | null) => !!id && !!getFoldersSnapshot().find((f) => f.id === id)?.encrypted;
-  // Locked: the names of files already in an encrypted folder leave the list too.
+  // Locked: files already in an encrypted folder leave the list; the ones still on their way there lose
+  // their name and picture until it is open again.
   const vaultStatus = useVault().status;
-  useEffect(() => { if (vaultStatus === 'locked') setQueue((q) => q.filter((it) => !(it.status === 'done' && isEncryptedFolder(it.folderId)))); }, [vaultStatus]);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (vaultStatus !== 'locked' && vaultStatus !== 'open') return;
+    const locked = vaultStatus === 'locked';
+    if (!locked) wasOpen.current = true; else if (!wasOpen.current) return; // not unlocked yet: these were only just picked
+    const secret = (it: QueueItem) => isEncryptedFolder(destOf(it));
+    const groupsIn = new Set(queueRef.current.filter((it) => it.groupId && secret(it)).map((it) => it.groupId));
+    if (locked) {
+      for (const it of queueRef.current) if (secret(it)) thumbnails.current.delete(it.file);
+      if (queueRef.current.some(secret)) setDropName('Drop to upload'); // the folder drawing shows the last name
+    }
+    setQueue((q) => q.filter((it) => !(locked && it.status === 'done' && secret(it)))
+      .map((it) => (secret(it) && !!it.hidden !== locked ? { ...it, hidden: locked, ...(locked && { thumbnail: undefined, thumbnailPending: false }) } : it)));
+    setGroups((gs) => gs.map((g) => (groupsIn.has(g.id) && !!g.hidden !== locked ? { ...g, hidden: locked } : g)));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vaultStatus]);
   const LOCKED = 'Unlock encrypted folders first';
   /** Chosen folder is encrypted: the mode and link choices mean something else there, so they say so. */
   const intoEncrypted = !!target && !!tree.byId.get(target)?.encrypted;
@@ -818,10 +847,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const ac = new AbortController();
     abortControllersRef.current.set(item.id, ac);
     runIds.current.add(item.id);
-    if (!item.settings) {
-      item = { ...item, folderId: item.groupId || item.pinned ? item.folderId : target,
-        settings: { access: shareAccess, expiryAt: computeExpiryAt(selectedPreset, customExpiryDate), notes: notes.trim() || undefined } };
-    }
+    const now = chosen.current, to = destination(item, now.target, isEncryptedFolder);
+    // Sent partly in the clear before: those bytes are of no use to an encrypted folder.
+    if (item.settings && to !== (item.folderId ?? null) && item.resumable) { void discardResumable(item.file); item = { ...item, resumable: false }; }
+    item = { ...item, folderId: to, settings: item.settings
+      ?? { access: now.shareAccess, expiryAt: computeExpiryAt(now.selectedPreset, now.customExpiryDate), notes: now.notes.trim() || undefined, tags: now.uploadTags } };
     const settings = item.settings!;
     let release: (() => void) | undefined;
     updateItem(item.id, { settings, secure: secureEnabled, folderId: item.folderId, status: 'uploading', error: undefined, waiting: undefined, ...(item.resumable ? {} : { progress: 0, uploadedBytes: 0 }) });
@@ -830,6 +860,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       if (item.folderId && !getFoldersSnapshot().some((f) => f.id === item.folderId)
         && !(await refreshFolders()).some((f) => f.id === item.folderId)) throw new Error('That folder no longer exists');
       const encrypted = isEncryptedFolder(item.folderId);
+      if (lostItsVault(item, to, isEncryptedFolder)) throw new Error('Its encrypted folder is gone. Choose where to store it, then retry.');
       if (encrypted && !sealed.current.has(item.id) && !await requireVault()) {
         // Asked once for the whole queue, not once per file.
         const rest = new Set(queueRef.current.filter((it) => it.id === item.id || (it.status === 'pending' && isEncryptedFolder(destOf(it)))).map((it) => it.id));
@@ -855,7 +886,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         ?? (item.groupId && thumbable(item.file) ? generateThumbnail(item.file).catch(() => undefined) : undefined);
       let source = sealed.current.get(item.id);
       if (encrypted && !source) {
-        source = await (await engine()).encryptFile(item.file, settings.notes);
+        source = await (await engine()).encryptFile(item.file, settings.notes, false, settings.tags);
         sealed.current.set(item.id, source);
       }
       const options: Parameters<typeof uploadFileWithRetry>[1] = {
@@ -914,7 +945,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
           ...options,
           maxRetries: 2,
           onRetry: (attempt: number, err: any) => {
-            toast.info(`${item.file.name}: retry ${attempt}/2`);
+            toast.info(`${nameOf(item)}: retry ${attempt}/2`);
             console.warn('Upload retry', attempt, err?.message);
           },
         });
@@ -1037,10 +1068,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
     if (failed.length && failed.every((it) => it.expired)) return; // the message above the cards says it
     if (failed.length) {
       toast.error(items.length === 1 || failed.length === 1 && done === 0
-        ? `Couldn’t upload ${failed[0].file.name}. ${plainReason(failed[0].error)}.`
+        ? `Couldn’t upload ${nameOf(failed[0])}. ${plainReason(failed[0].error)}.`
         : `${failed.length} of ${items.length} files failed. Retry them from the list.`);
     } else if (done && localStorage.getItem('vb-upload-alerts') !== 'off') {
-      toast.success(done === 1 ? `${items.find((it) => it.status === 'done')!.file.name} uploaded` : `${done} files uploaded`);
+      toast.success(done === 1 ? `${nameOf(items.find((it) => it.status === 'done')!)} uploaded` : `${done} files uploaded`);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queue, isUploading]);
@@ -1191,7 +1222,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   useEffect(() => {
     if (!user) return;
     const rows = queue.filter((it) => it.status !== 'cancelled').map((it): UploadRow => ({
-      id: it.id, name: it.file.name, size: it.file.size, bytes: it.uploadedBytes, slug: it.slug, canPause: Boolean(it.resumable),
+      id: it.id, name: nameOf(it), size: it.file.size, bytes: it.uploadedBytes, slug: it.slug, canPause: Boolean(it.resumable),
       state: it.expired ? 'expired' : it.held ? 'held' : ({ pending: 'waiting', uploading: 'sending', processing: 'saving', done: 'done', error: 'failed', paused: 'paused', asking: 'asking' } as const)[it.status as Exclude<QueueStatus, 'cancelled'>],
       note: it.status === 'error' ? plainReason(it.error) : it.status === 'uploading' ? it.waiting ?? (it.checking !== undefined ? 'Checking for a copy' : speedNote(it)) : undefined,
       final: cantStore(it.error),
@@ -1227,6 +1258,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
   // Tags chosen before upload are applied to each drop once the server has accepted it.
   useEffect(() => {
     if (!uploadTags.length) return;
+    // Encrypted ones carry their tags inside, sealed.
+    for (const it of queue) if (it.slug && isEncryptedFolder(it.folderId)) taggedSlugs.current.add(it.slug);
     const token = localStorage.getItem('voidbox_token');
     queue.forEach((it) => {
       if (it.status !== 'done' || !it.slug || taggedSlugs.current.has(it.slug)) return;
@@ -1235,7 +1268,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({ tags: uploadTags }),
-      }).catch(() => toast.error(`Could not tag ${it.file.name}`));
+      }).catch(() => toast.error(`Could not tag ${nameOf(it)}`));
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queue, uploadTags]);
@@ -1325,7 +1358,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
           <button type="button" className="ml-auto underline underline-offset-[3px] text-black dark:text-white" aria-expanded={showSkipped}
             onClick={() => setSkippedOpen((o) => toggleIn(o, g.id))}>{showSkipped ? 'Hide' : 'Show'}</button>
         </div>
-        {showSkipped && <ul className="mt-1.5 flex flex-col gap-0.5 [overflow-wrap:anywhere]">{g.skipped.map((p) => <li key={p}>{g.name}/{p}</li>)}</ul>}
+        {showSkipped && <ul className="mt-1.5 flex flex-col gap-0.5 [overflow-wrap:anywhere]">{g.skipped.map((p) => <li key={p}>{groupNameOf(g)}/{p}</li>)}</ul>}
       </div>
     );
     if (g.state !== 'ready') {
@@ -1335,9 +1368,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
         <div key={g.id} className="border-t border-black/[0.06] dark:border-white/[0.06]">
           <div className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
             <FolderArt dim={g.state !== 'preparing'} />
-            <span className="min-w-0"><span className="block text-[14.5px] truncate" title={g.name}>{g.name}</span>
+            <span className="min-w-0"><span className="block text-[14.5px] truncate" title={groupNameOf(g)}>{groupNameOf(g)}</span>
               <span className="block text-[12.5px] text-black/50 dark:text-white/50 tabular">{meta}</span></span>
-            {g.state !== 'preparing' && <IconAction type="button" onClick={() => dismissGroup(g.id)} aria-label={`Remove ${g.name}`} className={iconBtn}><X size={15} /></IconAction>}
+            {g.state !== 'preparing' && <IconAction type="button" onClick={() => dismissGroup(g.id)} aria-label={`Remove ${groupNameOf(g)}`} className={iconBtn}><X size={15} /></IconAction>}
           </div>
           {g.state !== 'preparing' && (
             <div className="pl-[70px] pr-4 pb-4">
@@ -1381,7 +1414,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         <div className="grid grid-cols-[40px_minmax(0,1fr)] sm:grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3">
           <FolderArt />
           <span className="min-w-0">
-            <span className="block text-[14.5px] truncate" title={g.name}>{g.name}</span>
+            <span className="block text-[14.5px] truncate" title={groupNameOf(g)}>{groupNameOf(g)}</span>
             <span className="block text-[12.5px] text-black/50 dark:text-white/50 tabular">{meta.join(' · ')}</span>
             {!allDone && bar(pct, false, failedN > 0 && !live, heldN > 0 && !live)}
           </span>
@@ -1394,24 +1427,24 @@ const UploadPage: React.FC<UploadPageProps> = ({
               </button>
             )}
             {live > 0 && (
-              <IconAction type="button" onClick={() => pauseGroup(g.id)} aria-label={`Pause ${g.name}`} title="Pause" className={iconBtn}>
+              <IconAction type="button" onClick={() => pauseGroup(g.id)} aria-label={`Pause ${groupNameOf(g)}`} title="Pause" className={iconBtn}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
               </IconAction>
             )}
             {pausedN > 0 && !live && (
-              <IconAction type="button" onClick={() => resumeGroup(g.id, 'paused')} disabled={changingStorage || invalidExpiry} aria-label={`Resume ${g.name}`} title="Resume"
+              <IconAction type="button" onClick={() => resumeGroup(g.id, 'paused')} disabled={changingStorage || invalidExpiry} aria-label={`Resume ${groupNameOf(g)}`} title="Resume"
                 className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-[#cfc9ff]/20 text-[#6d61d8] dark:text-[#e2deff] hover:bg-[#cfc9ff]/30 disabled:opacity-50">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
               </IconAction>
             )}
             <IconAction type="button" onClick={() => setExpandedGroups((o) => toggleIn(o, g.id))} aria-expanded={expanded}
-              aria-label={expanded ? `Hide folders in ${g.name}` : `Show folders in ${g.name}`} className={iconBtn}>
+              aria-label={expanded ? `Hide folders in ${groupNameOf(g)}` : `Show folders in ${groupNameOf(g)}`} className={iconBtn}>
               {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
             </IconAction>
             {live + pausedN > 0 ? (
-              <IconAction type="button" onClick={() => cancelGroup(g.id)} aria-label={`Cancel ${g.name}`} title="Cancel the rest" className={iconBtn}><X size={15} /></IconAction>
+              <IconAction type="button" onClick={() => cancelGroup(g.id)} aria-label={`Cancel ${groupNameOf(g)}`} title="Cancel the rest" className={iconBtn}><X size={15} /></IconAction>
             ) : !isUploading && (
-              <IconAction type="button" onClick={() => dismissGroup(g.id)} aria-label={`Remove ${g.name} from the list`} title="Remove from list" className={iconBtn}><X size={15} /></IconAction>
+              <IconAction type="button" onClick={() => dismissGroup(g.id)} aria-label={`Remove ${groupNameOf(g)} from the list`} title="Remove from list" className={iconBtn}><X size={15} /></IconAction>
             )}
           </div>
         </div>
@@ -1431,7 +1464,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 <div key={dir} className="grid grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-3 pl-[70px] pr-4 py-2 border-t border-black/[0.06] dark:border-white/[0.06]">
                   <FolderOpen size={16} className="opacity-60" />
                   <span className="min-w-0">
-                    <span className="block text-[13px] truncate" title={dir || g.name}>{dir ? dir.split('/').join(' / ') : g.name}</span>
+                    <span className="block text-[13px] truncate" title={g.hidden ? undefined : dir || g.name}>{dir && !g.hidden ? dir.split('/').join(' / ') : groupNameOf(g)}</span>
                     <span className="block text-[12px] text-black/50 dark:text-white/50 tabular">{plural(inDir.length, 'file')} · {formatBytes(t)}</span>
                     {!ok && started && !waiting && bar(p, true, bad > 0, heldHere > 0)}
                   </span>
@@ -1493,7 +1526,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 stack={queue
                   .filter((it) => it.status !== 'cancelled' && it.status !== 'error' && !it.groupId)
                   .map((it) => {
-                    const ext = it.file.name.includes('.') ? it.file.name.split('.').pop()!.toUpperCase() : '';
+                    const ext = !it.hidden && it.file.name.includes('.') ? it.file.name.split('.').pop()!.toUpperCase() : '';
                     return ext && ext.length <= 5 ? ext : it.file.type.startsWith('image/') ? 'IMG' : 'FILE';
                   })}
               />
@@ -1518,7 +1551,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 return (
                   <p className="relative mt-1 w-full min-w-0 text-[13.5px] text-black/60 dark:text-white/60 tabular truncate" aria-live="polite">
                     {active ? (active.status === 'processing' ? 'Sending ' : 'Uploading ') : 'Ready: '}
-                    <span className="text-black dark:text-white font-medium">{(active || next)!.file.name}</span>
+                    <span className="text-black dark:text-white font-medium">{nameOf((active || next)!)}</span>
                     {active?.status === 'uploading' && ` · ${Math.round(active.progress)}%`}
                     {active ? (waiting > 0 && ` · ${waiting} waiting`) : (waiting > 1 && ` and ${waiting - 1} more`)}
                   </p>
@@ -1600,7 +1633,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 <span className="font-medium text-[15.5px] whitespace-nowrap">Store in</span>
                 <div className="ml-auto relative min-w-0">
                   <GlideSelect ariaLabel="Store in" value={target ?? ''} options={folderOptions} disabled={!user || isUploading}
-                    onChange={(value) => { setTargetId(value || null); setQueue((q) => q.map((it) => (it.pinned && it.status === 'pending' ? { ...it, pinned: false } : it))); }} align="right"
+                    onChange={(value) => { setTargetId(value || null); const sealedNow = isEncryptedFolder(value || null) || undefined;
+                      setQueue((q) => q.map((it) => ((it.pinned || it.vaultOnly) && (it.status === 'pending' || it.status === 'error') && !it.groupId ? { ...it, pinned: false, vaultOnly: sealedNow, ...(it.vaultOnly && !sealedNow && { settings: undefined }) } : it))); }} align="right"
                     surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
                 </div>
               </div>
@@ -1688,10 +1722,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
                       {item.thumbnail ? <img src={item.thumbnail} alt="" className="size-full object-cover" /> : <RowIcon size={20} className="opacity-70" />}
                     </div>
                     <span className="flex flex-col gap-0.5 min-w-0">
-                      <span className="text-[14px] lg:text-[14.5px] leading-snug line-clamp-2 [overflow-wrap:anywhere] lg:line-clamp-none lg:truncate" title={item.file.name}>{item.file.name}</span>
+                      <span className="text-[14px] lg:text-[14.5px] leading-snug line-clamp-2 [overflow-wrap:anywhere] lg:line-clamp-none lg:truncate" title={nameOf(item)}>{nameOf(item)}</span>
                       <span className="text-[12.5px] text-black/50 dark:text-white/50">{formatBytes(item.file.size)} · {item.secure ?? secureEnabled ? 'Secure' : 'Standard'}</span>
                     </span>
-                    <div className="col-start-2 col-end-4 lg:col-auto h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${item.file.name} progress`}>
+                    <div className="col-start-2 col-end-4 lg:col-auto h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${nameOf(item)} progress`}>
                       <motion.div className={`h-full rounded-full ${item.status === 'error' ? 'bg-danger' : item.held ? 'bg-black/30 dark:bg-white/30' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
                         initial={false} animate={{ width: `${item.status === 'pending' ? 0 : pct}%` }} transition={{ duration: 0.2 }} />
                     </div>
@@ -1721,11 +1755,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
                             <AlertTriangle size={16} aria-hidden="true" /> Failed · {plainReason(item.error)}
                           </span>
                           <span className="inline-flex items-center gap-2">
-                            {!cantStore(item.error) && (<button type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Retry ${item.file.name}`}
+                            {!cantStore(item.error) && (<button type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Retry ${nameOf(item)}`}
                               className="!min-h-[45px] lg:!min-h-9 h-[45px] lg:h-9 px-3.5 rounded-[11px] inline-flex items-center gap-1.5 text-[13px] font-medium text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105 disabled:opacity-50">
                               <RefreshCw size={14} aria-hidden="true" /> Retry
                             </button>)}
-                            <button type="button" onClick={() => removeItem(item.id)} aria-label={`Remove ${item.file.name}`}
+                            <button type="button" onClick={() => removeItem(item.id)} aria-label={`Remove ${nameOf(item)}`}
                               className="!min-h-[45px] lg:!min-h-9 h-[45px] lg:h-9 px-3.5 rounded-[11px] text-[13px] text-black/75 dark:text-white/75 border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] hover:bg-black/[0.07] dark:hover:bg-white/[0.08]">
                               Remove
                             </button>
@@ -1747,19 +1781,19 @@ const UploadPage: React.FC<UploadPageProps> = ({
                     <div className="col-start-3 row-start-1 lg:col-start-auto lg:row-start-auto flex items-center justify-end gap-1.5">
                       {/* Pause / Resume sit next to Cancel as buttons (they were links inside the status text). */}
                       {item.status === 'uploading' && item.resumable && (
-                        <IconAction type="button" onClick={() => pauseItem(item.id)} aria-label={`Pause ${item.file.name}`} title="Pause"
+                        <IconAction type="button" onClick={() => pauseItem(item.id)} aria-label={`Pause ${nameOf(item)}`} title="Pause"
                           className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.1]">
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
                         </IconAction>
                       )}
                       {item.status === 'paused' && (
-                        <IconAction type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Resume ${item.file.name}`} title="Resume"
+                        <IconAction type="button" onClick={() => retryItem(item.id)} disabled={changingStorage || invalidExpiry} aria-label={`Resume ${nameOf(item)}`} title="Resume"
                           className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-[#cfc9ff]/20 text-[#6d61d8] dark:text-[#e2deff] hover:bg-[#cfc9ff]/30 disabled:opacity-50">
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
                         </IconAction>
                       )}
                       {item.status !== 'done' && (!failed || item.expired) && (
-                      <IconAction type="button" onClick={() => removeItem(item.id)} aria-label={item.status === 'uploading' || item.status === 'processing' ? `Cancel ${item.file.name}` : `Remove ${item.file.name}`}
+                      <IconAction type="button" onClick={() => removeItem(item.id)} aria-label={item.status === 'uploading' || item.status === 'processing' ? `Cancel ${nameOf(item)}` : `Remove ${nameOf(item)}`}
                         className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.1]"><X size={15} /></IconAction>
                     )}</div>
                     {!item.held && !item.expired && (failed || (item.backendTrace && item.backendTrace.length > 1)) && (
