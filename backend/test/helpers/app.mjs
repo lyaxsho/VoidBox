@@ -1,0 +1,65 @@
+/**
+ * The real app on a random local port, over the in-memory database and a throwaway temp dir.
+ * Files are kept on disk (the local-development store), so nothing talks to Telegram.
+ */
+import './memoryDb.mjs';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+
+export const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vb-test-'));
+process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const defaults = {
+  PORT: String(await freePort()), JWT_SECRET: 'a-secret-only-used-by-the-tests-0123456789', ADMIN_SECRET: 'admin-secret-only-used-by-the-tests',
+  UPLOAD_TEMP_DIR: path.join(dir, 'temp'), VOIDBOX_LOCAL_UPLOAD_DIR: path.join(dir, 'store'), NODE_ENV: 'development', FRONTEND_URL: 'https://app.test',
+};
+for (const [k, v] of Object.entries(defaults)) process.env[k] ??= v;
+fs.mkdirSync(process.env.UPLOAD_TEMP_DIR, { recursive: true });
+if (!process.env.TEST_VERBOSE) console.log = () => {};
+
+const { default: app } = await import('../../dist/app.js');
+export const models = await import('../../dist/models.js');
+export const jwtAuth = await import('../../dist/jwtAuth.js');
+export const server = http.createServer(app);
+await new Promise((r) => server.listen(Number(process.env.PORT), 'localhost', r));
+server.unref();
+export const base = `http://localhost:${process.env.PORT}/api`;
+export const stop = () => { server.closeAllConnections(); server.close(); };
+
+let n = 0;
+/** An account with a signed-in token. */
+export async function account(fields = {}) {
+  const _id = `user${++n}`;
+  const user = await models.User.create({ _id, email: `${_id}@example.com`, email_verified: true, first_name: 'Test', ...fields });
+  return { id: _id, user, token: jwtAuth.signToken(jwtAuth.buildJwtPayload(user)) };
+}
+/** A stored drop with real bytes on disk. */
+export async function drop(owner, { name = 'a.txt', bytes = Buffer.from('hello'), mimetype = 'text/plain', file = {}, row = {} } = {}) {
+  const slug = `slug${++n}xxxxxxxx`;
+  const store = process.env.VOIDBOX_LOCAL_UPLOAD_DIR;
+  fs.mkdirSync(store, { recursive: true });
+  const temp_file_path = path.join(store, slug);
+  fs.writeFileSync(temp_file_path, bytes);
+  await models.File.create({ slug, name, size: bytes.length, mimetype, uploader_ip: 'test', storage_mode: 'standard', access: 'restricted', tg_upload_status: 'done', temp_file_path, ...file });
+  await models.UserFile.create({ user_id: owner.id, slug, name, size: bytes.length, mimetype, storage_mode: 'standard', ...row });
+  return slug;
+}
+/** fetch against the API. `as`: an account; `json`: a body. */
+export function api(pathname, { as, json, headers, ...init } = {}) {
+  return fetch(base + pathname, {
+    redirect: 'manual', ...init,
+    headers: { ...(as && { authorization: `Bearer ${as.token}` }), ...(json !== undefined && { 'content-type': 'application/json' }), ...headers },
+    ...(json !== undefined && { body: JSON.stringify(json) }),
+  });
+}
+/** How many files the temp dir holds now (without its sub-folders). */
+export const tempFiles = () => fs.readdirSync(process.env.UPLOAD_TEMP_DIR, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);
+export const multipart = (fields, file) => {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  if (file) form.append('file', new Blob([file.bytes ?? 'hello'], { type: file.type ?? 'text/plain' }), file.name ?? 'a.txt');
+  return form;
+};
