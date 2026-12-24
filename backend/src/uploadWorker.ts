@@ -32,6 +32,7 @@
  * that is retried after an unknown outcome cannot post the part twice (TDrive's StableRandomID).
  */
 
+import type { SentPart } from './uploadIntegrity.js';
 import { parentPort, workerData } from 'worker_threads';
 import './env.js';
 import './logRedact.js'; // the worker has its own console: scrub it too
@@ -63,7 +64,7 @@ interface WorkerInput {
   reconcile?: boolean;
 }
 
-interface WorkerPart { index?: number; offset: number; size: number; caption?: string; name?: string }
+interface WorkerPart { index?: number; offset: number; size: number; caption?: string; name?: string; sha256?: string }
 
 const { sessionStr, channelId, accessHash, fileOrPath, filename, mimetype, fileSize, concurrency, parts: partList, job, totalParts, reconcile } =
   workerData as WorkerInput;
@@ -141,7 +142,7 @@ async function run() {
   const ranges: WorkerPart[] = (partList?.length ? partList : [{ offset: 0, size: fileSize }])
     .map((p, i) => ({ ...p, index: p.index ?? i }));
   const total = totalParts ?? ranges.length;
-  const { stableRandomId, parseCaption } = await import('./uploadIntegrity.js');
+  const { stableRandomId, sentParts } = await import('./uploadIntegrity.js');
 
   /** messages.sendMedia result → { message id, document id } for the message our random_id made. */
   function readSent(updates: any, randomId: bigint): { message_id: string; file_id: string } | null {
@@ -156,20 +157,9 @@ async function run() {
     return { message_id: String(id), file_id: docId };
   }
 
-  /** Our parts already in the channel (caption marker s=<job>): index → stored info. Users only; bots can't read history. */
-  async function findSentParts(limit = 200): Promise<Map<number, { message_id: string; file_id: string; size: number }>> {
-    const found = new Map<number, { message_id: string; file_id: string; size: number }>();
-    if (!job) return found;
-    const msgs: any[] = await client.getMessages(inputPeer, { limit });
-    for (const m of msgs) {
-      const c = parseCaption(m?.message);
-      if (!c || c.slug !== job || found.has(c.index)) continue;
-      const media = m.media;
-      const docId = media?.document ? String(media.document.id) : media?.photo ? String(media.photo.id) : '';
-      const size = Number(media?.document?.size ?? c.partSize);
-      found.set(c.index, { message_id: String(m.id), file_id: docId, size });
-    }
-    return found;
+  /** Our parts already in the channel, by index. Users only; bots can't read history. */
+  async function findSentParts(limit = 200) {
+    return job ? sentParts(await client.getMessages(inputPeer, { limit }), job, total, ranges.map((r) => ({ index: r.index!, size: r.size, sha256: r.sha256 }))) : new Map<number, SentPart>();
   }
 
   /** Post the uploaded file once. Retries reuse the same random_id; a duplicate means it already went out. */
@@ -231,15 +221,16 @@ async function run() {
   const isBot = Boolean((await client.getMe().catch(() => null) as any)?.bot);
   let todo = ranges;
   if (reconcile && job && !isBot) {
-    // Parts that went out before a restart but were never recorded: adopt them instead of resending.
-    const already = await findSentParts().catch(() => new Map());
+    // Parts that went out before a restart but were never recorded: use them instead of sending again,
+    // once Telegram's own block hashes agree with the file here.
+    const already: Map<number, SentPart> = await findSentParts().catch(() => new Map());
     for (const r of ranges) {
       const got = already.get(r.index!);
-      if (got && got.size === r.size) {
-        parentPort!.postMessage({ type: 'part', index: r.index, info: { ...got, file_unique_id: got.file_id, size: r.size }, reconciled: true });
-      }
+      if (!got) continue;
+      try { await verifyStored(Number(got.message_id), r, true); } catch { already.delete(r.index!); continue; }
+      parentPort!.postMessage({ type: 'part', index: r.index, info: { ...got, file_unique_id: got.file_id }, reconciled: true });
     }
-    todo = ranges.filter((r) => { const got = already.get(r.index!); return !(got && got.size === r.size); });
+    todo = ranges.filter((r) => !already.has(r.index!));
   }
   const fileHandle = await fs.open(fileOrPath, 'r');
   let uploadedBytes = 0;
@@ -321,9 +312,9 @@ async function run() {
   /**
    * Compare what Telegram stored with the temp file, without downloading it: upload.getFileHashes
    * gives the SHA-256 of every 128 KB block of the stored document. A mismatch deletes the message
-   * and fails the part (the push sends it again). Skipped where Telegram offers no hashes.
+   * (unless `keep`: it was already there) and fails the part (the push sends it again). Skipped where Telegram offers no hashes.
    */
-  async function verifyStored(messageId: number, part: WorkerPart) {
+  async function verifyStored(messageId: number, part: WorkerPart, keep = false) {
     if (process.env.UPLOAD_VERIFY_REMOTE === 'off') return;
     const got: any = await client.invoke(new Api.channels.GetMessages({ channel: inputPeer, id: [new Api.InputMessageID({ id: messageId })] }));
     const media = got?.messages?.[0]?.media;
@@ -360,7 +351,7 @@ async function run() {
       await fh.close().catch(() => {});
     }
     if (mismatch) {
-      await client.invoke(new Api.channels.DeleteMessages({ channel: inputPeer, id: [messageId] })).catch(() => {});
+      if (!keep) await client.invoke(new Api.channels.DeleteMessages({ channel: inputPeer, id: [messageId] })).catch(() => {});
       throw new Error(`REMOTE_HASH_MISMATCH part ${part.index} ${mismatch}`);
     }
     if (!unsupported) parentPort!.postMessage({ type: 'log', message: `part ${part.index} verified against Telegram (${checked} blocks)` });

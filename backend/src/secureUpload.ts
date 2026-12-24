@@ -28,7 +28,7 @@ export interface SecureUploadOptions {
   concurrency?: number;
   /** Byte ranges stored as separate Telegram files (multi-part). Default: the whole file.
    *  `index` is the part's place in the full plan (a resumed push sends only the missing parts). */
-  parts?: { index?: number; offset: number; size: number; caption?: string; name?: string }[];
+  parts?: { index?: number; offset: number; size: number; caption?: string; name?: string; sha256?: string }[];
   /** Unique id of the upload (drop slug): seeds Telegram random_id + caption lookups. */
   job?: string;
   totalParts?: number;

@@ -27,7 +27,8 @@ import { FairQueue } from './fairQueue.js';
 import { isBotMtprotoConfigured, botChannelId, botSessionString } from './botMtproto.js';
 import { uploadViaStandardQueue, uploadChunkedViaQueue, STANDARD_CHUNK_SIZE } from './standardStorage.js';
 import { deleteBotMessage } from './telegramBot.js';
-import { deleteMessage } from './telegram.js';
+import { proofFor } from './captionProof.js';
+import { deleteStored } from './telegramDelete.js';
 import { knownAccessHash, pauseSecurePushes, recoverChannel, type PushPause } from './channelRecovery.js';
 import { registerBgUpload, completeBgUpload, failBgUpload } from './bgUploadStore.js';
 import {
@@ -342,7 +343,7 @@ async function pushOnce(file: any, owner: string, tempPath: string, uploadId: st
   const captionFor = (i: number) => buildCaption({
     slug: captionSlug, index: i, total: plan.length, partSize: plan[i].size, partSha256: plan[i].sha256,
     fileSize: file.size, fileSha256: fileSha,
-    ...(transport === 'secure' && { name: file.name }), // the real name only goes to the user's own channel
+    ...(transport === 'secure' && { name: file.name, proof: proofFor(file.channel_id, slug) }), // the real name only goes to the user's own channel
   });
   const record = async (index: number, info: { file_id: string; message_id: string }, size: number) => {
     await FileChunk.updateOne(
@@ -368,7 +369,7 @@ async function pushOnce(file: any, owner: string, tempPath: string, uploadId: st
       totalParts: plan.length,
       reconcile: attempt > 1, // only a retry/resume can find parts sent but not recorded
       baseBytes,
-      parts: missing.map((p) => ({ index: p.index, offset: p.offset, size: p.size, caption: captionFor(p.index) })),
+      parts: missing.map((p) => ({ index: p.index, offset: p.offset, size: p.size, sha256: p.sha256, caption: captionFor(p.index) })),
       onPart: (index, info) => record(index, info, plan[index].size),
     });
   } else if (missing.length) {
@@ -420,7 +421,7 @@ async function deleteSentParts(slug: string, snap?: PushSnapshot): Promise<void>
     if (!session || !file.channel_id) return;
     const client = await acquireClient(session);
     try {
-      for (const id of ids) await deleteMessage(client, file.channel_id, id).catch(() => {});
+      await deleteStored(client, [file.channel_id], { slug });
     } finally {
       releaseClient(session);
     }

@@ -75,16 +75,17 @@ export function stableRandomId(job: string, step: string): bigint {
 }
 
 /**
- * Caption written on every stored message: `vb1|s=<slug>|p=<i>/<n>|sz=<part bytes>|h=<part sha256>|fs=<file bytes>|fh=<file sha256>[|n=<name>]`.
+ * Caption written on every stored message: `vb1|s=<slug>|p=<i>/<n>|sz=<part bytes>|h=<part sha256>|fs=<file bytes>|fh=<file sha256>[|k=<proof>][|n=<name>]`.
  * The name (base64url) is only written to the user's own channel (Secure), never to the shared bot channel.
+ * The proof (captionProof.ts) goes with the name.
  * Telegram captions are capped at 1024 characters; the name is shortened to fit.
  */
 export const CAPTION_MAX = 1024;
 export function buildCaption(f: {
   slug: string; index: number; total: number; partSize: number; partSha256: string;
-  fileSize: number; fileSha256: string; name?: string;
+  fileSize: number; fileSha256: string; name?: string; proof?: string;
 }): string {
-  const base = `vb1|s=${f.slug}|p=${f.index}/${f.total}|sz=${f.partSize}|h=${f.partSha256}|fs=${f.fileSize}|fh=${f.fileSha256}`;
+  const base = `vb1|s=${f.slug}|p=${f.index}/${f.total}|sz=${f.partSize}|h=${f.partSha256}|fs=${f.fileSize}|fh=${f.fileSha256}${f.proof ? `|k=${f.proof}` : ''}`;
   if (!f.name) return base;
   let name = f.name;
   let enc = Buffer.from(name, 'utf8').toString('base64url');
@@ -97,7 +98,7 @@ export function buildCaption(f: {
 
 export interface ParsedCaption {
   slug: string; index: number; total: number; partSize: number; partSha256: string;
-  fileSize: number; fileSha256: string; name?: string;
+  fileSize: number; fileSha256: string; name?: string; proof?: string;
 }
 
 /** Parse a vb1 caption; null for anything else (a file the user posted by hand, a text message...). */
@@ -117,8 +118,26 @@ export function parseCaption(caption: string | undefined | null): ParsedCaption 
   return {
     slug, index: Number(p[1]), total: Number(p[2]),
     partSize: Number(kv.get('sz') ?? NaN), partSha256: kv.get('h') ?? '',
-    fileSize: Number(kv.get('fs') ?? NaN), fileSha256: kv.get('fh') ?? '', name,
+    fileSize: Number(kv.get('fs') ?? NaN), fileSha256: kv.get('fh') ?? '', name, ...(kv.has('k') && { proof: kv.get('k') }),
   };
+}
+
+export interface SentPart { message_id: string; file_id: string; size: number }
+/**
+ * Which of an upload's parts are already in these channel messages. A message counts when its label names
+ * this upload, this part and the part's exact hash, and the file in it has the right size.
+ */
+export function sentParts(messages: any[], job: string, total: number, wanted: { index: number; size: number; sha256?: string }[]): Map<number, SentPart> {
+  const found = new Map<number, SentPart>();
+  const byIndex = new Map(wanted.map((w) => [w.index, w]));
+  for (const m of messages) {
+    const c = parseCaption(m?.message);
+    const w = c && c.slug === job && c.total === total ? byIndex.get(c.index) : undefined;
+    const doc = m?.media?.document;
+    if (!w || !doc || found.has(w.index) || !w.sha256 || c!.partSha256 !== w.sha256 || Number(doc.size) !== w.size) continue;
+    found.set(w.index, { message_id: String(m.id), file_id: String(doc.id), size: w.size });
+  }
+  return found;
 }
 
 /** The file on disk no longer matches what was planned (truncated, changed, corrupted). */

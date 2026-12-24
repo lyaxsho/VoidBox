@@ -98,6 +98,8 @@ export const TELEGRAM = {
   /** Sign-in codes asked for one phone number, and by one account. */
   codesPerNumber: { max: 3, ms: 60 * 60_000 }, codesPerAccount: { max: 6, ms: 24 * 60 * 60_000 },
   qrKeepMs: 5 * 60_000,
+  /** What one rebuild reads again to check the hashes in its labels. Drops past this come back without a hash. */
+  rebuildCheck: { bytes: 1024 ** 3, ms: 10 * 60_000 },
 };
 
 /** Invite mails one address may get in a day, from everybody together. */

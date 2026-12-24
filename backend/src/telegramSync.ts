@@ -22,6 +22,7 @@ import { File, FileChunk, User, UserFile } from './models.js';
 import { inputChannelPeer } from './telegram.js';
 import { acquireClient, invalidateClient, releaseClient } from './telegramPool.js';
 import { buildCaption, classifyUploadError, isLoginDead, parseCaption } from './uploadIntegrity.js';
+import { proofFor, provenHere } from './captionProof.js';
 import { recoverChannel } from './channelRecovery.js';
 import { resolveFolderTarget } from './folders.js';
 import { ENC_MIME, ENC_NAME, PLAIN_IN_VAULT } from './vault.js';
@@ -142,19 +143,21 @@ async function createDrop(d: NewDrop): Promise<string> {
   const slug = d.slug ?? crypto.randomBytes(12).toString('base64url');
   const many = d.parts.length > 1;
   // An encrypted drop coming back: the app reads its real name from the file's own sealed header.
+  let claimed: unknown;
   const common = { name: d.name, size: d.size, mimetype: ENC_NAME.test(d.name) ? ENC_MIME : d.mimetype, slug, storage_mode: 'secure' as const, created_at: d.created_at, ...(d.sha256 && { sha256: d.sha256 }) };
   try {
-    if (many) {
-      await FileChunk.insertMany(d.parts.map((p, i) => ({ file_slug: slug, chunk_index: i, telegram_file_id: p.doc, telegram_message_id: String(p.messageId), size: p.size, sha256: p.sha256 })));
-    }
-    await File.create({
+    // The File row claims the address: two accounts can't both get it, and what is undone below is only this drop's.
+    claimed = (await File.create({
       ...common, uploader_ip: 'telegram', access: 'restricted', tg_upload_status: 'done', channel_id: d.channelId, tg_source: d.tg_source,
       telegram_file_id: many ? '' : d.parts[0].doc, telegram_message_id: many ? '' : String(d.parts[0].messageId),
       ...(many && { is_chunked: true, total_chunks: d.parts.length, part_transport: 'mtproto' }),
-    });
+    }))._id;
+    if (many) {
+      await FileChunk.insertMany(d.parts.map((p, i) => ({ file_slug: slug, chunk_index: i, telegram_file_id: p.doc, telegram_message_id: String(p.messageId), size: p.size, sha256: p.sha256 })));
+    }
     await UserFile.create({ ...common, user_id: d.userId, tags: d.tags ?? [], thumbnail: d.thumbnail, folder_id: d.folder_id ?? null, type: 'file' });
   } catch (err) {
-    await Promise.allSettled([File.deleteOne({ slug, uploader_ip: 'telegram' }), FileChunk.deleteMany({ file_slug: slug })]);
+    if (claimed) await Promise.allSettled([FileChunk.deleteMany({ file_slug: slug }), File.deleteOne({ _id: claimed } as any)]);
     throw err;
   }
   return slug;
@@ -322,10 +325,35 @@ interface Rebuild {
 const rebuilds = new Map<string, Rebuild>();
 const rebuilding = (userId: string) => rebuilds.get(userId)?.state === 'running';
 
-interface Labelled { total: number; size: number; sha256: string; name: string; mimetype: string; date: Date; parts: Map<number, { messageId: number; doc: string; size: number; sha256: string }> }
+interface Part { messageId: number; doc: string; size: number; sha256: string }
+interface Labelled { slug: string; proof?: string; total: number; size: number; sha256: string; name: string; mimetype: string; date: Date; parts: Map<number, Part> }
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/** Reads a stored message's file and hashes it, without keeping it. */
+async function hashMessage(client: TelegramClient, peer: any, messageId: number, whole: crypto.Hash): Promise<string> {
+  const [m] = await client.getMessages(peer, { ids: [messageId] }) as any[];
+  const part = crypto.createHash('sha256');
+  for await (const chunk of client.iterDownload({ file: m.media, requestSize: 512 * 1024 })) { part.update(chunk as Buffer); whole.update(chunk as Buffer); }
+  return part.digest('hex');
+}
+
+/**
+ * Compares a drop's stored parts with the hashes in its labels. 'unchecked' when the labels hold none
+ * (imports) or this rebuild has read enough; such a drop comes back without a hash, so nothing relies on it.
+ */
+async function checkHashes(client: TelegramClient, peer: any, d: Labelled, parts: Part[], left: { bytes: number; until: number }): Promise<'same' | 'different' | 'unchecked'> {
+  if (!SHA256.test(d.sha256) || parts.some((p) => !SHA256.test(p.sha256))) return 'unchecked';
+  if (parts.length === 1 && parts[0].sha256 !== d.sha256) return 'different';
+  if (d.size > left.bytes || Date.now() > left.until) return 'unchecked';
+  left.bytes -= d.size;
+  const whole = crypto.createHash('sha256');
+  for (const p of parts) if (await hashMessage(client, peer, p.messageId, whole) !== p.sha256) return 'different';
+  return whole.digest('hex') === d.sha256 ? 'same' : 'different';
+}
 
 async function rebuild(userId: string, job: Rebuild): Promise<void> {
   const { session, channels } = await linked(userId);
+  const left = { bytes: TELEGRAM.rebuildCheck.bytes, until: Date.now() + TELEGRAM.rebuildCheck.ms };
   await withClient(session, (client) => eachChannel(client, channels, async (peer, channelId) => {
     const drops = new Map<string, Labelled>();
     let last = 0;
@@ -340,22 +368,29 @@ async function rebuild(userId: string, job: Rebuild): Promise<void> {
         if (!c) { if (isUnlabelledUpload(f.name)) job.unlabelled++; continue; }
         // The caption is text anybody in the channel can edit: only well-formed ones count.
         if (!/^[\w-]{16}$/.test(c.slug) || !(c.total >= 1 && c.total <= 10_000) || !(c.index >= 0 && c.index < c.total) || c.partSize !== f.size) { job.unlabelled++; continue; }
-        const d = drops.get(c.slug) ?? { total: c.total, size: c.fileSize, sha256: c.fileSha256, name: cleanName(c.name ?? '') || f.name, mimetype: f.mimetype, date: f.date, parts: new Map() };
+        // Parts belong together only when their labels agree on the whole file.
+        const key = [c.slug, c.total, c.fileSize, c.fileSha256].join('|');
+        const d = drops.get(key) ?? { slug: c.slug, proof: c.proof, total: c.total, size: c.fileSize, sha256: c.fileSha256, name: cleanName(c.name ?? '') || f.name, mimetype: f.mimetype, date: f.date, parts: new Map() };
         d.parts.set(c.index, { messageId: f.id, doc: f.doc, size: f.size, sha256: c.partSha256 });
-        drops.set(c.slug, d);
+        drops.set(key, d);
       }
       last = Math.max(...msgs.map((m) => m.id));
       job.scanned += msgs.length;
     }
-    for (const [slug, d] of drops) {
-      const parts = Array.from({ length: d.total }, (_, i) => d.parts.get(i));
-      if (parts.some((p) => !p) || parts.reduce((n, p) => n + p!.size, 0) !== d.size) { job.incomplete++; continue; }
-      if (await File.exists({ slug }) || await UserFile.exists({ slug })) continue; // still being stored, or another account's
-      const sha = (v: string) => (/^[0-9a-f]{64}$/.test(v) ? v : undefined);
+    for (const d of [...drops.values()].sort((a, b) => a.size - b.size)) {
+      const found = Array.from({ length: d.total }, (_, i) => d.parts.get(i));
+      if (found.some((p) => !p) || found.reduce((n, p) => n + p!.size, 0) !== d.size) { job.incomplete++; continue; }
+      if (await File.exists({ slug: d.slug }) || await UserFile.exists({ slug: d.slug })) continue; // still being stored, or another account's
+      const parts = found as Part[];
+      const hashes = await checkHashes(client, peer, d, parts, left);
+      if (hashes === 'different') { job.incomplete++; continue; }
       await createDrop({
-        userId, channelId, slug, name: d.name, size: d.size, created_at: d.date, sha256: sha(d.sha256),
+        userId, channelId, name: d.name, size: d.size, created_at: d.date,
+        // Its old address only when the label proves that it was this channel's; otherwise a new one.
+        ...(provenHere(channelId, d.slug, d.proof) && { slug: d.slug }),
+        ...(hashes === 'same' && { sha256: d.sha256 }),
         mimetype: d.mimetype === 'application/octet-stream' ? mimeByName(d.name) : d.mimetype,
-        parts: parts.map((p) => ({ ...p!, sha256: sha(p!.sha256) })),
+        parts: parts.map((p) => ({ ...p, sha256: hashes === 'same' ? p.sha256 : undefined })),
       });
       job.restored++;
     }
@@ -401,8 +436,8 @@ async function importFiles(userId: string, chat: string, ids: number[], folder_i
         ? new Api.InputMediaPhoto({ id: new Api.InputPhoto({ id: m.media.photo.id, accessHash: m.media.photo.accessHash, fileReference: m.media.photo.fileReference }) })
         : new Api.InputMediaDocument({ id: new Api.InputDocument({ id: m.media.document.id, accessHash: m.media.document.accessHash, fileReference: m.media.document.fileReference }) });
       // Labelled like an upload (no hashes: the bytes never pass through here), so Rebuild can bring it back.
-      const message = buildCaption({ slug, index: 0, total: 1, partSize: f.size, partSha256: '', fileSize: f.size, fileSha256: '', name: f.name });
       const send = async () => {
+        const message = buildCaption({ slug, index: 0, total: 1, partSize: f.size, partSha256: '', fileSize: f.size, fileSha256: '', name: f.name, proof: proofFor(channelId, slug) });
         const randomId = bigInt((crypto.randomBytes(8).readBigUInt64BE() & 0x7fffffffffffffffn).toString());
         return sentMessage(await client.invoke(new Api.messages.SendMedia({ peer: await inputChannelPeer(client, channelId), media, message, randomId, silent: true })), String(randomId));
       };
