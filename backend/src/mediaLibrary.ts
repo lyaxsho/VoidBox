@@ -3,7 +3,9 @@
 // (photos + videos by upload date, keyset paging, month counts).
 import { Router } from 'express';
 import mongoose, { Schema } from 'mongoose';
-import { spawn } from 'node:child_process';
+import { FairQueue } from './fairQueue.js';
+import { MEDIA } from './limits.js';
+import { FFPROBE, runTool } from './mediaTool.js';
 import { extractAuth, signDownloadToken } from './jwtAuth.js';
 import { File, UserFile } from './models.js';
 import { sourceUrl } from './media.js';
@@ -75,51 +77,27 @@ export function parseProbe(data: any): MediaMeta {
   return meta;
 }
 
-const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
 const probing = new Set<string>();
-const probeQueue: { slug: string; userId: string }[] = [];
-let probeRunning = false;
+/** One at a time, accounts in turn: a big library doesn't keep everybody else's videos waiting. */
+const probeQueue = new FairQueue(MEDIA.probes);
 
-function probe(slug: string, userId: string): Promise<MediaMeta> {
-  return new Promise((resolve) => {
-    const p = spawn(FFPROBE, ['-v', 'error', '-show_entries',
-      'format=duration,bit_rate:stream=codec_type,codec_name,codec_tag_string,width,height,color_transfer,channels,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
-      '-of', 'json', sourceUrl(slug, signDownloadToken(userId))], { stdio: ['ignore', 'pipe', 'ignore'] });
-    let out = '';
-    const timer = setTimeout(() => p.kill('SIGKILL'), 60_000);
-    p.stdout.on('data', (c: Buffer) => { out += c.toString(); });
-    p.on('error', () => { clearTimeout(timer); resolve({ err: true }); });
-    p.on('close', (code) => {
-      clearTimeout(timer);
-      if (code !== 0) return resolve({ err: true });
-      try { resolve(parseProbe(JSON.parse(out))); } catch { resolve({ err: true }); }
-    });
-  });
-}
-
-async function drainProbes() {
-  if (probeRunning) return;
-  probeRunning = true;
+async function probe(slug: string, userId: string): Promise<MediaMeta> {
   try {
-    while (probeQueue.length) {
-      const job = probeQueue.shift()!;
-      const meta = await probe(job.slug, job.userId);
-      await UserFile.updateOne({ slug: job.slug }, { $set: { media: meta } }).catch(() => {});
-      probing.delete(job.slug);
-    }
-  } finally {
-    probeRunning = false;
-  }
+    return parseProbe(JSON.parse(await runTool(FFPROBE, ['-v', 'error', '-show_entries',
+      'format=duration,bit_rate:stream=codec_type,codec_name,codec_tag_string,width,height,color_transfer,channels,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
+      '-of', 'json', sourceUrl(slug, signDownloadToken(userId))], { ms: MEDIA.probeMs })));
+  } catch { return { err: true }; }
 }
 
-/** Queue a metadata probe for videos that have none yet (one at a time; header reads only). */
+/** Queue a metadata probe for videos that have none yet. What finds no place is asked for again by the next list. */
 export function queueProbes(rows: { slug: string; user_id: string; mimetype?: string; media?: unknown }[]) {
   for (const r of rows) {
-    if (r.media || !r.mimetype?.startsWith('video/') || probing.has(r.slug) || probeQueue.length > 500) continue;
+    if (r.media || !r.mimetype?.startsWith('video/') || probing.has(r.slug)) continue;
     probing.add(r.slug);
-    probeQueue.push({ slug: r.slug, userId: String(r.user_id) });
+    const user = String(r.user_id);
+    probeQueue.run(user, async () => { await UserFile.updateOne({ slug: r.slug }, { $set: { media: await probe(r.slug, user) } }); })
+      .catch(() => {}).finally(() => probing.delete(r.slug));
   }
-  void drainProbes();
 }
 
 // ── Routes ──

@@ -1,23 +1,25 @@
 // Playable copies of videos the browser can't decode (mostly HEVC / H.265 from phones).
 // ffmpeg reads the original through our own /download route (same access rules, Range seeking),
 // writes an H.264 + AAC MP4 with the index up front, and the copy is kept on disk for reuse.
-import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { claimSpace, NoSpace, releaseSpace, SERVER, TEMP_DIR } from './diskSpace.js';
+import { FairQueue, QueueFull } from './fairQueue.js';
+import { MEDIA } from './limits.js';
+import { FFMPEG, FFPROBE, JobList, runTool } from './mediaTool.js';
 
-const DIR = path.join(process.env.UPLOAD_TEMP_DIR || path.join(os.tmpdir(), 'voidbox_uploads'), 'previews');
+const DIR = path.join(TEMP_DIR, 'previews');
 /** Disk budget for copies; least recently used are removed first. */
 const MAX_BYTES = Math.max(256, parseInt(process.env.VIDEO_PREVIEW_CACHE_MB || '4096', 10) || 4096) * 1024 * 1024;
 /** Originals above this are not converted (too slow on a small VM); the app offers Download. */
 export const VIDEO_PREVIEW_MAX_SOURCE = Math.max(1, parseInt(process.env.VIDEO_PREVIEW_MAX_SOURCE_MB || '2048', 10) || 2048) * 1024 * 1024;
 const PORT = process.env.PORT || '4000';
 
-type Job = { status: 'working' | 'ready' | 'failed'; progress: number; error?: string; startedAt: number };
-const jobs = new Map<string, Job>();
-const queue: (() => Promise<void>)[] = [];
-let running = 0;
+type Job = { status: 'working' | 'ready' | 'failed'; progress: number; startedAt: number; endedAt?: number };
+const jobs = new JobList<Job>();
+/** One conversion at a time: the VM has 2 vCPUs and also serves uploads and downloads. */
+const queue = new FairQueue(MEDIA.previews);
 
 const outPath = (slug: string) => path.join(DIR, `${slug.replace(/[^A-Za-z0-9_-]/g, '')}.mp4`);
 
@@ -34,25 +36,17 @@ export function previewStatus(slug: string): Job | { status: 'none'; progress: 0
   return jobs.get(slug) ?? { status: 'none', progress: 0 };
 }
 
-/** Starts (or joins) the conversion. `token` is the requester's download token, so ffmpeg reads
- *  the original with exactly the requester's access. */
-export function startPreview(slug: string, token: string | undefined): Job {
+/** Starts (or joins) the conversion. `token` is the requester's download token, so ffmpeg reads the original
+ *  with exactly the requester's access; `who` takes turns with others. Throws QueueFull when too many wait. */
+export async function startPreview(slug: string, token: string | undefined, who: string): Promise<Job> {
   const existing = jobs.get(slug);
-  if (existing && existing.status !== 'failed') return existing;
+  if (existing) return existing;
   const job: Job = { status: 'working', progress: 0, startedAt: Date.now() };
   jobs.set(slug, job);
-  queue.push(() => convert(slug, token, job));
-  pump();
+  const run = queue.run(who, () => convert(slug, token, job));
+  const full = await Promise.race([run.then(() => null, (err) => err), new Promise<null>((r) => setImmediate(() => r(null)))]);
+  if (full instanceof QueueFull) { jobs.delete(slug); throw full; }
   return job;
-}
-
-function pump() {
-  // One conversion at a time: the VM has 2 vCPUs and also serves uploads and downloads.
-  while (running < 1 && queue.length) {
-    const next = queue.shift()!;
-    running++;
-    next().finally(() => { running--; pump(); });
-  }
 }
 
 async function convert(slug: string, token: string | undefined, job: Job) {
@@ -69,22 +63,24 @@ async function convert(slug: string, token: string | undefined, job: Job) {
     '-vf', "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-threads', '2',
     '-c:a', 'aac', '-b:a', '128k', '-ac', '2',
+    '-t', String(MEDIA.previewSeconds), '-fs', String(MEDIA.previewBytes),
     '-movflags', '+faststart', '-f', 'mp4', '-y', partial,
   ];
-  let durationUs = 0;
   try {
-    durationUs = await probeDuration(source);
-    await new Promise<void>((resolve, reject) => {
-      const ff = spawn(process.env.FFMPEG_PATH || 'ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-      let stderr = '';
-      ff.stdout.on('data', (chunk: Buffer) => {
-        const m = /out_time_us=(\d+)/.exec(chunk.toString());
-        if (m && durationUs > 0) job.progress = Math.min(0.99, Number(m[1]) / durationUs);
-      });
-      ff.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-2000); });
-      ff.on('error', reject);
-      ff.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}: ${stderr.trim().split('\n').pop() || ''}`))));
+    const seconds = await probeDuration(source);
+    if (seconds > MEDIA.previewSeconds) throw new Error('longer than a preview may be');
+    await fs.writeFile(partial, '');
+    const no = await claimSpace(partial, SERVER, MEDIA.previewBytes, { file: partial });
+    if (no) throw new NoSpace(no);
+    await runTool(FFMPEG, args, {
+      ms: MEDIA.previewMs, silenceMs: MEDIA.silenceMs,
+      onOutput: (text) => {
+        const m = /out_time_us=(\d+)/.exec(text);
+        if (m && seconds > 0) job.progress = Math.min(0.99, Number(m[1]) / 1e6 / seconds);
+      },
     });
+    // ffmpeg stops quietly at the size limit: a cut-off copy is not a copy.
+    if ((await fs.stat(partial)).size >= MEDIA.previewBytes * 0.99) throw new Error('the copy became too large');
     await fs.rename(partial, target);
     job.status = 'ready';
     job.progress = 1;
@@ -93,19 +89,17 @@ async function convert(slug: string, token: string | undefined, job: Job) {
   } catch (err: any) {
     await fs.unlink(partial).catch(() => {});
     job.status = 'failed';
-    job.error = String(err?.message || err).slice(0, 300);
-    console.error(`[video-preview] ${slug} failed:`, job.error);
+    console.error(`[video-preview] ${slug} failed:`, String(err?.message || err).slice(0, 300));
+  } finally {
+    job.endedAt = Date.now();
+    releaseSpace(partial);
   }
 }
 
-function probeDuration(source: string): Promise<number> {
-  return new Promise((resolve) => {
-    const p = spawn(process.env.FFPROBE_PATH || 'ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', source], { stdio: ['ignore', 'pipe', 'ignore'] });
-    let out = '';
-    p.stdout.on('data', (c: Buffer) => { out += c.toString(); });
-    p.on('error', () => resolve(0));
-    p.on('close', () => { const s = parseFloat(out); resolve(Number.isFinite(s) ? s * 1e6 : 0); });
-  });
+async function probeDuration(source: string): Promise<number> {
+  const out = await runTool(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', source], { ms: MEDIA.probeMs }).catch(() => '');
+  const s = parseFloat(out);
+  return Number.isFinite(s) ? s : 0;
 }
 
 async function trimCache() {

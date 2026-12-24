@@ -47,6 +47,7 @@ import path from 'path';
 import AdmZip from 'adm-zip';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { LOCAL_DEV } from './mode.js';
+import { FairQueue, QueueFull } from './fairQueue.js';
 import { provenEmail } from './emailProof.js';
 
 const router = Router();
@@ -875,11 +876,12 @@ router.get('/video-preview/:slug/status', async (req, res) => {
     const access = await videoPreviewAccess(req);
     if (!access.ok) return res.status(access.status).json({ error: access.error });
     const current = previewStatus(access.file.slug);
-    if (current.status === 'ready' || current.status === 'working') return res.json(current);
+    if (current.status !== 'none') return res.json({ status: current.status, progress: current.progress });
     if ((access.file.size || 0) > VIDEO_PREVIEW_MAX_SOURCE) return res.json({ status: 'too-big', progress: 0 });
-    const job = startPreview(access.file.slug, access.auth ? signDownloadToken(String(access.auth.id)) : undefined);
-    res.json(job);
+    const { status, progress } = await startPreview(access.file.slug, mediaToken(access.auth), viewer(req, access.auth));
+    res.json({ status, progress });
   } catch (err: any) {
+    if (err instanceof QueueFull) return res.status(err.status).json({ error: err.message, code: err.code });
     console.error('[video-preview] status error:', err?.message || err);
     res.status(500).json({ error: 'Could not prepare the video.' });
   }
@@ -902,14 +904,17 @@ router.get('/video-preview/:slug', async (req, res) => {
 });
 
 // ── Player: track list, embedded subtitles as WebVTT, converted audio/picture (media.ts) ──
+/** Who takes turns: the account, or the address of somebody without one. */
+const viewer = (req: Request, auth: { id?: string } | null) => auth?.id ?? `ip:${ipKeyGenerator(req.ip || 'anon')}`;
 const mediaToken = (auth: any) => (auth ? signDownloadToken(String(auth.id)) : undefined);
 
 router.get('/media/:slug/tracks', async (req, res) => {
   try {
     const access = await videoPreviewAccess(req);
     if (!access.ok) return res.status(access.status).json({ error: access.error });
-    res.json(await getTracks(access.file.slug, mediaToken(access.auth)));
+    res.json(await getTracks(access.file.slug, mediaToken(access.auth), viewer(req, access.auth)));
   } catch (err: any) {
+    if (err instanceof QueueFull) return res.status(err.status).json({ error: err.message, code: err.code });
     console.error('[media] tracks error:', err?.message || err);
     res.status(500).json({ error: 'Could not read this video’s tracks.' });
   }
@@ -920,7 +925,7 @@ router.get('/media/:slug/subtitles/:n', async (req, res) => {
     const access = await videoPreviewAccess(req);
     if (!access.ok) return res.status(access.status).json({ error: access.error });
     const n = parseInt(req.params.n, 10);
-    const tracks = await getTracks(access.file.slug, mediaToken(access.auth));
+    const tracks = await getTracks(access.file.slug, mediaToken(access.auth), viewer(req, access.auth));
     const track = tracks.subtitles.find((t) => t.n === n);
     if (!track) return res.status(404).json({ error: 'No such subtitle track.' });
     if (!track.text) return res.status(415).json({ error: 'Picture subtitles can’t be shown.' });
@@ -929,8 +934,10 @@ router.get('/media/:slug/subtitles/:n', async (req, res) => {
       res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
       return res.sendFile(ready, { headers: { 'Content-Type': 'text/vtt; charset=utf-8' } });
     }
-    res.status(202).json(subtitleStatus(access.file.slug, n, mediaToken(access.auth), tracks.duration));
+    const { status, progress } = await subtitleStatus(access.file.slug, n, mediaToken(access.auth), tracks.duration, viewer(req, access.auth));
+    res.status(202).json({ status, progress });
   } catch (err: any) {
+    if (err instanceof QueueFull) return res.status(err.status).json({ error: err.message, code: err.code });
     console.error('[media] subtitles error:', err?.message || err);
     res.status(500).json({ error: 'Could not prepare subtitles.' });
   }
@@ -943,7 +950,7 @@ router.get('/media/:slug/stream', async (req, res) => {
     const audio = req.query.audio === undefined ? null : parseInt(String(req.query.audio), 10);
     const start = Math.max(0, parseFloat(String(req.query.t || '0')) || 0);
     if (audio !== null && (!Number.isInteger(audio) || audio < 0)) return res.status(400).json({ error: 'Bad audio track.' });
-    streamConverted(access.file.slug, mediaToken(access.auth), { audio, start, video: req.query.video === 'h264' ? 'h264' : 'copy' }, res);
+    streamConverted(access.file.slug, mediaToken(access.auth), { audio, start, video: req.query.video === 'h264' ? 'h264' : 'copy' }, viewer(req, access.auth), res);
   } catch (err: any) {
     console.error('[media] stream error:', err?.message || err);
     if (!res.headersSent) res.status(500).json({ error: 'Could not start the video.' });

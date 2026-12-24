@@ -6,13 +6,14 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import type { Response } from 'express';
+import { TEMP_DIR } from './diskSpace.js';
+import { FairQueue, QueueFull, Slots } from './fairQueue.js';
+import { MEDIA } from './limits.js';
+import { FFMPEG, FFPROBE, JobList, runTool } from './mediaTool.js';
 
-const DIR = path.join(process.env.UPLOAD_TEMP_DIR || path.join(os.tmpdir(), 'voidbox_uploads'), 'media');
+const DIR = path.join(TEMP_DIR, 'media');
 const PORT = process.env.PORT || '4000';
-const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
-const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
 
 /** Audio codecs Chrome, Firefox and Safari all decode. Anything else gets the converted stream. */
 const BROWSER_AUDIO = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac']);
@@ -28,51 +29,43 @@ export const sourceUrl = (slug: string, token?: string) => {
   return `http://127.0.0.1:${PORT}/api/download/${encodeURIComponent(slug)}?${q}`;
 };
 
+/** The most recently used answers. */
 const tracksCache = new Map<string, Promise<Tracks>>();
+const tracksQueue = new FairQueue(MEDIA.tracks);
 
 /** Track list of a video (ffprobe reads only the header). Cached per slug: a drop never changes. */
-export function getTracks(slug: string, token?: string): Promise<Tracks> {
+export function getTracks(slug: string, token: string | undefined, who: string): Promise<Tracks> {
   const hit = tracksCache.get(slug);
-  if (hit) return hit;
-  const work = new Promise<Tracks>((resolve, reject) => {
-    const p = spawn(FFPROBE, ['-v', 'error', '-show_entries',
-      'format=duration:stream=index,codec_type,codec_name,channels:stream_tags=language,title:stream_disposition=default',
-      '-of', 'json', sourceUrl(slug, token)], { stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    let err = '';
-    const timer = setTimeout(() => p.kill('SIGKILL'), 60_000);
-    p.stdout.on('data', (c: Buffer) => { out += c.toString(); });
-    p.stderr.on('data', (c: Buffer) => { err = (err + c.toString()).slice(-500); });
-    p.on('error', reject);
-    p.on('close', (code) => {
-      clearTimeout(timer);
-      if (code !== 0) return reject(new Error(`ffprobe exited ${code}: ${err.trim().split('\n').pop() || ''}`));
-      try {
-        const data = JSON.parse(out);
-        const streams: any[] = data.streams || [];
-        const tag = (s: any, k: string) => (s.tags?.[k] && s.tags[k] !== 'und' ? String(s.tags[k]) : null);
-        const audio = streams.filter((s) => s.codec_type === 'audio').map((s, n) => ({
-          n, codec: s.codec_name, channels: s.channels || 0, language: tag(s, 'language'), title: tag(s, 'title'),
-          playable: BROWSER_AUDIO.has(s.codec_name), default: !!s.disposition?.default,
-        }));
-        const subtitles = streams.filter((s) => s.codec_type === 'subtitle').map((s, n) => ({
-          n, codec: s.codec_name, language: tag(s, 'language'), title: tag(s, 'title'),
-          text: TEXT_SUBS.has(s.codec_name), default: !!s.disposition?.default,
-        }));
-        resolve({ duration: parseFloat(data.format?.duration) || 0, audio, subtitles });
-      } catch (e) { reject(e); }
-    });
-  });
+  tracksCache.delete(slug);
+  const work = hit ?? tracksQueue.run(who, () => readTracks(slug, token));
   tracksCache.set(slug, work);
-  work.catch(() => tracksCache.delete(slug)); // a failed probe may be retried
+  if (hit) return hit;
+  for (const old of tracksCache.keys()) { if (tracksCache.size <= MEDIA.tracksCached) break; tracksCache.delete(old); }
+  work.catch(() => { if (tracksCache.get(slug) === work) tracksCache.delete(slug); }); // a failed probe may be retried
   return work;
 }
 
+async function readTracks(slug: string, token?: string): Promise<Tracks> {
+  const data = JSON.parse(await runTool(FFPROBE, ['-v', 'error', '-show_entries',
+    'format=duration:stream=index,codec_type,codec_name,channels:stream_tags=language,title:stream_disposition=default',
+    '-of', 'json', sourceUrl(slug, token)], { ms: MEDIA.tracksMs }));
+  const streams: any[] = data.streams || [];
+  const tag = (s: any, k: string) => (s.tags?.[k] && s.tags[k] !== 'und' ? String(s.tags[k]).slice(0, 200) : null);
+  const audio = streams.filter((s) => s.codec_type === 'audio').slice(0, 100).map((s, n) => ({
+    n, codec: s.codec_name, channels: s.channels || 0, language: tag(s, 'language'), title: tag(s, 'title'),
+    playable: BROWSER_AUDIO.has(s.codec_name), default: !!s.disposition?.default,
+  }));
+  const subtitles = streams.filter((s) => s.codec_type === 'subtitle').slice(0, 100).map((s, n) => ({
+    n, codec: s.codec_name, language: tag(s, 'language'), title: tag(s, 'title'),
+    text: TEXT_SUBS.has(s.codec_name), default: !!s.disposition?.default,
+  }));
+  return { duration: parseFloat(data.format?.duration) || 0, audio, subtitles };
+}
+
 // ── Subtitles: extracted once to <slug>.<n>.vtt; big files are read whole once, with progress ──
-type SubJob = { status: 'working' | 'ready' | 'failed'; progress: number; error?: string };
-const subJobs = new Map<string, SubJob>();
-let subRunning = 0;
-const subQueue: (() => Promise<void>)[] = [];
+type SubJob = { status: 'working' | 'ready' | 'failed'; progress: number; endedAt?: number };
+const subJobs = new JobList<SubJob>();
+const subQueue = new FairQueue(MEDIA.subtitles);
 const vttPath = (slug: string, n: number) => path.join(DIR, `${slug.replace(/[^A-Za-z0-9_-]/g, '')}.${n}.vtt`);
 
 export function subtitleFile(slug: string, n: number): string | null {
@@ -80,68 +73,70 @@ export function subtitleFile(slug: string, n: number): string | null {
   return fsSync.existsSync(file) ? file : null;
 }
 
-export function subtitleStatus(slug: string, n: number, token: string | undefined, duration: number): SubJob {
+/** Starts (or joins) the job. Throws QueueFull when too many wait. */
+export async function subtitleStatus(slug: string, n: number, token: string | undefined, duration: number, who: string): Promise<SubJob> {
   if (subtitleFile(slug, n)) return { status: 'ready', progress: 1 };
   const key = `${slug}:${n}`;
   const existing = subJobs.get(key);
-  if (existing && existing.status !== 'failed') return existing;
+  if (existing && existing.status !== 'ready') return existing; // 'ready' without its file: trimmed, make it again
   const job: SubJob = { status: 'working', progress: 0 };
   subJobs.set(key, job);
-  subQueue.push(() => extractSubtitle(slug, n, token, duration, job));
-  pumpSubs();
+  const run = subQueue.run(who, () => extractSubtitle(slug, n, token, duration, job));
+  const full = await Promise.race([run.then(() => null, (err) => err), new Promise<null>((r) => setImmediate(() => r(null)))]);
+  if (full instanceof QueueFull) { subJobs.delete(key); throw full; }
   return job;
 }
 
-function pumpSubs() {
-  while (subRunning < 1 && subQueue.length) {
-    const next = subQueue.shift()!;
-    subRunning++;
-    next().finally(() => { subRunning--; pumpSubs(); });
-  }
-}
-
 async function extractSubtitle(slug: string, n: number, token: string | undefined, duration: number, job: SubJob) {
-  await fs.mkdir(DIR, { recursive: true });
   const target = vttPath(slug, n);
   const partial = `${target}.part`;
   try {
-    await new Promise<void>((resolve, reject) => {
-      // -vn/-an: skip decoding picture and sound; ffmpeg still has to read the whole file once.
-      const ff = spawn(FFMPEG, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-progress', 'pipe:1',
-        '-i', sourceUrl(slug, token), '-map', `0:s:${n}`, '-vn', '-an', '-c:s', 'webvtt', '-f', 'webvtt', '-y', partial],
-        { stdio: ['ignore', 'pipe', 'pipe'] });
-      let stderr = '';
-      ff.stdout.on('data', (c: Buffer) => {
-        const m = /out_time_us=(\d+)/.exec(c.toString());
+    await fs.mkdir(DIR, { recursive: true });
+    // -vn/-an: skip decoding picture and sound; ffmpeg still has to read the whole file once.
+    await runTool(FFMPEG, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-progress', 'pipe:1',
+      '-i', sourceUrl(slug, token), '-map', `0:s:${n}`, '-vn', '-an', '-c:s', 'webvtt', '-fs', String(MEDIA.subtitleBytes), '-f', 'webvtt', '-y', partial], {
+      ms: MEDIA.subtitlesMs, silenceMs: MEDIA.silenceMs,
+      onOutput: (text) => {
+        const m = /out_time_us=(\d+)/.exec(text);
         if (m && duration > 0) job.progress = Math.min(0.99, Number(m[1]) / 1e6 / duration);
-      });
-      ff.stderr.on('data', (c: Buffer) => { stderr = (stderr + c.toString()).slice(-1000); });
-      ff.on('error', reject);
-      ff.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}: ${stderr.trim().split('\n').pop() || ''}`))));
+      },
     });
     await fs.rename(partial, target);
     job.status = 'ready';
     job.progress = 1;
+    void trimSubtitles();
   } catch (err: any) {
     await fs.unlink(partial).catch(() => {});
     job.status = 'failed';
-    job.error = String(err?.message || err).slice(0, 300);
-    console.error(`[media] subtitles ${slug}#${n} failed:`, job.error);
+    console.error(`[media] subtitles ${slug}#${n} failed:`, String(err?.message || err).slice(0, 300));
+  } finally { job.endedAt = Date.now(); }
+}
+
+/** Keep the newest subtitle files within their budget. */
+async function trimSubtitles() {
+  const files: { file: string; size: number; at: number }[] = [];
+  for (const n of await fs.readdir(DIR).catch(() => [] as string[])) {
+    const st = n.endsWith('.vtt') ? await fs.stat(path.join(DIR, n)).catch(() => null) : null;
+    if (st) files.push({ file: path.join(DIR, n), size: st.size, at: st.mtimeMs });
+  }
+  let total = files.reduce((n, f) => n + f.size, 0);
+  for (const f of files.sort((a, b) => a.at - b.at)) {
+    if (total <= MEDIA.subtitleCacheBytes) break;
+    await fs.unlink(f.file).catch(() => {});
+    total -= f.size;
   }
 }
 
 // ── Converted audio: picture copied as-is, chosen audio → stereo AAC, fragmented MP4 from `t` ──
-const MAX_STREAMS = Math.max(1, parseInt(process.env.MEDIA_STREAMS_MAX || '3', 10) || 3);
-let streams = 0;
+const live = new Slots(MEDIA.live.running, MEDIA.live.perViewer);
 
 /**
  * `video: 'copy'` keeps the picture untouched (only the sound is converted: cheap).
  * `video: 'h264'` also re-encodes the picture live at up to 720p, for HEVC the browser can't decode:
  * playback starts within seconds instead of waiting for a whole converted copy.
  */
-export function streamConverted(slug: string, token: string | undefined, opts: { audio: number | null; start: number; video: 'copy' | 'h264' }, res: Response) {
-  if (streams >= MAX_STREAMS) return res.status(503).json({ error: 'Too many videos converting right now. Try again in a moment.' });
-  streams++;
+export function streamConverted(slug: string, token: string | undefined, opts: { audio: number | null; start: number; video: 'copy' | 'h264' }, who: string, res: Response) {
+  if (!live.take(who)) return res.status(503).json({ error: 'Too many videos converting right now. Try again in a moment.' });
   const { audio, start, video } = opts;
   const args = ['-hide_banner', '-nostdin', '-loglevel', 'error',
     ...(start > 0 ? ['-ss', String(start)] : []),
@@ -162,7 +157,7 @@ export function streamConverted(slug: string, token: string | undefined, opts: {
   ff.stdout.pipe(res);
   let done = false;
   let stall: NodeJS.Timeout | undefined;
-  const finish = () => { if (done) return; done = true; streams--; clearTimeout(stall); ff.kill('SIGKILL'); };
+  const finish = () => { if (done) return; done = true; live.give(who); clearTimeout(stall); ff.kill('SIGKILL'); };
   res.on('close', finish); // seek / pause-close / tab closed: stop converting at once
   res.req?.on('close', finish); // the request can close without the response ever starting
   // Watchdog: a converter that sends nothing for a while is stuck (its own read of the source hung).
