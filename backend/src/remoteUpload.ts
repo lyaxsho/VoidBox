@@ -16,17 +16,12 @@ import { fetchRemote, parseRemoteUrl, RemoteFetchError } from './remoteFetch.js'
 import { PLAIN_IN_VAULT } from './vault.js';
 import { resolveFolderTarget } from './folders.js';
 import { handleUpload, resolveSecureMode, uploadMaxBytes, TELEGRAM_RECONNECT } from './routes.js';
-import { hasRoomToPark } from './telegramPush.js';
+import { hasRoomToPark, pausedShare } from './telegramPush.js';
 import { transferPollLimiter } from './downloadProgress.js';
 import { UPLOAD_TEMP_DIR } from './resumableUpload.js';
+import { claimIsFile, claimSpace, NO_ROOM, releaseSpace } from './diskSpace.js';
+import { REMOTE } from './limits.js';
 import { LOCAL_DEV } from './mode.js';
-
-const PER_USER = 2;
-const TOTAL = 4;
-const MAX_WAITING_PER_USER = 20;
-const KEEP_FINISHED_MS = 24 * 60 * 60 * 1000;
-/** Disk left alone for everyone else's uploads. */
-const DISK_RESERVE = 2 * 1024 ** 3;
 
 interface Job {
   id: string; userId: string; url: string; host: string;
@@ -47,8 +42,8 @@ function pump(): void {
   const running = [...jobs.values()].filter((j) => j.state === 'fetching');
   let total = running.length;
   for (const j of jobs.values()) {
-    if (total >= TOTAL) return;
-    if (j.state !== 'waiting' || running.filter((r) => r.userId === j.userId).length >= PER_USER) continue;
+    if (total >= REMOTE.running) return;
+    if (j.state !== 'waiting' || running.filter((r) => r.userId === j.userId).length >= REMOTE.perUser) continue;
     j.state = 'fetching'; running.push(j); total++;
     void run(j).finally(pump);
   }
@@ -67,12 +62,18 @@ async function run(j: Job): Promise<void> {
       maxBytes: uploadMaxBytes(who.secure), signal: j.abort.signal,
       onStart: async ({ name, total }) => {
         j.name = name; j.total = total;
-        const disk = await fs.statfs(UPLOAD_TEMP_DIR).catch(() => null);
-        if (disk && disk.bavail * disk.bsize < (total ?? 0) + DISK_RESERVE) throw new RemoteFetchError('no_space', 'The server is out of temporary space. Try again later.');
+        // Without a length it may become as large as any upload: claim that much until it is known.
+        await fs.writeFile(dest, '');
+        const share = who.secure ? pausedShare(who.user as any) : undefined;
+        const no = await claimSpace(dest, j.userId, total ?? uploadMaxBytes(who.secure), { file: dest, share });
+        if (no === 'user' && share) throw new RemoteFetchError(TELEGRAM_RECONNECT.code, TELEGRAM_RECONNECT.error);
+        if (no) throw new RemoteFetchError(NO_ROOM[no].body.code, NO_ROOM[no].body.error);
         if (who.secure && !(await hasRoomToPark(who.user, total ?? 0))) throw new RemoteFetchError(TELEGRAM_RECONNECT.code, TELEGRAM_RECONNECT.error);
       },
       onBytes: (n) => { j.received = n; },
+      minBytesPerSecond: REMOTE.minBytesPerSecond, graceMs: REMOTE.graceMs,
     });
+    claimIsFile(dest, dest);
     j.received = j.total = got.size;
     let status = 200, body: any = null;
     const res: any = {
@@ -87,6 +88,7 @@ async function run(j: Job): Promise<void> {
     j.state = 'stored';
     console.log(`[url-upload] ${j.id} handed to storage | slug=${j.slug} | size=${got.size}`);
   } catch (err: any) {
+    releaseSpace(dest);
     await fs.unlink(dest).catch(() => {});
     j.state = 'failed';
     j.code = err instanceof RemoteFetchError ? err.code : 'unknown';
@@ -94,7 +96,21 @@ async function run(j: Job): Promise<void> {
     if (!(err instanceof RemoteFetchError)) console.error('[url-upload] failed:', err?.message);
   }
   j.endedAt = Date.now();
+  // A finished job is only a line in the list: let go of what it was given.
+  j.auth = { id: j.userId } as JwtPayload; j.fields = {}; j.ip = '';
+  tidy();
 }
+
+/** Forget old finished jobs, and the oldest ones of somebody with many. */
+function tidy(now = Date.now()): void {
+  const kept = new Map<string, number>();
+  for (const j of [...jobs.values()].filter((x) => x.endedAt).sort((a, b) => b.endedAt! - a.endedAt!)) {
+    const n = (kept.get(j.userId) ?? 0) + 1;
+    kept.set(j.userId, n);
+    if (n > REMOTE.finishedPerUser || now - j.endedAt! > REMOTE.keepFinishedMs) jobs.delete(j.id);
+  }
+}
+setInterval(() => tidy(), 10 * 60_000).unref();
 
 const limiter = rateLimit({ windowMs: 60_000, max: LOCAL_DEV ? 5000 : 20, standardHeaders: true, legacyHeaders: false });
 const router = Router();
@@ -110,13 +126,14 @@ router.post('/upload/url', limiter, async (req: Request, res: Response) => {
   let url: URL;
   try { url = parseRemoteUrl(b.url); } catch (err: any) { return res.status(400).json({ error: err.message, code: err.code }); }
   if (url.href.length > 4000) return res.status(400).json({ error: 'That link is too long.', code: 'bad_link' });
-  if ([...jobs.values()].filter((j) => j.userId === String(auth.id) && !j.endedAt).length >= MAX_WAITING_PER_USER) {
-    return res.status(429).json({ error: 'Too many links are waiting. Let some finish first.' });
-  }
   const fields: Record<string, string> = {};
-  for (const k of ['access', 'expiry_at', 'folder_id', 'notes']) if (typeof b[k] === 'string' && b[k]) fields[k] = b[k];
+  for (const k of ['access', 'expiry_at', 'folder_id', 'notes']) if (typeof b[k] === 'string' && b[k]) fields[k] = b[k].slice(0, 5000);
   const target = await resolveFolderTarget(String(auth.id), { folder_id: fields.folder_id ?? null });
   if (target.ok && target.encrypted) return res.status(400).json(PLAIN_IN_VAULT);
+  const unfinished = [...jobs.values()].filter((j) => !j.endedAt);
+  if (unfinished.filter((j) => j.userId === String(auth.id)).length >= REMOTE.waitingPerUser || unfinished.length >= REMOTE.waiting) {
+    return res.status(429).json({ error: 'Too many links are waiting. Let some finish first.' });
+  }
   const job: Job = {
     id: crypto.randomUUID(), userId: String(auth.id), url: url.href, host: url.hostname, state: 'waiting',
     name: decodeName(url), received: 0, total: null,
@@ -136,8 +153,6 @@ function decodeName(url: URL): string {
 router.get('/upload/url', transferPollLimiter, (req, res) => {
   const auth = extractAuth(req);
   if (!auth) return res.status(401).json({ error: 'Authentication required' });
-  const now = Date.now();
-  for (const j of jobs.values()) if (j.endedAt && now - j.endedAt > KEEP_FINISHED_MS) jobs.delete(j.id);
   res.json({ jobs: [...jobs.values()].filter((j) => j.userId === String(auth.id)).map(view) });
 });
 

@@ -62,6 +62,9 @@ export interface RemoteOptions {
   /** After the headers: refuse here (throw) if there is no room for `total` bytes. */
   onStart?: (info: { name: string; mimetype: string; total: number | null }) => void | Promise<void>;
   onBytes?: (received: number) => void;
+  /** Slower than this on average, once `graceMs` has passed, is given up: a trickle would hold a place for days. */
+  minBytesPerSecond?: number;
+  graceMs?: number;
   /** Tests only: which addresses may be opened. */
   allow?: (ip: string) => boolean;
 }
@@ -156,6 +159,11 @@ export async function fetchRemote(raw: string, dest: string, opts: RemoteOptions
     try { await opts.onStart?.({ name, mimetype, total }); } catch (err) { res.destroy(); throw err; }
 
     let size = 0;
+    const started = Date.now(), floor = opts.minBytesPerSecond ?? 0, grace = opts.graceMs ?? 0;
+    const pace = floor ? setInterval(() => {
+      const ms = Date.now() - started;
+      if (ms > grace && size < (floor * ms) / 1000) res.destroy(fail('too_slow', 'That site sends the file too slowly. Try again later, or upload it from your device.'));
+    }, Math.min(15_000, Math.max(50, grace))) : undefined;
     res.setTimeout(IDLE_TIMEOUT_MS, () => res.destroy(fail('timeout', 'That site stopped sending the file. Try again.')));
     const counter = new Transform({
       transform(chunk: Buffer, _enc, cb) {
@@ -166,7 +174,7 @@ export async function fetchRemote(raw: string, dest: string, opts: RemoteOptions
       },
     });
     const steps: Array<Readable | Transform | fsSync.WriteStream> = [res, ...(unzip ? [unzip] : []), counter, fsSync.createWriteStream(dest)];
-    await pipeline(steps as any, { signal: opts.signal });
+    try { await pipeline(steps as any, { signal: opts.signal }); } finally { clearInterval(pace); }
     if (total !== null && size !== total) throw fail('cut_off', 'The connection dropped before the file was complete. Try again.');
     return { name, mimetype, size };
   } catch (err: any) {
