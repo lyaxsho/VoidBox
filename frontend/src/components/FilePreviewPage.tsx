@@ -12,6 +12,7 @@ import { FileItem, PageType } from '../types';
 import PreviewSkeleton from './PreviewSkeleton';
 import { AccessLine, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
 import { startDownload, useTransfers } from '../lib/transfers';
+import { htmlPreview } from '../lib/htmlPreview';
 import { getDownloadUrl, shareOrCopy, BASE_URL, authHeader, NoAccessError, type ShareAccess } from '../lib/api';
 import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl, fileInfoIsNew, refreshFileInfo } from '../lib/previewCache';
 import { useToast } from './Toast';
@@ -193,6 +194,9 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const [noteContent, setNoteContent] = useState<string | null>(cachedNote);
   const [noteLoading, setNoteLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  /** A preview that went to another page is put back: it only ever shows the file. */
+  const [frameKey, setFrameKey] = useState(0);
+  const frameSeen = useRef(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const cachedPreviewUrl = peekPreviewUrl(initialSlug);
   const [previewUrl, setPreviewUrl] = useState<string | null>(cachedPreviewUrl);
@@ -803,7 +807,9 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
           {showRendered ? (
             ext === 'html' || ext === 'htm' ? (
               <iframe
-                srcDoc={codeContent}
+                key={frameKey}
+                srcDoc={htmlPreview(codeContent)}
+                onLoad={() => { if (frameSeen.current) { frameSeen.current = false; setFrameKey((k) => k + 1); } else frameSeen.current = true; }}
                 sandbox=""
                 className="w-full h-[60vh] bg-white"
                 title="HTML preview"
