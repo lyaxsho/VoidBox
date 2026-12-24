@@ -8,10 +8,10 @@ import { Vault } from './vault.js';
 import { broadcastSseMessage } from './sse.js';
 import { standardUploadQueue } from './uploadQueue.js';
 import { LOCAL_DEV } from './mode.js';
+import { checkAdminSecret, secretRetryAfter } from './adminSecret.js';
 import { provenNow } from './emailProof.js';
 
 const router = Router();
-const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
 
 /** Search text is matched literally: an unescaped `(` or `.*` from the search box must not become a regex. */
 const literal = (q: string) => q.slice(0, 200).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -41,23 +41,29 @@ export const restartControl = {
 let lastRestartAt = 0;
 
 export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  const incomingSecret = req.headers['x-admin-secret'] as string;
-  if (ADMIN_SECRET && incomingSecret === ADMIN_SECRET) return next();
+  if (await allowed(req, res, req.headers['x-admin-secret'])) return next();
+  if (!res.headersSent) res.status(403).json({ error: 'Admin access required' });
+}
+
+/** The right secret, or an account that is an admin now. After too many wrong secrets it answers 429 itself. */
+async function allowed(req: Request, res: Response, secret: unknown): Promise<boolean> {
+  const by = checkAdminSecret(req, secret);
+  if (by === 'ok') return true;
   const auth = extractAuth(req);
   // The token's is_admin can be up to 30 days old: a removed admin must lose access now.
-  if (auth?.is_admin && await User.exists({ _id: auth.id, is_admin: true }).catch(() => null)) return next();
-  return res.status(403).json({ error: 'Admin access required' });
+  if (auth?.is_admin && await User.exists({ _id: auth.id, is_admin: true }).catch(() => null)) return true;
+  if (by === 'locked') {
+    const wait = secretRetryAfter();
+    res.setHeader('Retry-After', String(wait));
+    res.status(429).json({ error: `Too many wrong tries. Try again in ${Math.ceil(wait / 60)} min.`, retry_after_s: wait });
+  }
+  return false;
 }
 
 // POST /api/admin/verify — check secret or JWT admin flag
-router.post('/verify', (req, res) => {
-  const incomingSecret = req.body?.secret as string;
-  if (ADMIN_SECRET && incomingSecret === ADMIN_SECRET) {
-    return res.json({ ok: true });
-  }
-  const auth = extractAuth(req);
-  if (auth?.is_admin) return res.json({ ok: true });
-  return res.status(403).json({ error: 'Invalid admin credentials' });
+router.post('/verify', async (req, res) => {
+  if (await allowed(req, res, req.body?.secret)) return res.json({ ok: true });
+  if (!res.headersSent) res.status(403).json({ error: 'Invalid admin credentials' });
 });
 
 // GET /api/admin/stats
