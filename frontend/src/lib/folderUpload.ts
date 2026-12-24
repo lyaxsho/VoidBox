@@ -24,7 +24,7 @@ export interface CollectedFolder {
 
 /** Mirrors the server's cleanFolderName, so relative dirs match the keys of the tree map. */
 export function cleanSegment(v: string): string {
-  return v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[/\\]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120);
+  return v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/[/\\]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120);
 }
 export const cleanDir = (dir: string) => dir.split('/').map(cleanSegment).filter(Boolean).join('/');
 
@@ -36,6 +36,13 @@ function skipReason(name: string, isDir: boolean): boolean {
 
 class Builder {
   folders = new Map<string, CollectedFolder>();
+  /** What each folder's lists hold already. */
+  private known = new Map<CollectedFolder, { dirs: Set<string>; skipped: Set<string> }>();
+  private once(f: CollectedFolder, list: 'dirs' | 'skipped', v: string) {
+    let k = this.known.get(f);
+    if (!k) this.known.set(f, k = { dirs: new Set(), skipped: new Set() });
+    if (!k[list].has(v)) { k[list].add(v); f[list].push(v); }
+  }
   get(root: string) {
     let f = this.folders.get(root);
     if (!f) { f = { name: root, files: [], dirs: [], skipped: [] }; this.folders.set(root, f); }
@@ -49,13 +56,11 @@ class Builder {
     if (bad >= 0 || skipReason(parts[parts.length - 1], false)) {
       // A skipped folder counts once ("node_modules/"), not once per file inside it.
       const label = bad >= 0 ? inner.slice(0, bad + 1).join('/') + '/' : parts.slice(1).join('/');
-      if (!root.skipped.includes(label)) root.skipped.push(label);
-      return;
+      return this.once(root, 'skipped', label);
     }
     root.files.push({ file, dir: inner.join('/') });
     for (let i = 1; i <= inner.length; i++) {
-      const d = inner.slice(0, i).join('/');
-      if (!root.dirs.includes(d)) root.dirs.push(d);
+      this.once(root, 'dirs', inner.slice(0, i).join('/'));
     }
   }
   addDir(parts: string[]) {
@@ -65,11 +70,9 @@ class Builder {
     const bad = inner.findIndex((p) => skipReason(p, true));
     if (bad >= 0) {
       const label = inner.slice(0, bad + 1).join('/') + '/';
-      if (!root.skipped.includes(label)) root.skipped.push(label);
-      return;
+      return this.once(root, 'skipped', label);
     }
-    const d = inner.join('/');
-    if (!root.dirs.includes(d)) root.dirs.push(d);
+    this.once(root, 'dirs', inner.join('/'));
   }
   list() { return [...this.folders.values()]; }
 }
@@ -77,14 +80,19 @@ class Builder {
 /** Files from <input webkitdirectory> (or any files carrying webkitRelativePath). */
 export function collectFromRelativePaths(files: File[]): CollectedFolder[] {
   const b = new Builder();
+  let seen = 0;
   for (const file of files) {
     const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
     const parts = rel.split('/').filter(Boolean);
     if (parts.length < 2) continue;
     b.addFile(parts, file);
+    if (!parts.slice(1, -1).some((p) => skipReason(p, true)) && ++seen > MAX_FOLDER_ITEMS) break;
   }
-  return b.list();
+  return seen > MAX_FOLDER_ITEMS ? capped(b.list()) : b.list();
 }
+
+/** Reading stopped early: the caller can say "more than 10,000". */
+const capped = (list: CollectedFolder[]) => { for (const f of list) (f as CollectedFolder & { capped?: boolean }).capped = true; return list; };
 
 // ── Drag and drop ────────────────────────────────────────────────────────────────────────────
 
@@ -141,10 +149,7 @@ export async function collectFromEntries(dirs: FsEntry[], cap = MAX_FOLDER_ITEMS
     }
   };
   for (const d of dirs) await walk(d, [d.name]);
-  const out = b.list();
-  // Mark a capped walk so the caller can say "more than 10,000".
-  if (seen > cap) for (const f of out) (f as CollectedFolder & { capped?: boolean }).capped = true;
-  return out;
+  return seen > cap ? capped(b.list()) : b.list();
 }
 
 /** "a.jpg" → "a (2).jpg", first name not in `taken` (lower-cased set; the new name is added). */
