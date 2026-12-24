@@ -26,7 +26,7 @@ try {
     const days = Number(args.get('days') || 0);
     const { token, record } = await issueToken(user._id, args.get('name') || 'cli', args.get('scopes') || 'files:read,files:write', days || undefined);
     console.log(JSON.stringify({ ...record, token }, null, 2));
-    console.error('Shown once: store it now (voidbox login --token ...).');
+    console.error('Shown once: store it now. Run `voidbox login` and paste it.');
   }
 } finally {
   await mongoose.disconnect();
