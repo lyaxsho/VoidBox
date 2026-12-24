@@ -1,4 +1,4 @@
-import { Router, type RequestHandler } from 'express';
+import { Router, type RequestHandler, type Response } from 'express';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
@@ -21,13 +21,14 @@ import {
 import { openDriveChannel, withChannelLock } from './channelRecovery.js';
 import { resumeSecurePushes } from './telegramPush.js';
 import { cancelQr, finishQr, startQr, waitQr } from './telegramQr.js';
-import { canEmail, sendEmailCode, sendPasswordResetEmail } from './email.js';
+import { canEmail, sendPasswordResetEmail } from './email.js';
+import { cleanEmail, looksLikeEmail, sendCodeLater, takeCode, useCode } from './emailCodes.js';
 import { LOCAL_DEV } from './mode.js';
 import { requireAdmin } from './admin.js';
 import { standardUploadQueue } from './uploadQueue.js';
 import { Budget } from './fairQueue.js';
 import { TELEGRAM } from './limits.js';
-import { keepProof, provenNow } from './emailProof.js';
+import { provenNow } from './emailProof.js';
 import { endSession, forgetLogins } from './sessions.js';
 import { revokeAllTokens } from './apiTokens.js';
 
@@ -98,11 +99,6 @@ async function issueTokenForUser(user: IUser, session?: string, from?: JwtPayloa
 
 // ——— Email auth (local MongoDB, no Supabase) ———
 
-const EMAIL_CODE_TTL_MS = 10 * 60 * 1000;
-/** Wrong guesses allowed per account per window. Sending a new code does not reset the count,
- *  so requesting fresh codes every 30 s cannot buy more guesses. */
-const EMAIL_CODE_MAX_ATTEMPTS = 5;
-const EMAIL_CODE_WINDOW_MS = 60 * 60 * 1000;
 /** Tokens in emailed links are stored only like this: a copy of the database holds no working link. */
 const hashLinkToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
 
@@ -121,114 +117,57 @@ export async function expireOldLinks(): Promise<number> {
   );
   return r.modifiedCount;
 }
-const hashEmailCode = (email: string, code: string) =>
-  crypto.createHmac('sha256', JWT_SECRET).update(`${email}:${code}`).digest('hex');
-
-/** Issue a fresh 6-digit code (replaces any earlier one) and email it. */
-const EMAIL_CODE_RESEND_MS = 30 * 1000;
-
-async function issueEmailCode(user: IUser, purpose: 'verify' | 'signin') {
-  // Matches the client's 30 s resend timer: a second request inside it keeps the code already sent.
-  const issuedAt = user.email_code_expires_at ? user.email_code_expires_at.getTime() - EMAIL_CODE_TTL_MS : 0;
-  if (Date.now() - issuedAt < EMAIL_CODE_RESEND_MS) return;
-  await keepProof(user._id);
-  const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
-  const windowOpen = user.email_code_window_at && Date.now() - user.email_code_window_at.getTime() < EMAIL_CODE_WINDOW_MS;
-  await User.updateOne({ _id: user._id }, {
-    $set: {
-      email_code_hash: hashEmailCode(user.email!, code),
-      email_code_expires_at: new Date(Date.now() + EMAIL_CODE_TTL_MS),
-      // Only a new window resets the wrong-guess count.
-      ...(windowOpen ? {} : { email_code_attempts: 0, email_code_window_at: new Date() }),
-    },
-  });
-  try {
-    await sendEmailCode(user.email!, code, purpose);
-  } catch (emailErr) {
-    console.error(`[email-code:${purpose}] send failed:`, emailErr);
-  }
-}
-
-/** For answers that must not show, by words or by time, whether an account exists. */
-const sendCodeLater = (user: IUser, purpose: 'verify' | 'signin') =>
-  void issueEmailCode(user, purpose).catch((err) => console.error(`[email-code:${purpose}]`, err?.message));
-
 /** Answers every address the same way when this server has no way to send mail. */
 const needsEmail: RequestHandler = (_req, res, next) => {
   if (canEmail) return next();
   res.status(503).json({ error: "This server can't send email right now. Please try again later.", code: 'email_unavailable' });
 };
 
-router.post('/check-email', async (req, res) => {
-  try {
-    const { email } = req.body;
-    if (!email) return res.status(400).json({ error: 'Email required' });
-    const exists = await User.exists({ email: String(email).toLowerCase().trim() });
-    res.json({ exists: !!exists });
-  } catch (err) {
-    console.error('check-email error:', err);
-    res.status(500).json({ error: 'Server error' });
-  }
+/** Checked against when an address has no password, so that a wrong password takes the same time everywhere. */
+const NO_PASSWORD = bcrypt.hashSync(crypto.randomUUID(), 12);
+
+/** Mails a code to whatever address was typed. The same answer, at once, for every one of them. */
+const askForCode: RequestHandler = (req, res) => {
+  const email = cleanEmail(req.body?.email);
+  if (!looksLikeEmail(email)) return void res.status(400).json({ error: 'Enter a full email address.' });
+  const wait = takeCode(email, req.ip || '');
+  if (wait) return void tooManyCodes(res, wait);
+  sendCodeLater(email);
+  // 201 and `verify` are what a page from before expects from /signup.
+  res.status(req.path === '/signup' ? 201 : 200).json({ message: 'A 6-digit code is on its way.', verify: 'code' });
+};
+function tooManyCodes(res: Response, wait: number) {
+  const minutes = Math.ceil(wait / 60_000);
+  res.setHeader('Retry-After', String(Math.ceil(wait / 1000)));
+  res.status(429).json({ error: `Too many codes for now. Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`, code: 'too_many_codes' });
+}
+
+// Pages from before asked here which form to show. The form for a known address works for a new one too: its
+// "Email me a sign-in code" makes the account.
+router.post('/check-email', (req, res) => {
+  if (!cleanEmail(req.body?.email)) return res.status(400).json({ error: 'Email required' });
+  res.json({ exists: true });
 });
 
-router.post('/resend-verification', needsEmail, async (req, res) => {
+// The name is kept for older clients.
+router.post('/magic-link/request', needsEmail, askForCode);
+router.post('/resend-verification', needsEmail, askForCode);
+
+// Signing up is asking for a code: the account is made when it is entered. Name and password come after that,
+// in /finish-signup, from whoever reads the address. Only local development can make an account right here.
+router.post('/signup', async (req, res, next) => {
+  if (REQUIRE_EMAIL_VERIFICATION) return needsEmail(req, res, () => askForCode(req, res, next));
   try {
-    const { email } = req.body;
-    if (!email) return res.status(400).json({ error: 'Email required' });
-    const normalizedEmail = String(email).toLowerCase().trim();
-    const user = await User.findOne({ email: normalizedEmail });
-    // The same answer, at once, for unknown, confirmed and waiting addresses.
-    if (user && !user.email_verified) sendCodeLater(user, 'verify');
-    res.json({ message: 'If that email is pending verification, a new code has been sent.' });
-  } catch (err) {
-    console.error('resend-verification error:', err);
-    res.status(500).json({ error: 'Failed to resend' });
-  }
-});
-
-router.post('/signup', async (req, res) => {
-  try {
-    const { email, password, firstName, lastName } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required' });
-    }
-    if (String(password).length < 8) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters' });
-    }
-
-    if (REQUIRE_EMAIL_VERIFICATION && !canEmail) {
-      return res.status(503).json({ error: "New accounts need an emailed code, and this server can't send email right now. Please try again later.", code: 'email_unavailable' });
-    }
-
-    const normalizedEmail = String(email).toLowerCase().trim();
-    const existing = await User.findOne({ email: normalizedEmail });
-    if (existing) {
-      return res.status(409).json({ error: 'An account with this email already exists' });
-    }
-
-    const password_hash = await bcrypt.hash(String(password), 12);
-    const userId = `usr_${crypto.randomUUID()}`;
-
+    const { password, firstName, lastName } = req.body;
+    const email = cleanEmail(req.body.email);
+    if (!email || String(password ?? '').length < 8) return res.status(400).json({ error: 'Email and a password of at least 8 characters are required' });
+    if (await User.exists({ email })) return res.status(409).json({ error: 'An account with this email already exists' });
     const user = await User.create({
-      _id: userId,
-      email: normalizedEmail,
-      password_hash,
-      ...(REQUIRE_EMAIL_VERIFICATION ? { email_verified: false } : provenNow()),
-      secure_upload_enabled: false,
-      first_name: firstName || normalizedEmail.split('@')[0],
-      last_name: lastName || undefined,
+      _id: `usr_${crypto.randomUUID()}`, email, password_hash: await bcrypt.hash(String(password), 12), ...provenNow(),
+      secure_upload_enabled: false, first_name: firstName || email.split('@')[0], last_name: lastName || undefined,
     });
-
-    if (REQUIRE_EMAIL_VERIFICATION) {
-      await issueEmailCode(user, 'verify');
-      return res.status(201).json({
-        message: 'Account created. Enter the code we emailed you.',
-        verify: 'code',
-      });
-    }
-
     const { token, user: u } = await issueTokenForUser(user);
-    return res.status(201).json({ token, user: u });
+    res.status(201).json({ token, user: u });
   } catch (err) {
     console.error('signup error:', err);
     res.status(500).json({ error: 'Signup failed' });
@@ -242,14 +181,9 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
-    const normalizedEmail = String(email).toLowerCase().trim();
-    const user = await User.findOne({ email: normalizedEmail });
-    if (!user?.password_hash) {
-      return res.status(401).json({ error: 'Invalid email or password' });
-    }
-
-    const ok = await bcrypt.compare(String(password), user.password_hash);
-    if (!ok) {
+    const user = await User.findOne({ email: cleanEmail(email) });
+    const ok = await bcrypt.compare(String(password), user?.password_hash || NO_PASSWORD);
+    if (!ok || !user?.password_hash) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
@@ -266,63 +200,47 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// Email code sign-in (route name kept for older clients): mails a 6-digit code,
-// which POST /email-code/verify exchanges for a JWT.
-router.post('/magic-link/request', needsEmail, async (req, res) => {
-  try {
-    const { email } = req.body;
-    if (!email) return res.status(400).json({ error: 'Email required' });
-    const normalizedEmail = String(email).toLowerCase().trim();
-    const user = await User.findOne({ email: normalizedEmail });
-    // Always return generic success to not leak whether email exists.
-    if (user) sendCodeLater(user, 'signin');
-    res.json({ message: 'If that email is registered, a sign-in code is on its way.' });
-  } catch (err) {
-    console.error('magic-link/request error:', err);
-    res.status(500).json({ error: 'Failed to send sign-in code' });
-  }
-});
-
-// Exchange an emailed code (verify or sign-in) for a session. Proves email ownership.
+// Exchange an emailed code for a session. Proves email ownership. `new_account`: ask for a name next.
 router.post('/email-code/verify', async (req, res) => {
   try {
-    const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim() : '';
-    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
-    if (!email || !/^\d{6}$/.test(code)) return res.status(400).json({ error: 'Enter the 6-digit code from the email.' });
-    const user = await User.findOne({ email });
-    const invalid = () => res.status(400).json({ error: "That code didn't match. Check the email and try again." });
-    if (!user?.email_code_hash || !user.email_code_expires_at) return invalid();
-    if (user.email_code_expires_at.getTime() < Date.now()) {
-      return res.status(400).json({ error: 'This code has expired. Send a new one.' });
-    }
-    // A window older than an hour starts over (compare-and-set, so parallel requests reset it once).
-    if (!user.email_code_window_at || Date.now() - user.email_code_window_at.getTime() >= EMAIL_CODE_WINDOW_MS) {
-      await User.updateOne({ _id: user._id, email_code_window_at: user.email_code_window_at ?? null },
-        { $set: { email_code_attempts: 0, email_code_window_at: new Date() } });
-    }
-    // Take a guess slot before checking, atomically: parallel requests cannot exceed the cap.
-    const slot = await User.findOneAndUpdate(
-      { _id: user._id, email_code_attempts: { $not: { $gte: EMAIL_CODE_MAX_ATTEMPTS } } },
-      { $inc: { email_code_attempts: 1 } },
-    );
-    if (!slot) {
-      return res.status(429).json({ error: 'Too many wrong codes. Try again in an hour.' });
-    }
-    const expected = Buffer.from(user.email_code_hash, 'hex');
-    const given = Buffer.from(hashEmailCode(email, code), 'hex');
-    if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) {
-      return invalid();
-    }
-    await User.updateOne({ _id: user._id }, {
-      $set: provenNow(),
-      $unset: { email_code_hash: 1, email_code_expires_at: 1, email_code_attempts: 1, email_code_window_at: 1, email_verify_token: 1 },
-    });
-    const fresh = await User.findById(user._id);
-    const { token, user: u } = await issueTokenForUser(fresh!, fresh?.telegram_session);
-    res.json({ token, user: u });
+    const got = await useCode(cleanEmail(req.body?.email), req.body?.code);
+    if ('error' in got) return res.status(got.status).json({ error: got.error });
+    const { token, user: u } = await issueTokenForUser(got.user, got.user.telegram_session);
+    res.json({ token, user: u, new_account: got.isNew });
   } catch (err) {
     console.error('email-code/verify error:', err);
     res.status(500).json({ error: 'Code check failed' });
+  }
+});
+
+/** How long after its code a new account can get its first password without a mail. */
+const FIRST_PASSWORD_MS = 15 * 60 * 1000;
+
+// POST /auth/finish-signup {firstName, lastName?, password?} — the last step for a new account.
+router.post('/finish-signup', async (req, res) => {
+  try {
+    const auth = extractAuth(req);
+    if (!auth) return res.status(401).json({ error: 'Authentication required' });
+    const firstName = String(req.body?.firstName ?? '').trim().slice(0, 80), lastName = String(req.body?.lastName ?? '').trim().slice(0, 80);
+    const password = req.body?.password ? String(req.body.password) : '';
+    if (!firstName) return res.status(400).json({ error: 'First name is required' });
+    if (password && password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    if (password) {
+      const password_hash = await bcrypt.hash(password, 12);
+      // Only a first password, and only fresh from the code: any other goes through the mailed link.
+      const set = await User.updateOne(
+        { _id: auth.id, password_hash: { $exists: false }, email_proven_at: { $gt: new Date(Date.now() - FIRST_PASSWORD_MS) } },
+        { $set: { password_hash } });
+      if (!set.modifiedCount) return res.status(409).json({ error: 'The password can’t be set here any more. Leave it empty, then use Account, Password.', code: 'password_link_needed' });
+    }
+    await User.updateOne({ _id: auth.id }, { $set: { first_name: firstName, ...(lastName && { last_name: lastName }) } });
+    const user = await User.findById(auth.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const { token, user: u } = await issueTokenForUser(user, user.telegram_session, auth);
+    res.json({ token, user: u });
+  } catch (err) {
+    console.error('finish-signup error:', err);
+    res.status(500).json({ error: 'Could not save that. Try again.' });
   }
 });
 

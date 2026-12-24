@@ -115,3 +115,9 @@ export const READINGS = { ms: 6 * 60 * 60_000, spareBytes: 64 * 1024 ** 2, kept:
 
 /** Tries at a link's password: by one address, and by everybody together (high, so that nobody can lock others out). */
 export const LINK_PASSWORDS = { perAddress: { max: 5, ms: 5 * 60_000 }, perAddressHour: { max: 15, ms: 60 * 60_000 }, perLink: { max: 60, ms: 60 * 60_000 }, minLength: 8 };
+
+/** Emailed codes. Every sign-in with a code is one mail. An inbox can take more from everybody together than from one caller, so that nobody can use up somebody else's codes alone. */
+export const EMAIL_CODES = {
+  perInboxAndCaller: { max: 6, ms: 60 * 60_000 }, perInbox: { max: 20, ms: 60 * 60_000 },
+  overall: { max: num('EMAIL_CODES_PER_HOUR', 300), ms: 60 * 60_000 },
+};

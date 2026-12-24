@@ -78,7 +78,7 @@ test('deleting an account removes everything it had, and nothing of others', asy
   assert.deepEqual(Object.keys(row).filter((k) => !['_id', '__v', 'created_at', 'deleted_at', 'channel_ids'].includes(k)), []);
   assert.equal((await api('/auth/me', { as: user })).status, 401);
   assert.ok(!(await (await api('/admin/users', { as: admin })).json()).users.some((u) => u._id === user.id));
-  assert.equal((await (await api('/auth/check-email', { method: 'POST', json: { email } })).json()).exists, false);
+  assert.equal(raw('users').filter((u) => u.email === email).length, 0); // the address is free again
   assert.equal(raw('apitokens').filter((t) => t.user_id === user.id).length, 0, token.slice(0, 4));
   assert.equal(raw('vaults').filter((v) => v._id === user.id).length, 0);
 

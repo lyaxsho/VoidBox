@@ -20,24 +20,18 @@ async function send(mail: Mail, instead: string) {
   if (error) throw new Error(`Resend: ${error.name}: ${error.message}`);
 }
 
-export async function sendEmailCode(to: string, code: string, purpose: 'verify' | 'signin'): Promise<void> {
-  await send({
-    from: FROM,
-    to,
-    subject: purpose === 'verify' ? `${code} is your VoidBox verification code` : `${code} is your VoidBox sign-in code`,
-    html: codeEmailHtml(code, to, purpose),
-  }, `${purpose} code for ${to}: ${code}`);
+/** One mail for signing in, signing up and confirming: nothing in it depends on whether there is an account. */
+export async function sendEmailCode(to: string, code: string): Promise<void> {
+  await send({ from: FROM, to, subject: `${code} is your VoidBox code`, html: codeEmailHtml(code, to) }, `code for ${to}: ${code}`);
 }
 
-function codeEmailHtml(code: string, email: string, purpose: 'verify' | 'signin'): string {
-  const heading = purpose === 'verify' ? 'Confirm your email' : 'Sign in to VoidBox';
-  const lead = purpose === 'verify'
-    ? `Enter this code in VoidBox to verify <strong class="em-email" style="color:#222222;">${email}</strong> and activate your account.`
-    : `Enter this code in VoidBox to sign in as <strong class="em-email" style="color:#222222;">${email}</strong>.`;
-  return verifyEmailHtml('', email)
-    .replace('Verify your email — VoidBox', `${heading} — VoidBox`)
-    .replace('Confirm your email', heading)
-    .replace(/Click the button below to verify[\s\S]*?This link expires in&nbsp;24&nbsp;hours\./, `${lead} It expires in&nbsp;10&nbsp;minutes.`)
+function codeEmailHtml(code: string, email: string): string {
+  return verifyEmailHtml('', '')
+    .replace('Verify your email — VoidBox', 'Your code — VoidBox')
+    .replace('Confirm your email', 'Your VoidBox code')
+    // A function, so a "$" in an address is only a "$".
+    .replace(/Click the button below to verify[\s\S]*?This link expires in&nbsp;24&nbsp;hours\./, () =>
+      `Enter this code in VoidBox to continue as <strong class="em-email" style="color:#222222;">${escapeHtml(email)}</strong>. It expires in&nbsp;10&nbsp;minutes.`)
     .replace(/<!-- CTA button -->[\s\S]*?<\/a>\s*<!-- Divider -->[\s\S]*?\/>\s*<!-- Fallback link -->[\s\S]*?<\/a>/,
       `<p class="code" style="margin:0;font-family:'SFMono-Regular',Consolas,monospace;font-size:34px;font-weight:600;letter-spacing:10px;color:#111111;">${code}</p>`)
     .replace("If you didn't create a VoidBox account, you can safely ignore this email.",

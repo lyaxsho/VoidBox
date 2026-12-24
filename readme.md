@@ -267,27 +267,14 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> CheckEmail: Enter email address
-    CheckEmail --> RegisterAccount: Email not in DB
-    CheckEmail --> LoginOptions: Email registered
-
-    state RegisterAccount {
-        [*] --> SignupPost: POST /api/auth/signup
-        SignupPost --> SendCode
-        SendCode --> EnterCode: User enters 6-digit code
-        EnterCode --> VerifiedSession: POST /api/auth/email-code/verify -> JWT
-    }
-
-    state LoginOptions {
-        [*] --> PasswordLogin: POST /api/auth/login -> JWT
-        [*] --> CodeRequest: POST /api/auth/magic-link/request
-        CodeRequest --> CodeMail: Emails a 6-digit code
-        CodeMail --> CodeVerify: POST /api/auth/email-code/verify -> JWT
-    }
-
-    VerifiedSession --> MainLibrary: Authenticated
-    PasswordLogin --> MainLibrary: Authenticated
-    CodeVerify --> MainLibrary: Authenticated
+    [*] --> CodeRequest: Enter email address
+    CodeRequest --> EnterCode: POST /api/auth/magic-link/request mails a 6-digit code (known or new address alike)
+    EnterCode --> CodeChecked: POST /api/auth/email-code/verify -> JWT
+    CodeChecked --> MainLibrary: Known account
+    CodeChecked --> NameAndPassword: New account, made when its code is entered
+    NameAndPassword --> MainLibrary: POST /api/auth/finish-signup (password optional)
+    EnterCode --> PasswordLogin: "Use my password"
+    PasswordLogin --> MainLibrary: POST /api/auth/login -> JWT
 
     MainLibrary --> MTProtoLink: (Optional) Link Telegram
     state MTProtoLink {
@@ -359,6 +346,7 @@ The backend loads a root `.env` first, then `backend/.env`, which wins. Start fr
 | `APP_URL` | no | Frontend URL used in email links |
 | `RESEND_API_KEY`, `EMAIL_FROM` | on a server | Email sending (Resend). Without it sign-up, sign-in codes and password resets are refused; local development prints the mail to the log |
 | `REQUIRE_EMAIL_VERIFICATION` | no | New accounts always confirm their email with a code. `false` turns that off, only with `VOIDBOX_LOCAL_DEV` |
+| `EMAIL_CODES_PER_HOUR` | no | Sign-in codes the whole server mails in an hour (300). Every sign-in without a password is one mail, so keep it within the Resend plan |
 | `TEMP_TOKEN_SECRET` | no | Separate secret for short-lived link tokens (derived from `JWT_SECRET` if unset) |
 | `ADMIN_SECRET` | no | Optional secret for the admin login check |
 | `UPLOAD_TEMP_DIR` | no | Temp uploads, resumable sessions, media cache (default: OS temp dir) |
@@ -418,12 +406,11 @@ All routes are under `/api`. "Auth" means a `Authorization: Bearer <JWT>` header
 ### 🔑 Authentication (`/api/auth`)
 | Method & path | Purpose |
 | --- | --- |
-| `POST /check-email` | Is this email registered? |
-| `POST /signup` | Create an account (sends a verification code if required) |
 | `POST /login` | Email + password → JWT |
-| `POST /magic-link/request` | Email a 6-digit sign-in code (name kept for older clients) |
-| `POST /email-code/verify` | Exchange an emailed code (sign-in or verification) for a JWT |
-| `POST /resend-verification` | Send a new verification code |
+| `POST /magic-link/request` | Email a 6-digit code to any address, with the same answer for a known and a new one (name kept for older clients) |
+| `POST /email-code/verify` | Exchange an emailed code for a JWT. A new address gets its account here (`new_account: true`) |
+| `POST /finish-signup` | Name and optional first password, right after a new account's code |
+| `POST /check-email`, `POST /signup`, `POST /resend-verification` | Kept for pages opened before the update. They say nothing about whether an address has an account |
 | `GET /verify-email?token=…`, `GET /magic-link/verify?token=…` | Legacy link-based verification and sign-in |
 | `GET /me` | Current user profile and settings |
 | `PATCH /change-name` | Update display name |

@@ -38,6 +38,15 @@ export async function account(fields = {}) {
   const user = await models.User.create({ _id, email: `${_id}@example.com`, email_verified: true, email_proven_at: new Date(), first_name: 'Test', ...fields });
   return { id: _id, user, token: jwtAuth.signToken(jwtAuth.buildJwtPayload(user)) };
 }
+/** The last code mailed to an address: local development prints it. Asks `path` for one first. */
+export async function mailedCode(email, path = '/auth/magic-link/request', as) {
+  const said = [], log = console.log; console.log = (...a) => said.push(a.join(' '));
+  try {
+    const r = await api(path, { as, method: 'POST', json: { email } });
+    for (let i = 0; i < 100 && !said.some((l) => l.includes(`code for ${email}:`)); i++) await new Promise((ok) => setTimeout(ok, 10));
+    return { status: r.status, body: await r.json(), code: /: (\d{6})/.exec(said.filter((l) => l.includes(`code for ${email}:`)).at(-1) ?? '')?.[1] };
+  } finally { console.log = log; }
+}
 /** A stored drop with real bytes on disk. */
 export async function drop(owner, { name = 'a.txt', bytes = Buffer.from('hello'), mimetype = 'text/plain', file = {}, row = {} } = {}) {
   const slug = `slug${++n}xxxxxxxx`;

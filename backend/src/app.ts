@@ -110,31 +110,23 @@ app.use('/api/auth/login', rateLimit({
   message: { error: 'Too many login attempts. Please wait 15 minutes.' },
 }));
 
-// Says whether an address has an account, because signing up has to: slow enough that nobody can go through a list.
-app.use('/api/auth/check-email', rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: LOCAL_DEV ? 10_000 : 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many attempts. Please wait 15 minutes.' },
-}));
+// Per address: a hostel or an office shares one, and codes are the usual way in. Per account see emailCodes.ts.
 app.use('/api/auth/email-code/verify', rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: LOCAL_DEV ? 10_000 : 20,
+  max: LOCAL_DEV ? 10_000 : 60,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many code attempts. Please wait 15 minutes.' },
 }));
-// Each call emails a new code: cap it so nobody can spam an inbox.
+// Each call emails a new code. The caps per inbox and overall are in emailCodes.ts.
 const emailCodeSendLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: LOCAL_DEV ? 10_000 : 8,
+  max: LOCAL_DEV ? 10_000 : 30,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many codes requested. Please wait 15 minutes.' },
 });
-app.use('/api/auth/magic-link/request', emailCodeSendLimiter);
-app.use('/api/auth/resend-verification', emailCodeSendLimiter);
+app.use(['/api/auth/magic-link/request', '/api/auth/resend-verification', '/api/auth/signup'], emailCodeSendLimiter);
 
 // Personal access tokens (vbp_…): checked + scoped here, then routes see the owner's short-lived JWT.
 app.use('/api', patAuth);
