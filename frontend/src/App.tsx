@@ -210,14 +210,12 @@ function App() {
   const {
     user,
     loading,
-    signUp,
     signIn,
-    checkEmail,
-    resendVerification,
     requestMagicLink,
     verifyEmailCode,
     setSecureUpload,
     unlinkTelegram,
+    finishSignup,
     sendLinkCode,
     verifyLinkCode,
     verifyLink2FA,
@@ -647,11 +645,9 @@ function App() {
               <Modal label="Sign in to VoidBox" onClose={handleLoginSuccess} className="vbm-dialog vbm-narrow">
                 <Suspense fallback={null}><LoginPage
                   onSignIn={signIn}
-                  onSignUp={signUp}
-                  onCheckEmail={checkEmail}
-                  onResendVerification={resendVerification}
-                  onRequestMagicLink={requestMagicLink}
-                  onVerifyEmailCode={verifyEmailCode}
+                  onRequestCode={requestMagicLink}
+                  onVerifyCode={verifyEmailCode}
+                  onFinish={finishSignup}
                   onClose={handleLoginSuccess}
                 /></Suspense>
               </Modal>

@@ -13,6 +13,8 @@ export interface User {
   username?: string;
   photo_url?: string;
   email_verified?: boolean;
+  /** False: signs in with emailed codes only. Absent in a user saved before this was sent. */
+  has_password?: boolean;
   secure_upload_enabled: boolean;
   is_admin?: boolean;
   telegram_linked: boolean;
@@ -147,29 +149,6 @@ export function useAuth() {
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [downloadToken, renewSession]);
 
-  const signUp = useCallback(
-    async (email: string, password: string, firstName?: string, lastName?: string) => {
-      try {
-        const res = await fetch(`${BASE_URL}/api/auth/signup`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password, firstName, lastName }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          return { error: { message: data.error || 'Signup failed' } };
-        }
-        if (data.token && data.user) {
-          persistSession(data.token, data.user);
-        }
-        return { error: null, data };
-      } catch {
-        return { error: { message: 'Network error' } };
-      }
-    },
-    [persistSession]
-  );
-
   const signIn = useCallback(
     async (email: string, password: string) => {
       try {
@@ -215,36 +194,6 @@ export function useAuth() {
     [renewSession]
   );
 
-  const checkEmail = useCallback(async (email: string): Promise<{ exists: boolean } | { error: string }> => {
-    try {
-      const res = await fetch(`${BASE_URL}/api/auth/check-email`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
-      });
-      const data = await res.json();
-      if (!res.ok) return { error: data.error || 'Failed to check email' };
-      return { exists: data.exists as boolean };
-    } catch {
-      return { error: 'Network error' };
-    }
-  }, []);
-
-  const resendVerification = useCallback(async (email: string): Promise<{ message?: string; error?: string }> => {
-    try {
-      const res = await fetch(`${BASE_URL}/api/auth/resend-verification`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
-      });
-      const data = await res.json();
-      if (!res.ok) return { error: data.error || 'Failed to resend' };
-      return { message: data.message };
-    } catch {
-      return { error: 'Network error' };
-    }
-  }, []);
-
   const requestMagicLink = useCallback(async (email: string): Promise<{ message?: string; error?: string }> => {
     try {
       const res = await fetch(`${BASE_URL}/api/auth/magic-link/request`, {
@@ -260,8 +209,8 @@ export function useAuth() {
     }
   }, []);
 
-  /** Exchange a 6-digit emailed code (verification or sign-in) for a session. */
-  const verifyEmailCode = useCallback(async (email: string, code: string): Promise<{ error: { message: string } | null }> => {
+  /** Exchange a 6-digit emailed code for a session. `isNew`: the account was made with it, so a name comes next. */
+  const verifyEmailCode = useCallback(async (email: string, code: string): Promise<{ error: { message: string } | null; isNew?: boolean }> => {
     try {
       const res = await fetch(`${BASE_URL}/api/auth/email-code/verify`, {
         method: 'POST',
@@ -271,11 +220,25 @@ export function useAuth() {
       const data = await res.json();
       if (!res.ok) return { error: { message: data.error || 'Code check failed' } };
       persistSession(data.token, data.user);
-      return { error: null };
+      return { error: null, isNew: data.new_account === true };
     } catch {
       return { error: { message: 'Network error' } };
     }
   }, [persistSession]);
+
+  /** Name and optional first password, right after a new account's code. */
+  const finishSignup = useCallback(async (firstName: string, lastName: string, password: string) => {
+    const same = sameAccount();
+    try {
+      const res = await fetch(`${BASE_URL}/api/auth/finish-signup`, { method: 'POST', headers: authHeaders(), body: JSON.stringify({ firstName, lastName, password: password || undefined }) });
+      const data = await res.json();
+      if (!res.ok) return { error: { message: data.error || 'Could not save that. Try again.' } };
+      renewSession(same, data);
+      return { error: null };
+    } catch {
+      return { error: { message: 'Network error' } };
+    }
+  }, [renewSession]);
 
   const sendLinkCode = useCallback(async (phoneNumber: string) => {
     try {
@@ -455,12 +418,10 @@ export function useAuth() {
     syncFolders,
     user,
     loading,
-    signUp,
     signIn,
-    checkEmail,
-    resendVerification,
     requestMagicLink,
     verifyEmailCode,
+    finishSignup,
     setSecureUpload,
     unlinkTelegram,
     sendLinkCode,
