@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Lock, Eye, EyeOff, Check } from './icons';
+import './modals.css';
+import { Lock, Eye, EyeOff, Check, KeyRound } from './icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { dropSession } from '../hooks/useAuth';
 import { useToast } from './Toast';
@@ -88,7 +89,7 @@ const ChangePasswordPage: React.FC = () => {
         toast.success('Password updated successfully!');
         setTimeout(() => {
           navigate('/');
-        }, 3000);
+        }, 6000);
       }
     } catch {
       setLoading(false);
@@ -125,7 +126,7 @@ const ChangePasswordPage: React.FC = () => {
             >
               <div className="w-12 h-12 bg-neutral-500/10 text-neutral-500 rounded-full flex items-center justify-center mx-auto text-xl font-bold"><Check size={22} /></div>
               <p className="text-sm text-neutral-700 dark:text-neutral-300">
-                Your password has been changed successfully. You will be redirected to the home page shortly.
+                Your password is changed. Sign in again on your devices, and make new tokens in Settings, Developer, if you use the CLI or scripts.
               </p>
             </motion.div>
           ) : (
@@ -197,6 +198,10 @@ const ChangePasswordPage: React.FC = () => {
                       required
                       className={inputClass}
                     />
+                  </div>
+
+                  <div className="vbm">
+                    <p className="vbm-note"><KeyRound size={16} /><span>This signs you out everywhere and ends your access tokens. The CLI and your scripts will need new ones.</span></p>
                   </div>
 
                   <motion.button
