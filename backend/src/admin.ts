@@ -8,6 +8,7 @@ import { Vault } from './vault.js';
 import { broadcastSseMessage } from './sse.js';
 import { standardUploadQueue } from './uploadQueue.js';
 import { LOCAL_DEV } from './mode.js';
+import { provenNow } from './emailProof.js';
 
 const router = Router();
 const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
@@ -136,7 +137,7 @@ router.patch('/users/:id', requireAdmin, async (req, res) => {
       return res.status(400).json({ error: 'You cannot remove your own admin access' });
     }
     if (action === 'verify_email') {
-      await User.updateOne({ _id: req.params.id }, { $set: { email_verified: true }, $unset: { email_verify_token: 1 } });
+      await User.updateOne({ _id: req.params.id }, { $set: provenNow(), $unset: { email_verify_token: 1 } });
     } else if (action === 'toggle_admin') {
       await User.updateOne({ _id: req.params.id }, { $set: { is_admin: !user.is_admin } });
     } else if (action === 'unlink_telegram') {

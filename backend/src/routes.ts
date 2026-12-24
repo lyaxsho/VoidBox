@@ -46,6 +46,7 @@ import path from 'path';
 import AdmZip from 'adm-zip';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { LOCAL_DEV } from './mode.js';
+import { provenEmail } from './emailProof.js';
 
 const router = Router();
 
@@ -1376,10 +1377,11 @@ router.get('/shared-with-me', mydropsLimiter, async (req, res) => {
   const auth = extractAuth(req);
   if (!auth) return res.status(401).json({ error: 'Authentication required' });
   try {
-    const me = await User.findById(auth.id, { email: 1 }).lean();
-    if (!me?.email) return res.json({ files: [] });
+    const email = await provenEmail(auth.id);
+    // Unproven: say so, but not whether anything waits for that address.
+    if (!email) return res.json({ files: [], confirm_email: true });
     const files = await File.find({
-      shared_with: me.email.toLowerCase(),
+      shared_with: email,
       $or: [{ expiry_at: null }, { expiry_at: { $exists: false } }, { expiry_at: { $gt: new Date() } }],
     }, { slug: 1, name: 1, size: 1, mimetype: 1, storage_mode: 1, created_at: 1, expiry_at: 1, access: 1, shared_with: 1, shared_until: 1 }).sort({ created_at: -1 }).limit(500).lean();
     const rows = await UserFile.find({ slug: { $in: files.map((f) => f.slug) } }, { slug: 1, user_id: 1, type: 1, thumbnail: 1, trashed_at: 1 }).lean();
@@ -1387,7 +1389,7 @@ router.get('/shared-with-me', mydropsLimiter, async (req, res) => {
     const owners = await User.find({ _id: { $in: [...new Set(rows.map((r: any) => r.user_id))] } }, { first_name: 1, last_name: 1, email: 1 }).lean();
     const ownerById = new Map(owners.map((u: any) => [String(u._id), u]));
     // What the owner put in Trash waits there: nobody else can open it meanwhile.
-    res.json({ files: files.filter((f: any) => !(rowBySlug.get(f.slug) as any)?.trashed_at && sharedPeople(f).includes(me.email!.toLowerCase())).map((f: any) => {
+    res.json({ files: files.filter((f: any) => !(rowBySlug.get(f.slug) as any)?.trashed_at && sharedPeople(f).includes(email)).map((f: any) => {
       const row: any = rowBySlug.get(f.slug);
       const owner: any = row && ownerById.get(String(row.user_id));
       return {

@@ -2,6 +2,7 @@
 // share link is off), "links" (also anyone with a share link the owner made; the normal address stays
 // private) or "link" (anyone with the normal address). Independent of where the bytes are stored.
 import { User, UserFile, type IUser } from './models.js';
+import { provenEmail } from './emailProof.js';
 import type { JwtPayload } from './jwtAuth.js';
 
 export type Access = 'restricted' | 'links' | 'link';
@@ -35,13 +36,6 @@ export function sharedPeople(file: Shared, now = Date.now()): string[] {
   return (file.shared_with ?? []).filter((email) => { const end = accessEnds(file, email); return !end || new Date(end).getTime() > now; });
 }
 
-async function emailOf(auth: JwtPayload): Promise<string | undefined> {
-  // Download-scope tokens (in <video>/<img> URLs) carry only the user id.
-  if (auth.email) return auth.email.toLowerCase();
-  const user = await User.findById(auth.id, { email: 1 }).lean();
-  return user?.email?.toLowerCase();
-}
-
 /** In Trash, a drop is only its owner's: shared people and links wait until it is restored. */
 export const inTrash = async (slug: string) => !!(await UserFile.exists({ slug, trashed_at: { $ne: null } }));
 
@@ -54,7 +48,8 @@ export async function roleFor(
   if (await inTrash(file.slug)) return null;
   if (effectiveAccess(file) === 'link') return 'viewer';
   if (auth && file.shared_with?.length) {
-    const email = await emailOf(auth);
+    // From the account as it is now, never from the token: the address must be confirmed.
+    const email = await provenEmail(auth.id);
     if (email && sharedPeople(file).includes(email)) return 'viewer';
   }
   return null;

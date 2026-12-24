@@ -20,6 +20,7 @@ import { resumeSecurePushes } from './telegramPush.js';
 import { cancelQr, finishQr, startQr, waitQr } from './telegramQr.js';
 import { canEmail, sendEmailCode, sendPasswordResetEmail } from './email.js';
 import { LOCAL_DEV } from './mode.js';
+import { keepProof, provenNow } from './emailProof.js';
 
 const router = Router();
 
@@ -99,6 +100,7 @@ async function issueEmailCode(user: IUser, purpose: 'verify' | 'signin') {
   // Matches the client's 30 s resend timer: a second request inside it keeps the code already sent.
   const issuedAt = user.email_code_expires_at ? user.email_code_expires_at.getTime() - EMAIL_CODE_TTL_MS : 0;
   if (Date.now() - issuedAt < EMAIL_CODE_RESEND_MS) return;
+  await keepProof(user._id);
   const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
   const windowOpen = user.email_code_window_at && Date.now() - user.email_code_window_at.getTime() < EMAIL_CODE_WINDOW_MS;
   await User.updateOne({ _id: user._id }, {
@@ -179,7 +181,7 @@ router.post('/signup', async (req, res) => {
       _id: userId,
       email: normalizedEmail,
       password_hash,
-      email_verified: !REQUIRE_EMAIL_VERIFICATION,
+      ...(REQUIRE_EMAIL_VERIFICATION ? { email_verified: false } : provenNow()),
       secure_upload_enabled: false,
       first_name: firstName || normalizedEmail.split('@')[0],
       last_name: lastName || undefined,
@@ -280,7 +282,7 @@ router.post('/email-code/verify', async (req, res) => {
       return invalid();
     }
     await User.updateOne({ _id: user._id }, {
-      $set: { email_verified: true },
+      $set: provenNow(),
       $unset: { email_code_hash: 1, email_code_expires_at: 1, email_code_attempts: 1, email_code_window_at: 1, email_verify_token: 1 },
     });
     const fresh = await User.findById(user._id);
@@ -306,7 +308,7 @@ router.get('/magic-link/verify', async (req, res) => {
     await User.updateOne(
       { _id: user._id },
       {
-        $set: { email_verified: true },
+        $set: provenNow(),
         $unset: { magic_link_token: 1, magic_link_expires_at: 1 },
       }
     );

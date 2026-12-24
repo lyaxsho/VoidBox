@@ -105,6 +105,8 @@ export interface IUser {
     email?: string;
     password_hash?: string;
     email_verified: boolean;
+    /** When this account last proved it reads its mail (emailed code or reset link). See emailProof.ts. */
+    email_proven_at?: Date;
     email_verify_token?: string;
     magic_link_token?: string;
     magic_link_expires_at?: Date;
@@ -141,6 +143,7 @@ const userSchema = new Schema<IUser>({
     email: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
     password_hash: { type: String },
     email_verified: { type: Boolean, default: false },
+    email_proven_at: { type: Date },
     email_verify_token: { type: String },
     magic_link_token: { type: String, index: true, sparse: true },
     magic_link_expires_at: { type: Date },

@@ -33,7 +33,7 @@ let n = 0;
 /** An account with a signed-in token. */
 export async function account(fields = {}) {
   const _id = `user${++n}`;
-  const user = await models.User.create({ _id, email: `${_id}@example.com`, email_verified: true, first_name: 'Test', ...fields });
+  const user = await models.User.create({ _id, email: `${_id}@example.com`, email_verified: true, email_proven_at: new Date(), first_name: 'Test', ...fields });
   return { id: _id, user, token: jwtAuth.signToken(jwtAuth.buildJwtPayload(user)) };
 }
 /** A stored drop with real bytes on disk. */
