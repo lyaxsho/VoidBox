@@ -1,0 +1,102 @@
+/**
+ * Every limit that protects the server, in one place. The defaults fit the machine this runs on: about
+ * 836 MB of memory, 2 cores and a 61 GB disk. Each one can be changed with the variable next to it.
+ * Limits per account keep one person from using up what everybody shares; the overall ones keep the
+ * server alive when many people are active.
+ */
+import './env.js';
+
+const MB = 1024 ** 2, GB = 1024 ** 3;
+const num = (name: string, fallback: number, min = 1) => {
+  const n = parseFloat(process.env[name] ?? '');
+  return Number.isFinite(n) && n >= min ? n : fallback;
+};
+
+/** Largest single upload. The whole file waits on the server's disk until Telegram has it. */
+export const MAX_UPLOAD_BYTES = Math.round(num('MAX_UPLOAD_GB', 8, 0.001) * GB);
+
+/** Disk for bytes on their way to Telegram (diskSpace.ts): claimed before the first byte is written. */
+export const DISK = {
+  /** Always left free, for the system, the logs and the database. */
+  reserve: num('DISK_RESERVE_GB', 3, 0) * GB,
+  total: num('UPLOAD_SPACE_GB', 36, 0.001) * GB,
+  /** Two of the largest uploads and a few smaller ones. Never less than one largest upload. */
+  perUser: Math.max(MAX_UPLOAD_BYTES, num('UPLOAD_SPACE_PER_USER_GB', 20, 0.001) * GB),
+  /** Files, whatever their size: an unpacked archive can be ten thousand small ones. */
+  filesPerUser: 12_000,
+  filesTotal: 40_000,
+};
+
+export const UPLOADS = {
+  /** Multipart uploads being received at the same moment. */
+  receiving: { running: 24, perUser: 6 },
+  /** An upload that sends nothing for this long is given up. */
+  idleMs: num('UPLOAD_IDLE_SECONDS', 60) * 1000,
+  /** Unfinished resumable uploads. */
+  sessions: { total: 200, perUser: 20 },
+  /** Pushes to Telegram: sending now, and alive (sending or waiting to retry). */
+  pushes: { running: num('PUSH_CONCURRENCY', 3) },
+  alive: { running: 60, perUser: 20 },
+  /** Small notes sent to Telegram while the request waits. */
+  notesWaiting: 100,
+  /** A push that reports no progress for this long is stopped and tried again. */
+  workerSilenceMs: num('UPLOAD_WORKER_SILENCE_MIN', 10) * 60_000,
+};
+
+/** Uploads from a link. */
+export const REMOTE = {
+  running: 4, perUser: 2, waitingPerUser: 20, waiting: 100,
+  /** Slower than this on average after the first minutes: stopped, so it can't hold a place for hours. */
+  minBytesPerSecond: 50 * 1024, graceMs: 2 * 60_000,
+  finishedPerUser: 50, keepFinishedMs: 24 * 60 * 60_000,
+};
+
+export const EXTRACT = {
+  maxBytes: Math.round(num('EXTRACT_MAX_GB', 4, 0.001) * GB),
+  maxEntries: 10_000, maxDepth: 32, waitingPerUser: 3, waiting: 20,
+  maxMs: 60 * 60_000,
+};
+
+/** File bytes being sent to browsers. A Telegram stream holds about 8 MB of memory. */
+export const STREAMS = { running: 40, perViewer: 12, waiting: 400, waitMs: 20_000 };
+
+/** ffprobe and ffmpeg. */
+export const MEDIA = {
+  probes: { running: 1, perUser: 1, waitingPerUser: 100, waiting: 500 }, probeMs: 25_000,
+  tracks: { running: 2, perUser: 1, waitingPerUser: 10, waiting: 40 }, tracksMs: 60_000, tracksCached: 500,
+  subtitles: { running: 1, perUser: 1, waitingPerUser: 4, waiting: 20 }, subtitlesMs: 30 * 60_000, subtitleBytes: 20 * MB, subtitleCacheBytes: 200 * MB,
+  previews: { running: 1, perUser: 1, waitingPerUser: 4, waiting: 20 }, previewMs: 60 * 60_000, previewSeconds: 4 * 60 * 60, previewBytes: 2 * GB,
+  /** No progress for this long: stuck. */
+  silenceMs: 2 * 60_000,
+  /** Converted streams playing now. */
+  live: { running: num('MEDIA_STREAMS_MAX', 3), perViewer: 2 },
+  /** Text an ffprobe may print. */
+  outputBytes: 2 * MB,
+  /** Remembered answers about finished or failed jobs. */
+  jobsKept: 500,
+};
+
+export const FOLDERS = {
+  /** Folders one upload may create, and how deep a path may go. */
+  treeItems: 10_000, depth: 32,
+  zipPick: 2000, zipEntries: 20_000, zipTicketsPerUser: 5, zipTickets: 100, zipsRunning: 6, zipsPerUser: 2,
+};
+
+export const IMPORT = { folders: 5000, drops: 50_000, depth: 32 };
+
+/** The live connection every open tab keeps for announcements. */
+export const EVENTS = { total: 500, perAddress: 20 };
+
+export const TELEGRAM = {
+  /** Reads of whole channels: over all accounts, and one account's requests in line. */
+  reading: { running: 4, perUser: 1, waitingPerUser: 3, waiting: 60 },
+  /** Sign-in codes asked for one phone number, and by one account. */
+  codesPerNumber: { max: 3, ms: 60 * 60_000 }, codesPerAccount: { max: 6, ms: 24 * 60 * 60_000 },
+  qrKeepMs: 5 * 60_000,
+};
+
+/** Invite mails one address may get in a day, from everybody together. */
+export const INVITES = { perOwner: 30, perRecipient: 5 };
+
+/** Kept answers for repeated requests (idempotency.ts). */
+export const IDEMPOTENCY = { perUser: 2000 };
