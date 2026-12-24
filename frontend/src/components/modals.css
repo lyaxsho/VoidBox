@@ -116,6 +116,7 @@ html:not(.dark) .vb-modal.vbm-dialog::backdrop { background: rgba(10,10,12,.32);
 .vbm-mark { width: 56px; height: 56px; border-radius: 18px; display: grid; place-items: center; background: var(--vbm-chip); border: 1px solid var(--vbm-line); color: var(--vbm-ink); }
 .vbm-ok { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--vbm-accent-tint); color: var(--vbm-accent-ink); border: 1px solid var(--vbm-accent-edge); }
 .vbm-code { display: flex; justify-content: center; }
+.vbm-dashed { border: 1px dashed var(--vbm-field-edge); border-radius: 22px; padding: 30px 18px; display: flex; flex-direction: column; align-items: center; text-align: center; color: var(--vbm-ink); }
 
 /* Account */
 .vbm-avatar { width: 56px; height: 56px; flex: none; border-radius: 50%; display: grid; place-items: center; overflow: hidden; font-size: 18px; font-weight: 500; color: #fff; background: linear-gradient(180deg,#2c2c33,#141418); border: 1px solid rgba(255,255,255,.1); box-shadow: 0 0 0 3px var(--vbm-surface), 0 0 0 4px var(--vbm-line); }

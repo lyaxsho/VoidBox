@@ -42,6 +42,7 @@ import { startDownload, startZip } from '../lib/transfers';
 import { syncTelegram } from '../lib/telegramFiles';
 import { shareOrCopy, TEXT_THUMB, fetchSharedWithMe, thumbUrl } from '../lib/api';
 import { openShareDialog } from './ShareDialog';
+import SharedEmailGate, { NothingShared } from './SharedEmailGate';
 import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
 import { shortDate } from '../lib/dates';
@@ -577,17 +578,25 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const [filter, setFilter] = useState<'all' | 'images' | 'videos' | 'documents' | 'archives' | 'notes' | 'starred' | 'shared' | 'expiring'>('all');
   // "Shared with me": drops other people shared with this account (read-only here).
   const [sharedFiles, setSharedFiles] = useState<FileItem[] | null>(null);
+  const [sharedFailed, setSharedFailed] = useState(false);
+  /** 'ask': the list waits for this address to be confirmed. 'done': it was, just now. */
+  const [emailStep, setEmailStep] = useState<'' | 'ask' | 'done'>('');
   useEffect(() => {
     if (filter !== 'shared') return;
     let live = true;
     fetchSharedWithMe()
-      .then(rows => {
-        if (live) setSharedFiles(rows.map(r => ({ ...r, uploadedAt: new Date(r.created_at),
+      .then(({ files: rows, confirm_email }) => {
+        if (!live) return;
+        setSharedFailed(false);
+        if (confirm_email) setEmailStep('ask');
+        setSharedFiles(rows.map(r => ({ ...r, uploadedAt: new Date(r.created_at),
           thumbnail: r.has_thumbnail ? thumbUrl(r.slug) : undefined })));
       })
-      .catch(error => { if (live) { setSharedFiles([]); toast.error(error.message); } });
+      .catch(error => { if (live) { setSharedFiles([]); setSharedFailed(true); toast.error(error.message); } });
     return () => { live = false; };
-  }, [filter]);
+  }, [filter, emailStep === 'done']); // eslint-disable-line react-hooks/exhaustive-deps
+  // Said once: gone when they look at something else.
+  useEffect(() => { if (filter !== 'shared') setEmailStep((s) => (s === 'done' ? '' : s)); }, [filter]);
   const [actionMenu, setActionMenu] = useState<{ key: string; anchor: HTMLButtonElement } | null>(null);
   const menuFor = actionMenu?.key;
   const toggleMenu = (key: string, anchor: HTMLButtonElement) => {
@@ -1499,6 +1508,10 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
         {/* No AnimatePresence mode="wait" here: waiting for the old state's exit animation made every
             filter and grid/list switch take ~0.4 s. The new state swaps in at once and fades in. */}
         <>
+          {filter === 'shared' && emailStep === 'done' && sharedFiles && !sharedFailed && (
+            <p role="status" className="mb-3.5 flex items-center gap-2 text-[14px]"><Check size={16} className="shrink-0 text-[#5d52c4] dark:text-[#cfc9ff]" />
+              Email confirmed.{sharedFiles.length > 0 && ` ${sharedFiles.length} ${sharedFiles.length === 1 ? 'drop was' : 'drops were'} waiting for you.`}</p>
+          )}
           {filesError && files.length === 0 && filter !== 'shared' ? (
             <motion.div key="load-error" role="alert" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
               className="mx-auto mt-10 max-w-md rounded-[22px] border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-7 text-center">
@@ -1510,7 +1523,11 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                 {filesLoading ? 'Retrying…' : 'Retry'}
               </button>
             </motion.div>
-          ) : filesLoading && !filesFetched ? (
+          ) : filter === 'shared' && emailStep === 'ask' ? (
+            <SharedEmailGate email={user?.email ?? ''} onConfirmed={() => { setSharedFiles(null); setEmailStep('done'); }} />
+          ) : filter === 'shared' && sharedFiles && !sharedFiles.length && !sharedFailed && !search ? (
+            <NothingShared email={user?.email ?? ''} />
+          ) : (filesLoading && !filesFetched) || (filter === 'shared' && !sharedFiles) ? (
             <motion.div
               key="skeleton"
               initial={{ opacity: 0 }}

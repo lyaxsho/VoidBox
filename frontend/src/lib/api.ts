@@ -439,10 +439,12 @@ export const invitePeople = (slug: string, invite: { emails: string[]; message: 
 export const updateShare = (slug: string, patch: { access?: ShareAccess; people?: string[] }) =>
   shareRequest(slug, { method: 'PATCH', body: JSON.stringify(patch) });
 
-export async function fetchSharedWithMe(): Promise<any[]> {
+/** `confirm_email`: nothing is listed until this account has shown that its address is theirs. */
+export async function fetchSharedWithMe(): Promise<{ files: any[]; confirm_email?: boolean }> {
   const res = await fetch(`${BASE_URL}/shared-with-me`, { headers: jsonAuthHeaders() });
   if (!res.ok) throw new Error('Could not load drops shared with you.');
-  return (await res.json()).files || [];
+  const { files, confirm_email } = await res.json();
+  return { files: files || [], confirm_email };
 }
 
 // ── Share links (Phase 5) ───────────────────────────────────────────────────────────────────
@@ -494,7 +496,7 @@ export interface ApiTokenInfo { id: string; name: string; prefix: string; scopes
 export const listTokens = () => jsonReq<{ tokens: ApiTokenInfo[]; scopes: string[] }>('/tokens');
 export const createToken = (body: { name: string; scopes: string[]; expires_days?: number }) =>
   jsonReq<ApiTokenInfo & { token: string }>('/tokens', { method: 'POST', body: JSON.stringify(body) }, 'Could not create the token.');
-export const revokeToken = (id: string) => jsonReq<{ success: boolean }>(`/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Could not revoke the token.');
 /** Shows the server that the account is still theirs, with the password or an emailed code: createToken needs it (code confirm_needed). */
 export const confirmIdentity = (proof: { password: string } | { code: string }) => jsonReq<{ confirmed_until: string }>('/auth/confirm', { method: 'POST', body: JSON.stringify(proof) }, 'Could not check that. Try again.');
 export const sendConfirmCode = () => jsonReq<{ message: string }>('/auth/confirm/code', { method: 'POST', body: '{}' }, 'Could not send the code. Try again.');
+export const revokeToken = (id: string) => jsonReq<{ success: boolean }>(`/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Could not revoke the token.');
