@@ -45,6 +45,8 @@ import { cleanupExpiredFiles, cleanStaleTempFiles } from './cron.js';
 import { standardUploadQueue } from './uploadQueue.js';
 
 const PORT = process.env.PORT || 4000;
+/** Unset: every interface (in Docker only the proxy reaches the port). Without a container, set 127.0.0.1. */
+const LISTEN_HOST = process.env.VOIDBOX_LOCAL_UPLOAD_DIR ? 'localhost' : process.env.LISTEN_HOST;
 
 // Connect to MongoDB and start server
 connectDB()
@@ -67,7 +69,7 @@ connectDB()
     const onListening = () => {
       console.log(`VoidBox backend listening on port ${PORT}`);
     };
-    const server = process.env.VOIDBOX_LOCAL_UPLOAD_DIR ? app.listen(Number(PORT), 'localhost', onListening) : app.listen(PORT, onListening);
+    const server = LISTEN_HOST ? app.listen(Number(PORT), LISTEN_HOST, onListening) : app.listen(PORT, onListening);
     server.requestTimeout = 4 * 60 * 60 * 1000; // 4 hours for large file uploads
     server.headersTimeout = 4 * 60 * 60 * 1000 + 60 * 1000; // slightly larger than requestTimeout
 

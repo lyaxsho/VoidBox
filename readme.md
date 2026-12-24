@@ -352,6 +352,7 @@ The backend loads a root `.env` first, then `backend/.env`, which wins. Start fr
 | `TELEGRAM_CHANNEL_ID` | yes | Shared Standard storage channel (`-100…`) |
 | `TG_API_ID`, `TG_API_HASH` | yes | MTProto app credentials (Secure mode, bot over MTProto) |
 | `PORT` | no | API port (default 4000) |
+| `LISTEN_HOST` | no | Interface to listen on (default all). Request limits trust the proxy's client address, so without Docker set `127.0.0.1` and let only the proxy reach the port |
 | `NODE_ENV` | no | `production` or `development` |
 | `FRONTEND_URL` | no | Allowed CORS origins, comma-separated (default: localhost:5173 and :4173) |
 | `APP_URL` | no | Frontend URL used in email links |
