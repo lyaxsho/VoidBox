@@ -4,15 +4,12 @@
  */
 import './env.js';
 import express from 'express';
-import fileUpload from 'express-fileupload';
 import cors from 'cors';
 import compression from 'compression';
 import rateLimit from 'express-rate-limit';
 import pkg from 'body-parser';
 import os from 'os';
-import path from 'path';
 const { json } = pkg;
-export const UPLOAD_TEMP_DIR_PATH = process.env.UPLOAD_TEMP_DIR || path.join(os.tmpdir(), 'voidbox_uploads');
 import router, { isMediaRead } from './routes.js';
 import resumableRouter from './resumableUpload.js';
 import tokensRouter, { patAuth } from './apiTokens.js';
@@ -28,12 +25,11 @@ import { idempotency } from './idempotency.js';
 import { mediaLibraryRouter } from './mediaLibrary.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
-import { sweepRequestTempFiles } from './cron.js';
+import { uploadBody } from './uploadBody.js';
+import { allowedOrigins } from './origins.js';
 import remoteUploadRouter from './remoteUpload.js';
 import { trackDownload, downloadProgress, transferPollLimiter } from './downloadProgress.js';
 import { standardUploadQueue } from './uploadQueue.js';
-import { MAX_UPLOAD_BYTES } from './telegramPool.js';
-import { allowedOrigins } from './origins.js';
 
 const isDev = process.env.NODE_ENV !== 'production';
 const app = express();
@@ -62,21 +58,6 @@ app.use(compression({
     return /^(application\/json|text\/(plain|html|css))/.test(type) && !req.path.includes('/download') && compression.filter(req, res);
   },
 }));
-app.use(json());
-app.use(fileUpload({
-  // Whole-upload ceiling (temp disk). Files above Telegram's per-file limit are stored in parts.
-  limits: { fileSize: MAX_UPLOAD_BYTES },
-  useTempFiles: true,
-  tempFileDir: UPLOAD_TEMP_DIR_PATH,
-  abortOnLimit: true,
-}));
-// A multipart file lands on disk before any route runs. Delete it when the request ends unless
-// the upload handler handed it to a background upload (401, 413, 429, aborted, wrong route...).
-app.use(sweepRequestTempFiles);
-// Personal access tokens (vbp_…): checked + scoped here, then routes see the owner's short-lived JWT.
-app.use('/api', patAuth);
-app.use('/api', idempotency);
-
 // Timeout for all requests:
 // - Upload / Download endpoints: 2h (covers large file transfers; Telegram stream runs in background)
 // - All other endpoints: 30s
@@ -151,6 +132,13 @@ const emailCodeSendLimiter = rateLimit({
 });
 app.use('/api/auth/magic-link/request', emailCodeSendLimiter);
 app.use('/api/auth/resend-verification', emailCodeSendLimiter);
+
+// Personal access tokens (vbp_…): checked + scoped here, then routes see the owner's short-lived JWT.
+app.use('/api', patAuth);
+// Bodies are read after the limits above. A multipart one also needs an account first (uploadBody.ts).
+app.use(json());
+app.use(uploadBody);
+app.use('/api', idempotency);
 
 app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);

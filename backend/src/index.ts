@@ -32,7 +32,8 @@ process.on('uncaughtException', (err: any) => {
   process.exit(1);
 });
 import os from 'os';
-import app, { UPLOAD_TEMP_DIR_PATH } from './app.js';
+import app from './app.js';
+import { UPLOAD_TEMP_DIR_PATH } from './uploadBody.js';
 import { recoverInterruptedUploads } from './resumableUpload.js';
 import { startTrashClock, sweepTrash } from './trash.js';
 import { migrateLegacyFolders } from './folders.js';
