@@ -1,5 +1,5 @@
 // Dashboard "Continue watching" row (docs/media-mockups section 2): newest 8 unfinished videos.
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BASE_URL, getDownloadToken } from '../lib/api';
 import { usePlayback, hideFromContinue, leftLabel, type ContinueItem } from '../lib/playback';
 import { getVideoPoster } from '../lib/previewCache';

@@ -1,6 +1,6 @@
 // Player "Stats for nerds" overlay (docs/media-mockups section 7). Turns amber when the picture
 // is struggling: frames dropping or the buffer running dry while playing.
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FileItem } from '../types';
 import { codecLabel, channelsLabel } from './MediaBits';
 

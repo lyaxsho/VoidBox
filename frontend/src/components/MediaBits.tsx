@@ -1,5 +1,4 @@
 // Phase 4 media pieces (docs/media-mockups sections 3-4): watch bars, quality/duration badges.
-import React from 'react';
 import type { FileItem, MediaMeta } from '../types';
 import { usePlayback, leftLabel, fmtTime, type Pos } from '../lib/playback';
 
