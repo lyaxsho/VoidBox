@@ -12,7 +12,7 @@ import {
   deleteMessage,
 } from './telegram.js';
 import { acquireClient, releaseClient, invalidateClient, TELEGRAM_FILE_MAX } from './telegramPool.js';
-import { MAX_UPLOAD_BYTES, STREAMS } from './limits.js';
+import { INVITES, MAX_UPLOAD_BYTES, STREAMS } from './limits.js';
 import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto.js';
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
@@ -47,7 +47,7 @@ import path from 'path';
 import AdmZip from 'adm-zip';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { LOCAL_DEV } from './mode.js';
-import { FairQueue, QueueFull } from './fairQueue.js';
+import { Budget, FairQueue, QueueFull } from './fairQueue.js';
 import { provenEmail } from './emailProof.js';
 
 const router = Router();
@@ -1331,18 +1331,11 @@ router.get('/mydrops/:slug/share', async (req, res) => {
   }
 });
 
-/** Invite emails per owner per day: sharing must not become a way to send mail to anyone. */
-const INVITES_PER_DAY = 30;
-const inviteLog = new Map<string, number[]>();
-
-/** How many of `want` invite emails this owner may still send today (and counts them). */
-function takeInvites(owner: string, want: number): number {
-  const now = Date.now();
-  const sent = (inviteLog.get(owner) ?? []).filter((t) => now - t < 86_400_000);
-  const n = Math.min(want, INVITES_PER_DAY - sent.length);
-  inviteLog.set(owner, [...sent, ...Array<number>(Math.max(0, n)).fill(now)]);
-  return Math.max(0, n);
-}
+/** Invite emails: a few per owner and per address each day. Sharing must not become a way to send mail to anyone. */
+const invitesFrom = new Budget(INVITES.perOwner, 86_400_000), invitesTo = new Budget(INVITES.perRecipient, 86_400_000);
+/** The addresses this owner may still mail now (and counts them). */
+const takeInvites = (owner: string, emails: string[]) =>
+  emails.filter((to) => !invitesTo.wait(to) && !invitesFrom.wait(owner) && (invitesTo.take(to), invitesFrom.take(owner), true));
 async function mailInvites(userId: string, file: any, emails: string[], message: string, until: Date | null) {
   try {
     const [members, owner] = await Promise.all([
@@ -1409,7 +1402,7 @@ router.patch('/mydrops/:slug/share', async (req, res) => {
     const file = { ...before, ...set } as any;
     // Older app versions add people without `invite`: those without an account still get the email.
     const added = invited.length ? invited : people.filter((email) => !now.includes(email));
-    const allowed = added.slice(0, takeInvites(String(auth.id), added.length));
+    const allowed = takeInvites(String(auth.id), added);
     res.json({ ...await sharePayload(file), ...(invited.length && { emailed: allowed.length }) });
     if (allowed.length) void mailInvites(auth.id, file, allowed, message, until);
   } catch (err) {
