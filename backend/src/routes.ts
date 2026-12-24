@@ -9,9 +9,10 @@ import {
   isSessionAuthError,
   streamPartsToResponse,
   downloadParts,
-  deleteMessage,
 } from './telegram.js';
 import { acquireClient, releaseClient, invalidateClient, TELEGRAM_FILE_MAX } from './telegramPool.js';
+import { deleteStored } from './telegramDelete.js';
+import { ShareLink } from './shareLinkModel.js';
 import { INVITES, MAX_UPLOAD_BYTES, STREAMS } from './limits.js';
 import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto.js';
 import { splitParts } from './secureUpload.js';
@@ -1213,21 +1214,9 @@ export async function deleteUserDrop(slug: string, auth: any, fromTrash = false)
         telegramLeft = true;
         const client = await acquireClient(delSession);
         try {
-          // A multi-part Secure file is several messages; delete every part.
-          // (None yet when it never reached Telegram.)
-          const ids = (fileMeta.is_chunked
-            ? (await FileChunk.find({ file_slug: slug })).map((c) => parseInt(c.telegram_message_id, 10))
-            : [parseInt(fileMeta.telegram_message_id, 10)]).filter((id) => id > 0);
-          for (const channelId of candidateChannels) {
-            try {
-              for (const id of ids) await deleteMessage(client, channelId, id);
-              telegramLeft = false;
-              if (fileMeta.is_chunked) await FileChunk.deleteMany({ file_slug: slug });
-              break;
-            } catch (err) {
-              console.warn(`[delete] failed attempting channel ${channelId}:`, err);
-            }
-          }
+          await deleteStored(client, candidateChannels, fileMeta);
+          await FileChunk.deleteMany({ file_slug: slug });
+          telegramLeft = false;
         } finally {
           releaseClient(delSession);
         }
@@ -1253,6 +1242,7 @@ export async function deleteUserDrop(slug: string, auth: any, fromTrash = false)
     }
   }
   if (fileMeta) await File.deleteOne({ slug });
+  await ShareLink.deleteMany({ slug });
   await UserFile.deleteOne({ slug, user_id: auth.id });
   return { ok: true };
 }

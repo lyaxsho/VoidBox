@@ -1,7 +1,8 @@
 import { File, UserFile, User, FileChunk, bytesSharedElsewhere } from './models.js';
 import { deleteBotMessage } from './telegramBot.js';
 import { acquireClient, releaseClient } from './telegramPool.js';
-import { deleteMessage } from './telegram.js';
+import { deleteStored } from './telegramDelete.js';
+import { ShareLink } from './shareLinkModel.js';
 import fs from 'fs/promises';
 import path from 'path';
 import type { Request, Response, NextFunction } from 'express';
@@ -117,29 +118,14 @@ export async function cleanupExpiredFiles() {
           }
 
           if (user && user.telegram_session && candidateChannels.length > 0) {
-            // Multi-part Secure files are several messages; delete every part.
-            const ids = file.is_chunked
-              ? (await FileChunk.find({ file_slug: file.slug })).map((c) => parseInt(c.telegram_message_id, 10))
-              : [parseInt(file.telegram_message_id, 10)];
-            if (!ids.length || ids.some((id) => !Number.isInteger(id) || id <= 0)) {
-              console.warn(`[cron] invalid telegram_message_id for file ${file.slug}, skipping deleteMessage`);
-            } else {
-              const client = await acquireClient(user.telegram_session);
+            try {
+              await deleteStored(await acquireClient(user.telegram_session), candidateChannels, file);
+              await FileChunk.deleteMany({ file_slug: file.slug });
+            } catch (e: any) {
               telegramLeft = true;
-              try {
-                for (const channelId of candidateChannels) {
-                  try {
-                    for (const id of ids) await deleteMessage(client, channelId, id);
-                    if (file.is_chunked) await FileChunk.deleteMany({ file_slug: file.slug }).catch(() => {});
-                    telegramLeft = false;
-                    break;
-                  } catch (e: any) {
-                    console.error(`[cron] failed secure file deletion attempt on channel ${channelId}:`, e?.message);
-                  }
-                }
-              } finally {
-                releaseClient(user.telegram_session);
-              }
+              console.error(`[cron] Secure delete failed for ${file.slug}:`, e?.errorMessage || e?.message);
+            } finally {
+              releaseClient(user.telegram_session);
             }
           }
         }
@@ -154,6 +140,8 @@ export async function cleanupExpiredFiles() {
       if (tempPath && !shared) await fs.unlink(tempPath).catch(() => {});
 
       // 3. Delete database records
+      await FileChunk.deleteMany({ file_slug: file.slug });
+      await ShareLink.deleteMany({ slug: file.slug });
       await UserFile.deleteMany({ slug: file.slug });
       await File.deleteOne({ _id: file._id });
       console.log(`[cron] cleaned up expired file ${file._id} (slug: ${file.slug})`);
