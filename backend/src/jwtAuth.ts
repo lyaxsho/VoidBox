@@ -1,11 +1,9 @@
 import jwt from 'jsonwebtoken';
 import type { Request } from 'express';
 import type { IUser } from './models.js';
+import { jwtSecret } from './mode.js';
 
-if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
-  throw new Error('JWT_SECRET environment variable must be set in production');
-}
-export const JWT_SECRET = process.env.JWT_SECRET || 'voidbox-dev-secret-not-for-production';
+export const JWT_SECRET = jwtSecret();
 // Separate secret for short-lived temp tokens (Telegram link flow).
 // Forging one requires knowing this secret AND being authenticated as the target user.
 export const TEMP_TOKEN_SECRET = process.env.TEMP_TOKEN_SECRET || (JWT_SECRET + ':temp-link-flow-v1');

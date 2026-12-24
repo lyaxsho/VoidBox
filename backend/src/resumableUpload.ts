@@ -28,6 +28,7 @@ import { resolveSecureMode, uploadMaxBytes, handleUpload, EMPTY_FILE, TELEGRAM_R
 import { discardFailedUpload, hasRoomToPark, resumeInterruptedPushes } from './telegramPush.js';
 import { File, UserFile, FileChunk } from './models.js';
 import { getActiveTempPaths } from './bgUploadStore.js';
+import { LOCAL_DEV } from './mode.js';
 
 export const UPLOAD_TEMP_DIR = process.env.UPLOAD_TEMP_DIR || path.join(os.tmpdir(), 'voidbox_uploads');
 export const RESUMABLE_DIR = path.join(UPLOAD_TEMP_DIR, 'resumable');
@@ -37,7 +38,6 @@ export const RESUMABLE_CHUNK_BYTES = 8 * 1024 * 1024;
 const MAX_PUT_BYTES = 64 * 1024 * 1024;
 export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_OPEN_SESSIONS_PER_USER = 20;
-const isDev = process.env.NODE_ENV !== 'production';
 
 interface Session {
   id: string;
@@ -104,9 +104,9 @@ async function settleStored(s: Session): Promise<'stored' | 'open' | 'gone'> {
   return 'gone';
 }
 
-const sessionLimiter = rateLimit({ windowMs: 60 * 1000, max: isDev ? 5_000 : 120, standardHeaders: true, legacyHeaders: false });
+const sessionLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 120, standardHeaders: true, legacyHeaders: false });
 // 8 MB per PUT: 1200/min is ~160 MB/s per IP, far above any real link, while still capping request floods.
-const chunkLimiter = rateLimit({ windowMs: 60 * 1000, max: isDev ? 50_000 : 1200, standardHeaders: true, legacyHeaders: false });
+const chunkLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 50_000 : 1200, standardHeaders: true, legacyHeaders: false });
 
 const router = Router();
 

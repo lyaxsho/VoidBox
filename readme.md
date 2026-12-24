@@ -347,13 +347,14 @@ The backend loads a root `.env` first, then `backend/.env`, which wins. Start fr
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `MONGODB_URL` | yes | MongoDB connection string |
-| `JWT_SECRET` | yes | Signs session JWTs (e.g. `openssl rand -hex 64`) |
+| `JWT_SECRET` | yes | Signs session JWTs (e.g. `openssl rand -hex 64`). The server does not start without one, or with an example value |
 | `TELEGRAM_BOT_TOKEN` | yes | Standard storage bot (from @BotFather) |
 | `TELEGRAM_CHANNEL_ID` | yes | Shared Standard storage channel (`-100…`) |
 | `TG_API_ID`, `TG_API_HASH` | yes | MTProto app credentials (Secure mode, bot over MTProto) |
 | `PORT` | no | API port (default 4000) |
-| `LISTEN_HOST` | no | Interface to listen on (default all). Request limits trust the proxy's client address, so without Docker set `127.0.0.1` and let only the proxy reach the port |
-| `NODE_ENV` | no | `production` or `development` |
+| `LISTEN_HOST` | no | Interface to listen on (default all, or only this computer with `VOIDBOX_LOCAL_DEV`). Request limits trust the proxy's client address, so without Docker set `127.0.0.1` and let only the proxy reach the port |
+| `NODE_ENV` | no | `production` on a server (the Docker image sets it) |
+| `VOIDBOX_LOCAL_DEV` | no | `1` only on your own computer: relaxed request limits, a built-in `JWT_SECRET`, optional email verification, codes printed to the log. Ignored with `NODE_ENV=production` |
 | `FRONTEND_URL` | no | Allowed CORS origins, comma-separated (default: localhost:5173 and :4173) |
 | `APP_URL` | no | Frontend URL used in email links |
 | `RESEND_API_KEY`, `EMAIL_FROM` | no | Email sending (Resend) |
@@ -392,7 +393,7 @@ npm install
 npm run build
 npm start
 ```
-*   Needs a `backend/.env` (see above). The API listens on [http://localhost:4000](http://localhost:4000) unless `PORT` is set.
+*   Needs a `backend/.env` (see above). Set `VOIDBOX_LOCAL_DEV=1` there on your own computer. The API listens on [http://localhost:4000](http://localhost:4000) unless `PORT` is set.
 *   `npm run dev` rebuilds and restarts on change; `npm test` runs the unit tests.
 
 ### 2. Start the Frontend

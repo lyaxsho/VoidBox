@@ -7,6 +7,7 @@ import { extractAuth } from './jwtAuth.js';
 import { Vault } from './vault.js';
 import { broadcastSseMessage } from './sse.js';
 import { standardUploadQueue } from './uploadQueue.js';
+import { LOCAL_DEV } from './mode.js';
 
 const router = Router();
 const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
@@ -78,7 +79,7 @@ router.get('/stats', requireAdmin, async (_req, res) => {
     });
   } catch (err: any) {
     console.error('[Admin] Error fetching stats:', err);
-    res.status(500).json({ error: 'Failed to fetch stats', details: process.env.NODE_ENV !== 'production' ? err?.message : undefined });
+    res.status(500).json({ error: 'Failed to fetch stats', details: LOCAL_DEV ? err?.message : undefined });
   }
 });
 

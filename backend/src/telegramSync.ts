@@ -25,6 +25,7 @@ import { buildCaption, classifyUploadError, isLoginDead, parseCaption } from './
 import { recoverChannel } from './channelRecovery.js';
 import { resolveFolderTarget } from './folders.js';
 import { ENC_MIME, ENC_NAME, PLAIN_IN_VAULT } from './vault.js';
+import { LOCAL_DEV } from './mode.js';
 
 const PAGE = 100;
 /** One sync request works at most this long, then answers {more: true} and the app asks again. */
@@ -403,7 +404,7 @@ async function importFiles(userId: string, chat: string, ids: number[], folder_i
 
 // ── Routes ────────────────────────────────────────────────────────────────────────────────────
 const router = Router();
-const limiter = rateLimit({ windowMs: 60_000, max: process.env.NODE_ENV !== 'production' ? 5000 : 60, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests to Telegram. Wait a minute and try again.' } });
+const limiter = rateLimit({ windowMs: 60_000, max: LOCAL_DEV ? 5000 : 60, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests to Telegram. Wait a minute and try again.' } });
 router.use('/telegram', limiter);
 
 const RECONNECT = { error: 'Telegram signed VoidBox out. Reconnect Telegram to go on.', code: 'telegram_reconnect' };

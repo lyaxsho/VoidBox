@@ -1,11 +1,15 @@
 import './env.js'; // Must be first — loads .env before other modules
+import { LOCAL_DEV } from './mode.js';
 import './logRedact.js'; // Scrub tokens from every log line (axios errors print the bot token)
 import { startFleetTelemetry } from './fleetTelemetry.js';
 import { patchGramJsCrypto } from './wasmIge.js';
 patchGramJsCrypto();
 
-const isDev = process.env.NODE_ENV !== 'production';
-console.log(`[VoidBox] Mode: ${isDev ? 'Development' : 'Production'}`);
+// Without the flag these files would go to the real storage bot instead of the folder.
+if (process.env.VOIDBOX_LOCAL_UPLOAD_DIR && !LOCAL_DEV && process.env.NODE_ENV !== 'production') {
+  throw new Error('VOIDBOX_LOCAL_UPLOAD_DIR needs VOIDBOX_LOCAL_DEV=1.');
+}
+console.log(`[VoidBox] Mode: ${LOCAL_DEV ? 'Development' : 'Production'}`);
 
 // Prevent GramJS background TIMEOUT errors from crashing the process
 process.on('unhandledRejection', (reason: any) => {
@@ -45,13 +49,14 @@ import { cleanupExpiredFiles, cleanStaleTempFiles } from './cron.js';
 import { standardUploadQueue } from './uploadQueue.js';
 
 const PORT = process.env.PORT || 4000;
-/** Unset: every interface (in Docker only the proxy reaches the port). Without a container, set 127.0.0.1. */
-const LISTEN_HOST = process.env.VOIDBOX_LOCAL_UPLOAD_DIR ? 'localhost' : process.env.LISTEN_HOST;
+/** Unset: every interface (in Docker only the proxy reaches the port), or this computer only in local
+ *  development. Without a container, set 127.0.0.1. */
+const LISTEN_HOST = process.env.LISTEN_HOST || (LOCAL_DEV ? 'localhost' : undefined);
 
 // Connect to MongoDB and start server
 connectDB()
   .then(async () => {
-    if (!isDev) startFleetTelemetry();
+    if (!LOCAL_DEV) startFleetTelemetry();
     // Before listening, and not caught: a half-done run must not meet owners already using Restricted.
     const opened = await openLinkedDrops();
     if (opened) console.log(`[boot] ${opened} restricted drop(s) with working links now say "Only links you made"`);
@@ -91,7 +96,7 @@ connectDB()
 
     // Run expired-file cleanup every minute (disabled in dev to prevent session conflicts)
     await startTrashClock().catch((err) => console.error('[trash] clock:', err));
-    if (!isDev) {
+    if (!LOCAL_DEV) {
       void sweepTrash();
       setInterval(() => void sweepTrash(), 60 * 1000);
       cleanupExpiredFiles().catch(err => console.error('[cron] initial cleanup error:', err));

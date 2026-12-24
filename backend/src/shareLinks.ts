@@ -23,6 +23,7 @@ import { ENC_MIME } from './vault.js';
 import { extractAuth, JWT_SECRET } from './jwtAuth.js';
 import { effectiveAccess } from './sharing.js';
 import { streamDrop, countsAsDownload, downloadLimiter } from './routes.js';
+import { LOCAL_DEV } from './mode.js';
 
 export const BCRYPT_COST = 12;
 export const MAX_TRIES = 5;
@@ -346,7 +347,7 @@ router.post('/s/:token/unlock', async (req, res) => {
     }
     resetTries(link.token);
     const { grant, exp } = makeGrant(link.token, link.password_hash);
-    const secure = process.env.NODE_ENV === 'production';
+    const secure = !LOCAL_DEV;
     res.setHeader('Set-Cookie', `${cookieName(link.token)}=${grant}; Max-Age=${GRANT_MS / 1000}; Path=/api/s/${link.token}; HttpOnly;${secure ? ' Secure; SameSite=None' : ' SameSite=Lax'}`);
     res.json({ grant, expires_at: new Date(exp) });
   } catch (err: any) {

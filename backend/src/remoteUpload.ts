@@ -19,6 +19,7 @@ import { handleUpload, resolveSecureMode, uploadMaxBytes, TELEGRAM_RECONNECT } f
 import { hasRoomToPark } from './telegramPush.js';
 import { transferPollLimiter } from './downloadProgress.js';
 import { UPLOAD_TEMP_DIR } from './resumableUpload.js';
+import { LOCAL_DEV } from './mode.js';
 
 const PER_USER = 2;
 const TOTAL = 4;
@@ -36,7 +37,6 @@ interface Job {
   auth: JwtPayload; fields: Record<string, string>; ip: string; abort: AbortController;
 }
 const jobs = new Map<string, Job>();
-const isDev = process.env.NODE_ENV !== 'production';
 
 const view = (j: Job) => ({
   id: j.id, url: j.url, host: j.host, state: j.state, name: j.name, received: j.received, total: j.total,
@@ -96,7 +96,7 @@ async function run(j: Job): Promise<void> {
   j.endedAt = Date.now();
 }
 
-const limiter = rateLimit({ windowMs: 60_000, max: isDev ? 5000 : 20, standardHeaders: true, legacyHeaders: false });
+const limiter = rateLimit({ windowMs: 60_000, max: LOCAL_DEV ? 5000 : 20, standardHeaders: true, legacyHeaders: false });
 const router = Router();
 
 router.post('/upload/url', limiter, async (req: Request, res: Response) => {

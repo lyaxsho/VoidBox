@@ -45,12 +45,13 @@ import { registerSseClient, unregisterSseClient } from './sse.js';
 import path from 'path';
 import AdmZip from 'adm-zip';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { LOCAL_DEV } from './mode.js';
 
 const router = Router();
 
 const localUploadDir = isLocalDevelopmentStorage();
 function isLocalDevelopmentStorage() {
-  return process.env.NODE_ENV === 'development' && process.env.VOIDBOX_LOCAL_UPLOAD_DIR
+  return LOCAL_DEV && process.env.VOIDBOX_LOCAL_UPLOAD_DIR
     ? path.resolve(process.env.VOIDBOX_LOCAL_UPLOAD_DIR) : null;
 }
 
@@ -79,7 +80,6 @@ function buildCandidateChannels(
   }
   return candidateChannels;
 }
-const isDev = process.env.NODE_ENV !== 'production';
 
 /**
  * Read-only file traffic: previews, thumbnails, video range requests, file info. One library page
@@ -92,19 +92,19 @@ export function isMediaRead(method: string, path: string): boolean {
 }
 const mediaLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: isDev ? 50_000 : 1500,
+  max: LOCAL_DEV ? 50_000 : 1500,
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => !isMediaRead(req.method, req.path) || isInternalRead(req),
 });
 
 // Global: 200 req/min — generous enough for library pages, tight enough to block abuse
-const limiter = rateLimit({ windowMs: 60 * 1000, max: isDev ? 5_000 : 200, skip: (req) => isMediaRead(req.method, req.path) });
+const limiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 200, skip: (req) => isMediaRead(req.method, req.path) });
 
 // Progress polling: dedicated 500 req/min limiter (registered BEFORE global limiter)
 const progressLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: isDev ? 50_000 : 500,
+  max: LOCAL_DEV ? 50_000 : 500,
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -123,7 +123,7 @@ router.get('/upload-progress/:uploadId', progressLimiter, (req, res) => {
 // mydrops: dedicated 600 req/min so the library page never 429s
 const mydropsLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: isDev ? 50_000 : 600,
+  max: LOCAL_DEV ? 50_000 : 600,
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -607,7 +607,7 @@ function cachePreview(req: Request, res: Response) {
 
 export const downloadLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: isDev ? 5_000 : 20,
+  max: LOCAL_DEV ? 5_000 : 20,
   // req.ip honours 'trust proxy' (Caddy); the raw X-Forwarded-For header can be set by anyone.
   keyGenerator: (req) => `${req.params.slug ?? req.params.token}:${ipKeyGenerator(req.ip || 'anon')}`,
   standardHeaders: true,

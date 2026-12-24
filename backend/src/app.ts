@@ -25,13 +25,13 @@ import { idempotency } from './idempotency.js';
 import { mediaLibraryRouter } from './mediaLibrary.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
+import { LOCAL_DEV } from './mode.js';
 import { uploadBody } from './uploadBody.js';
 import { allowedOrigins } from './origins.js';
 import remoteUploadRouter from './remoteUpload.js';
 import { trackDownload, downloadProgress, transferPollLimiter } from './downloadProgress.js';
 import { standardUploadQueue } from './uploadQueue.js';
 
-const isDev = process.env.NODE_ENV !== 'production';
 const app = express();
 
 // One proxy hop in front (Caddy on the VM)
@@ -73,7 +73,7 @@ app.use((req, res, next) => {
 // Rate limiting middleware — relaxed in development
 app.use(rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isDev ? 10_000 : 300,
+  max: LOCAL_DEV ? 10_000 : 300,
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => {
@@ -93,7 +93,7 @@ app.use(rateLimit({
 // Tighter rate limit on auth endpoints that trigger Telegram API calls
 const authSensitiveLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isDev ? 10_000 : 10,
+  max: LOCAL_DEV ? 10_000 : 10,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many attempts. Please wait 15 minutes and try again.' },
@@ -102,14 +102,14 @@ app.use('/api/auth/link-telegram/sendCode', authSensitiveLimiter);
 app.use('/api/auth/link-telegram/verify', authSensitiveLimiter);
 app.post('/api/auth/link-telegram/qr', rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isDev ? 10_000 : 20,
+  max: LOCAL_DEV ? 10_000 : 20,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many codes requested. Wait 15 minutes, or use your phone number.' },
 }));
 app.use('/api/auth/login', rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isDev ? 10_000 : 20,
+  max: LOCAL_DEV ? 10_000 : 20,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many login attempts. Please wait 15 minutes.' },
@@ -117,7 +117,7 @@ app.use('/api/auth/login', rateLimit({
 
 app.use('/api/auth/email-code/verify', rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isDev ? 10_000 : 20,
+  max: LOCAL_DEV ? 10_000 : 20,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many code attempts. Please wait 15 minutes.' },
@@ -125,7 +125,7 @@ app.use('/api/auth/email-code/verify', rateLimit({
 // Each call emails a new code: cap it so nobody can spam an inbox.
 const emailCodeSendLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isDev ? 10_000 : 8,
+  max: LOCAL_DEV ? 10_000 : 8,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many codes requested. Please wait 15 minutes.' },

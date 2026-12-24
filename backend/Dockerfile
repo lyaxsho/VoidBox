@@ -17,5 +17,7 @@ RUN npm run build
 # Remove devDependencies after build
 RUN npm prune --production
 
+ENV NODE_ENV=production
+
 EXPOSE 4000
 CMD ["node", "dist/index.js"]
