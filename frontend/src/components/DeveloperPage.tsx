@@ -62,7 +62,7 @@ export default function DeveloperPage({ email, hasPassword }: { email: string; h
                 <code className="vbl-mono flex-1 min-w-0 rounded-lg px-3 py-2 bg-black/5 dark:bg-white/5">{shown}</code>
                 <button type="button" className={'vbm-btn sm' + (copied ? ' vbm-btn-ok' : '')} onClick={async () => setCopied(await copyText(shown))}>{copied ? <Check size={14} /> : <Copy size={14} />}{copied ? 'Copied' : 'Copy'}</button>
               </div>
-              <p className="vbm-row-t2 mt-2">Use it with <span className="vbl-mono">voidbox login --token …</span> or as <span className="vbl-mono">Authorization: Bearer …</span>. Only its hash is stored.</p>
+              <p className="vbm-row-t2 mt-2">Run <span className="vbl-mono whitespace-nowrap">voidbox login</span> and paste it, or send it as <span className="vbl-mono whitespace-nowrap">Authorization: Bearer …</span>. Only its hash is stored.</p>
               <button type="button" className="vbm-text mt-1" onClick={() => setShown(null)}>Done</button>
             </div>
           )}
