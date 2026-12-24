@@ -8,7 +8,8 @@ import { UserFile } from './models.js';
 import { extractAuth } from './jwtAuth.js';
 import { Folder, restoreFolders } from './folders.js';
 import { clearRemovedAccounts, finishRemovedAccounts } from './accountRemoval.js';
-import { deleteUserDrop, liteRows } from './routes.js';
+import { deleteUserDrop } from './routes.js';
+import { TRASH } from './limits.js';
 
 const router = Router();
 const DAY = 24 * 60 * 60 * 1000;
@@ -45,10 +46,19 @@ const handler = (fail: string, fn: (req: Request, res: Response, userId: string)
 // GET /mydrops/trash → {files, folders}. Drops deleted with their folder are counted in it, not listed.
 router.get('/mydrops/trash', handler('Could not load Trash', async (req, res, userId) => {
   const [files, folders, live] = await Promise.all([
-    UserFile.find({ user_id: userId, trashed_at: { $ne: null }, trash_purging: { $ne: true } }).sort({ trashed_at: -1 }).lean() as Promise<any[]>,
+    // Pictures stay out of the list: each has an address of its own (/thumb/:slug).
+    UserFile.aggregate([
+      { $match: { user_id: userId, trashed_at: { $ne: null }, trash_purging: { $ne: true } } },
+      { $sort: { trashed_at: -1, _id: 1 } },
+      { $limit: TRASH.listed + 1 },
+      { $set: { has_thumbnail: { $gt: [{ $strLenBytes: { $ifNull: ['$thumbnail', ''] } }, 0] } } },
+      { $unset: ['thumbnail', 'enc_thumb', 'enc_slot'] },
+    ]) as Promise<any[]>,
     rawFolders({ user_id: userId, deleted_at: { $exists: true } }),
     Folder.find({ user_id: userId }).select('name').lean(),
   ]);
+  const more = files.length > TRASH.listed;
+  if (more) files.pop();
   const names = new Map<string, string>([...folders, ...live].map((f: any) => [String(f._id), f.name]));
   const from = (id?: string | null) => (id && names.get(id)) || 'My Drops';
   const inOperation = new Map<string, any[]>();
@@ -69,7 +79,7 @@ router.get('/mydrops/trash', handler('Could not load Trash', async (req, res, us
       drops: 0, bytes: 0, ...totals.get(operation), trashed_at: root.deleted_at, trash_purge_at: root.trash_purge_at ?? null, trash_from: from(root.parent_id),
     };
   }).sort((a, b) => +new Date(b.trashed_at) - +new Date(a.trashed_at));
-  res.json({ files: req.query.lite === '1' ? liteRows(single) : single, folders: out });
+  res.json({ files: single, folders: out, ...(more && { more }) });
 }));
 
 // POST /mydrops/trash {slugs, operation} — move to Trash.
@@ -88,8 +98,7 @@ router.post('/mydrops/trash/restore', handler('Could not restore files', async (
   const pick = cleanPick(req.body);
   if (!pick) return res.status(400).json({ error: 'Pick something to restore' });
   // Folders first, so their drops never point at a folder that isn't there.
-  const folders: { id: string; name: string }[] = [];
-  for (const op of pick.operations) folders.push(...await restoreFolders(userId, op));
+  const folders = await restoreFolders(userId, pick.operations);
   const r = await UserFile.updateMany(
     { user_id: userId, trashed_at: { $ne: null }, trash_purging: { $ne: true }, $or: [{ slug: { $in: pick.slugs } }, { trash_operation: { $in: pick.operations } }] },
     { $unset: { trashed_at: 1, trash_operation: 1, trash_purge_at: 1 } },

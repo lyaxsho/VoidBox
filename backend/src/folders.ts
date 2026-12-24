@@ -17,12 +17,14 @@ import { File, User, UserFile, liveDropStages } from './models.js';
 import { extractAuth, buildJwtPayload, JWT_SECRET } from './jwtAuth.js';
 import { roleFor } from './sharing.js';
 import { purgeDate } from './trash.js';
+import { FOLDERS } from './limits.js';
+import { Slots } from './fairQueue.js';
 
 // archiver 7 is CommonJS; its typings don't line up with an ESM default import.
 const archiver = createRequire(import.meta.url)('archiver') as (format: 'zip', opts?: Record<string, unknown>) => any;
 
 export const MAX_FOLDER_NAME = 120;
-export const MAX_TREE_ITEMS = 10_000;
+export const MAX_TREE_ITEMS = FOLDERS.treeItems;
 
 export interface IFolder {
   _id: string;
@@ -111,20 +113,26 @@ export async function resolveFolderTarget(userId: string, body: { folder_id?: un
   return f ? { ok: true, id: f._id, encrypted: !!f.encrypted } : { ok: false };
 }
 
-/** Every folder under `rootId` (inclusive), as a list. */
-async function subtree(userId: string, rootId: string): Promise<IFolder[]> {
+/** A user's folders, read once, for the questions below. */
+interface Tree { byId: Map<string, IFolder>; kids: Map<string | null, IFolder[]> }
+async function loadTree(userId: string): Promise<Tree> {
   const all = await Folder.find({ user_id: userId }).lean() as IFolder[];
-  const kids = new Map<string | null, IFolder[]>();
-  for (const f of all) { const k = kids.get(f.parent_id) ?? []; k.push(f); kids.set(f.parent_id, k); }
-  const root = all.find((f) => f._id === rootId);
+  const kids: Tree['kids'] = new Map();
+  for (const f of all) { const k = kids.get(f.parent_id); if (k) k.push(f); else kids.set(f.parent_id, [f]); }
+  return { byId: new Map(all.map((f) => [f._id, f])), kids };
+}
+function under(tree: Tree, rootId: string): IFolder[] {
+  const root = tree.byId.get(rootId);
   if (!root) return [];
   const out: IFolder[] = [];
   const seen = new Set<string>();
   const stack = [root];
   // `seen` keeps a cycle (two racing moves) from looping forever.
-  while (stack.length) { const f = stack.pop()!; if (seen.has(f._id)) continue; seen.add(f._id); out.push(f); stack.push(...(kids.get(f._id) ?? [])); }
+  while (stack.length) { const f = stack.pop()!; if (seen.has(f._id)) continue; seen.add(f._id); out.push(f); stack.push(...(tree.kids.get(f._id) ?? [])); }
   return out;
 }
+/** Every folder under `rootId` (inclusive), as a list. */
+const subtree = async (userId: string, rootId: string) => under(await loadTree(userId), rootId);
 
 /** Duplicate-key error from a unique index (a racing create/rename). */
 const isDup = (err: any) => err?.code === 11000;
@@ -132,6 +140,7 @@ const isDup = (err: any) => err?.code === 11000;
 const safe = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response) => {
   fn(req, res).catch((err) => {
     if (res.headersSent) { res.destroy(); return; }
+    if (err instanceof TooMany) return res.status(413).json(TOO_MANY);
     if (isDup(err)) return res.status(409).json({ error: 'A folder with that name already exists there.', code: 'exists' });
     console.error('[folders] error:', err?.message || err);
     res.status(500).json({ error: 'Folder request failed.' });
@@ -301,6 +310,14 @@ router.post('/folders/tree', safe(async (req, res) => {
   if (!root) return res.status(400).json({ error: 'Folder name required' });
   const dirs: string[] = Array.isArray(req.body?.dirs) ? req.body.dirs.map(String) : [];
   if (dirs.length > MAX_TREE_ITEMS) return res.status(413).json({ error: `At most ${MAX_TREE_ITEMS} folders per upload.`, code: 'too_many' });
+  // Counted before anything is made: every folder on the way to a path is one too.
+  const paths = new Set<string>();
+  for (const d of dirs) {
+    const parts = d.split(/[/\\]+/, FOLDERS.depth + 2).map(cleanFolderName).filter(Boolean);
+    if (parts.length > FOLDERS.depth) return res.status(413).json({ error: `Folders can be up to ${FOLDERS.depth} levels deep.`, code: 'too_deep' });
+    for (let i = 1; i <= parts.length; i++) paths.add(parts.slice(0, i).join('/'));
+    if (paths.size > MAX_TREE_ITEMS) return res.status(413).json({ error: `At most ${MAX_TREE_ITEMS} folders per upload.`, code: 'too_many' });
+  }
   const mode = req.body?.mode;
   const existing = await Folder.findOne({ user_id: auth.id, parent_id: parentId, name_key: nameKey(root) }).lean();
   if (mode === 'check') {
@@ -317,24 +334,18 @@ router.post('/folders/tree', safe(async (req, res) => {
     rootName = existing ? await freeName(auth.id, parentId, root) : root;
     rootId = (await Folder.create({ _id: newId(), user_id: auth.id, parent_id: parentId, name: rootName, name_key: nameKey(rootName), ...(encrypted && { encrypted }) }))._id;
   }
-  const map: Record<string, string> = { '': rootId };
+  const map: Record<string, string> = Object.create(null);
+  map[''] = rootId;
   // Parents before children: sort by depth.
-  const clean = [...new Set(dirs.map((d) => d.split(/[/\\]+/).map(cleanFolderName).filter(Boolean).join('/')).filter(Boolean))]
-    .sort((a, b) => a.split('/').length - b.split('/').length);
-  for (const rel of clean) {
-    const parts = rel.split('/');
-    for (let i = 1; i <= parts.length; i++) {
-      const sub = parts.slice(0, i).join('/');
-      if (map[sub]) continue;
-      const parent = map[parts.slice(0, i - 1).join('/')];
-      const name = parts[i - 1];
-      const f = await Folder.findOneAndUpdate(
-        { user_id: auth.id, parent_id: parent, name_key: nameKey(name) },
-        { $setOnInsert: { _id: newId(), name, created_at: new Date(), ...(encrypted && { encrypted }) } },
-        { upsert: true, new: true },
-      ).lean();
-      map[sub] = f!._id;
-    }
+  for (const sub of [...paths].sort((a, b) => a.split('/').length - b.split('/').length)) {
+    const slash = sub.lastIndexOf('/');
+    const parent = map[slash < 0 ? '' : sub.slice(0, slash)], name = sub.slice(slash + 1);
+    const f = await Folder.findOneAndUpdate(
+      { user_id: auth.id, parent_id: parent, name_key: nameKey(name) },
+      { $setOnInsert: { _id: newId(), name, created_at: new Date(), ...(encrypted && { encrypted }) } },
+      { upsert: true, new: true },
+    ).lean();
+    map[sub] = f!._id;
   }
   // Merge: names already in each folder, so the app can skip or number same-named files.
   const existingNames: Record<string, string[]> = {};
@@ -364,25 +375,45 @@ export function zipPath(used: Set<string>, dir: string, drop: { name: string; ty
   return p;
 }
 
-/** Paths + slugs of every drop in a folder tree, names made unique per directory. */
-async function zipManifest(userId: string, rootId: string) {
-  const folders = await subtree(userId, rootId);
-  const byId = new Map(folders.map((f) => [f._id, f]));
-  const pathOf = (id: string): string => {
-    const parts: string[] = [];
-    for (let f = byId.get(id), d = 0; f && f._id !== rootId && d < 256; f = f.parent_id ? byId.get(f.parent_id) : undefined, d++) parts.unshift(f.name);
-    return parts.join('/');
-  };
-  const rows = await UserFile.find({ user_id: userId, folder_id: { $in: folders.map((f) => f._id) }, trashed_at: null })
-    .select('slug name size folder_id type enc').lean() as any[];
-  // Encrypted drops can only be read in the browser: they are listed, not zipped.
-  const locked = rows.filter((r) => r.enc).length;
-  const used = new Set<string>();
-  const entries: ZipEntry[] = rows.filter((r) => !r.enc).map((r) => ({ slug: r.slug, path: zipPath(used, pathOf(r.folder_id), r), size: r.size }));
-  const filled = new Set<string>();
-  for (const e of entries) { const parts = e.path.split('/'); for (let i = 1; i < parts.length; i++) filled.add(parts.slice(0, i).join('/')); }
-  const emptyDirs = folders.filter((f) => f._id !== rootId).map((f) => pathOf(f._id)).filter((d) => d && !filled.has(d));
-  return { root: byId.get(rootId)!, entries, emptyDirs, locked };
+class TooMany extends Error {}
+const TOO_MANY = { error: `A ZIP holds up to ${FOLDERS.zipEntries.toLocaleString('en')} files. Pick fewer.`, code: 'too_many' };
+
+/** Paths + slugs of every drop in the picked folder trees, names made unique per directory. One read of the
+ *  folders and one of the drops, however many are picked. Throws TooMany past the limit. */
+async function zipManifests(userId: string, rootIds: string[]) {
+  const tree = await loadTree(userId);
+  const trees = rootIds.filter((id) => tree.byId.has(id)).map((id) => ({ root: tree.byId.get(id)!, folders: under(tree, id) }));
+  if (trees.reduce((n, t) => n + t.folders.length, 0) > FOLDERS.zipEntries) throw new TooMany();
+  const wanted = [...new Set(trees.flatMap((t) => t.folders.map((f) => f._id)))];
+  const rows = wanted.length ? await UserFile.find({ user_id: userId, folder_id: { $in: wanted }, trashed_at: null })
+    .select('slug name size folder_id type enc').limit(FOLDERS.zipEntries + 1).lean() as any[] : [];
+  if (rows.length > FOLDERS.zipEntries) throw new TooMany();
+  const inFolder = new Map<string, any[]>();
+  for (const r of rows) { const l = inFolder.get(r.folder_id); if (l) l.push(r); else inFolder.set(r.folder_id, [r]); }
+  let total = 0;
+  return trees.map(({ root, folders }) => {
+    const pathOf = (id: string): string => {
+      const parts: string[] = [];
+      for (let f = tree.byId.get(id), d = 0; f && f._id !== root._id && d < 256; f = f.parent_id ? tree.byId.get(f.parent_id) : undefined, d++) parts.unshift(f.name);
+      return parts.join('/');
+    };
+    const used = new Set<string>(), filled = new Set<string>();
+    const entries: ZipEntry[] = [], dirs: string[] = [];
+    let locked = 0;
+    for (const f of folders) {
+      const dir = pathOf(f._id);
+      if (f._id !== root._id) dirs.push(dir);
+      for (const r of inFolder.get(f._id) ?? []) {
+        // Encrypted drops can only be read in the browser: they are listed, not zipped.
+        if (r.enc) { locked++; continue; }
+        if (++total > FOLDERS.zipEntries) throw new TooMany();
+        entries.push({ slug: r.slug, path: zipPath(used, dir, r), size: r.size });
+        const parts = dir ? dir.split('/') : [];
+        for (let i = 1; i <= parts.length; i++) filled.add(parts.slice(0, i).join('/'));
+      }
+    }
+    return { root, entries, emptyDirs: dirs.filter((d) => d && !filled.has(d)), locked };
+  });
 }
 
 /** Open the server's own GET /api/download/:slug for a user (one code path for every storage kind). */
@@ -402,10 +433,16 @@ export function internalDownload(userId: string, user: any, slug: string): Promi
   });
 }
 
+const zipping = new Slots(FOLDERS.zips.running, FOLDERS.zips.perUser);
 /** Stream drops as one ZIP. Files that can't be read are listed in _missing.txt instead of failing it all. */
 async function streamZip(req: Request, res: Response, userId: string, zipName: string, entries: ZipEntry[], emptyDirs: string[], locked: number) {
   const user = await User.findById(userId);
   if (!user) return void res.status(401).json({ error: 'Authentication required' });
+  if (!zipping.take(userId)) {
+    res.setHeader('Retry-After', '30');
+    return void res.status(429).json({ error: 'Other ZIPs are still downloading. Let one finish, then try again.', code: 'busy' });
+  }
+  res.once('close', () => zipping.give(userId));
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename="${zipName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, "'")}"; filename*=UTF-8''${encodeURIComponent(zipName)}`);
   res.setHeader('X-Zip-Files', String(entries.length));
@@ -455,8 +492,9 @@ async function streamZip(req: Request, res: Response, userId: string, zipName: s
 // GET /folders/:id/zip — stream the folder as one ZIP. HEAD-free: the app shows the size from /folders.
 router.get('/folders/:id/zip', safe(async (req, res) => {
   const auth = requireAuth(req, res); if (!auth) return;
-  const { root, entries, emptyDirs, locked } = await zipManifest(auth.id, req.params.id).catch(() => ({ root: null as any, entries: [], emptyDirs: [], locked: 0 }));
-  if (!root) return res.status(404).json({ error: 'Folder not found' });
+  const [found] = await zipManifests(auth.id, [req.params.id]);
+  if (!found) return res.status(404).json({ error: 'Folder not found' });
+  const { root, entries, emptyDirs, locked } = found;
   if (root.encrypted) return res.status(400).json({ error: 'Encrypted folders can’t be downloaded as a ZIP. Download their files one by one.', code: 'vault_folder' });
   await streamZip(req, res, auth.id, `${root.name}.zip`, entries, emptyDirs, locked);
 }));
@@ -467,8 +505,18 @@ router.get('/folders/:id/zip', safe(async (req, res) => {
 interface ZipTicket { userId: string; name: string; entries: ZipEntry[]; emptyDirs: string[]; locked: number; at: number }
 const zipTickets = new Map<string, ZipTicket>();
 const TICKET_MS = 60 * 60 * 1000;
-const MAX_TICKETS = 500;
-const MAX_ZIP_PICK = 2000;
+const MAX_ZIP_PICK = FOLDERS.zipPick;
+/** Room for one more list: the oldest go, first this account's own. */
+function makeRoom(userId: string, now: number) {
+  for (const [k, t] of zipTickets) if (now - t.at > TICKET_MS) zipTickets.delete(k);
+  const mine = [...zipTickets].filter(([, t]) => t.userId === userId);
+  for (const [k] of mine.slice(0, Math.max(0, mine.length - FOLDERS.zipTicketsPerUser + 1))) zipTickets.delete(k);
+  let entries = [...zipTickets.values()].reduce((n, t) => n + t.entries.length, 0);
+  for (const [k, t] of zipTickets) {
+    if (zipTickets.size < FOLDERS.zipTickets && entries <= 10 * FOLDERS.zipEntries) break;
+    zipTickets.delete(k); entries -= t.entries.length;
+  }
+}
 
 // POST /zip {slugs, folders} → {id, files, bytes, locked}
 router.post('/zip', safe(async (req, res) => {
@@ -481,9 +529,7 @@ router.post('/zip', safe(async (req, res) => {
   const used = new Set<string>();
   const entries: ZipEntry[] = [], emptyDirs: string[] = [];
   let locked = 0;
-  for (const id of folderIds) {
-    const m = await zipManifest(auth.id, id).catch(() => null);
-    if (!m?.root) continue;
+  for (const m of await zipManifests(auth.id, folderIds)) {
     if (m.root.encrypted) { locked += m.locked; continue; }
     const dir = zipPath(used, '', { name: m.root.name });
     locked += m.locked;
@@ -509,7 +555,7 @@ router.post('/zip', safe(async (req, res) => {
     return res.status(locked ? 400 : 404).json({ error: locked ? 'Encrypted files can’t go in a ZIP. Download them one by one.' : 'These files are no longer available.' });
   }
   const now = Date.now();
-  for (const [k, t] of zipTickets) if (now - t.at > TICKET_MS || zipTickets.size >= MAX_TICKETS) zipTickets.delete(k);
+  makeRoom(auth.id, now);
   const id = crypto.randomUUID();
   const name = `VoidBox ${new Date(now).toISOString().slice(0, 10)}.zip`;
   zipTickets.set(id, { userId: auth.id, name, entries, emptyDirs, locked, at: now });
@@ -524,22 +570,23 @@ router.get('/zip/:id', safe(async (req, res) => {
 }));
 
 /**
- * Undo of a folder delete: bring back the folders deleted with `operation` (same ids). A name taken
+ * Undo of folder deletes: bring back the folders deleted with `operations` (same ids). A name taken
  * meanwhile by a new sibling gets a number; a parent that is still gone puts the folder at the top.
  */
-export async function restoreFolders(userId: string, operation: string): Promise<{ id: string; name: string }[]> {
-  const docs = await Folder.collection.find({ user_id: userId, trash_operation: operation, deleted_at: { $exists: true } } as any).toArray() as any[];
-  const ids = new Set(docs.map((d) => d._id));
+export async function restoreFolders(userId: string, operations: string[]): Promise<{ id: string; name: string }[]> {
+  const docs = operations.length ? await Folder.collection.find({ user_id: userId, trash_operation: { $in: operations }, deleted_at: { $exists: true } } as any).toArray() as any[] : [];
+  const byId = new Map<string, any>(docs.map((d) => [d._id, d]));
   // Parents first.
-  const depth = (d: any): number => { let n = 0; for (let p = d; p && ids.has(p.parent_id) && n < 256; p = docs.find((x) => x._id === p.parent_id), n++); return n; };
+  const depth = (d: any): number => { let n = 0; for (let p = byId.get(d.parent_id); p && n < 256; p = byId.get(p.parent_id), n++); return n; };
   docs.sort((a, b) => depth(a) - depth(b));
+  const outside = [...new Set(docs.map((d) => d.parent_id).filter((id) => id && !byId.has(id)))];
+  const live = new Set(outside.length ? await Folder.find({ _id: { $in: outside }, user_id: userId }).distinct('_id') : []);
   const roots: { id: string; name: string }[] = [];
   for (const d of docs) {
-    let parent = d.parent_id as string | null;
-    if (parent && !ids.has(parent) && !(await Folder.exists({ _id: parent, user_id: userId }))) parent = null;
+    const parent = d.parent_id && (byId.has(d.parent_id) || live.has(d.parent_id)) ? d.parent_id as string : null;
     const name = await freeName(userId, parent, d.name);
     await Folder.collection.updateOne({ _id: d._id } as any, { $set: { parent_id: parent, name, name_key: nameKey(name) }, $unset: { deleted_at: '', trash_operation: '', trash_purge_at: '' } });
-    if (!ids.has(d.parent_id)) roots.push({ id: d._id, name });
+    if (!byId.has(d.parent_id) || byId.get(d.parent_id).trash_operation !== d.trash_operation) roots.push({ id: d._id, name });
   }
   return roots;
 }
