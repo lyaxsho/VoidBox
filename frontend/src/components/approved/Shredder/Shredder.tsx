@@ -215,16 +215,25 @@ const spring = (p: number, v: number, target: number, dt: number, omega: number)
 };
 
 const urls = new Map<string, Promise<string>>();
+/** Pictures here are small tiles: a few are kept, and one that is not small is left out. */
+const URLS_KEPT = 24, IMAGE_BYTES = 8 * 1024 * 1024;
 
 const dataUrl = (src: string): Promise<string> => {
   if (!src || src.startsWith('data:')) return Promise.resolve(src);
   const hit = urls.get(src);
   if (hit) return hit;
   const job = fetch(src, { mode: 'cors' })
-    .then(res => res.blob())
+    .then(res => {
+      if (Number(res.headers.get('content-length')) > IMAGE_BYTES) {
+        void res.body?.cancel();
+        throw new Error('image too large');
+      }
+      return res.blob();
+    })
     .then(
       blob =>
         new Promise<string>((resolve, reject) => {
+          if (blob.size > IMAGE_BYTES) return reject(new Error('image too large'));
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result as string);
           reader.onerror = reject;
@@ -232,6 +241,7 @@ const dataUrl = (src: string): Promise<string> => {
         })
     );
   urls.set(src, job);
+  if (urls.size > URLS_KEPT) urls.delete(urls.keys().next().value as string);
   job.catch(() => urls.delete(src));
   return job;
 };
@@ -1057,7 +1067,8 @@ const Shredder = <T extends ShredderItem>({
     run();
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>, item: T) => {
-    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+    // Only on the item itself: typing in a field inside it must not throw it away.
+    if (e.target !== e.currentTarget || (e.key !== 'Delete' && e.key !== 'Backspace')) return;
     e.preventDefault();
     if (e.repeat) return;
     const key = item.id;
