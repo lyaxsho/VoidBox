@@ -38,6 +38,8 @@ export async function account(fields = {}) {
   const user = await models.User.create({ _id, email: `${_id}@example.com`, email_verified: true, email_proven_at: new Date(), first_name: 'Test', ...fields });
   return { id: _id, user, token: jwtAuth.signToken(jwtAuth.buildJwtPayload(user)) };
 }
+/** That login just said it's them (what POST /auth/confirm does after the right password). */
+export const confirmed = async (as) => { (await import('../../dist/sessions.js')).confirmLogin(jwtAuth.readToken({ headers: { authorization: `Bearer ${as.token}` }, query: {} })); return as; };
 /** The last code mailed to an address: local development prints it. Asks `path` for one first. */
 export async function mailedCode(email, path = '/auth/magic-link/request', as) {
   const said = [], log = console.log; console.log = (...a) => said.push(a.join(' '));

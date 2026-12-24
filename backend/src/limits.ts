@@ -121,3 +121,5 @@ export const EMAIL_CODES = {
   perInboxAndCaller: { max: 6, ms: 60 * 60_000 }, perInbox: { max: 20, ms: 60 * 60_000 },
   overall: { max: num('EMAIL_CODES_PER_HOUR', 300), ms: 60 * 60_000 },
 };
+/** "Confirm it's you" before something sensitive: how long it counts for that login, and wrong passwords per account. */
+export const CONFIRM = { ms: 15 * 60_000, passwordTries: { max: 10, ms: 15 * 60_000 } };

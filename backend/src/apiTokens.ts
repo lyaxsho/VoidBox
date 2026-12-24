@@ -18,7 +18,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import mongoose, { Schema } from 'mongoose';
 import { User } from './models.js';
 import { buildJwtPayload, extractAuth, JWT_SECRET, type JwtPayload } from './jwtAuth.js';
-import { stillSignedIn } from './sessions.js';
+import { isConfirmed, stillSignedIn } from './sessions.js';
 
 export const TOKEN_PREFIX = 'vbp_';
 export const SCOPES = ['files:read', 'files:write', 'share'] as const;
@@ -215,6 +215,8 @@ router.get('/', async (req, res) => {
 
 router.post('/', async (req, res) => {
   const auth = sessionAuth(req, res); if (!auth) return;
+  // A token outlives the login that makes it: whoever asks shows first that the account is theirs (POST /auth/confirm).
+  if (!isConfirmed(auth)) return res.status(403).json({ error: 'Confirm it’s you first. Reload the page if it doesn’t ask.', code: 'confirm_needed' });
   try {
     const days = Number(req.body?.expires_days);
     const { token, record } = await issueToken(auth.id, req.body?.name, req.body?.scopes, Number.isFinite(days) ? days : undefined);

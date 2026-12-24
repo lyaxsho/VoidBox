@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
-import { account, api, base, dir, drop, multipart, stop } from './helpers/app.mjs';
+import { account, api, confirmed, base, dir, drop, multipart, stop } from './helpers/app.mjs';
 import { raw } from './helpers/memoryDb.mjs';
 import { STREAMS } from '../dist/limits.js';
 import { cleanSlot, Vault } from '../dist/vault.js';
@@ -60,6 +60,7 @@ test('a passphrase lock can\'t ask for more work than the app\'s own', () => {
   for (const worse of [{ m: 262144 }, { t: 10 }, { salt: Buffer.alloc(64).toString('base64') }]) assert.equal(cleanSlot({ ...slot, ...worse }), null);
 });
 test('making many tokens at once stays under the limit', async () => {
+  await confirmed(other);
   const made = await Promise.all(Array.from({ length: 40 }, () => api('/tokens', { as: other, method: 'POST', json: { name: 't' } })));
   const ok = made.filter((r) => r.status === 201).length;
   assert.ok(ok > 0 && ok <= 20, `${ok}`);

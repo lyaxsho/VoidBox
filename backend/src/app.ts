@@ -111,7 +111,7 @@ app.use('/api/auth/login', rateLimit({
 }));
 
 // Per address: a hostel or an office shares one, and codes are the usual way in. Per account see emailCodes.ts.
-app.use('/api/auth/email-code/verify', rateLimit({
+app.use(['/api/auth/email-code/verify', '/api/auth/confirm'], rateLimit({
   windowMs: 15 * 60 * 1000,
   max: LOCAL_DEV ? 10_000 : 60,
   standardHeaders: true,
@@ -126,7 +126,7 @@ const emailCodeSendLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many codes requested. Please wait 15 minutes.' },
 });
-app.use(['/api/auth/magic-link/request', '/api/auth/resend-verification', '/api/auth/signup'], emailCodeSendLimiter);
+app.use(['/api/auth/magic-link/request', '/api/auth/resend-verification', '/api/auth/signup', '/api/auth/confirm/code'], emailCodeSendLimiter);
 
 // Personal access tokens (vbp_…): checked + scoped here, then routes see the owner's short-lived JWT.
 app.use('/api', patAuth);

@@ -1,7 +1,7 @@
 // Codes, invites, remembered answers, Telegram reads.
 import test, { after, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { account, api, drop, models, stop } from './helpers/app.mjs';
+import { account, api, confirmed, drop, models, stop } from './helpers/app.mjs';
 import { raw } from './helpers/memoryDb.mjs';
 import { IDEMPOTENCY, TELEGRAM } from '../dist/limits.js';
 import { startQr, waitQr } from '../dist/telegramQr.js';
@@ -34,7 +34,7 @@ test('answers are remembered for signed-in requests only, never secrets, and not
   await api('/folders', { method: 'POST', json: { name: 'x' }, headers: key('2') });
   assert.equal(kept(), 0);
   const me = await account();
-  const token = await api('/tokens', { as: me, method: 'POST', json: { name: 'cli', scopes: ['files:read'] }, headers: key('3') });
+  const token = await api('/tokens', { as: await confirmed(me), method: 'POST', json: { name: 'cli', scopes: ['files:read'] }, headers: key('3') });
   assert.equal(token.status, 201);
   assert.equal(kept(), 0);
   const make = () => api('/folders', { as: me, method: 'POST', json: { name: 'Once' }, headers: key('4') });

@@ -27,9 +27,9 @@ import { LOCAL_DEV } from './mode.js';
 import { requireAdmin } from './admin.js';
 import { standardUploadQueue } from './uploadQueue.js';
 import { Budget } from './fairQueue.js';
-import { TELEGRAM } from './limits.js';
+import { CONFIRM, TELEGRAM } from './limits.js';
 import { provenNow } from './emailProof.js';
-import { endSession, forgetLogins } from './sessions.js';
+import { confirmLogin, endSession, forgetLogins } from './sessions.js';
 import { revokeAllTokens } from './apiTokens.js';
 
 const router = Router();
@@ -241,6 +241,50 @@ router.post('/finish-signup', async (req, res) => {
   } catch (err) {
     console.error('finish-signup error:', err);
     res.status(500).json({ error: 'Could not save that. Try again.' });
+  }
+});
+
+// ——— "Confirm it's you", for somebody already signed in ———
+
+const passwordTries = new Budget(CONFIRM.passwordTries.max, CONFIRM.passwordTries.ms);
+
+// POST /auth/confirm/code — mails a code to the account's own address.
+router.post('/confirm/code', needsEmail, async (req, res) => {
+  try {
+    const auth = extractAuth(req);
+    if (!auth) return res.status(401).json({ error: 'Authentication required' });
+    const user = await User.findById(auth.id).select('email').lean();
+    if (!user?.email) return res.status(400).json({ error: 'This account has no email address.' });
+    const wait = takeCode(user.email, req.ip || '');
+    if (wait) return tooManyCodes(res, wait);
+    sendCodeLater(user.email);
+    res.json({ message: 'A 6-digit code is on its way.' });
+  } catch (err) {
+    console.error('confirm/code error:', err);
+    res.status(500).json({ error: 'Could not send the code. Try again.' });
+  }
+});
+
+// POST /auth/confirm {password} or {code} — this login may do what needs it for a while. A code also proves the address.
+router.post('/confirm', async (req, res) => {
+  try {
+    const auth = extractAuth(req);
+    if (!auth) return res.status(401).json({ error: 'Authentication required' });
+    const user = await User.findById(auth.id);
+    if (!user) return res.status(401).json({ error: 'Authentication required' });
+    if (req.body?.code !== undefined) {
+      const got = await useCode(user.email ?? '', req.body.code);
+      if ('error' in got) return res.status(got.status === 400 ? 422 : got.status).json({ error: got.error, code: 'wrong_code' });
+    } else {
+      if (passwordTries.take(auth.id)) return res.status(429).json({ error: 'Too many tries. Use a code, or wait 15 minutes.', code: 'too_many_tries' });
+      const ok = await bcrypt.compare(String(req.body?.password ?? ''), user.password_hash || NO_PASSWORD);
+      if (!ok || !user.password_hash) return res.status(422).json({ error: 'That isn’t your password. Try again, or get a code.', code: 'wrong_password' });
+      passwordTries.forget(auth.id);
+    }
+    res.json({ confirmed_until: new Date(confirmLogin(auth)) });
+  } catch (err) {
+    console.error('confirm error:', err);
+    res.status(500).json({ error: 'Could not check that. Try again.' });
   }
 });
 

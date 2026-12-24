@@ -3,7 +3,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
-import { account, api, drop, jwtAuth, models, stop } from './helpers/app.mjs';
+import { account, api, confirmed, drop, jwtAuth, models, stop } from './helpers/app.mjs';
 import { raw } from './helpers/memoryDb.mjs';
 after(stop);
 
@@ -30,7 +30,7 @@ async function newPassword(a, password = 'another good one') {
 
 test('logins and API tokens from before go on working', async () => {
   const a = await account();
-  const { token } = await (await post('/tokens', a, { name: 'cli', scopes: ['files:read'] })).json();
+  const { token } = await (await post('/tokens', await confirmed(a), { name: 'cli', scopes: ['files:read'] })).json();
   assert.equal(await status(oldToken(a)), 200);
   assert.equal((await api('/mydrops', { as: { token } })).status, 200);
 });
@@ -62,7 +62,7 @@ test('a new password ends every login and API token; signing in again works', as
   const a = await account(), slug = await drop(a);
   const s = await login(a);
   const old = oldToken(a);
-  const { token } = await (await post('/tokens', s, { name: 'cli', scopes: ['files:read'] })).json();
+  const { token } = await (await post('/tokens', await confirmed(s), { name: 'cli', scopes: ['files:read'] })).json();
   assert.equal((await api('/mydrops', { as: { token } })).status, 200);
   await newPassword(a);
   assert.equal(await status(s), 401);
@@ -92,7 +92,7 @@ test('an ended login still opens what is public', async () => {
 });
 test('API tokens stop at their end, not up to a minute later', async () => {
   const a = await account();
-  const { token, id } = await (await post('/tokens', a, { name: 'short', scopes: ['files:read'], expires_days: 1 })).json();
+  const { token, id } = await (await post('/tokens', await confirmed(a), { name: 'short', scopes: ['files:read'], expires_days: 1 })).json();
   await models.User.db.model('ApiToken').updateOne({ _id: id }, { $set: { expires_at: new Date(Date.now() + 1500) } });
   assert.equal((await api('/mydrops', { as: { token } })).status, 200);
   await new Promise((r) => setTimeout(r, 1700));
@@ -101,7 +101,7 @@ test('API tokens stop at their end, not up to a minute later', async () => {
 test('a queued link upload does not run after its token or login ended', async () => {
   const { stillAllowed } = await import('../dist/apiTokens.js');
   const a = await account();
-  const { token, id } = await (await post('/tokens', a, { name: 'cli', scopes: ['files:write'] })).json();
+  const { token, id } = await (await post('/tokens', await confirmed(a), { name: 'cli', scopes: ['files:write'] })).json();
   const seen = jwtAuth.readToken({ headers: { authorization: `Bearer ${a.token}` }, query: {} });
   assert.equal(await stillAllowed(seen), true);
   const pat = { ...seen, via: 'pat', pat_id: id };

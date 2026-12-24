@@ -8,6 +8,7 @@
  */
 import type { NextFunction, Request, Response } from 'express';
 import mongoose, { Schema } from 'mongoose';
+import { CONFIRM } from './limits.js';
 import { User } from './models.js';
 import { readToken, sessionKey, type JwtPayload } from './jwtAuth.js';
 
@@ -65,8 +66,19 @@ export async function stillSignedIn(p: JwtPayload): Promise<boolean> {
 export async function endSession(p: JwtPayload): Promise<void> {
   const _id = `${p.id}:${sessionKey(p)}`;
   await EndedSession.updateOne({ _id }, { $set: { user_id: String(p.id), expires_at: new Date(Date.now() + KEEP_MS) } }, { upsert: true });
+  confirmed.delete(_id);
   forgetLogins(String(p.id));
 }
+
+/** Logins that gave their password or a code a moment ago, and until when that counts. A restart asks again. */
+const confirmed = new Map<string, number>();
+const loginKey = (p: JwtPayload) => `${p.id}:${sessionKey(p)}`;
+export function confirmLogin(p: JwtPayload, now = Date.now()): number {
+  for (const [k, until] of confirmed) if (until <= now) confirmed.delete(k);
+  confirmed.set(loginKey(p), now + CONFIRM.ms);
+  return now + CONFIRM.ms;
+}
+export const isConfirmed = (p: JwtPayload, now = Date.now()) => (confirmed.get(loginKey(p)) ?? 0) > now;
 
 /** Runs before the routes. An ended login counts as none: what is public stays open to it, nothing else does. */
 export async function endedLogins(req: Request, res: Response, next: NextFunction) {

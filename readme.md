@@ -410,6 +410,7 @@ All routes are under `/api`. "Auth" means a `Authorization: Bearer <JWT>` header
 | `POST /magic-link/request` | Email a 6-digit code to any address, with the same answer for a known and a new one (name kept for older clients) |
 | `POST /email-code/verify` | Exchange an emailed code for a JWT. A new address gets its account here (`new_account: true`) |
 | `POST /finish-signup` | Name and optional first password, right after a new account's code |
+| `POST /confirm/code`, `POST /confirm` | "Confirm it's you" with an emailed code or the password. Making an access token needs it, once per 15 minutes and login |
 | `POST /check-email`, `POST /signup`, `POST /resend-verification` | Kept for pages opened before the update. They say nothing about whether an address has an account |
 | `GET /verify-email?token=…`, `GET /magic-link/verify?token=…` | Legacy link-based verification and sign-in |
 | `GET /me` | Current user profile and settings |
