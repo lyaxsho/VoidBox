@@ -30,6 +30,7 @@ import { begin, goOn, isDownload, isReading, oneByOne } from './openings.js';
 import { Budget } from './fairQueue.js';
 import { LINK_PASSWORDS } from './limits.js';
 import { LOCAL_DEV } from './mode.js';
+import { shownText } from './shownText.js';
 
 export const BCRYPT_COST = 12;
 export const MAX_TRIES = LINK_PASSWORDS.perAddress.max;
@@ -189,7 +190,7 @@ router.post('/mydrops/:slug/links', async (req, res) => {
     }
     const doc = await ShareLink.create({
       _id: `lnk_${crypto.randomUUID()}`, token: newToken(), slug: req.params.slug, user_id: auth.id,
-      label: String(body.label ?? '').trim().slice(0, 60), expires_at: expires, max_downloads: max ?? null,
+      label: shownText(body.label).slice(0, 60), expires_at: expires, max_downloads: max ?? null,
       ...(pw && { password_hash: await bcrypt.hash(pw, BCRYPT_COST) }),
     });
     // A link nobody can open is useless: making one takes the drop off Restricted.
@@ -233,7 +234,7 @@ router.patch('/links/:id', async (req, res) => {
     const pw = parsePassword(body.password);
     if (pw === 'bad') return res.status(400).json({ error: `Password must be ${LINK_PASSWORDS.minLength} to 128 characters.` });
     if (pw !== undefined) { link.password_hash = pw ? await bcrypt.hash(pw, BCRYPT_COST) : undefined; resetTries(link.token); }
-    if (typeof body.label === 'string') link.label = body.label.trim().slice(0, 60);
+    if (typeof body.label === 'string') link.label = shownText(body.label).slice(0, 60);
     if (body.revoked === false) link.revoked_at = null; // Undo
     if (body.revoked === true && !link.revoked_at) link.revoked_at = new Date();
     await link.save();
@@ -301,7 +302,7 @@ router.get('/s/:token', async (req, res) => {
       label: link.label, needs_password: !!link.password_hash, unlocked: open,
       expires_at: link.expires_at ?? null,
       downloads_left: link.max_downloads ? Math.max(0, link.max_downloads - link.downloads) : null,
-      name: file.name, size: file.size, ...(open && { mimetype: file.mimetype, created_at: file.created_at }),
+      name: shownText(file.name), size: file.size, ...(open && { mimetype: file.mimetype, created_at: file.created_at }),
       download_path: `/s/${link.token}/download`,
     });
   } catch (err: any) {

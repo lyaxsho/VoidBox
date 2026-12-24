@@ -10,6 +10,7 @@
 import crypto from 'crypto';
 import { Router, type Request, type Response } from 'express';
 import mongoose, { Schema } from 'mongoose';
+import { shownName } from './shownText.js';
 import { File, FileChunk, UserFile } from './models.js';
 import { extractAuth } from './jwtAuth.js';
 import { PLAIN_IN_VAULT } from './vault.js';
@@ -84,7 +85,7 @@ function parseExpiry(body: any): { ok: true; at?: Date } | { ok: false; error: s
   return { ok: true };
 }
 
-const cleanDropName = (v: unknown) => String(v ?? '').replace(/[\u0000-\u001f\u007f/\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+const cleanDropName = shownName;
 
 /**
  * POST /mydrops/:slug/copy { name?, folder_id?, expiry_days? | expiry_at?, notes?, sha256? }

@@ -23,6 +23,7 @@ import { inputChannelPeer } from './telegram.js';
 import { acquireClient, invalidateClient, releaseClient } from './telegramPool.js';
 import { buildCaption, classifyUploadError, isLoginDead, parseCaption } from './uploadIntegrity.js';
 import { proofFor, provenHere } from './captionProof.js';
+import { shownName } from './shownText.js';
 import { recoverChannel } from './channelRecovery.js';
 import { resolveFolderTarget } from './folders.js';
 import { ENC_MIME, ENC_NAME, PLAIN_IN_VAULT } from './vault.js';
@@ -61,7 +62,7 @@ const mimeByName = (name: string) => {
   const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
   return Object.keys(EXT).find((m) => EXT[m] === ext) ?? 'application/octet-stream';
 };
-const cleanName = (v: string) => v.replace(/[\u0000-\u001f\u007f/\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+const cleanName = shownName;
 const stamp = (d: Date) => d.toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-');
 
 export function captionTags(text: string | undefined): string[] {
