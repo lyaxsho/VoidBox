@@ -587,6 +587,7 @@ function App() {
       case 'library':
         return (
           <LibraryPage
+            key={user?.id ?? ''}
             files={files}
             onPageChange={handlePageChange}
             onFileSelect={handleFileSelect}
