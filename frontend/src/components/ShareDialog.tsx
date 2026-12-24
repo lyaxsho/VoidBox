@@ -4,6 +4,7 @@ import { CloseButton, FieldError, ModalPanel } from './ModalKit';
 import { PrimaryAction } from './approved/controls';
 import { AlertTriangle, Check, ChevronDown, Globe, LinkIcon, Lock, ShieldCheck, Users, X } from './icons';
 import { getShare, invitePeople, listDropLinks, updateShare, type ShareAccess, type ShareLink, type ShareState } from '../lib/api';
+import { sharingBusy, shareSaves } from '../lib/shareSaves';
 import { useToast } from './Toast';
 import { ShareLinksSection } from './ShareLinks';
 import FilePassphrase from './FilePassphrase';
@@ -72,34 +73,25 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
   const copyTimer = useRef<number>();
   const url = new URL('/file/' + slug, window.location.origin).href;
 
+  /** Set by every change; what the server says replaces it once the last one is saved. */
+  const told = useRef(onChange);
+  told.current = onChange;
+  const changed = useRef(false);
+  const [saves] = useState(() => shareSaves<ShareState>(slug, () => getShare(slug), (saved) => {
+    setState(saved);
+    if (changed.current) { changed.current = false; told.current?.(saved); }
+  }));
   useEffect(() => {
     let live = true;
-    getShare(slug).then((s) => { if (live) setState(s); }).catch((e) => { if (live) setLoadError(e.message); });
+    saves.load().catch((e) => { if (live) setLoadError(e.message); });
     return () => { live = false; window.clearTimeout(copyTimer.current); };
-  }, [slug]);
-
-  // Last state the server confirmed (rollback target) and a counter so a slow older save can't
-  // overwrite a newer optimistic pick when the user clicks quickly.
-  const confirmed = useRef<ShareState | null>(null);
-  const saveSeq = useRef(0);
-  useEffect(() => { if (state && !saveSeq.current) confirmed.current = state; }, [state]);
+  }, [saves]);
 
   const save = (patch: { access?: ShareAccess; people?: string[] }, optimistic: ShareState) => {
-    // The UI flips at once; the request runs in the background and rolls back on failure.
+    // The UI flips at once; the request waits for the ones before it and rolls back on failure.
     setState(optimistic);
-    const seq = ++saveSeq.current;
-    updateShare(slug, patch).then((saved) => {
-      confirmed.current = saved;
-      if (seq !== saveSeq.current) return;
-      saveSeq.current = 0;
-      setState(saved);
-      onChange?.(saved);
-    }, (e: any) => {
-      if (seq !== saveSeq.current) return;
-      saveSeq.current = 0;
-      setState(confirmed.current);
-      toast.error(e?.message || 'Could not save sharing.');
-    });
+    changed.current = true;
+    saves.save(() => updateShare(slug, patch)).catch((e: any) => toast.error(e?.message || 'Could not save sharing.'));
   };
 
   const addPeople = (raw: string) => {
@@ -123,10 +115,9 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
     if (sending || !pending.length) return;
     setSending(true); setSendError('');
     try {
-      const { emailed, ...saved } = await invitePeople(slug, { emails: pending, message, days });
-      confirmed.current = saved;
-      setState(saved);
-      onChange?.(saved);
+      changed.current = true;
+      let emailed = 0;
+      await saves.save(async () => { const { emailed: n, ...saved } = await invitePeople(slug, { emails: pending, message, days }); emailed = n; return saved; });
       cancelInvite();
       const n = pending.length;
       if (emailed < n) toast.info(`${n === 1 ? 'Added' : `${n} people added`}, but today’s invite emails are used up. Send them the link yourself.`, 7000);
@@ -159,9 +150,9 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
   const restrict = () => { setStopping(null); if (state) save({ access: 'restricted' }, { ...state, access: 'restricted' }); };
   /** The server moved the drop off Restricted because a link was made. */
   const linkMade = (access: ShareAccess) => {
-    if (!state || state.access === access) return;
+    if (!state || state.access === access || sharingBusy(slug)) return; // a newer change tells
     const next = { ...state, access };
-    confirmed.current = next; setState(next); onChange?.(next);
+    setState(next); onChange?.(next);
   };
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {

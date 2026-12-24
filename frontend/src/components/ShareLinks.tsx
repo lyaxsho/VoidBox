@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type Dispatch, type FormEvent, type SetSta
 import { Check, Copy, Eye, Globe, LinkIcon, Lock, Plus } from './icons';
 import { FieldError } from './ModalKit';
 import { createLink, editLink, linkUrl, listDropLinks, revokeLink, type NewLinkInput, type ShareAccess, type ShareLink } from '../lib/api';
+import { inShareOrder } from '../lib/shareSaves';
 import { useToast } from './Toast';
 
 /** "in 3 d", "2 h ago" style, short. */
@@ -142,7 +143,7 @@ export function ShareLinksSection({ slug, access, links, setLinks, onMade, onCop
   const create = async (body: NewLinkInput) => {
     setBusy(true);
     try {
-      const { access: now, ...l } = await createLink(slug, body);
+      const { access: now, ...l } = await inShareOrder(slug, () => createLink(slug, body));
       put(l); setMode(null); onMade(now);
       const ok = await copyText(linkUrl(l.token));
       toast.success(ok ? 'Link created and copied.' : 'Link created.');
