@@ -9,9 +9,13 @@ export class CliError extends Error {
 }
 export const usageError = (message, hint) => new CliError('usage', message, { exit: EXIT.USAGE, hint });
 
+/** Names, labels and messages come from the server or other people: no control characters reach the terminal. */
+export const clean = (v) => String(v).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '\ufffd');
+const oneLine = (v) => JSON.stringify(v).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 export function printOk(command, data, human, json) {
-  if (json) process.stdout.write(JSON.stringify({ schema_version: 1, ok: true, command, data }) + '\n');
-  else if (human != null) process.stdout.write((Array.isArray(human) ? human.join('\n') : human) + '\n');
+  if (json) process.stdout.write(oneLine({ schema_version: 1, ok: true, command, data }) + '\n');
+  else if (human != null) process.stdout.write([human].flat().map(clean).join('\n') + '\n');
 }
 
 export function printError(command, err, json) {
@@ -19,9 +23,9 @@ export function printError(command, err, json) {
   if (json) {
     const error = { code: e.code, message: e.message, retryable: e.retryable, hint: e.hint };
     const env = { schema_version: 1, ok: false, command, error, ...(e.data && { data: e.data }) };
-    process.stderr.write(JSON.stringify(env) + '\n');
+    process.stderr.write(oneLine(env) + '\n');
   } else {
-    process.stderr.write(`error: ${e.message}${e.hint ? ` (${e.hint})` : ''}\n`);
+    process.stderr.write(`error: ${clean(e.message)}${e.hint ? ` (${clean(e.hint)})` : ''}\n`);
   }
   return e.exit;
 }
@@ -44,7 +48,7 @@ export function relTime(date, now = Date.now()) {
 }
 
 export function table(rows, headers) {
-  const all = [headers, ...rows];
+  const all = [headers, ...rows].map((r) => r.map(clean));
   const w = headers.map((_, i) => Math.max(...all.map((r) => String(r[i]).length)));
   return all.map((r) => r.map((c, i) => String(c).padEnd(w[i])).join('  ').trimEnd());
 }
@@ -53,7 +57,7 @@ export function table(rows, headers) {
 export function makeProgress(json) {
   const on = !json && process.stderr.isTTY;
   return {
-    update(text) { if (on) process.stderr.write(`\r\x1b[K${text}`); },
+    update(text) { if (on) process.stderr.write(`\r\x1b[K${clean(text)}`); },
     done() { if (on) process.stderr.write('\r\x1b[K'); },
   };
 }

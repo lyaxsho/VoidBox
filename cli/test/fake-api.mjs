@@ -11,8 +11,10 @@ export async function startFakeApi({ chunkBytes = 1000 } = {}) {
     sessions: new Map(),   // id -> {id,name,size,buf,result}
     faults: [],            // consumed one per chunk PUT: null | 503 | 400 | 'integrity'
     puts: [],              // {offset,length} of every PUT that arrived
+    seen: [],              // every request
     tamper: false,         // /download flips a byte
     chunkBytes,
+    odd: null,             // (method, path) => answers in place of the real one: a body, or a function of the response
   };
   let n = 0;
 
@@ -27,6 +29,10 @@ export async function startFakeApi({ chunkBytes = 1000 } = {}) {
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
     const body = await readBody(req);
+    state.seen.push(`${req.method} ${p}`);
+    const odd = state.odd?.(req.method, p);
+    if (typeof odd === 'function') return odd(res);
+    if (odd) return send(res, 200, odd);
     if (p === '/limits') return send(res, 200, { maxUploadBytes: 8 * 1024 ** 3, telegramPartBytes: 2 * 1024 ** 3 });
     if (req.headers.authorization !== `Bearer ${GOOD_TOKEN}`) return send(res, 401, { error: 'Authentication required' });
 
