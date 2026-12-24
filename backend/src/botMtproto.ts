@@ -5,18 +5,18 @@
  * Over MTProto a bot has the same 2000 MiB per-file limit as a normal account, and with the WASM
  * AES-IGE patch it measured ~19 MB/s up / ~17 MB/s down on the VM (vs 13 / 7.5 MB/s chunked).
  */
-import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { ConnectionTCPObfuscated } from 'telegram/network/connection/index.js';
+import { readPrivate, writePrivate } from './privateFile.js';
 
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHANNEL_ID = process.env.TELEGRAM_CHANNEL_ID;
 const TG_API_ID = parseInt(process.env.TG_API_ID || '0', 10);
 const TG_API_HASH = process.env.TG_API_HASH || '';
-const SESSION_FILE = process.env.BOT_MTPROTO_SESSION_FILE || path.join(os.tmpdir(), 'voidbox-bot.session');
+const SESSION_FILE = process.env.BOT_MTPROTO_SESSION_FILE || path.join(os.homedir(), '.voidbox', 'bot.session');
 
 /** MTProto needs API credentials as well as the bot token. Off unless all are set. */
 export function isBotMtprotoConfigured(): boolean {
@@ -36,14 +36,14 @@ export function getBotClient(): Promise<TelegramClient> {
   if (client?.connected) return Promise.resolve(client);
   if (starting) return starting;
   starting = (async () => {
-    const saved = fs.existsSync(SESSION_FILE) ? fs.readFileSync(SESSION_FILE, 'utf8').trim() : '';
+    const saved = readPrivate(SESSION_FILE);
     const c = new TelegramClient(new StringSession(saved), TG_API_ID, TG_API_HASH, {
       connectionRetries: 5,
       connection: ConnectionTCPObfuscated,
     });
     c.setLogLevel('none' as any);
     await c.start({ botAuthToken: BOT_TOKEN! });
-    try { fs.writeFileSync(SESSION_FILE, String(c.session.save()), { mode: 0o600 }); } catch { /* memory only */ }
+    try { writePrivate(SESSION_FILE, String(c.session.save())); } catch { /* memory only */ }
     client = c;
     return c;
   })().finally(() => { starting = null; });

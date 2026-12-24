@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { redact } from './logRedact.js';
 
 export interface UploadProgressEntry {
@@ -18,6 +19,15 @@ export interface UploadProgressEntry {
 }
 
 const store = new Map<string, UploadProgressEntry>();
+/** Who uses an id. Progress is read by id alone, so an id has to be hard to guess and can't be taken over. */
+const owners = new Map<string, string>();
+/** The id the app chose for its upload, or a new one when it is too simple or somebody else's. */
+export function claimUploadId(wanted: unknown, userId: string): string {
+  const id = typeof wanted === 'string' && /^[\w-]{16,64}$/.test(wanted) && (owners.get(wanted) ?? userId) === userId ? wanted : crypto.randomUUID();
+  owners.delete(id); owners.set(id, userId);
+  if (owners.size > 20_000) owners.delete(owners.keys().next().value!);
+  return id;
+}
 
 export function initUploadProgress(
   uploadId: string,
@@ -32,7 +42,7 @@ export function initUploadProgress(
     done: false,
   });
   // Auto-clean after 3 hours in case client never polls (2GB uploads can take a while)
-  setTimeout(() => store.delete(uploadId), 3 * 60 * 60 * 1000);
+  setTimeout(() => store.delete(uploadId), 3 * 60 * 60 * 1000).unref();
 }
 
 export function updateUploadProgress(uploadId: string, chunkBytes: number): void {

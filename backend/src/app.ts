@@ -110,6 +110,14 @@ app.use('/api/auth/login', rateLimit({
   message: { error: 'Too many login attempts. Please wait 15 minutes.' },
 }));
 
+// Says whether an address has an account, because signing up has to: slow enough that nobody can go through a list.
+app.use('/api/auth/check-email', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: LOCAL_DEV ? 10_000 : 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many attempts. Please wait 15 minutes.' },
+}));
 app.use('/api/auth/email-code/verify', rateLimit({
   windowMs: 15 * 60 * 1000,
   max: LOCAL_DEV ? 10_000 : 20,

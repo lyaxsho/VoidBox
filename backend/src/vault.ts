@@ -30,9 +30,10 @@ const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const b64 = (v: unknown, min: number, max: number): v is string =>
   typeof v === 'string' && v.length <= Math.ceil(max / 3) * 4 && v.length % 4 === 0 && B64.test(v) && Buffer.from(v, 'base64').length >= min && Buffer.from(v, 'base64').length <= max;
 
+/** The app makes 64 MiB and 3 rounds. More would only hang whoever opens a file that somebody else locked. */
 export function cleanSlot(v: any): KeySlot | null {
-  if (!v || v.v !== 1 || !b64(v.salt, 16, 64) || !b64(v.box, 72, 72)) return null; // nonce 24 + key 32 + tag 16
-  if (!Number.isInteger(v.m) || v.m < 19456 || v.m > 262144 || !Number.isInteger(v.t) || v.t < 1 || v.t > 10) return null;
+  if (!v || v.v !== 1 || !b64(v.salt, 16, 16) || !b64(v.box, 72, 72)) return null; // nonce 24 + key 32 + tag 16
+  if (!Number.isInteger(v.m) || v.m < 19456 || v.m > 65536 || !Number.isInteger(v.t) || v.t < 1 || v.t > 3) return null;
   return { v: 1, salt: v.salt, m: v.m, t: v.t, box: v.box };
 }
 export function cleanEnc(v: any): EncRecord | null {

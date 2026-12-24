@@ -11,12 +11,14 @@ import path from 'node:path';
 
 export const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vb-test-'));
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
-const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+// Set before anything is awaited: other modules a test imports are evaluated meanwhile.
 const defaults = {
-  PORT: String(await freePort()), JWT_SECRET: 'a-secret-only-used-by-the-tests-0123456789', ADMIN_SECRET: 'admin-secret-only-used-by-the-tests',
+  JWT_SECRET: 'a-secret-only-used-by-the-tests-0123456789', ADMIN_SECRET: 'admin-secret-only-used-by-the-tests',
   UPLOAD_TEMP_DIR: path.join(dir, 'temp'), VOIDBOX_LOCAL_UPLOAD_DIR: path.join(dir, 'store'), VOIDBOX_LOCAL_DEV: '1', UPLOAD_IDLE_SECONDS: '1', FRONTEND_URL: 'https://app.test',
 };
 for (const [k, v] of Object.entries(defaults)) process.env[k] ??= v;
+const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+process.env.PORT ??= String(await freePort());
 fs.mkdirSync(process.env.UPLOAD_TEMP_DIR, { recursive: true });
 if (!process.env.TEST_VERBOSE) console.log = () => {};
 

@@ -16,6 +16,7 @@ import jwt from 'jsonwebtoken';
 import { File, User, UserFile, liveDropStages } from './models.js';
 import { extractAuth, buildJwtPayload, JWT_SECRET } from './jwtAuth.js';
 import { roleFor } from './sharing.js';
+import { shownText } from './shownText.js';
 import { INTERNAL_READ_KEY } from './internalRead.js';
 import { purgeDate } from './trash.js';
 import { FOLDERS } from './limits.js';
@@ -77,7 +78,7 @@ export const Folder = (mongoose.models.Folder as mongoose.Model<IFolder>) ?? mon
 
 /** Folder names: one line, no path separators, trimmed. */
 export function cleanFolderName(v: unknown): string {
-  const n = String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[/\\]/g, '-').replace(/\s+/g, ' ').trim().slice(0, MAX_FOLDER_NAME);
+  const n = shownText(String(v ?? '').replace(/[/\\]/g, '-')).replace(/\s+/g, ' ').slice(0, MAX_FOLDER_NAME);
   return /^\.+$/.test(n) ? n.replace(/\./g, '_') : n; // "." / ".." would be path tricks in a ZIP
 }
 export const nameKey = (name: string) => name.normalize('NFC').toLowerCase();
@@ -221,6 +222,8 @@ router.post('/folders', safe(async (req, res) => {
   const parent = parentId ? await ownedFolder(auth.id, parentId) : null;
   if (parentId && !parent) return res.status(404).json({ error: 'Parent folder not found' });
   const encrypted = !!parent?.encrypted || req.body?.encrypted === true;
+  // Without a vault nothing could ever be put into it.
+  if (encrypted && !parent?.encrypted && !await mongoose.model('Vault').exists({ _id: auth.id })) return res.status(400).json({ error: 'Set up your vault in the VoidBox app first.', code: 'no_vault' });
   const mode = req.body?.on_conflict ?? 'error';
   const existing = await Folder.findOne({ user_id: auth.id, parent_id: parentId, name_key: nameKey(name) }).lean();
   if (existing) {

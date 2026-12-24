@@ -11,7 +11,7 @@ after(stop);
 const general = (r) => r.headers.get('ratelimit-policy');
 test('the general limit goes by the path, not by what the query says', async () => {
   for (const q of ['?x=/mydrops', '?x=/api/mydrops', '?x=/upload-progress/1', '?/mydrops']) {
-    assert.match(general(await api(`/auth/check-email${q}`, { method: 'POST', json: {} })), /^300;/, q);
+    assert.match(general(await api(`/auth/nothing${q}`)), /^300;/, q);
     assert.match(general(await api(`/admin/verify${q}`, { method: 'POST', json: {} })), /^300;/, q);
   }
   const me = await account();

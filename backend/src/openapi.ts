@@ -82,10 +82,14 @@ export function buildSpec() {
 const router = Router();
 let cached: string | null = null;
 router.get('/openapi.json', (_req, res) => { res.type('application/json').send(cached ??= JSON.stringify(buildSpec())); });
+/** Redoc as published on npm; the browser refuses it when the bytes ever differ. */
+const REDOC = 'https://cdn.jsdelivr.net/npm/redoc@2.1.5/bundles/redoc.standalone.js';
+const REDOC_HASH = 'sha384-0GrsyTQc9Oqd8h+b2dbc4XdR2T/DYpy0tLNNstyx+LBMUyiBbcWPbEs9aRmUcaxD';
 router.get('/docs', (_req, res) => {
+  res.setHeader('Content-Security-Policy', `default-src 'none'; script-src ${REDOC}; style-src 'unsafe-inline'; img-src data: https://cdn.redoc.ly; connect-src 'self'; worker-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
   res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><title>VoidBox API</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#000}</style></head>
 <body><redoc spec-url="openapi.json" hide-download-button theme='{"colors":{"primary":{"main":"#b9b1f5"}},"typography":{"fontFamily":"Inter,system-ui,sans-serif","headings":{"fontFamily":"Playfair Display,Georgia,serif"}}}'></redoc>
-<script src="https://cdn.redoc.ly/redoc/v2.1.5/bundles/redoc.standalone.js"></script></body></html>`);
+<script src="${REDOC}" integrity="${REDOC_HASH}" crossorigin="anonymous"></script></body></html>`);
 });
 export default router;

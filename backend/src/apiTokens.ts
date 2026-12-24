@@ -67,7 +67,8 @@ function cleanScopes(v: unknown): Scope[] {
 /** Create a token for a user. Returns the token text (shown once) and its stored record. */
 export async function issueToken(userId: string, name: string, scopes: unknown, expiresDays?: number) {
   const active = await ApiToken.countDocuments({ user_id: userId, revoked_at: { $exists: false } });
-  if (active >= MAX_ACTIVE_PER_USER) throw Object.assign(new Error(`At most ${MAX_ACTIVE_PER_USER} active tokens.`), { status: 409 });
+  const tooMany = () => Object.assign(new Error(`At most ${MAX_ACTIVE_PER_USER} active tokens.`), { status: 409 });
+  if (active >= MAX_ACTIVE_PER_USER) throw tooMany();
   const token = TOKEN_PREFIX + crypto.randomBytes(32).toString('base64url');
   const doc = await ApiToken.create({
     _id: `tok_${crypto.randomUUID()}`,
@@ -78,6 +79,9 @@ export async function issueToken(userId: string, name: string, scopes: unknown, 
     scopes: cleanScopes(scopes),
     ...(expiresDays && expiresDays > 0 && { expires_at: new Date(Date.now() + Math.min(expiresDays, 3650) * 864e5) }),
   });
+  // Asked for at the same time, several can pass the check above: the newest ones over the limit go again.
+  const oldest = await ApiToken.find({ user_id: userId, revoked_at: { $exists: false } }).sort({ created_at: 1, _id: 1 }).limit(MAX_ACTIVE_PER_USER).select('_id').lean();
+  if (!oldest.some((t) => t._id === doc._id)) { await ApiToken.deleteOne({ _id: doc._id }); throw tooMany(); }
   return { token, record: publicToken(doc.toObject()) };
 }
 

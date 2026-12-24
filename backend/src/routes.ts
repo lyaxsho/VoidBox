@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs/promises';
 import fsSync from 'fs';
 import {
@@ -11,6 +11,7 @@ import {
   downloadParts,
 } from './telegram.js';
 import { acquireClient, releaseClient, invalidateClient, TELEGRAM_FILE_MAX } from './telegramPool.js';
+import { shownName, shownText } from './shownText.js';
 import { deleteStored } from './telegramDelete.js';
 import { ShareLink } from './shareLinkModel.js';
 import { INVITES, MAX_UPLOAD_BYTES, STREAMS } from './limits.js';
@@ -42,7 +43,7 @@ import { sendShareInvite } from './email.js';
 import { queueProbes } from './mediaLibrary.js';
 import { getTracks, subtitleFile, subtitleStatus, streamConverted, dropMedia } from './media.js';
 import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, bytesSharedElsewhere, liveDropStages, type IUser } from './models.js';
-import { initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
+import { claimUploadId, initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
 import { registerBgUpload, failBgUpload } from './bgUploadStore.js';
 import crypto from 'crypto';
 import { registerSseClient, sendSse, unregisterSseClient } from './sse.js';
@@ -224,6 +225,9 @@ export function uploadMaxBytes(secure: boolean): number {
  * upload's complete step (resumableUpload.ts, which puts the assembled temp file in req.files) both
  * end here, so storage, progress and failure handling are one code path.
  */
+/** Express works out the address behind the proxy; only our own hand-made requests (extracting, link uploads) have none and name it themselves. */
+const callerIp = (req: Request): string => String(req.ip ?? req.headers['x-forwarded-for'] ?? '').slice(0, 64);
+
 export async function handleUpload(req: Request, res: Response) {
   const resolved = await resolveSecureMode(req);
   if (!resolved) {
@@ -270,7 +274,8 @@ export async function handleUpload(req: Request, res: Response) {
   }
 
   const file = Array.isArray(req.files.file) ? req.files.file[0] : req.files.file;
-  const { name, size, data, tempFilePath } = file;
+  const { size, data, tempFilePath } = file;
+  const name = shownText(file.name).slice(0, 255) || 'file';
   const mimetype = enc ? ENC_MIME : file.mimetype === ENC_MIME ? 'application/octet-stream' : file.mimetype;
   const tempPath = tempFilePath;
 
@@ -293,7 +298,7 @@ export async function handleUpload(req: Request, res: Response) {
   const uniqueName = `${crypto.randomBytes(16).toString('hex')}${ext}`;
   const storage_mode: StorageMode = secure ? 'secure' : 'standard';
 
-  const uploader_ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '') as string;
+  const uploader_ip = callerIp(req);
   let expiry_at: Date | undefined;
   if (req.body.expiry_at && isValidDate(req.body.expiry_at)) {
     const d = new Date(req.body.expiry_at);
@@ -310,7 +315,7 @@ export async function handleUpload(req: Request, res: Response) {
     }
     expiry_at = new Date(Date.now() + days * 86400000);
   }
-  const uploadId = typeof req.body.upload_id === 'string' ? req.body.upload_id : crypto.randomUUID();
+  const uploadId = claimUploadId(req.body.upload_id, String(auth.id));
 
   // The isolated localhost launcher provides a dedicated filesystem store for demo uploads.
   if (localUploadDir && !secure) {
@@ -579,7 +584,7 @@ router.get('/file/:slug', async (req, res) => {
       ...(sealed && { enc: sealed.enc ?? null, enc_slot: sealed.enc_slot ?? null, has_enc_thumb: !!sealed.enc_thumb }),
       access: effectiveAccess(file),
       ...(role === 'owner' && { shared_count: sharedPeople(file).length }),
-      name: file.name,
+      name: shownText(file.name), // also for names from before they were cleaned
       size: file.size,
       mimetype: file.mimetype,
       storage_mode: file.storage_mode,
@@ -865,7 +870,7 @@ router.post('/flag', async (req, res) => {
       if (!file) return res.status(404).json({ error: 'File not found.' });
       fid = file._id;
     }
-    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '') as string;
+    const ip = callerIp(req);
     await AbuseFlag.create({ file_id: fid, reason, ip });
     res.json({ success: true });
   } catch (err) {
@@ -887,6 +892,19 @@ async function secureSource(file: any, role: Role, auth: ReturnType<typeof extra
 async function denyAccess(res: Response, auth: ReturnType<typeof extractAuth>, slug: string) {
   if (await inTrash(slug)) return res.status(410).json({ error: 'The owner removed this drop.', code: 'removed' });
   return res.status(auth ? 403 : 401).json({ error: auth ? 'You need access to open this drop.' : 'Sign in to open this drop.', code: 'no_access', signed_in: !!auth });
+}
+
+/** These routes hold a whole file in memory, so only a few run at a time and each reader gets some of the places. */
+const wholeReads = new FairQueue(STREAMS.whole);
+function readWhole(req: Request, res: Response, next: NextFunction) {
+  const leave = new AbortController();
+  const over = new Promise<void>((done) => res.once('close', () => { leave.abort(); done(); }));
+  wholeReads.run(viewer(req, extractAuth(req)), async () => { if (!res.destroyed) { next(); await over; } }, leave.signal).catch((err) => {
+    if (res.headersSent || res.destroyed) return;
+    if (!(err instanceof QueueFull)) return next(err);
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({ error: 'Many files are being opened right now. Try again in a moment.', code: 'busy' });
+  });
 }
 
 /** Notes and code previews read the whole file into memory: refuse anything bigger. */
@@ -998,7 +1016,7 @@ router.get('/media/:slug/stream', async (req, res) => {
   }
 });
 
-router.get('/note-content/:slug', async (req, res) => {
+router.get('/note-content/:slug', readWhole, async (req, res) => {
   const auth = extractAuth(req);
   const { slug } = req.params;
 
@@ -1069,7 +1087,7 @@ router.get('/note-content/:slug', async (req, res) => {
   }
 });
 
-router.get('/zip-list/:slug', async (req, res) => {
+router.get('/zip-list/:slug', readWhole, async (req, res) => {
   const auth = extractAuth(req);
   const { slug } = req.params;
 
@@ -1424,7 +1442,7 @@ router.get('/shared-with-me', mydropsLimiter, async (req, res) => {
       const row: any = rowBySlug.get(f.slug);
       const owner: any = row && ownerById.get(String(row.user_id));
       return {
-        id: f.slug, slug: f.slug, name: f.name, size: f.size, mimetype: f.mimetype, storage_mode: f.storage_mode,
+        id: f.slug, slug: f.slug, name: shownText(f.name), size: f.size, mimetype: f.mimetype, storage_mode: f.storage_mode,
         created_at: f.created_at, expiry_at: f.expiry_at ?? null, type: row?.type || 'file',
         has_thumbnail: Boolean(row?.thumbnail), access: effectiveAccess(f), shared_with_me: true,
         owner_name: owner ? `${owner.first_name || ''} ${owner.last_name || ''}`.trim() || owner.email : null,
@@ -1479,7 +1497,7 @@ router.patch('/mydrops/:slug', async (req, res) => {
     if ('starred' in req.body) set.starred = req.body.starred === true;
     if ('name' in req.body) {
       // Rename: keep it a plain single-line name; the extension is the user's call.
-      const name = String(req.body.name ?? '').replace(/[\u0000-\u001f\u007f/\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+      const name = shownName(req.body.name);
       if (!name) return res.status(400).json({ error: 'Name required' });
       // The app seals an encrypted drop's new name itself (PUT …/enc): never store it in clear here.
       if (await UserFile.exists({ slug: req.params.slug, user_id: auth.id, mimetype: ENC_MIME })) return res.status(400).json({ error: 'Rename encrypted files in the VoidBox app.', code: 'encrypted' });
