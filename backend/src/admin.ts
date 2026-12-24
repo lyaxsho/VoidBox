@@ -24,6 +24,11 @@ function sortParam(raw: unknown, allowed: string[], fallback: Record<string, 1 |
   return allowed.includes(field) ? { [field]: desc ? -1 : 1, _id: 1 } : fallback;
 }
 
+/** All an admin gets to see of an account or a drop. A new database field stays private until it is named here. */
+const USER_FIELDS = ['_id', 'email', 'first_name', 'last_name', 'username', 'email_verified', 'is_admin', 'telegram_id', 'secure_upload_enabled', 'created_at'] as const;
+const FILE_FIELDS = ['_id', 'slug', 'name', 'size', 'mimetype', 'type', 'storage_mode', 'user_id', 'download_count', 'created_at', 'expiry_at', 'trashed_at'] as const;
+const only = (fields: readonly string[]) => Object.fromEntries(fields.map((f) => [f, 1 as const]));
+
 const STARTED_AT = new Date(Date.now() - Math.round(process.uptime() * 1000));
 const VERSION = (() => {
   if (process.env.GIT_COMMIT) return process.env.GIT_COMMIT.slice(0, 12);
@@ -101,7 +106,7 @@ router.get('/users', requireAdmin, async (req, res) => {
     if (q) filter.email = { $regex: literal(q), $options: 'i' };
 
     const [users, total] = await Promise.all([
-      User.find(filter, { password_hash: 0, telegram_session: 0, email_verify_token: 0, email_code_hash: 0 })
+      User.find(filter, only(USER_FIELDS))
         .sort(sortParam(req.query.sort, ['created_at', 'email'], { created_at: -1, _id: 1 }))
         .skip((page - 1) * limit)
         .limit(limit)
@@ -192,7 +197,7 @@ router.get('/files', requireAdmin, async (req, res) => {
     const sort = sortParam(req.query.sort, ['created_at', 'name', 'size', 'download_count'], { created_at: -1, _id: 1 });
 
     const [files, total] = await Promise.all([
-      UserFile.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).lean(),
+      UserFile.find(filter, only(FILE_FIELDS)).sort(sort).skip((page - 1) * limit).limit(limit).lean(),
       UserFile.countDocuments(filter),
     ]);
 
