@@ -11,7 +11,7 @@ import StatusMark from './approved/StatusMark/StatusMark';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import LinkUploadDialog from './LinkUploadDialog';
-import { File as FileIcon, LinkIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock, Lock } from './icons';
+import { File as FileIcon, LinkIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock, Lock, Home } from './icons';
 import FolderClashDialog, { type ClashChoice } from './FolderClashDialog';
 import { onLeaveAccount } from '../lib/account';
 import { destination, lostItsVault, staysBehind } from '../lib/uploadTarget';
@@ -183,6 +183,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
     capped?: boolean;
     error?: string;
     hidden?: boolean;
+    /** The folder it was put in; null = My Drops. */
+    into: string | null;
   }
   const [queue, setQueue] = useState<QueueItem[]>([]);
   // Latest queue for the upload loop, which runs across renders.
@@ -329,6 +331,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         const g: FolderGroup = {
           id: s.group.id, name: s.group.name, state: 'ready', fileCount: mine.length, bytes: mine.reduce((n, it) => n + it.file.size, 0),
           dirs: [...new Set(mine.map((it) => it.dir ?? ''))].sort(), skipped: [], duplicates: 0, itemCount: mine.length,
+          into: (mine[0]?.dir ?? '').split('/').filter(Boolean).reduce((id: string | null, _) => tree.byId.get(id ?? '')?.parent_id ?? null, tree.byId.get(mine[0]?.folderId ?? '')?.parent_id ?? null),
         };
         const at = next.findIndex((x) => x.id === g.id);
         if (at < 0) next.push(g); else next[at] = { ...next[at], fileCount: g.fileCount, bytes: g.bytes, dirs: g.dirs };
@@ -490,7 +493,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       const g: FolderGroup = {
         id: crypto.randomUUID(), name: cleanSegment(f.name) || 'Folder', state: tooMany ? 'too_many' : 'preparing',
         fileCount: f.files.length, bytes: f.files.reduce((n, x) => n + x.file.size, 0), dirs: [], skipped: f.skipped,
-        duplicates: 0, itemCount: folderItemCount(f), capped: (f as CollectedFolder & { capped?: boolean }).capped,
+        duplicates: 0, into: parent, itemCount: folderItemCount(f), capped: (f as CollectedFolder & { capped?: boolean }).capped,
       };
       return { f, g };
     });
@@ -1329,6 +1332,13 @@ const UploadPage: React.FC<UploadPageProps> = ({
   ];
 
   // ── Folder upload row (docs/folders-mockups §3) ──────────────────────────
+  /** Which folder a row goes to: waiting files can be headed for different ones. */
+  const goesTo = (id: string | null) => user && (
+    <span className={`inline-flex min-w-0 max-w-full items-center gap-1.5 h-[22px] px-2 rounded-full text-[12.5px] font-medium ${isEncryptedFolder(id) ? 'bg-[#5d52c4]/10 text-[#5d52c4] dark:bg-[#cfc9ff]/[0.14] dark:text-[#cfc9ff]' : 'bg-black/[0.06] text-black dark:bg-white/[0.09] dark:text-white'}`} title={targetName(id)}>
+      {isEncryptedFolder(id) ? <Lock size={13} className="flex-none" aria-hidden="true" /> : id ? <FolderOpen size={13} className="flex-none" aria-hidden="true" /> : <Home size={13} className="flex-none" aria-hidden="true" />}
+      <span className="sr-only">Goes to </span><span className="truncate">{targetName(id)}</span>
+    </span>
+  );
   const FolderArt = ({ dim }: { dim?: boolean }) => (
     <svg viewBox="0 0 48 40" className={`w-[38px] h-auto ${dim ? 'opacity-60' : ''}`} aria-hidden="true">
       <path d="M4 8a4 4 0 0 1 4-4h10l4 5h18a4 4 0 0 1 4 4v19a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z" fill="#b9b1f5" opacity=".55" />
@@ -1415,7 +1425,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
           <FolderArt />
           <span className="min-w-0">
             <span className="block text-[14.5px] truncate" title={groupNameOf(g)}>{groupNameOf(g)}</span>
-            <span className="block text-[12.5px] text-black/50 dark:text-white/50 tabular">{meta.join(' · ')}</span>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-black/50 dark:text-white/50 tabular">{meta.join(' · ')}{goesTo(g.into)}</span>
             {!allDone && bar(pct, false, failedN > 0 && !live, heldN > 0 && !live)}
           </span>
           <div className="col-start-2 sm:col-start-auto flex items-center gap-1.5 text-[13px] text-black/55 dark:text-white/55">
@@ -1723,7 +1733,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                     </div>
                     <span className="flex flex-col gap-0.5 min-w-0">
                       <span className="text-[14px] lg:text-[14.5px] leading-snug line-clamp-2 [overflow-wrap:anywhere] lg:line-clamp-none lg:truncate" title={nameOf(item)}>{nameOf(item)}</span>
-                      <span className="text-[12.5px] text-black/50 dark:text-white/50">{formatBytes(item.file.size)} · {item.secure ?? secureEnabled ? 'Secure' : 'Standard'}</span>
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-[12.5px] text-black/50 dark:text-white/50"><span className="whitespace-nowrap">{formatBytes(item.file.size)} · {item.secure ?? secureEnabled ? 'Secure' : 'Standard'}</span>{goesTo(destOf(item))}</span>
                     </span>
                     <div className="col-start-2 col-end-4 lg:col-auto h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${nameOf(item)} progress`}>
                       <motion.div className={`h-full rounded-full ${item.status === 'error' ? 'bg-danger' : item.held ? 'bg-black/30 dark:bg-white/30' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
@@ -1731,9 +1741,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
                     </div>
                     <span className="col-start-2 col-end-4 lg:col-auto min-w-0 text-[12.5px] lg:text-[13px] text-black/55 dark:text-white/55 tabular lg:whitespace-nowrap lg:min-w-[220px]">
                       {item.status === 'done' ? (
-                        <span className="inline-flex items-center gap-2 text-black dark:text-white">
+                        <span className="inline-flex flex-wrap items-center gap-2 text-black dark:text-white">
                           <StatusMark size={18} status="done"
-                      color="#a095cc" doneColor="#82b495" /> {item.dup?.outcome === 'instant' ? <span className="inline-flex items-center gap-1.5"><Zap size={14} aria-hidden="true" />Added instantly</span> : item.uploadDurationMs ? `Uploaded in ${formatDuration(item.uploadDurationMs)}` : 'Uploaded'}
+                      color="#a095cc" doneColor="#82b495" /> {item.dup?.outcome === 'instant' ? <span className="inline-flex items-center gap-1.5"><Zap size={14} aria-hidden="true" />Added instantly</span> : <span className="inline-flex min-w-0" title={item.uploadDurationMs ? `Took ${formatDuration(item.uploadDurationMs)}` : undefined}>Uploaded{user && <>&nbsp;to <span className="truncate max-w-[7rem] lg:max-w-[9rem] ml-1">{targetName(destOf(item))}</span></>}</span>}
                           {item.slug && <>
                             <span className="text-black/40 dark:text-white/40">·</span>
                             {/* A bare link to an encrypted file opens nothing: Share explains and sets its passphrase. */}
