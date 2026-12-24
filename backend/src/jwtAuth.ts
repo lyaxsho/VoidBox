@@ -20,8 +20,8 @@ export interface JwtPayload {
   /** Only present in tokens issued before 2026-12-10. /auth/me swaps those for clean tokens. */
   session?: string;
   channel_id?: number;
-  /** 'download' = short-lived token that may only be used in a download URL. */
-  scope?: 'download';
+  /** Tokens for URLs, 12 h: 'download' reads file bytes, 'thumb' only thumbnails. Never a login. */
+  scope?: 'download' | 'thumb';
 }
 
 export function buildJwtPayload(
@@ -47,6 +47,20 @@ export function signToken(payload: JwtPayload): string {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: '30d' });
 }
 
+/**
+ * Where a token in the URL counts, and only for GET and HEAD: the routes a browser opens by address
+ * (<img>, <video>, a download). Everywhere else a request needs the Authorization header.
+ */
+const URL_TOKEN_ROUTES: Record<NonNullable<JwtPayload['scope']>, RegExp> = {
+  download: /^\/api\/(download\/[^/]+|(enc-)?thumb\/[^/]+|video-preview\/[^/]+(\/status)?|media\/[^/]+\/stream|folders\/[^/]+\/zip|zip\/[^/]+)\/?$/i,
+  thumb: /^\/api\/(enc-)?thumb\/[^/]+\/?$/i,
+};
+export function urlTokenAllowed(scope: unknown, method: string | undefined, url: string | undefined): boolean {
+  if (method !== 'GET' && method !== 'HEAD') return false;
+  const routes = scope === 'download' || scope === 'thumb' ? URL_TOKEN_ROUTES[scope] : null;
+  return !!routes && routes.test((url ?? '').split('?')[0]);
+}
+
 export function extractAuth(req: Request): JwtPayload | null {
   let token: string | undefined;
   const authHeader = req.headers.authorization;
@@ -61,9 +75,9 @@ export function extractAuth(req: Request): JwtPayload | null {
   if (!token) return null;
   try {
     const payload = jwt.verify(token, JWT_SECRET) as JwtPayload;
-    // URLs get copied, shared and logged, so a token in the URL must be a download-only token,
-    // and a download-only token must never work as a login.
-    if (fromQuery !== (payload.scope === 'download')) return null;
+    // URLs get copied, shared and logged: a token there must be one made for URLs, and only opens
+    // the routes above. In the header, only a login counts.
+    if (fromQuery ? !urlTokenAllowed(payload.scope, req.method, req.originalUrl) : payload.scope) return null;
     return payload;
   } catch {
     return null;
@@ -73,6 +87,10 @@ export function extractAuth(req: Request): JwtPayload | null {
 /** Download-only token for <video src>, <img src> and file links. Read access only, 12 h. */
 export function signDownloadToken(userId: string): string {
   return jwt.sign({ id: userId, scope: 'download' }, JWT_SECRET, { expiresIn: '12h' });
+}
+/** For the many thumbnail addresses on a page: opens pictures of drops, never the drops. */
+export function signThumbToken(userId: string): string {
+  return jwt.sign({ id: userId, scope: 'thumb' }, JWT_SECRET, { expiresIn: '12h' });
 }
 
 export function userResponse(user: IUser, extra?: { channel_id?: number }) {
@@ -93,6 +111,7 @@ export function userResponse(user: IUser, extra?: { channel_id?: number }) {
     folders: user.folders || [],
     created_at: user.created_at,
     download_token: signDownloadToken(String(user._id)),
+    thumb_token: signThumbToken(String(user._id)),
   };
 }
 
