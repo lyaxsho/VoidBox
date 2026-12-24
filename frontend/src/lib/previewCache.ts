@@ -96,7 +96,7 @@ export async function getCachedNoteContent(slug: string): Promise<string> {
     if (entries.has(slug) && wanted()) setEntry(noteContentCache, slug, text);
     return text;
   }
-  const res = await fetch(`${BASE_URL}/note-content/${slug}`, { headers: authHeaders() });
+  const res = await fetch(`${BASE_URL}/note-content/${encodeURIComponent(slug)}`, { headers: authHeaders() });
   if (!res.ok) throw new Error('Could not load note');
   const text = await res.text();
   if (wanted()) setEntry(noteContentCache, slug, text);
@@ -108,7 +108,7 @@ export async function getCachedZipList(slug: string): Promise<string[]> {
   if (hit) return hit;
   if (entries.has(slug)) throw new Error('Encrypted: only the browser can read it');
   const wanted = stillWanted(slug);
-  const res = await fetch(`${BASE_URL}/zip-list/${slug}`, { headers: authHeaders() });
+  const res = await fetch(`${BASE_URL}/zip-list/${encodeURIComponent(slug)}`, { headers: authHeaders() });
   const data = await res.json();
   const files: string[] = data.files || [];
   if (wanted()) setEntry(zipListCache, slug, files);

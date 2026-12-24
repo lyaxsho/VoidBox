@@ -296,7 +296,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
           active = false;
           // Refresh fileInfo to get tg_upload_status=done from server
           const slug = (file as any).slug || file.id;
-          fetch(`${BASE_URL}/file/${slug}`, { headers: authHeader() })
+          fetch(`${BASE_URL}/file/${encodeURIComponent(slug)}`, { headers: authHeader() })
             .then(r => {
               if (!r.ok) throw new Error(`Server responded with ${r.status}`);
               return r.json();

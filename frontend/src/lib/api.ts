@@ -321,7 +321,7 @@ export class NoAccessError extends Error {
 }
 
 export async function getFileInfo(slug: string) {
-  const res = await fetch(`${BASE_URL}/file/${slug}`, { headers: authHeader() });
+  const res = await fetch(`${BASE_URL}/file/${encodeURIComponent(slug)}`, { headers: authHeader() });
   if (res.status === 401 || res.status === 403) {
     const body = await res.json().catch(() => ({}));
     if (body.code === 'no_access') throw new NoAccessError(Boolean(body.signed_in));
@@ -361,7 +361,7 @@ export function getDownloadUrl(slug: string, opts: { preview?: boolean } = {}) {
   if (token) params.set('token', token);
   if (opts.preview) params.set('preview', '1');
   const q = params.toString();
-  return `${BASE_URL}/download/${slug}${q ? `?${q}` : ''}`;
+  return `${BASE_URL}/download/${encodeURIComponent(slug)}${q ? `?${q}` : ''}`;
 }
 
 export async function flagFile({ slug, file_id, reason }: { slug?: string; file_id?: string; reason: string }) {
