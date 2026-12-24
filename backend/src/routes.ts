@@ -934,7 +934,7 @@ router.get('/video-preview/:slug', async (req, res) => {
     const file = previewFile(access.file.slug);
     if (!file) return res.status(404).json({ error: 'Not ready yet.' });
     res.setHeader('Content-Disposition', 'inline');
-    res.setHeader('Cache-Control', access.file.storage_mode === 'secure' ? 'private, max-age=3600' : 'public, max-age=3600');
+    res.setHeader('Cache-Control', 'private, max-age=3600'); // who may open it can change
     res.sendFile(file, { headers: { 'Content-Type': 'video/mp4' } });
   } catch (err: any) {
     console.error('[video-preview] serve error:', err?.message || err);
