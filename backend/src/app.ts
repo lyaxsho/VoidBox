@@ -33,6 +33,7 @@ import remoteUploadRouter from './remoteUpload.js';
 import { trackDownload, downloadProgress, transferPollLimiter } from './downloadProgress.js';
 import { standardUploadQueue } from './uploadQueue.js';
 import { MAX_UPLOAD_BYTES } from './telegramPool.js';
+import { allowedOrigins } from './origins.js';
 
 const isDev = process.env.NODE_ENV !== 'production';
 const app = express();
@@ -44,12 +45,10 @@ app.set('query parser', 'simple');
 app.disable('x-powered-by');
 app.use((_req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
 
-const allowedOrigins = process.env.FRONTEND_URL
-  ? process.env.FRONTEND_URL.split(',').map(s => s.trim())
-  : ['http://localhost:5173', 'http://localhost:4173'];
+const origins = allowedOrigins(process.env.FRONTEND_URL);
 app.use(cors({
   origin: (origin, cb) => {
-    if (!origin || allowedOrigins.some(o => origin.startsWith(o))) return cb(null, true);
+    if (!origin || origins.has(origin)) return cb(null, true);
     cb(new Error(`CORS: origin ${origin} not allowed`));
   },
   credentials: true,
