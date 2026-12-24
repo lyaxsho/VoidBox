@@ -7,6 +7,7 @@ import { uploadNote } from '../lib/api';
 import { readDraft, sealedKey, writeDraft } from '../lib/noteDraft';
 import { useFolders } from '../lib/folders';
 import { engine, requireVault, useVault } from '../lib/vault';
+import { guardSignOut, type UnsavedNote } from '../lib/signOutGuard';
 import { EXPIRY_PRESETS as presets, EXPIRY_WORDS, getMinDateTimeString } from '../lib/expiryUtils';
 
 interface TextDropPageProps {
@@ -127,6 +128,22 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
     return () => clearTimeout(timer);
   }, [title, content, showExpiryInput, selectedPreset, customExpiryDate, folderId, folder?.id, encrypted, user?.id]);
 
+  // Signing out with a note for an encrypted folder: sealed if that still works, else they are asked first.
+  const beforeSignOut = useRef<() => Promise<UnsavedNote | null>>(async () => null);
+  beforeSignOut.current = async () => {
+    if (!user || !encrypted || !folder || savedRef.current || empty || sealedText.current === JSON.stringify([title, content])) return null;
+    if (draftRead.current) {
+      const draft: Draft = { title, content, showExpiry: showExpiryInput, preset: selectedPreset, custom: customExpiryDate };
+      const value = vaultStatus === 'open' && await Promise.race([engine().then((v) => v.sealDraft(JSON.stringify(draft))).catch(() => null), new Promise<null>((r) => setTimeout(r, 3000, null))]);
+      try { if (value) { localStorage.setItem(sealedKey(user.id), JSON.stringify(value)); return null; } } catch { /* full or blocked */ }
+    }
+    return {
+      title: title.trim(), text: [title, content].filter((t) => t.trim()).join('\n\n'), folder: folder.name, locked: vaultStatus !== 'open',
+      save: async () => (await requireVault() ? handleSave(true) : null),
+    };
+  };
+  useEffect(() => guardSignOut(() => beforeSignOut.current()), []);
+
   const handlePresetClick = (presetValue: string) => {
     setSelectedPreset(presetValue as any);
     if (presetValue === 'custom') {
@@ -145,12 +162,13 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
     ta.style.height = `${Math.max(ta.scrollHeight, 140)}px`;
   }, [content]);
 
-  const handleSave = async () => {
+  /** Says what went wrong, or '' once it is saved. `any`: a title alone will do. */
+  const handleSave = async (any = false): Promise<string> => {
     if (!user && triggerLoginModal) {
       triggerLoginModal();
-      return;
+      return '';
     }
-    if (content.trim()) {
+    if (content.trim() || (any && title.trim())) {
       setSaving(true);
       savingRef.current = true;
       setSaveError('');
@@ -199,15 +217,19 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
         setCustomExpiryDate('');
         setSaving(false);
         onSaved(home?.id ?? null);
+        return '';
       } catch (err) {
         const reason = String((err as Error)?.message || '');
-        setSaveError(err instanceof NotSaved || (err as any)?.code ? reason
+        const why = err instanceof NotSaved || (err as any)?.code ? reason
           : !navigator.onLine || /failed to fetch|network/i.test(reason)
           ? 'You’re offline, so the note wasn’t saved. It’s kept on this device: try again when you’re back online.'
-          : 'The server couldn’t save your note right now. Your text is kept on this device: try again in a moment.');
+          : 'The server couldn’t save your note right now. Your text is kept on this device: try again in a moment.';
+        setSaveError(why);
         setSaving(false);
+        return why;
       } finally { savingRef.current = false; release?.(); }
     }
+    return '';
   };
 
   const panel = 'rounded-[22px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]';
@@ -298,7 +320,7 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
 
             {/* Phones/tablets: the Save action floats above the fixed bottom nav (or the keyboard while typing). */}
             <div onMouseDown={(e) => e.preventDefault() /* keeps the text focused: losing it moves this bar, and the tap would miss */} className="flex flex-col gap-2 max-lg:fixed max-lg:inset-x-4 max-lg:z-30 max-lg:bottom-[calc(env(safe-area-inset-bottom)+84px)] [html.vb-typing_&]:max-lg:bottom-[calc(env(safe-area-inset-bottom)+12px)] max-lg:rounded-[30px] max-lg:p-1.5 max-lg:bg-white/80 max-lg:dark:bg-black/70 max-lg:backdrop-blur-xl max-lg:shadow-[0_10px_30px_-12px_rgba(0,0,0,0.35)]">
-              <PrimaryAction type="button" onClick={handleSave} disabled={!content.trim() || saving} className="w-full"
+              <PrimaryAction type="button" onClick={() => void handleSave()} disabled={!content.trim() || saving} className="w-full"
                 style={theme === 'light' ? (!content.trim() || saving
                   ? { background: '#ececf0', color: 'rgba(0,0,0,0.42)', boxShadow: 'none', opacity: 1 }
                   : { background: 'linear-gradient(180deg,#7a6be6 0%,#5646c9 100%)', color: '#fff' }) : undefined}>

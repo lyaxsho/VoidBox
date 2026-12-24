@@ -55,6 +55,8 @@ import { useFolders, createFolder, refreshFolders, getUploadFolder } from './lib
 import { folderErrorMessage, isLive } from './lib/folderCopy';
 import { runAt } from './lib/runAt';
 import Modal from './components/Modal';
+import { unsavedNote, type UnsavedNote } from './lib/signOutGuard';
+const SignOutDialog = lazy(() => import('./components/SignOutDialog'));
 
 const PoliciesPage = lazy(() => import('./components/PoliciesPage'));
 const IntoTheVoid = lazy(() => import('./landing/IntoTheVoid'));
@@ -213,9 +215,9 @@ function App() {
     signIn,
     requestMagicLink,
     verifyEmailCode,
+    finishSignup,
     setSecureUpload,
     unlinkTelegram,
-    finishSignup,
     sendLinkCode,
     verifyLinkCode,
     verifyLink2FA,
@@ -376,25 +378,31 @@ function App() {
   const visit = seen.current.visit;
 
   // Lists, folders and caches forget by themselves when an account is left (lib/account.ts).
-  const handleSignOut = async () => {
+  // Every way out asks first when a note would be lost; `go` is the way that was taken.
+  const [leaving, setLeaving] = useState<{ note: UnsavedNote; go: () => Promise<void> } | null>(null);
+  const leave = useCallback(async (go: () => Promise<void>) => {
+    const note = await unsavedNote();
+    if (note) { setProfileOpen(false); setLeaving({ note, go }); } else await go();
+  }, []);
+  const handleSignOut = () => leave(async () => {
     await signOut();
     navigate('/');
-  };
+  });
   useEffect(() => onLeaveAccount(() => {
-    setPendingDropFiles(null); setSelectedFile(undefined); setProfileOpen(false); setShowLinkTelegram(false); setLinkWaiting(undefined); setNewFolderOpen(false);
+    setPendingDropFiles(null); setSelectedFile(undefined); setProfileOpen(false); setLeaving(null); setShowLinkTelegram(false); setLinkWaiting(undefined); setNewFolderOpen(false);
   }), []);
 
   const handleLoginSuccess = () => setShowLoginModal(false);
 
   // A restricted drop's "Sign in" / "Switch account" (FilePreviewPage) opens the sign-in modal in place.
   useEffect(() => {
-    const open = async (e: Event) => {
-      if ((e as CustomEvent<{ switchAccount?: boolean }>).detail?.switchAccount) { await signOut(); }
-      setShowLoginModal(true);
+    const open = (e: Event) => {
+      if ((e as CustomEvent<{ switchAccount?: boolean }>).detail?.switchAccount) void leave(async () => { await signOut(); setShowLoginModal(true); });
+      else setShowLoginModal(true);
     };
     window.addEventListener('vb-open-login', open);
     return () => window.removeEventListener('vb-open-login', open);
-  }, [signOut]);
+  }, [signOut, leave]);
 
   // Signing out or switching account forgets the encryption key.
   useEffect(() => resetVault, [user?.id]);
@@ -826,6 +834,7 @@ function App() {
           </>
         } />
       </Routes>
+      {user && leaving && <Suspense fallback={null}><SignOutDialog note={leaving.note} onClose={() => setLeaving(null)} onSignOut={() => { setLeaving(null); void leaving.go(); }} /></Suspense>}
       {user && <EncryptionDialogHost key={`encryption:${user.id}`} />}
       {user && <ShareHost key={`share:${user.id}`} onChanged={(slug, state) => setUserFiles(files.map((f) => (f.slug || f.id) === slug
         ? { ...f, access: state.access, shared_count: state.people.length } : f))} />}
