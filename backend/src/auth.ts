@@ -343,8 +343,9 @@ router.patch('/secure-upload', async (req, res) => {
 
 class LinkRefused extends Error {}
 
-/** A client that just signed in to Telegram: make that account this user's linked one. Closes the client. */
-async function finishLink(client: TelegramClient, userAuth: any, userId: string) {
+/** A client that just signed in to Telegram: make that account the linked one of the login that asked, which goes on. Closes the client. */
+async function finishLink(client: TelegramClient, userAuth: any, auth: JwtPayload) {
+  const userId = auth.id;
   try {
     const telegramId =
       typeof userAuth.id === 'bigint' ? Number(userAuth.id) : Number(userAuth.id);
@@ -404,7 +405,7 @@ async function finishLink(client: TelegramClient, userAuth: any, userId: string)
     );
 
     const user = await User.findById(userId);
-    const linked = await issueTokenForUser(user!, sessionStr);
+    const linked = await issueTokenForUser(user!, sessionStr, auth);
     // Uploads that were waiting for this go on without being sent again.
     if (user!.secure_push_pause) resumeSecurePushes(userId).catch((err) => console.error('[link-telegram] resume failed:', err?.message));
     return linked;
@@ -543,7 +544,7 @@ router.post('/link-telegram/verify', async (req, res) => {
       return res.status(400).json({ error: 'Telegram verification failed' });
     }
 
-    res.json(await finishLink(client, userAuth, auth.id));
+    res.json(await finishLink(client, userAuth, auth));
   } catch (err: any) {
     if (err instanceof LinkRefused) return res.status(409).json({ error: err.message });
     console.error('link verify error:', err);
@@ -586,7 +587,7 @@ router.post('/link-telegram/qr/wait', async (req, res) => {
       else if (now.state === 'password') return res.json({ state: 'password', tempToken: linkTempToken(now.session, auth.id) });
       else if (!qrLinks.has(key)) {
         finishQr(auth.id, id);
-        const link = finishLink(now.client, now.user, auth.id);
+        const link = finishLink(now.client, now.user, auth);
         link.catch(() => {}); // reported to the next question
         qrLinks.set(key, link);
         setTimeout(() => qrLinks.delete(key), 2 * 60_000).unref();
