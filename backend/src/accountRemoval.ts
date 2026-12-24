@@ -11,6 +11,7 @@ import mongoose from 'mongoose';
 import { User, UserFile } from './models.js';
 import { ApiToken } from './apiTokens.js';
 import { Folder } from './folders.js';
+import { IdempotencyRecord } from './idempotency.js';
 import { PlaybackPosition } from './mediaLibrary.js';
 import { SavedSearch } from './organize.js';
 import { ShareLink } from './shareLinkModel.js';
@@ -50,6 +51,7 @@ async function clearAccount(userId: string) {
     SavedSearch.deleteMany({ user_id: userId }),
     PlaybackPosition.deleteMany({ user_id: userId }),
     mongoose.model('TgSync').deleteMany({ user_id: userId }),
+    IdempotencyRecord.deleteMany({ who: userId }),
     Vault.deleteOne({ _id: userId }),
   ]);
 }
