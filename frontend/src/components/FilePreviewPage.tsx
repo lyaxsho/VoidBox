@@ -12,7 +12,7 @@ import { FileItem, PageType } from '../types';
 import PreviewSkeleton from './PreviewSkeleton';
 import { AccessLine, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
 import { startDownload, useTransfers } from '../lib/transfers';
-import { getDownloadUrl, trackDownloadProgress, shareOrCopy, BASE_URL, getActiveDownload, unsubscribeDownloadProgress, authHeader, NoAccessError, type ShareAccess } from '../lib/api';
+import { getDownloadUrl, shareOrCopy, BASE_URL, authHeader, NoAccessError, type ShareAccess } from '../lib/api';
 import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl, fileInfoIsNew, refreshFileInfo } from '../lib/previewCache';
 import { useToast } from './Toast';
 import EncryptedGate from './EncryptedGate';
@@ -437,45 +437,6 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     window.addEventListener('online', retry);
     return () => window.removeEventListener('online', retry);
   }, [offline]);
-
-  // ── Sync with active download progress on mount / file change ─────────────────────────────
-  useEffect(() => {
-    const slug = (file as any).slug || file.id;
-    const active = getActiveDownload(slug);
-    
-    let activeSync = true;
-    const onProgress = (pct: number) => {
-      if (activeSync) {
-        setDownloadProgress(pct);
-      }
-    };
-    
-    if (active) {
-      setDownloading(true);
-      setDownloadProgress(active.progress);
-      
-      trackDownloadProgress(slug, onProgress)
-        .then(() => {
-          if (activeSync) {
-            setDownloading(false);
-            setDownloadProgress(0);
-          }
-        })
-        .catch((err) => {
-          if (activeSync) {
-            const msg = err instanceof Error ? err.message : 'Download failed';
-            alert(msg);
-            setDownloading(false);
-            setDownloadProgress(0);
-          }
-        });
-    }
-
-    return () => {
-      activeSync = false;
-      unsubscribeDownloadProgress(slug, onProgress);
-    };
-  }, [file]);
 
   useEffect(() => {
     setPreviewFailed(false);
