@@ -1,21 +1,32 @@
 import { Resend } from 'resend';
+import { LOCAL_DEV } from './mode.js';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 const FROM = process.env.EMAIL_FROM || 'VoidBox <noreply@voidbox.app>';
 const APP_URL = (process.env.APP_URL || 'http://localhost:5173').replace(/\/$/, '');
 
-export async function sendEmailCode(to: string, code: string, purpose: 'verify' | 'signin'): Promise<void> {
+/** Whether a mail can go out. In local development without a key it is printed to the log instead. */
+export const canEmail = Boolean(resend) || LOCAL_DEV;
+
+type Mail = { from: string; to: string; subject: string; html: string; replyTo?: string };
+/** `instead` is what the log says in local development. Codes and links never reach a server's log. */
+async function send(mail: Mail, instead: string) {
   if (!resend) {
-    console.log(`[email] RESEND_API_KEY not set — ${purpose} code for ${to}: ${code}`);
+    if (!LOCAL_DEV) throw new Error('RESEND_API_KEY is not set, so no email can be sent');
+    console.log(`[email] RESEND_API_KEY not set — ${instead}`);
     return;
   }
+  const { error } = await resend.emails.send(mail);
+  if (error) throw new Error(`Resend: ${error.name}: ${error.message}`);
+}
 
-  await resend.emails.send({
+export async function sendEmailCode(to: string, code: string, purpose: 'verify' | 'signin'): Promise<void> {
+  await send({
     from: FROM,
     to,
     subject: purpose === 'verify' ? `${code} is your VoidBox verification code` : `${code} is your VoidBox sign-in code`,
     html: codeEmailHtml(code, to, purpose),
-  });
+  }, `${purpose} code for ${to}: ${code}`);
 }
 
 function codeEmailHtml(code: string, email: string, purpose: 'verify' | 'signin'): string {
@@ -146,17 +157,12 @@ function verifyEmailHtml(link: string, email: string): string {
 export async function sendPasswordResetEmail(to: string, token: string): Promise<void> {
   const link = `${APP_URL}/change-password?token=${token}`;
 
-  if (!resend) {
-    console.log(`[email] RESEND_API_KEY not set — password reset link for ${to}: ${link}`);
-    return;
-  }
-
-  await resend.emails.send({
+  await send({
     from: FROM,
     to,
     subject: 'Reset your VoidBox password',
     html: passwordResetEmailHtml(link, to),
-  });
+  }, `password reset link for ${to}: ${link}`);
 }
 
 function passwordResetEmailHtml(link: string, email: string): string {
@@ -180,10 +186,6 @@ const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => ({ '&': '&a
 export async function sendShareInvite(to: string, opts: { fromName: string; fromEmail: string; fileName: string; slug: string; hasAccount?: boolean; message?: string; until?: Date | null }): Promise<void> {
   const link = `${APP_URL}/file/${encodeURIComponent(opts.slug)}`;
   const from = opts.fromName && opts.fromName !== opts.fromEmail ? `${opts.fromName} (${opts.fromEmail})` : opts.fromEmail;
-  if (!resend) {
-    console.log(`[email] RESEND_API_KEY not set — share invite for ${to} from ${opts.fromEmail}: ${link}`);
-    return;
-  }
   const who = escapeHtml(from);
   const name = escapeHtml(opts.fileName);
   const html = verifyEmailHtml(link, to)
@@ -199,11 +201,11 @@ export async function sendShareInvite(to: string, opts: { fromName: string; from
     .replace(/Verify email &rarr;/, 'Open the file &rarr;')
     .replace("If you didn't create a VoidBox account, you can safely ignore this email.",
       "You got this because someone shared a file with this address. If you don't know them, you can ignore this email.");
-  await resend.emails.send({
+  await send({
     from: FROM,
     to,
     replyTo: opts.fromEmail,
     subject: `${opts.fromName || opts.fromEmail} shared "${opts.fileName.slice(0, 80)}" with you on VoidBox`,
     html,
-  });
+  }, `share invite for ${to} from ${opts.fromEmail}: ${link}`);
 }

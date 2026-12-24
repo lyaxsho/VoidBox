@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
@@ -18,14 +18,16 @@ import {
 import { openDriveChannel, withChannelLock } from './channelRecovery.js';
 import { resumeSecurePushes } from './telegramPush.js';
 import { cancelQr, finishQr, startQr, waitQr } from './telegramQr.js';
-import { sendEmailCode, sendPasswordResetEmail } from './email.js';
+import { canEmail, sendEmailCode, sendPasswordResetEmail } from './email.js';
+import { LOCAL_DEV } from './mode.js';
 
 const router = Router();
 
 const TG_API_ID = parseInt(process.env.TG_API_ID || '0', 10);
 const TG_API_HASH = process.env.TG_API_HASH || '';
-const REQUIRE_EMAIL_VERIFICATION =
-  process.env.REQUIRE_EMAIL_VERIFICATION === 'true';
+/** Only local development can switch it off. */
+const REQUIRE_EMAIL_VERIFICATION = !(LOCAL_DEV && process.env.REQUIRE_EMAIL_VERIFICATION === 'false');
+if (!canEmail) console.warn('WARNING: RESEND_API_KEY is not set — sign-up, sign-in codes and password resets will not work');
 
 if (!TG_API_ID || !TG_API_HASH) {
   console.warn('WARNING: TG_API_ID or TG_API_HASH not set — Secure Upload / Telegram link will not work');
@@ -114,6 +116,12 @@ async function issueEmailCode(user: IUser, purpose: 'verify' | 'signin') {
   }
 }
 
+/** Answers every address the same way when this server has no way to send mail. */
+const needsEmail: RequestHandler = (_req, res, next) => {
+  if (canEmail) return next();
+  res.status(503).json({ error: "This server can't send email right now. Please try again later.", code: 'email_unavailable' });
+};
+
 router.post('/check-email', async (req, res) => {
   try {
     const { email } = req.body;
@@ -126,7 +134,7 @@ router.post('/check-email', async (req, res) => {
   }
 });
 
-router.post('/resend-verification', async (req, res) => {
+router.post('/resend-verification', needsEmail, async (req, res) => {
   try {
     const { email } = req.body;
     if (!email) return res.status(400).json({ error: 'Email required' });
@@ -152,6 +160,10 @@ router.post('/signup', async (req, res) => {
     }
     if (String(password).length < 8) {
       return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    }
+
+    if (REQUIRE_EMAIL_VERIFICATION && !canEmail) {
+      return res.status(503).json({ error: "New accounts need an emailed code, and this server can't send email right now. Please try again later.", code: 'email_unavailable' });
     }
 
     const normalizedEmail = String(email).toLowerCase().trim();
@@ -222,7 +234,7 @@ router.post('/login', async (req, res) => {
 
 // Email code sign-in (route name kept for older clients): mails a 6-digit code,
 // which POST /email-code/verify exchanges for a JWT.
-router.post('/magic-link/request', async (req, res) => {
+router.post('/magic-link/request', needsEmail, async (req, res) => {
   try {
     const { email } = req.body;
     if (!email) return res.status(400).json({ error: 'Email required' });
@@ -780,7 +792,7 @@ router.patch('/change-name', async (req, res) => {
 });
 
 // POST /auth/request-password-change — send link to verify password change
-router.post('/request-password-change', async (req, res) => {
+router.post('/request-password-change', needsEmail, async (req, res) => {
   try {
     const auth = extractAuth(req);
     if (!auth) return res.status(401).json({ error: 'Authentication required' });

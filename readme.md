@@ -89,7 +89,7 @@ graph TB
 ### 🔐 Authentication
 *   **Email & Password:** `bcrypt` password hashing and JWT sessions.
 *   **Email Code Sign-In:** Request a 6-digit code by email (valid 10 minutes) and sign in without a password. Attempts are rate-limited.
-*   **Email Verification:** With `REQUIRE_EMAIL_VERIFICATION=true`, new accounts confirm their address with an emailed code.
+*   **Email Verification:** New accounts confirm their address with an emailed code.
 *   **Telegram MTProto Link:** Link a Telegram account with an OTP code and optional 2FA password to use Secure mode. The session is stored on the user's MongoDB record, not in the JWT.
 *   **Password Reset:** Emailed 15-minute reset links and a change-password page.
 
@@ -273,7 +273,7 @@ stateDiagram-v2
 
     state RegisterAccount {
         [*] --> SignupPost: POST /api/auth/signup
-        SignupPost --> SendCode: REQUIRE_EMAIL_VERIFICATION = true
+        SignupPost --> SendCode
         SendCode --> EnterCode: User enters 6-digit code
         EnterCode --> VerifiedSession: POST /api/auth/email-code/verify -> JWT
     }
@@ -357,8 +357,8 @@ The backend loads a root `.env` first, then `backend/.env`, which wins. Start fr
 | `VOIDBOX_LOCAL_DEV` | no | `1` only on your own computer: relaxed request limits, a built-in `JWT_SECRET`, optional email verification, codes printed to the log. Ignored with `NODE_ENV=production` |
 | `FRONTEND_URL` | no | Allowed CORS origins, comma-separated (default: localhost:5173 and :4173) |
 | `APP_URL` | no | Frontend URL used in email links |
-| `RESEND_API_KEY`, `EMAIL_FROM` | no | Email sending (Resend) |
-| `REQUIRE_EMAIL_VERIFICATION` | no | `true` to require a verified email |
+| `RESEND_API_KEY`, `EMAIL_FROM` | on a server | Email sending (Resend). Without it sign-up, sign-in codes and password resets are refused; local development prints the mail to the log |
+| `REQUIRE_EMAIL_VERIFICATION` | no | New accounts always confirm their email with a code. `false` turns that off, only with `VOIDBOX_LOCAL_DEV` |
 | `TEMP_TOKEN_SECRET` | no | Separate secret for short-lived link tokens (derived from `JWT_SECRET` if unset) |
 | `ADMIN_SECRET` | no | Optional secret for the admin login check |
 | `UPLOAD_TEMP_DIR` | no | Temp uploads, resumable sessions, media cache (default: OS temp dir) |
