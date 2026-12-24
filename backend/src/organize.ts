@@ -14,6 +14,7 @@ import { File, FileChunk, UserFile } from './models.js';
 import { extractAuth } from './jwtAuth.js';
 import { PLAIN_IN_VAULT } from './vault.js';
 import { Folder, FOLDER_COLORS, FOLDER_ICONS, cleanFolderName, freeName, nameKey, newFolderId, resolveFolderTarget } from './folders.js';
+import { COPIES, IMPORT } from './limits.js';
 
 const router = Router();
 
@@ -119,6 +120,10 @@ router.post('/mydrops/:slug/copy', safe(async (req, res) => {
     ref = fresh?.storage_ref ?? (await File.findById(file._id).select('storage_ref').lean())?.storage_ref ?? file.slug;
   }
 
+  if (await File.countDocuments({ storage_ref: ref }) > COPIES.perFile || await UserFile.countDocuments({ user_id: auth.id }) >= COPIES.dropsPerUser) {
+    return res.status(409).json({ error: 'You have too many copies already. Delete some first.', code: 'limit' });
+  }
+
   const slug = crypto.randomBytes(12).toString('base64url');
   const chunks = file.is_chunked ? await FileChunk.find({ file_slug: file.slug }).lean() : [];
   if (file.is_chunked && chunks.length === 0) return res.status(409).json({ error: 'This file has no stored parts.', code: 'not_stored' });
@@ -197,6 +202,12 @@ router.post('/saved-searches', safe(async (req, res) => {
   if ((await SavedSearch.countDocuments({ user_id: auth.id })) >= MAX_SAVED_SEARCHES) return res.status(409).json({ error: `You can keep up to ${MAX_SAVED_SEARCHES} saved searches.`, code: 'limit' });
   if (await SavedSearch.findOne({ user_id: auth.id, name_key: nameKey(name) }).lean()) return res.status(409).json({ error: `A saved search named "${name}" already exists.`, code: 'exists' });
   const s = await SavedSearch.create({ _id: `ss_${crypto.randomUUID()}`, user_id: auth.id, name, name_key: nameKey(name), query: cleanQuery(req.body?.query) });
+  // Several at the same moment all passed the count above: only the first ones stay.
+  const kept = await SavedSearch.find({ user_id: auth.id }).sort({ created_at: 1, _id: 1 }).limit(MAX_SAVED_SEARCHES).select('_id').lean();
+  if (!kept.some((k) => k._id === s._id)) {
+    await SavedSearch.deleteOne({ _id: s._id });
+    return res.status(409).json({ error: `You can keep up to ${MAX_SAVED_SEARCHES} saved searches.`, code: 'limit' });
+  }
   res.status(201).json({ search: outSearch(s) });
 }));
 
@@ -257,18 +268,22 @@ router.post('/me/organisation/import', safe(async (req, res) => {
   if (!data || data.schema !== ORG_SCHEMA || data.version !== 1) return res.status(400).json({ error: 'This is not a VoidBox organisation file.', code: 'bad_file' });
   const clash = req.body?.clash === 'keep_both' ? 'keep_both' : 'merge';
   const dry = req.body?.dry_run === true;
-  const inFolders: ImportFolder[] = (Array.isArray(data.folders) ? data.folders : []).slice(0, 10_000)
+  const inFolders: ImportFolder[] = (Array.isArray(data.folders) ? data.folders : []).slice(0, IMPORT.folders)
     .filter((f: any) => f && typeof f.id === 'string' && typeof f.name === 'string');
-  const inDrops: any[] = (Array.isArray(data.drops) ? data.drops : []).slice(0, 50_000);
+  const inDrops: any[] = (Array.isArray(data.drops) ? data.drops : []).slice(0, IMPORT.drops);
   const inSearches: any[] = (Array.isArray(data.saved_searches) ? data.saved_searches : []).slice(0, 200);
 
-  // Folders: parents before children (depth order), mapped to existing or new ids.
+  // Folders: parents before children, level by level, mapped to existing or new ids. What is part of a
+  // loop, or deeper than folders go, is never reached and left out.
   const byId = new Map(inFolders.map((f) => [f.id, f]));
-  const depth = (f: ImportFolder, seen = new Set<string>()): number => {
-    if (!f.parent_id || !byId.has(f.parent_id) || seen.has(f.id)) return 0;
-    seen.add(f.id); return 1 + depth(byId.get(f.parent_id)!, seen);
-  };
-  const ordered = [...inFolders].sort((a, b) => depth(a) - depth(b));
+  const below = new Map<string, ImportFolder[]>();
+  let level: ImportFolder[] = [];
+  for (const f of byId.values()) {
+    if (!f.parent_id || !byId.has(f.parent_id)) level.push(f);
+    else { const l = below.get(f.parent_id); if (l) l.push(f); else below.set(f.parent_id, [f]); }
+  }
+  const ordered: ImportFolder[] = [];
+  for (let depth = 0; level.length && depth < IMPORT.depth; depth++) { ordered.push(...level); level = level.flatMap((f) => below.get(f.id) ?? []); }
   const map = new Map<string, string>();
   const counts = { folders: { in_file: inFolders.length, will_add: 0 }, saved_searches: { in_file: inSearches.length, will_add: 0 }, tags: { in_file: 0, will_add: 0 }, stars: { in_file: 0, will_add: 0 }, moved_into_folders: 0, skipped_drops: 0 };
   const existing = await Folder.find({ user_id: auth.id }).lean();
@@ -306,19 +321,29 @@ router.post('/me/organisation/import', safe(async (req, res) => {
     map.set(f.id, created._id); sim.set(`${parent ?? ''}\0${nameKey(finalName)}`, created._id);
   }
 
-  // Drops: stars, tags, folder (top-level drops only).
-  for (const d of inDrops) {
-    if (!d || typeof d !== 'object') continue;
-    let mine = typeof d.slug === 'string' ? await UserFile.findOne({ slug: d.slug, user_id: auth.id, trashed_at: null }).lean() : null;
-    if (!mine && typeof d.sha256 === 'string' && SHA.test(d.sha256) && Number.isSafeInteger(d.size)) {
-      mine = await UserFile.findOne({ user_id: auth.id, trashed_at: null, sha256: d.sha256, size: d.size }).sort({ created_at: 1 }).lean();
+  // Drops: stars, tags, folder (top-level drops only). Looked up together, not one by one.
+  const mineBySlug = new Map<string, any>(), mineByHash = new Map<string, any>();
+  const read = async (field: 'slug' | 'sha256', values: string[], add: (row: any) => void) => {
+    for (let i = 0; i < values.length; i += 1000) {
+      const rows = await UserFile.find({ user_id: auth.id, trashed_at: null, [field]: { $in: values.slice(i, i + 1000) } }).sort({ created_at: 1 })
+        .select('slug sha256 size starred tags folder_id enc').lean();
+      rows.forEach(add);
     }
+  };
+  const isObject = (d: any) => d && typeof d === 'object';
+  await read('slug', [...new Set<string>(inDrops.filter((d) => isObject(d) && typeof d.slug === 'string').map((d) => d.slug))], (r) => mineBySlug.set(r.slug, r));
+  await read('sha256', [...new Set<string>(inDrops.filter((d) => isObject(d) && !mineBySlug.has(d.slug) && typeof d.sha256 === 'string' && SHA.test(d.sha256)).map((d) => d.sha256))],
+    (r) => { const k = `${r.sha256}:${r.size}`; if (!mineByHash.has(k)) mineByHash.set(k, r); });
+  const changes: any[] = [];
+  for (const d of inDrops) {
+    if (!isObject(d)) continue;
+    const mine = mineBySlug.get(d.slug) ?? mineByHash.get(`${d.sha256}:${d.size}`);
     if (!mine) { counts.skipped_drops++; continue; }
     const set: Record<string, unknown> = {};
     if (d.starred === true) { counts.stars.in_file++; if (!mine.starred) { counts.stars.will_add++; set.starred = true; } }
     const tags: string[] = Array.isArray(d.tags) ? d.tags.filter((t: unknown) => typeof t === 'string').map((t: string) => t.trim().slice(0, 40)).filter(Boolean) : [];
     counts.tags.in_file += tags.length;
-    const have = new Set((mine.tags ?? []).map((t) => t.toLowerCase()));
+    const have = new Set((mine.tags ?? []).map((t: string) => t.toLowerCase()));
     const add = tags.filter((t) => !have.has(t.toLowerCase()));
     if (add.length) {
       const next = [...(mine.tags ?? []), ...add].slice(0, MAX_TAGS);
@@ -326,8 +351,11 @@ router.post('/me/organisation/import', safe(async (req, res) => {
       set.tags = next;
     }
     if (!mine.folder_id && typeof d.folder_id === 'string' && map.has(d.folder_id) && (mine.enc || !sealed.has(map.get(d.folder_id)!))) { counts.moved_into_folders++; set.folder_id = map.get(d.folder_id); }
-    if (!dry && Object.keys(set).length) await UserFile.updateOne({ _id: mine._id, user_id: auth.id }, { $set: set });
+    // The same drop can be listed twice: the second time it counts as it is after the first.
+    Object.assign(mine, set);
+    if (Object.keys(set).length) changes.push({ updateOne: { filter: { _id: mine._id, user_id: auth.id }, update: { $set: set } } });
   }
+  if (!dry) for (let i = 0; i < changes.length; i += 1000) await UserFile.bulkWrite(changes.slice(i, i + 1000));
 
   // Saved searches.
   const mineSearches = await SavedSearch.find({ user_id: auth.id }).lean();
