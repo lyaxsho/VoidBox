@@ -4,11 +4,12 @@
 // (/media/:slug/stream): picture copied or re-encoded live, chosen audio as stereo AAC, starting at `t`.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BASE_URL, getDownloadToken, authHeader } from '../lib/api';
+import { parseCues, shortText, SUBTITLE_BYTES, type Cue } from '../lib/subtitles';
+export type { Cue };
 
 export interface AudioTrack { n: number; codec: string; channels: number; language: string | null; title: string | null; playable: boolean; default: boolean }
 export interface SubtitleTrack { n: number; codec: string; language: string | null; title: string | null; text: boolean; default: boolean }
 export interface Tracks { duration: number; audio: AudioTrack[]; subtitles: SubtitleTrack[] }
-export interface Cue { start: number; end: number; text: string }
 
 const AUDIO_KEY = 'vb-player-audio';
 const SUBS_KEY = 'vb-player-subs';
@@ -30,26 +31,6 @@ export function trackName(t: { language: string | null; title: string | null; n:
     return t.language.toUpperCase();
   }
   return t.title || `${kind} ${t.n + 1}`;
-}
-
-/** WebVTT or SRT text → cues (times in seconds). Tags like <i> are stripped. */
-export function parseCues(text: string): Cue[] {
-  const time = (s: string) => {
-    const m = /(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})/.exec(s);
-    return m ? (Number(m[1] || 0) * 3600) + Number(m[2]) * 60 + Number(m[3]) + Number(m[4].padEnd(3, '0')) / 1000 : NaN;
-  };
-  const cues: Cue[] = [];
-  for (const block of text.replace(/\r/g, '').split(/\n{2,}/)) {
-    const lines = block.split('\n');
-    const at = lines.findIndex((l) => l.includes('-->'));
-    if (at < 0) continue;
-    const [a, b] = lines[at].split('-->');
-    const start = time(a);
-    const end = time(b);
-    const body = lines.slice(at + 1).join('\n').replace(/<[^>]+>/g, '').replace(/\{\\[^}]*\}/g, '').trim();
-    if (Number.isFinite(start) && Number.isFinite(end) && body) cues.push({ start, end, text: body });
-  }
-  return cues.sort((x, y) => x.start - y.start);
 }
 
 export type SubChoice = { kind: 'off' } | { kind: 'track'; n: number } | { kind: 'file'; name: string };
@@ -143,7 +124,10 @@ export function usePlayerEngine(slug: string, nativeSrc: string) {
           return;
         }
         if (!res.ok) { setSubProgress(null); setSubError('These subtitles can’t be shown.'); return; }
-        setCues(parseCues(await res.text()));
+        const text = await shortText(res, SUBTITLE_BYTES);
+        if (!live) return;
+        if (text === null) { setSubProgress(null); setSubError('These subtitles can’t be shown.'); return; }
+        setCues(parseCues(text));
         setSubProgress(null);
       } catch {
         if (live) { setSubProgress(null); setSubError('Couldn’t load subtitles.'); }
@@ -162,7 +146,7 @@ export function usePlayerEngine(slug: string, nativeSrc: string) {
   }, [tracks]);
 
   const addSubtitleFile = useCallback(async (file: File) => {
-    const parsed = parseCues(await file.text());
+    const parsed = file.size > SUBTITLE_BYTES ? [] : parseCues(await file.text());
     if (!parsed.length) { setSubError('That file has no subtitles we can read (.srt or .vtt).'); return; }
     fileCues.current = parsed;
     const choice: SubChoice = { kind: 'file', name: file.name };

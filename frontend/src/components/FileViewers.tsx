@@ -5,7 +5,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { listZip, type ZipEntry } from '../lib/zipList';
 import { Archive, ChevronDown, ChevronRight, Code, File as FileIcon, FileText, Film, FolderOpen, Image as ImageIcon, Music, Search } from './icons';
 import { formatSize } from './DropsList';
-import { ExtractIcon, summarizeZip, type ArchiveSummary } from './ExtractDialog';
+import { ExtractIcon } from './ExtractDialog';
+import { buildTree, visibleRows, type TreeRow } from '../lib/archiveTree';
+import { MAX_ROWS, parseDelimited, tableSize } from '../lib/tableData';
+import { unpacksTo } from '../lib/zipCheck';
+import { summarizeZip, type ArchiveSummary } from '../lib/zipSummary';
 import { fullDate } from '../lib/dates';
 
 const card = 'mx-auto w-full max-w-3xl mb-6 rounded-2xl border border-black/10 dark:border-white/10 overflow-hidden bg-white text-black dark:bg-[#0b0b0d] dark:text-white';
@@ -47,53 +51,26 @@ function entryIcon(name: string) {
   return FileIcon;
 }
 
-interface TreeNode { name: string; path: string; children: Map<string, TreeNode>; entry?: ZipEntry; size: number; files: number }
-
-function buildTree(entries: ZipEntry[]): TreeNode {
-  const root: TreeNode = { name: '', path: '', children: new Map(), size: 0, files: 0 };
-  for (const e of entries) {
-    const parts = e.name.split('/').filter(Boolean);
-    let node = root;
-    parts.forEach((part, i) => {
-      const last = i === parts.length - 1;
-      let child = node.children.get(part);
-      if (!child) { child = { name: part, path: parts.slice(0, i + 1).join('/'), children: new Map(), size: 0, files: 0 }; node.children.set(part, child); }
-      if (last && !e.dir) child.entry = e;
-      node = child;
-    });
-    if (!e.dir) {
-      let walk: TreeNode | undefined = root;
-      for (const part of parts) { walk.size += e.size; walk.files += 1; walk = walk.children.get(part); if (!walk) break; }
-    }
-  }
-  return root;
-}
-
-function sortedChildren(node: TreeNode) {
-  return [...node.children.values()].sort((a, b) => Number(!!a.entry) - Number(!!b.entry) || a.name.localeCompare(b.name, undefined, { numeric: true }));
-}
-
-function TreeRows({ node, depth, open, toggle }: { node: TreeNode; depth: number; open: Set<string>; toggle: (path: string) => void }) {
-  return <>{sortedChildren(node).map((child) => {
+/** Rows are added while scrolling, so opening a huge folder doesn't build all of it at once. */
+const ROWS_AT_ONCE = 400;
+function TreeRows({ rows, open, toggle }: { rows: TreeRow[]; open: Set<string>; toggle: (path: string) => void }) {
+  return <>{rows.map(({ node: child, depth }) => {
     const isDir = !child.entry;
     const expanded = open.has(child.path);
     const Icon = isDir ? FolderOpen : entryIcon(child.name);
     return (
-      <React.Fragment key={child.path}>
-        <li>
-          <button type="button" disabled={!isDir} onClick={() => isDir && toggle(child.path)} aria-expanded={isDir ? expanded : undefined}
-            className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13.5px] hover:bg-black/[0.03] dark:hover:bg-white/[0.04] disabled:cursor-default"
-            style={{ paddingLeft: 16 + depth * 18 }}>
-            <span className="w-3.5 shrink-0 text-black/40 dark:text-white/40">{isDir ? (expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />) : null}</span>
-            <Icon size={16} className={`shrink-0 ${isDir ? 'text-[#a198d5] dark:text-[#cfc9ff]' : 'text-black/55 dark:text-white/60'}`} />
-            <span className="min-w-0 flex-1 truncate" title={child.path}>{child.name}</span>
-            <span className="shrink-0 tabular-nums text-[12px] text-black/50 dark:text-white/50">
-              {isDir ? `${child.files} ${child.files === 1 ? 'file' : 'files'} · ${formatSize(child.size)}` : formatSize(child.entry!.size)}
-            </span>
-          </button>
-        </li>
-        {isDir && expanded && <TreeRows node={child} depth={depth + 1} open={open} toggle={toggle} />}
-      </React.Fragment>
+      <li key={child.path}>
+        <button type="button" disabled={!isDir} onClick={() => isDir && toggle(child.path)} aria-expanded={isDir ? expanded : undefined}
+          className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13.5px] hover:bg-black/[0.03] dark:hover:bg-white/[0.04] disabled:cursor-default"
+          style={{ paddingLeft: 16 + depth * 18 }}>
+          <span className="w-3.5 shrink-0 text-black/40 dark:text-white/40">{isDir ? (expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />) : null}</span>
+          <Icon size={16} className={`shrink-0 ${isDir ? 'text-[#a198d5] dark:text-[#cfc9ff]' : 'text-black/55 dark:text-white/60'}`} />
+          <span className="min-w-0 flex-1 truncate" title={child.path}>{child.name}</span>
+          <span className="shrink-0 tabular-nums text-[12px] text-black/50 dark:text-white/50">
+            {isDir ? `${child.files} ${child.files === 1 ? 'file' : 'files'} · ${formatSize(child.size)}` : formatSize(child.entry!.size)}
+          </span>
+        </button>
+      </li>
     );
   })}</>;
 }
@@ -109,9 +86,10 @@ export function ArchiveView({ url, size, fallback, name = '', onExtract, onSumma
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const [shown, setShown] = useState(ROWS_AT_ONCE);
   useEffect(() => {
     const request = new AbortController();
-    setEntries(null); setError('');
+    setEntries(null); setError(''); setShown(ROWS_AT_ONCE);
     listZip(url, size, request.signal)
       .then(setEntries)
       .catch(async (err) => {
@@ -138,6 +116,7 @@ export function ArchiveView({ url, size, fallback, name = '', onExtract, onSumma
   const files = entries.filter((e) => !e.dir);
   const total = files.reduce((sum, e) => sum + e.size, 0);
   const q = query.trim().toLowerCase();
+  const rows = visibleRows(tree, open, shown);
   const matches = q ? files.filter((e) => e.name.toLowerCase().includes(q)).slice(0, 500) : null;
   return (
     <div className={card}>
@@ -153,7 +132,10 @@ export function ArchiveView({ url, size, fallback, name = '', onExtract, onSumma
         </label>
         {onExtract && <button type="button" onClick={onExtract} className={extractBtn}><ExtractIcon size={14} />Extract</button>}
       </div>
-      <ul className="max-h-[60vh] overflow-auto py-1">
+      <ul className="max-h-[60vh] overflow-auto py-1" onScroll={(e) => {
+        const list = e.currentTarget;
+        if (!matches && rows.length >= shown && list.scrollHeight - list.scrollTop - list.clientHeight < 800) setShown(shown + ROWS_AT_ONCE);
+      }}>
         {matches ? (matches.length ? matches.map((e) => {
           const Icon = entryIcon(e.name);
           return (
@@ -164,7 +146,7 @@ export function ArchiveView({ url, size, fallback, name = '', onExtract, onSumma
             </li>
           );
         }) : <li className="px-4 py-6 text-center text-sm text-black/50 dark:text-white/50">No files match “{query.trim()}”.</li>)
-          : files.length ? <TreeRows node={tree} depth={0} open={open} toggle={(path) => setOpen((prev) => { const next = new Set(prev); if (next.has(path)) next.delete(path); else next.add(path); return next; })} />
+          : files.length ? <TreeRows rows={rows} open={open} toggle={(path) => setOpen((prev) => { const next = new Set(prev); if (next.has(path)) next.delete(path); else next.add(path); return next; })} />
           : <li className="px-4 py-6 text-center text-sm text-black/50 dark:text-white/50">This archive is empty.</li>}
       </ul>
     </div>
@@ -195,35 +177,19 @@ export function TarView({ name, size, onExtract }: { name: string; size: number;
 }
 
 // ── CSV / TSV ───────────────────────────────────────────────────────────────────────────────
-function parseDelimited(text: string, delimiter: string, maxRows: number): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [], cell = '', quoted = false;
-  for (let i = 0; i < text.length && rows.length < maxRows; i++) {
-    const c = text[i];
-    if (quoted) {
-      if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; } else cell += c;
-    } else if (c === '"' && cell === '') quoted = true;
-    else if (c === delimiter) { row.push(cell); cell = ''; }
-    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
-    else cell += c;
-  }
-  if ((cell || row.length) && rows.length < maxRows) { row.push(cell); rows.push(row); }
-  return rows;
-}
-
 export function Table({ rows, label, note }: { rows: (string | number | boolean | null | Date)[][]; label: string; note?: string }) {
-  const width = Math.max(0, ...rows.map((r) => r.length));
+  const size = tableSize(rows);
   const show = (v: unknown) => v == null ? '' : v instanceof Date ? fullDate(v) : String(v);
   return (
     <div className={card}>
-      <div className={bar}><FileText size={14} /><span className="font-semibold uppercase tracking-wider">{label}</span><span>·</span><span>{rows.length} rows</span>{note && <span className="ml-auto">{note}</span>}</div>
+      <div className={bar}><FileText size={14} /><span className="font-semibold uppercase tracking-wider">{label}</span><span>·</span><span>{rows.length} rows</span>{(note || size.cut) && <span className="ml-auto">{note ?? 'Showing the start of the file'}</span>}</div>
       <div className="max-h-[60vh] overflow-auto">
         <table className="min-w-full border-collapse text-[13px]">
           <tbody>
-            {rows.map((r, i) => (
+            {rows.slice(0, size.rows).map((r, i) => (
               <tr key={i} className={i === 0 ? 'sticky top-0 bg-neutral-100 font-semibold dark:bg-[#151518]' : 'odd:bg-black/[0.015] dark:odd:bg-white/[0.02]'}>
                 <td className="select-none border-r border-black/10 px-2 py-1.5 text-right tabular-nums text-black/40 dark:border-white/10 dark:text-white/35">{i + 1}</td>
-                {Array.from({ length: width }, (_, j) => <td key={j} className="max-w-[24rem] truncate border-r border-black/5 px-3 py-1.5 dark:border-white/5" title={show(r[j])}>{show(r[j])}</td>)}
+                {Array.from({ length: size.columns }, (_, j) => <td key={j} className="max-w-[24rem] truncate border-r border-black/5 px-3 py-1.5 dark:border-white/5" title={show(r[j])}>{show(r[j])}</td>)}
               </tr>
             ))}
           </tbody>
@@ -241,9 +207,12 @@ export function CsvView({ url, name }: { url: string; name: string }) {
   if (!data) return <Note>Loading table…</Note>;
   const text = new TextDecoder().decode(data);
   const delimiter = /\.tsv$/i.test(name) ? '\t' : ([',', ';', '\t'].map((d) => [d, text.slice(0, 2000).split(d).length] as const).sort((a, b) => b[1] - a[1])[0][0]);
-  const rows = parseDelimited(text, delimiter, 2000);
-  return <Table rows={rows} label={/\.tsv$/i.test(name) ? 'TSV' : 'CSV'} note={truncated || rows.length >= 2000 ? 'Showing the start of the file' : undefined} />;
+  const rows = parseDelimited(text, delimiter, MAX_ROWS);
+  return <Table rows={rows} label={/\.tsv$/i.test(name) ? 'TSV' : 'CSV'} note={truncated || rows.length >= MAX_ROWS ? 'Showing the start of the file' : undefined} />;
 }
+
+/** Refuse a small file that unpacks to more than a browser tab can hold. */
+const unpackable = async (data: ArrayBuffer) => { if (!await unpacksTo(data)) throw new Error('it unpacks to too much'); };
 
 // ── Excel ───────────────────────────────────────────────────────────────────────────────────
 export function SheetView({ url }: { url: string }) {
@@ -254,7 +223,7 @@ export function SheetView({ url }: { url: string }) {
   useEffect(() => {
     if (!data) return;
     let live = true;
-    import('read-excel-file/browser')
+    unpackable(data).then(() => import('read-excel-file/browser'))
       .then(({ default: readXlsxFile }) => readXlsxFile(new Blob([data])))
       .then((all) => { if (live) setSheets(all as { sheet: string; data: unknown[][] }[]); })
       .catch((err) => { if (live) setFail(String(err?.message || err)); });
@@ -285,7 +254,7 @@ export function DocxView({ url }: { url: string }) {
   useEffect(() => {
     if (!data) return;
     let live = true;
-    Promise.all([import('mammoth/mammoth.browser.min.js'), import('../lib/safeHtml')])
+    unpackable(data).then(() => Promise.all([import('mammoth/mammoth.browser.min.js'), import('../lib/safeHtml')]))
       .then(async ([m, { safeHtml }]: any[]) => safeHtml((await (m.default || m).convertToHtml({ arrayBuffer: data })).value))
       .then((clean: string) => { if (live) setHtml(clean); })
       .catch((err: any) => { if (live) setFail(String(err?.message || err)); });
