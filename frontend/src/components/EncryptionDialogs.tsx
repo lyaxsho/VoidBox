@@ -6,9 +6,8 @@ import { AlertTriangle, Check, Copy, Download, Eye, EyeOff, KeyRound, Lock, Uplo
 import { useToast } from './Toast';
 import { VAULT_DIALOG, engine, openVaultDialog, type VaultDialog } from '../lib/vault';
 import type { Draft } from '../lib/vault/engine';
-import { passStrength } from '../lib/vault/strength';
+import { MIN_PASS, newPassProblem, passStrength } from '../lib/vault/strength';
 
-export const MIN_PASS = 10;
 const message = (e: unknown, wrong: string) => {
   const m = e instanceof Error ? e.message : '';
   return /^Wrong key/.test(m) ? wrong : m || 'Something went wrong. Try again.';
@@ -34,7 +33,7 @@ export function PassField({ id, label, value, onChange, error, hint, autoComplet
   );
 }
 
-const newPassError = (a: string, b: string) => (a.length < MIN_PASS ? `Use at least ${MIN_PASS} characters. A few random words work well.` : a !== b ? 'The two passphrases don’t match.' : '');
+const newPassError = (a: string, b: string) => (newPassProblem(a) || (a !== b ? 'The two passphrases don’t match.' : ''));
 
 /** Says how strong the new passphrase is, in words as well as bars. */
 function StrengthMeter({ pass }: { pass: string }) {
@@ -121,7 +120,7 @@ function EncryptionDialog({ mode: first, onClose }: { mode: VaultDialog; onClose
   return (
     <Modal label={TITLE[mode]} onClose={() => { if (!busy) onClose(false); }} className="vbm-dialog">
       <ModalPanel className="vbm">
-        <CloseButton onClick={() => onClose(false)} />
+        <CloseButton onClick={() => { if (!busy) onClose(false); }} />
         <h2 className="vbm-h pr-10">{draft ? 'Save your way back in' : TITLE[mode]}</h2>
         {draft ? (
           <><p className="vbm-sub mt-1 mb-4">{mode === 'setup' ? 'For the day you forget your passphrase.' : 'Your older recovery file keeps working too.'}</p>
@@ -178,6 +177,6 @@ export default function EncryptionDialogHost() {
     window.addEventListener(VAULT_DIALOG, open);
     return () => window.removeEventListener(VAULT_DIALOG, open);
   }, []);
-  return ask && <EncryptionDialog key={ask.mode} mode={ask.mode} onClose={(ok) => { setAsk(null); ask.resolve(ok); }} />;
+  return ask && <EncryptionDialog key={ask.mode} mode={ask.mode} onClose={(ok) => { setAsk((now) => (now === ask ? null : now)); ask.resolve(ok); }} />;
 }
 export { openVaultDialog };

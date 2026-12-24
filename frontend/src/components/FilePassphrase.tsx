@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { KeyRound } from './icons';
-import { MIN_PASS, PassField } from './EncryptionDialogs';
+import { PassField } from './EncryptionDialogs';
+import { newPassProblem } from '../lib/vault/strength';
 import { FieldError } from './ModalKit';
 import { engine, requireVault, useVaultEntry } from '../lib/vault';
 
@@ -16,7 +17,8 @@ export default function FilePassphrase({ slug, initial }: { slug: string; initia
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (pass.length < MIN_PASS) return setError(`Use at least ${MIN_PASS} characters.`);
+    const problem = newPassProblem(pass);
+    if (problem) return setError(problem);
     void save(pass);
   };
   return (
