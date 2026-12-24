@@ -108,3 +108,20 @@ test('new link passwords are longer, old ones keep working', async () => {
   await models.File.db.collection('sharelinks').updateOne({ token }, { $set: { password_hash: await bcrypt.hash('1234', 4) } });
   assert.equal((await api(`/s/${token}/unlock`, { method: 'POST', json: { password: '1234' } })).status, 200);
 });
+test('a link with a password says who shares it and nothing about the file, until it is unlocked', async () => {
+  const seen = async (fields) => {
+    const owner = await account(fields), slug = await drop(owner, { name: 'Secret plan.pdf', bytes: Buffer.alloc(1234), mimetype: 'application/pdf', file: { access: 'link' } });
+    const { token } = await (await api(`/mydrops/${slug}/links`, { as: owner, method: 'POST', json: { password: 'longer-one', label: 'for Dev', max_downloads: 3, expires_in_days: 7 } })).json();
+    return { token, email: owner.user.email, body: await (await api(`/s/${token}`)).json() };
+  };
+  const named = await seen({ first_name: 'Asha', last_name: 'Rao' });
+  assert.deepEqual(named.body, { needs_password: true, unlocked: false, shared_by: 'Asha Rao' });
+  const { grant } = await (await api(`/s/${named.token}/unlock`, { method: 'POST', json: { password: 'longer-one' } })).json();
+  const open = await (await api(`/s/${named.token}`, { headers: { 'x-link-grant': grant } })).json();
+  assert.deepEqual([open.unlocked, open.name, open.size, open.label], [true, 'Secret plan.pdf', 1234, 'for Dev']);
+  // No name of their own: nothing from the address takes its place.
+  for (const fields of [{ first_name: ' ' }, { first_name: 'someone', email: 'SomeOne@example.com' }, { first_name: 'a@b.example' }, { first_name: ' \u202e ' }]) {
+    const { body } = await seen(fields);
+    assert.deepEqual(body, { needs_password: true, unlocked: false, shared_by: null }, JSON.stringify(fields));
+  }
+});

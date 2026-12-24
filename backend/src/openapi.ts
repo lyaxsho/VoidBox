@@ -47,7 +47,7 @@ const OPS: Op[] = [
   ['patch', '/links/{id}', 'Links', 'Change a link (password null removes it; revoked false = undo)', { scope: S, idem: true }],
   ['delete', '/links/{id}', 'Links', 'Revoke a link', { scope: S, idem: true }],
   ['post', '/links/revoke', 'Links', 'Revoke many links', { scope: S, idem: true, body: { ids: 'array' } }],
-  ['get', '/s/{token}', 'Public links', 'What a link opens; 410 with code expired | revoked | limit | removed', { public: true }],
+  ['get', '/s/{token}', 'Public links', 'What a link opens. With a password still to give: only needs_password and shared_by. 410 with code expired | revoked | limit | removed', { public: true }],
   ['post', '/s/{token}/unlock', 'Public links', 'Password → 30-min grant (5 tries / 5 min per link; 429 when locked)', { public: true, body: { password: 'string' } }],
   ['get', '/s/{token}/download', 'Public links', 'Bytes via a link (?grant= or X-Link-Grant for password links)', { public: true }],
 

@@ -19,7 +19,7 @@ import bcrypt from 'bcrypt';
 import { Router, type Request, type Response } from 'express';
 import { ipKeyGenerator } from 'express-rate-limit';
 import mongoose, { Schema } from 'mongoose';
-import { File, UserFile } from './models.js';
+import { File, User, UserFile } from './models.js';
 import { ENC_MIME } from './vault.js';
 import { extractAuth, JWT_SECRET } from './jwtAuth.js';
 import { effectiveAccess } from './sharing.js';
@@ -292,17 +292,29 @@ async function openLink(req: Request, res: Response): Promise<{ link: IShareLink
 
 const unlocked = (req: Request, link: IShareLink) => !link.password_hash || checkGrant(grantFrom(req, link.token), link.token, link.password_hash);
 
-// GET /s/:token — what the link opens (name, size, type), or whether it needs a password.
+/**
+ * What a locked link calls its owner. Null when they never gave a name: accounts without one are called by the
+ * first part of their address, and no part of an address is shown to somebody who only has the link.
+ */
+async function ownerName(userId: string): Promise<string | null> {
+  const u = await User.findById(userId, { first_name: 1, last_name: 1, email: 1 }).lean();
+  const first = shownText(u?.first_name), last = shownText(u?.last_name);
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  if (!first || /[@]/.test(first + last) || (!last && u?.email && same(first, u.email.split('@')[0]))) return null;
+  return `${first} ${last}`.trim().replace(/\s+/g, ' ').slice(0, 60);
+}
+
+// GET /s/:token — what the link opens (name, size, type). One that needs its password says only that, and who shares it.
 router.get('/s/:token', async (req, res) => {
   try {
     const o = await openLink(req, res); if (!o) return;
     const { link, file } = o;
-    const open = unlocked(req, link);
+    if (!unlocked(req, link)) return res.json({ needs_password: true, unlocked: false, shared_by: await ownerName(link.user_id) });
     res.json({
-      label: link.label, needs_password: !!link.password_hash, unlocked: open,
+      label: link.label, needs_password: !!link.password_hash, unlocked: true,
       expires_at: link.expires_at ?? null,
       downloads_left: link.max_downloads ? Math.max(0, link.max_downloads - link.downloads) : null,
-      name: shownText(file.name), size: file.size, ...(open && { mimetype: file.mimetype, created_at: file.created_at }),
+      name: shownText(file.name), size: file.size, mimetype: file.mimetype, created_at: file.created_at,
       download_path: `/s/${link.token}/download`,
     });
   } catch (err: any) {
