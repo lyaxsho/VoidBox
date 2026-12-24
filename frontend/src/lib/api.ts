@@ -62,7 +62,7 @@ function imageThumb(file: File): Promise<string | undefined> {
   });
 }
 
-function videoThumb(file: File): Promise<string | undefined> {
+function videoThumb(file: File, stop: AbortSignal): Promise<string | undefined> {
   return new Promise((resolve) => {
     const video = document.createElement('video');
     const url = URL.createObjectURL(file);
@@ -90,6 +90,7 @@ function videoThumb(file: File): Promise<string | undefined> {
     video.onseeked = draw;
     video.onloadeddata = () => { if (!video.seeking && video.currentTime === 0 && !(video.duration > 0.2)) draw(); };
     video.onerror = () => finish();
+    stop.addEventListener('abort', () => finish(), { once: true }); // a stuck decoder is let go, not left running
     video.src = url;
     video.load();
   });
@@ -151,10 +152,11 @@ export function textThumbFromString(raw: string): string | undefined {
  */
 export async function generateThumbnail(file: File): Promise<string | undefined> {
   const name = file.name.toLowerCase();
+  const stop = new AbortController();
   let work: Promise<string | undefined> | undefined;
   try {
     if (file.type.startsWith('image/') && file.size <= 40 * 1024 * 1024) work = imageThumb(file);
-    else if (file.type.startsWith('video/')) work = videoThumb(file);
+    else if (file.type.startsWith('video/')) work = videoThumb(file, stop.signal);
     else if ((file.type === 'application/pdf' || name.endsWith('.pdf')) && file.size <= 60 * 1024 * 1024) work = pdfThumb(file);
     else if ((file.type.startsWith('text/') || TEXT_THUMB.test(name)) && file.size > 0) work = textThumb(file);
   } catch {
@@ -167,6 +169,7 @@ export async function generateThumbnail(file: File): Promise<string | undefined>
     return await Promise.race([work.catch(() => undefined), timeout]);
   } finally {
     clearTimeout(timer);
+    stop.abort();
   }
 }
 
