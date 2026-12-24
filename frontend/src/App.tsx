@@ -612,7 +612,7 @@ function App() {
           onRestored={() => void fetchUserFiles(user.id).catch(() => {})} />;
       case 'developer':
         if (!user) return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
-        return <DeveloperPage />;
+        return <DeveloperPage email={user.email ?? ''} hasPassword={user.has_password !== false} />;
       case 'preview':
         if (!selectedFile) {
           return <div className="p-8 text-center text-neutral-500">No file selected for preview.</div>;

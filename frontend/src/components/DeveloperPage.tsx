@@ -4,12 +4,13 @@ import { Check, Copy, KeyRound, Plus } from './icons';
 import { BASE_URL, createToken, listTokens, revokeToken, type ApiTokenInfo } from '../lib/api';
 import { copyText, shortWhen } from './ShareLinks';
 import { useToast } from './Toast';
+import ConfirmIdentity from './ConfirmIdentity';
 
 const SCOPE_HINT: Record<string, string> = { 'files:read': 'list, info, download', 'files:write': 'upload, edit, delete', share: 'make and revoke share links' };
 const EXPIRY: [string, number][] = [['30 days', 30], ['90 days', 90], ['1 year', 365], ['Never', 0]];
 
 /** Settings → Developer (docs/links-mockups §5): personal access tokens + API docs. */
-export default function DeveloperPage() {
+export default function DeveloperPage({ email, hasPassword }: { email: string; hasPassword: boolean }) {
   const toast = useToast();
   const [tokens, setTokens] = useState<ApiTokenInfo[] | null>(null);
   const [error, setError] = useState('');
@@ -21,24 +22,28 @@ export default function DeveloperPage() {
   const [shown, setShown] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
+  /** The server wants to know it's them before it makes this token. */
+  const [asking, setAsking] = useState(false);
   const load = () => listTokens().then((r) => setTokens(r.tokens), (e) => setError(e.message));
   useEffect(() => { void load(); }, []);
 
-  const create = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || !scopes.length) return;
+  const create = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!name.trim() || !scopes.length || busy) return;
     setBusy(true);
     try {
       const t = await createToken({ name: name.trim(), scopes, ...(days && { expires_days: days }) });
       setShown(t.token); setCopied(false); setForm(false); setName(''); void load();
-    } catch (err: any) { toast.error(err.message); } finally { setBusy(false); }
+    } catch (err: any) { if (err.data?.code === 'confirm_needed') setAsking(true); else toast.error(err.message); } finally { setBusy(false); }
   };
   const revoke = async (id: string) => {
     try { await revokeToken(id); setConfirm(null); toast.success('Token revoked.'); void load(); } catch (err: any) { toast.error(err.message); }
   };
   const ended = (t: ApiTokenInfo) => !!t.revoked_at || (!!t.expires_at && new Date(t.expires_at).getTime() < Date.now());
 
-  return (
+  return (<>
+    {asking && <ConfirmIdentity why={scopes.includes('files:write') ? 'This token will be able to open and change your files.' : scopes.includes('files:read') ? 'This token will be able to open your files.' : 'This token will be able to make links to your files.'}
+      submit="Confirm and create" email={email} hasPassword={hasPassword} onClose={() => setAsking(false)} onConfirmed={() => { setAsking(false); void create(); }} />}
     <section className="vbm px-5 md:px-12 py-8 xl:py-10 text-black dark:text-white">
       <div className="max-w-[1180px] mx-auto [&>*]:max-w-[860px]">
         <p className="text-[13px] text-black/50 dark:text-white/50">Settings</p>
@@ -114,5 +119,5 @@ export default function DeveloperPage() {
         </div>
       </div>
     </section>
-  );
+  </>);
 }

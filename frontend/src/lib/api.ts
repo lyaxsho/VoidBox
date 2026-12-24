@@ -495,3 +495,6 @@ export const listTokens = () => jsonReq<{ tokens: ApiTokenInfo[]; scopes: string
 export const createToken = (body: { name: string; scopes: string[]; expires_days?: number }) =>
   jsonReq<ApiTokenInfo & { token: string }>('/tokens', { method: 'POST', body: JSON.stringify(body) }, 'Could not create the token.');
 export const revokeToken = (id: string) => jsonReq<{ success: boolean }>(`/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Could not revoke the token.');
+/** Shows the server that the account is still theirs, with the password or an emailed code: createToken needs it (code confirm_needed). */
+export const confirmIdentity = (proof: { password: string } | { code: string }) => jsonReq<{ confirmed_until: string }>('/auth/confirm', { method: 'POST', body: JSON.stringify(proof) }, 'Could not check that. Try again.');
+export const sendConfirmCode = () => jsonReq<{ message: string }>('/auth/confirm/code', { method: 'POST', body: '{}' }, 'Could not send the code. Try again.');
