@@ -1564,7 +1564,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                     : 'border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-black/80 dark:text-white/80 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'}`}>
                   <FolderOpen size={15} /> {pickFolderHint ? 'Choose folder' : 'Upload folder'}
                 </button>
-                <button type="button" onClick={() => setLinkOpen(true)} disabled={!user}
+                <button type="button" onClick={() => setLinkOpen(true)} disabled={!user || invalidExpiry}
                   className="h-9 px-3.5 rounded-full border border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] text-black/80 dark:text-white/80 inline-flex items-center gap-2 disabled:opacity-50 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]">
                   <LinkIcon size={15} /> From a link
                 </button>
