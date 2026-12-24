@@ -8,6 +8,17 @@ import { MEDIA } from './limits.js';
 export const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 export const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
 
+/**
+ * What may be opened: plain video and sound files. Playlists and other formats that name further files or
+ * addresses to read are not on the list, and the tools may only talk plain HTTP (to our own /download).
+ */
+const CONTAINERS = [
+  'mov,mp4,m4a,3gp,3g2,mj2', 'matroska,webm', 'avi', 'mpegts', 'mpeg', 'mpegvideo', 'h264', 'hevc', 'm4v', 'flv', 'asf', 'mxf', 'nut', 'ivf', 'rm', 'dv', 'wtv',
+  'mp3', 'aac', 'flac', 'ogg', 'wav', 'w64', 'aiff', 'caf', 'au', 'ac3', 'eac3', 'dts', 'amr', 'ape', 'tta', 'wv',
+].join(',');
+/** The input arguments for both tools. */
+export const readFrom = (url: string) => ['-protocol_whitelist', 'http,tcp', '-format_whitelist', CONTAINERS, '-i', url];
+
 export interface ToolOptions {
   /** Longest it may run. */
   ms: number;

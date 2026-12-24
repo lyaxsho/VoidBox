@@ -7,7 +7,7 @@ import path from 'node:path';
 import { claimSpace, NoSpace, releaseSpace, SERVER, TEMP_DIR } from './diskSpace.js';
 import { FairQueue, QueueFull } from './fairQueue.js';
 import { MEDIA } from './limits.js';
-import { FFMPEG, FFPROBE, JobList, runTool } from './mediaTool.js';
+import { FFMPEG, FFPROBE, JobList, readFrom, runTool } from './mediaTool.js';
 
 const DIR = path.join(TEMP_DIR, 'previews');
 /** Disk budget for copies; least recently used are removed first. */
@@ -57,7 +57,7 @@ async function convert(slug: string, token: string | undefined, job: Job) {
   const source = `http://127.0.0.1:${PORT}/api/download/${encodeURIComponent(slug)}?${query}`;
   const args = [
     '-hide_banner', '-nostdin', '-loglevel', 'error', '-progress', 'pipe:1',
-    '-i', source,
+    ...readFrom(source),
     '-map', '0:v:0', '-map', '0:a:0?',
     // 720p is plenty for an in-app preview and keeps conversion faster than real time on 2 vCPUs.
     '-vf', "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
@@ -97,7 +97,7 @@ async function convert(slug: string, token: string | undefined, job: Job) {
 }
 
 async function probeDuration(source: string): Promise<number> {
-  const out = await runTool(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', source], { ms: MEDIA.probeMs }).catch(() => '');
+  const out = await runTool(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', ...readFrom(source)], { ms: MEDIA.probeMs }).catch(() => '');
   const s = parseFloat(out);
   return Number.isFinite(s) ? s : 0;
 }

@@ -10,7 +10,7 @@ import type { Response } from 'express';
 import { TEMP_DIR } from './diskSpace.js';
 import { FairQueue, QueueFull, Slots } from './fairQueue.js';
 import { MEDIA } from './limits.js';
-import { FFMPEG, FFPROBE, JobList, runTool } from './mediaTool.js';
+import { FFMPEG, FFPROBE, JobList, readFrom, runTool } from './mediaTool.js';
 
 const DIR = path.join(TEMP_DIR, 'media');
 const PORT = process.env.PORT || '4000';
@@ -48,7 +48,7 @@ export function getTracks(slug: string, token: string | undefined, who: string):
 async function readTracks(slug: string, token?: string): Promise<Tracks> {
   const data = JSON.parse(await runTool(FFPROBE, ['-v', 'error', '-show_entries',
     'format=duration:stream=index,codec_type,codec_name,channels:stream_tags=language,title:stream_disposition=default',
-    '-of', 'json', sourceUrl(slug, token)], { ms: MEDIA.tracksMs }));
+    '-of', 'json', ...readFrom(sourceUrl(slug, token))], { ms: MEDIA.tracksMs }));
   const streams: any[] = data.streams || [];
   const tag = (s: any, k: string) => (s.tags?.[k] && s.tags[k] !== 'und' ? String(s.tags[k]).slice(0, 200) : null);
   const audio = streams.filter((s) => s.codec_type === 'audio').slice(0, 100).map((s, n) => ({
@@ -94,7 +94,7 @@ async function extractSubtitle(slug: string, n: number, token: string | undefine
     await fs.mkdir(DIR, { recursive: true });
     // -vn/-an: skip decoding picture and sound; ffmpeg still has to read the whole file once.
     await runTool(FFMPEG, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-progress', 'pipe:1',
-      '-i', sourceUrl(slug, token), '-map', `0:s:${n}`, '-vn', '-an', '-c:s', 'webvtt', '-fs', String(MEDIA.subtitleBytes), '-f', 'webvtt', '-y', partial], {
+      ...readFrom(sourceUrl(slug, token)), '-map', `0:s:${n}`, '-vn', '-an', '-c:s', 'webvtt', '-fs', String(MEDIA.subtitleBytes), '-f', 'webvtt', '-y', partial], {
       ms: MEDIA.subtitlesMs, silenceMs: MEDIA.silenceMs,
       onOutput: (text) => {
         const m = /out_time_us=(\d+)/.exec(text);
@@ -141,7 +141,7 @@ export function streamConverted(slug: string, token: string | undefined, opts: {
   const args = ['-hide_banner', '-nostdin', '-loglevel', 'error',
     ...(start > 0 ? ['-ss', String(start)] : []),
     '-rw_timeout', '30000000', // µs: give up on a hung read of the source instead of waiting forever
-    '-i', sourceUrl(slug, token),
+    ...readFrom(sourceUrl(slug, token)),
     '-map', '0:v:0', '-map', audio === null ? '0:a:0?' : `0:a:${audio}`, '-sn', '-dn',
     ...(video === 'copy' ? ['-c:v', 'copy'] : [
       '-vf', "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
