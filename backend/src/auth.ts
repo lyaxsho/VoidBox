@@ -20,6 +20,10 @@ import { resumeSecurePushes } from './telegramPush.js';
 import { cancelQr, finishQr, startQr, waitQr } from './telegramQr.js';
 import { canEmail, sendEmailCode, sendPasswordResetEmail } from './email.js';
 import { LOCAL_DEV } from './mode.js';
+import { requireAdmin } from './admin.js';
+import { standardUploadQueue } from './uploadQueue.js';
+import { Budget } from './fairQueue.js';
+import { TELEGRAM } from './limits.js';
 import { keepProof, provenNow } from './emailProof.js';
 
 const router = Router();
@@ -438,6 +442,9 @@ async function finishLink(client: TelegramClient, userAuth: any, userId: string)
   }
 }
 
+const codesToNumber = new Budget(TELEGRAM.codesPerNumber.max, TELEGRAM.codesPerNumber.ms);
+const codesByAccount = new Budget(TELEGRAM.codesPerAccount.max, TELEGRAM.codesPerAccount.ms);
+
 router.post('/link-telegram/sendCode', async (req, res) => {
   try {
     const auth = extractAuth(req);
@@ -449,6 +456,16 @@ router.post('/link-telegram/sendCode', async (req, res) => {
     if (!phoneNumber) {
       return res.status(400).json({ error: 'Phone number is required' });
     }
+
+    // A code rings somebody's phone. Whoever asks, and from wherever: only a few per number and per account.
+    const number = String(phoneNumber).replace(/\D/g, '');
+    if (number.length < 6 || number.length > 16) return res.status(400).json({ error: 'Invalid phone number format' });
+    const wait = Math.max(codesToNumber.wait(number), codesByAccount.wait(auth.id));
+    if (wait) {
+      res.setHeader('Retry-After', String(Math.ceil(wait / 1000)));
+      return res.status(429).json({ error: `Too many codes were sent. Try again in ${wait > 90 * 60_000 ? `${Math.ceil(wait / 3_600_000)} hours` : `${Math.ceil(wait / 60_000)} minutes`}, or scan the QR code.` });
+    }
+    codesToNumber.take(number); codesByAccount.take(auth.id);
 
     const client = createTelegramClient();
     await client.connect();
@@ -844,10 +861,6 @@ router.post('/reset-password', async (req, res) => {
 });
 
 // GET /auth/queue-status — standard upload queue depth
-router.get('/queue-status', (_req, res) => {
-  import('./uploadQueue.js').then(({ standardUploadQueue }) => {
-    res.json(standardUploadQueue.getStats());
-  });
-});
+router.get('/queue-status', requireAdmin, (_req, res) => { res.json(standardUploadQueue.getStats()); });
 
 export default router;
