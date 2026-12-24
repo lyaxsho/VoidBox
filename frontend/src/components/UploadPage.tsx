@@ -580,7 +580,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const onUploadFolder = (e: Event) => {
       const detail = (e as CustomEvent<{ folderId?: string | null; handled?: boolean }>).detail;
       if (detail) detail.handled = true;
-      setTargetId(detail?.folderId ?? null);
+      aimRef.current(detail?.folderId ?? null); // files already waiting keep their folder
       pageChangeRef.current('upload');
       setPickFolderHint(true);
       try { folderInputRef.current?.click(); } catch { /* blocked: the hint stays */ }
