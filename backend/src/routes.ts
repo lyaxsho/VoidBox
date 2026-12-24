@@ -31,7 +31,7 @@ import {
   STANDARD_MAX_BYTES,
   STANDARD_CHUNK_SIZE,
 } from './standardStorage.js';
-import { extractAuth, usesSecureStorage, signDownloadToken } from './jwtAuth.js';
+import { extractAuth, usesSecureStorage, sameLogin, signDownloadToken } from './jwtAuth.js';
 import { protectBytes, servedAs } from './safeServe.js';
 import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Role, inTrash, sharedPeople, accessEnds, MAX_SHARED_PEOPLE } from './sharing.js';
 import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MAX_SOURCE } from './videoPreview.js';
@@ -944,7 +944,7 @@ router.get('/video-preview/:slug', async (req, res) => {
 // ── Player: track list, embedded subtitles as WebVTT, converted audio/picture (media.ts) ──
 /** Who takes turns: the account, or the address of somebody without one. */
 const viewer = (req: Request, auth: { id?: string } | null) => auth?.id ?? `ip:${ipKeyGenerator(req.ip || 'anon')}`;
-const mediaToken = (auth: any) => (auth ? signDownloadToken(String(auth.id)) : undefined);
+const mediaToken = (auth: any) => (auth ? signDownloadToken(String(auth.id), sameLogin(auth)) : undefined);
 
 router.get('/media/:slug/tracks', async (req, res) => {
   try {

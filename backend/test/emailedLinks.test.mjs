@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { account, api, models, stop } from './helpers/app.mjs';
+import { account, api, jwtAuth, models, stop } from './helpers/app.mjs';
 import { raw } from './helpers/memoryDb.mjs';
 after(stop);
 
@@ -22,7 +22,9 @@ test('a password link is stored as a hash, works once and expires', async () => 
   assert.deepEqual(both.map((r) => r.status).sort(), [200, 400]);
   assert.equal((await reset(token)).status, 400);
 
-  const late = await askForLink(me);
+  // The new password ended the login above: this is the next one.
+  const again = { token: jwtAuth.signToken(jwtAuth.buildJwtPayload(await models.User.findById(me.id))) };
+  const late = await askForLink(again);
   await models.User.updateOne({ _id: me.id }, { $set: { password_reset_expires_at: new Date(Date.now() - 1) } });
   assert.equal((await reset(late)).status, 400);
 });

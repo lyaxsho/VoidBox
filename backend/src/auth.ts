@@ -11,6 +11,9 @@ import {
   JWT_SECRET,
   TEMP_TOKEN_SECRET,
   buildJwtPayload,
+  newLogin,
+  sameLogin,
+  type JwtPayload,
   signToken,
   extractAuth,
   userResponse,
@@ -25,6 +28,8 @@ import { standardUploadQueue } from './uploadQueue.js';
 import { Budget } from './fairQueue.js';
 import { TELEGRAM } from './limits.js';
 import { keepProof, provenNow } from './emailProof.js';
+import { endSession, forgetLogins } from './sessions.js';
+import { revokeAllTokens } from './apiTokens.js';
 
 const router = Router();
 
@@ -48,7 +53,10 @@ function createTelegramClient(sessionStr: string = ''): TelegramClient {
   return client;
 }
 
-async function issueTokenForUser(user: IUser, session?: string) {
+/** A new login, for the account as it was when it proved itself: a password changed since then ends it at
+ *  once. With `from`, the login that asked goes on. */
+async function issueTokenForUser(user: IUser, session?: string, from?: JwtPayload) {
+  const login = from ? sameLogin(from) : newLogin(user);
   let fresh = await User.findById(user._id);
   if (!fresh) throw new Error('User not found');
 
@@ -80,10 +88,11 @@ async function issueTokenForUser(user: IUser, session?: string) {
     fresh = (await User.findById(fresh._id))!;
   }
 
-  const payload = buildJwtPayload(fresh, session);
+  const { sv: _now, ...account } = buildJwtPayload(fresh, session);
+  const payload = { ...account, ...login };
   return {
     token: signToken(payload),
-    user: userResponse(fresh, { channel_id: payload.channel_id }),
+    user: userResponse(fresh, login, { channel_id: payload.channel_id }),
   };
 }
 
@@ -356,7 +365,7 @@ router.patch('/secure-upload', async (req, res) => {
     }
     // Prefer session from current JWT; fall back to persisted session in DB
     const sessionToUse = auth.session || updated.telegram_session;
-    const { token, user: u } = await issueTokenForUser(updated, sessionToUse);
+    const { token, user: u } = await issueTokenForUser(updated, sessionToUse, auth);
     res.json({
       secure_upload_enabled: enabled,
       user: u,
@@ -643,6 +652,19 @@ router.post('/sendCode', (_req, res) => {
   });
 });
 
+// POST /auth/sign-out — ends this login on the server. Fine to repeat.
+router.post('/sign-out', async (req, res) => {
+  const auth = extractAuth(req);
+  if (!auth) return res.status(204).end();
+  try {
+    await endSession(auth);
+    res.status(204).end();
+  } catch (err) {
+    console.error('sign-out error:', err);
+    res.status(500).json({ error: 'Could not sign out on the server.' });
+  }
+});
+
 // GET /auth/me
 router.get('/me', async (req, res) => {
   try {
@@ -686,7 +708,7 @@ router.get('/me', async (req, res) => {
 
     // Tokens issued before 2026-12-10 carried the Telegram session. Swap them for a clean one.
     if (auth.session) {
-      const { token, user: u } = await issueTokenForUser(user, user.telegram_session);
+      const { token, user: u } = await issueTokenForUser(user, user.telegram_session, auth);
       console.log(`[me] replaced legacy token that embedded the Telegram session for ${auth.id}`);
       return res.json({ user: u, token });
     }
@@ -715,7 +737,7 @@ router.get('/me', async (req, res) => {
     }
 
     res.json({
-      user: userResponse(user),
+      user: userResponse(user, sameLogin(auth)),
     });
   } catch (err) {
     console.error('Auth me error:', err);
@@ -740,7 +762,7 @@ router.delete('/link-telegram', async (req, res) => {
     const updated = await User.findById(auth.id);
     if (!updated) return res.status(404).json({ error: 'User not found' });
 
-    const { token, user: u } = await issueTokenForUser(updated);
+    const { token, user: u } = await issueTokenForUser(updated, undefined, auth);
     res.json({ token, user: u });
   } catch (err) {
     console.error('unlink-telegram error:', err);
@@ -775,7 +797,7 @@ router.patch('/change-name', async (req, res) => {
     );
 
     const updated = await User.findById(auth.id);
-    const { token, user: u } = await issueTokenForUser(updated!, auth.session);
+    const { token, user: u } = await issueTokenForUser(updated!, auth.session, auth);
     res.json({ success: true, token, user: u });
   } catch (err) {
     console.error('change-name error:', err);
@@ -848,10 +870,17 @@ router.post('/reset-password', async (req, res) => {
       { _id: user._id, password_reset_hash: hash, password_reset_expires_at: { $gt: new Date() } },
       {
         $set: { password_hash, ...provenNow() }, // the link came by email
-        $unset: { password_reset_hash: 1, password_reset_token: 1, password_reset_expires_at: 1 }
+        // Whoever was signed in before is signed out, everywhere, in the same step.
+        $inc: { token_version: 1 },
+        $unset: { password_reset_hash: 1, password_reset_token: 1, password_reset_expires_at: 1, email_code_hash: 1, email_code_expires_at: 1 }
       }
     );
     if (!modifiedCount) return expired();
+    forgetLogins(user._id);
+    try { await revokeAllTokens(user._id); } catch (err) {
+      console.error('reset-password: API tokens still active:', err);
+      return res.status(500).json({ error: 'Your new password works, but your API tokens could not be ended. Revoke them on the Developer page.' });
+    }
 
     res.json({ success: true, message: 'Password updated successfully. You can now log in.' });
   } catch (err) {

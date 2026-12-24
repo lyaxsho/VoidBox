@@ -105,6 +105,8 @@ export interface IUser {
     email?: string;
     password_hash?: string;
     email_verified: boolean;
+    /** Raised by a new password; logins made with a lower one are over (sessions.ts). Unset counts as 0. */
+    token_version?: number;
     /** Deleted by an admin; the empty row stays until its drops are gone (accountRemoval.ts). */
     deleted_at?: Date;
     /** When this account last proved it reads its mail (emailed code or reset link). See emailProof.ts. */
@@ -146,6 +148,7 @@ const userSchema = new Schema<IUser>({
     _id: { type: String, required: true },
     email: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
     password_hash: { type: String },
+    token_version: { type: Number },
     email_verified: { type: Boolean, default: false },
     deleted_at: { type: Date, index: true, sparse: true },
     email_proven_at: { type: Date },

@@ -11,7 +11,8 @@ import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs/promises';
 import rateLimit from 'express-rate-limit';
-import { extractAuth, signToken, type JwtPayload } from './jwtAuth.js';
+import { extractAuth, sameLogin, signToken, type JwtPayload } from './jwtAuth.js';
+import { stillAllowed } from './apiTokens.js';
 import { fetchRemote, parseRemoteUrl, RemoteFetchError } from './remoteFetch.js';
 import { PLAIN_IN_VAULT } from './vault.js';
 import { resolveFolderTarget } from './folders.js';
@@ -53,9 +54,12 @@ async function run(j: Job): Promise<void> {
   const dest = path.join(UPLOAD_TEMP_DIR, `url-${j.id}.part`);
   try {
     await fs.mkdir(UPLOAD_TEMP_DIR, { recursive: true });
-    // A fresh token: the file may take longer than the caller's token lives. The account is looked up again.
-    const { iat: _iat, exp: _exp, ...payload } = j.auth as JwtPayload & { iat?: number; exp?: number };
-    const req: any = { headers: { authorization: `Bearer ${signToken(payload)}`, 'x-forwarded-for': j.ip }, query: {}, body: { ...j.fields, upload_id: j.uploadId }, socket: {} };
+    // Links wait in line: what they were sent with may have ended since.
+    const ended = async () => { if (!await stillAllowed(j.auth)) throw new RemoteFetchError('account', 'Sign in again to upload.'); };
+    await ended();
+    // A fresh token: the file may take longer than the caller's token lives. It ends with the same login.
+    const { iat: _iat, exp: _exp, ...payload } = j.auth;
+    const req: any = { headers: { authorization: `Bearer ${signToken({ ...payload, ...sameLogin(j.auth) })}`, 'x-forwarded-for': j.ip }, query: {}, body: { ...j.fields, upload_id: j.uploadId }, socket: {} };
     const who = await resolveSecureMode(req);
     if (!who) throw new RemoteFetchError('account', 'Sign in again to upload.');
     const got = await fetchRemote(j.url, dest, {
@@ -74,6 +78,7 @@ async function run(j: Job): Promise<void> {
       minBytesPerSecond: REMOTE.minBytesPerSecond, graceMs: REMOTE.graceMs,
     });
     claimIsFile(dest, dest);
+    await ended();
     j.received = j.total = got.size;
     let status = 200, body: any = null;
     const res: any = {

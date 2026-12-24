@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import crypto from 'node:crypto';
 import type { Request } from 'express';
 import type { IUser } from './models.js';
 import { jwtSecret } from './mode.js';
@@ -20,7 +21,19 @@ export interface JwtPayload {
   channel_id?: number;
   /** Tokens for URLs, 12 h: 'download' reads file bytes, 'thumb' only thumbnails. Never a login. */
   scope?: 'download' | 'thumb';
+  /** Which login this is, and the account's token_version when it was made (sessions.ts). */
+  sid?: string;
+  sv?: number;
+  /** Seconds, set by the signing. */
+  iat?: number;
+  exp?: number;
 }
+
+/** Names a login. Older tokens have no sid: the second they were made tells them apart. */
+export const sessionKey = (p: JwtPayload) => p.sid ?? `iat:${p.iat ?? 0}`;
+/** What a token made on behalf of a login carries on, so it ends with it. */
+export const sameLogin = (p: JwtPayload) => ({ sid: sessionKey(p), ...(p.sv && { sv: p.sv }) });
+export const newLogin = (user: Pick<IUser, 'token_version'>) => ({ sid: crypto.randomUUID(), ...(user.token_version && { sv: user.token_version }) });
 
 export function buildJwtPayload(
   user: IUser,
@@ -38,6 +51,7 @@ export function buildJwtPayload(
     // holding the token could read the session and take over the Telegram account.
     // Routes load the session from the database instead (user.telegram_session).
     channel_id: user.channel_id,
+    ...(user.token_version && { sv: user.token_version }),
   };
 }
 
@@ -59,7 +73,11 @@ export function urlTokenAllowed(scope: unknown, method: string | undefined, url:
   return !!routes && routes.test((url ?? '').split('?')[0]);
 }
 
-export function extractAuth(req: Request): JwtPayload | null {
+/** The signed-in caller, or null. */
+export const extractAuth = (req: Request): JwtPayload | null => ((req as any).login_ended ? null : readToken(req));
+
+/** The token of a request when it is genuine and in its place. Whether its login was ended: see sessions.ts. */
+export function readToken(req: Request): JwtPayload | null {
   let token: string | undefined;
   const authHeader = req.headers.authorization;
   if (authHeader?.startsWith('Bearer ')) {
@@ -83,15 +101,15 @@ export function extractAuth(req: Request): JwtPayload | null {
 }
 
 /** Download-only token for <video src>, <img src> and file links. Read access only, 12 h. */
-export function signDownloadToken(userId: string): string {
-  return jwt.sign({ id: userId, scope: 'download' }, JWT_SECRET, { expiresIn: '12h' });
+export function signDownloadToken(userId: string, login: Pick<JwtPayload, 'sid' | 'sv'>): string {
+  return jwt.sign({ id: userId, scope: 'download', ...login }, JWT_SECRET, { expiresIn: '12h' });
 }
 /** For the many thumbnail addresses on a page: opens pictures of drops, never the drops. */
-export function signThumbToken(userId: string): string {
-  return jwt.sign({ id: userId, scope: 'thumb' }, JWT_SECRET, { expiresIn: '12h' });
+export function signThumbToken(userId: string, login: Pick<JwtPayload, 'sid' | 'sv'>): string {
+  return jwt.sign({ id: userId, scope: 'thumb', ...login }, JWT_SECRET, { expiresIn: '12h' });
 }
 
-export function userResponse(user: IUser, extra?: { channel_id?: number }) {
+export function userResponse(user: IUser, login: Pick<JwtPayload, 'sid' | 'sv'>, extra?: { channel_id?: number }) {
   return {
     id: user._id,
     email: user.email,
@@ -108,8 +126,8 @@ export function userResponse(user: IUser, extra?: { channel_id?: number }) {
     channel_ids: user.channel_ids || [],
     folders: user.folders || [],
     created_at: user.created_at,
-    download_token: signDownloadToken(String(user._id)),
-    thumb_token: signThumbToken(String(user._id)),
+    download_token: signDownloadToken(String(user._id), login),
+    thumb_token: signThumbToken(String(user._id), login),
   };
 }
 

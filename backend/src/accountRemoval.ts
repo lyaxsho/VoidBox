@@ -9,6 +9,7 @@
  */
 import mongoose from 'mongoose';
 import { User, UserFile } from './models.js';
+import { forgetLogins } from './sessions.js';
 import { ApiToken } from './apiTokens.js';
 import { Folder } from './folders.js';
 import { IdempotencyRecord } from './idempotency.js';
@@ -37,6 +38,7 @@ export async function removeAccount(userId: string): Promise<boolean> {
     $set: { deleted_at: user.deleted_at ?? new Date() },
     ...(drop.length && { $unset: Object.fromEntries(drop.map((k) => [k, 1])) }),
   } as any);
+  forgetLogins(userId);
   await clearAccount(userId);
   return true;
 }

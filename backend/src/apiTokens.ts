@@ -17,7 +17,8 @@ import jwt from 'jsonwebtoken';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import mongoose, { Schema } from 'mongoose';
 import { User } from './models.js';
-import { buildJwtPayload, extractAuth, JWT_SECRET } from './jwtAuth.js';
+import { buildJwtPayload, extractAuth, JWT_SECRET, type JwtPayload } from './jwtAuth.js';
+import { stillSignedIn } from './sessions.js';
 
 export const TOKEN_PREFIX = 'vbp_';
 export const SCOPES = ['files:read', 'files:write', 'share'] as const;
@@ -90,29 +91,45 @@ function publicToken(t: IApiToken) {
 // ── Request auth ───────────────────────────────────────────────────────────────────────────────
 
 interface Resolved { tokenId: string; userId: string; scopes: Scope[]; jwt: string; jwtExp: number; meta: ReturnType<typeof publicToken> }
-/** hash → resolved token, for 60 s (revoking clears it at once in this process). */
+/** hash → resolved token, for 10 s, and never past its end (revoking clears it at once in this process). */
 const cache = new Map<string, { at: number; value: Resolved }>();
-const CACHE_MS = 60_000;
+const CACHE_MS = 10_000;
 const lastUsedWrites = new Map<string, number>();
 
 async function resolve(token: string): Promise<Resolved | null> {
   const h = hashToken(token);
   const hit = cache.get(h);
   const now = Date.now();
-  if (hit && now - hit.at < CACHE_MS && hit.value.jwtExp - now > 60_000) return hit.value;
+  if (hit && now - hit.at < CACHE_MS && hit.value.jwtExp > now) return hit.value;
   const t = await ApiToken.findOne({ hash: h }).lean() as IApiToken | null;
   if (!t || t.revoked_at || (t.expires_at && t.expires_at.getTime() <= now)) { cache.delete(h); return null; }
   const user = await User.findById(t.user_id);
-  if (!user) return null;
-  const jwtExp = now + 5 * 60_000;
-  const signed = jwt.sign({ ...buildJwtPayload(user), via: 'pat', pat_id: t._id }, JWT_SECRET, { expiresIn: '5m' });
-  const value: Resolved = { tokenId: t._id, userId: t.user_id, scopes: t.scopes, jwt: signed, jwtExp, meta: publicToken(t) };
+  if (!user || user.deleted_at) return null;
+  // Seconds, as in the JWT: both end with the token itself.
+  const exp = Math.floor(Math.min(now + 5 * 60_000, t.expires_at?.getTime() ?? Infinity) / 1000);
+  if (exp * 1000 <= now) return null;
+  const signed = jwt.sign({ ...buildJwtPayload(user), via: 'pat', pat_id: t._id, exp }, JWT_SECRET);
+  const value: Resolved = { tokenId: t._id, userId: t.user_id, scopes: t.scopes, jwt: signed, jwtExp: Math.min(exp * 1000, now + 4 * 60_000), meta: publicToken(t) };
   cache.set(h, { at: now, value });
   return value;
 }
 
 function forget(tokenId: string) {
   for (const [h, v] of cache) if (v.value.tokenId === tokenId) cache.delete(h);
+}
+
+/** Ends every token of an account. */
+export async function revokeAllTokens(userId: string): Promise<void> {
+  await ApiToken.updateMany({ user_id: userId, revoked_at: { $exists: false } }, { $set: { revoked_at: new Date() } });
+  for (const [h, v] of cache) if (v.value.userId === userId) cache.delete(h);
+}
+
+/** Work that starts later than it was asked for: is the token or login it was asked with still good? */
+export async function stillAllowed(auth: JwtPayload & { via?: string; pat_id?: string }): Promise<boolean> {
+  if (!await stillSignedIn(auth)) return false;
+  if (auth.via !== 'pat') return true;
+  const t = await ApiToken.findOne({ _id: auth.pat_id }).lean() as IApiToken | null;
+  return !!t && !t.revoked_at && !(t.expires_at && t.expires_at.getTime() <= Date.now());
 }
 
 /** The path as the router reads it: any letter case, any number of slashes at the end. */

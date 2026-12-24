@@ -6,8 +6,8 @@ import mongoose, { Schema } from 'mongoose';
 import { FairQueue } from './fairQueue.js';
 import { MEDIA } from './limits.js';
 import { FFPROBE, runTool } from './mediaTool.js';
-import { extractAuth, signDownloadToken } from './jwtAuth.js';
-import { File, UserFile } from './models.js';
+import { extractAuth, newLogin, signDownloadToken } from './jwtAuth.js';
+import { File, User, UserFile } from './models.js';
 import { sourceUrl } from './media.js';
 
 // ── Playback positions ──
@@ -83,9 +83,11 @@ const probeQueue = new FairQueue(MEDIA.probes);
 
 async function probe(slug: string, userId: string): Promise<MediaMeta> {
   try {
+    const user = await User.findById(userId).select('token_version').lean();
+    if (!user) return { err: true };
     return parseProbe(JSON.parse(await runTool(FFPROBE, ['-v', 'error', '-show_entries',
       'format=duration,bit_rate:stream=codec_type,codec_name,codec_tag_string,width,height,color_transfer,channels,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic',
-      '-of', 'json', sourceUrl(slug, signDownloadToken(userId))], { ms: MEDIA.probeMs })));
+      '-of', 'json', sourceUrl(slug, signDownloadToken(userId, newLogin(user)))], { ms: MEDIA.probeMs })));
   } catch { return { err: true }; }
 }
 

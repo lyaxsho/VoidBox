@@ -13,6 +13,7 @@ const { json } = pkg;
 import router from './routes.js';
 import resumableRouter from './resumableUpload.js';
 import tokensRouter, { patAuth } from './apiTokens.js';
+import { endedLogins } from './sessions.js';
 import trashRouter from './trash.js';
 import foldersRouter from './folders.js';
 import extractRouter from './extract.js';
@@ -129,6 +130,7 @@ app.use('/api/auth/resend-verification', emailCodeSendLimiter);
 
 // Personal access tokens (vbp_…): checked + scoped here, then routes see the owner's short-lived JWT.
 app.use('/api', patAuth);
+app.use('/api', endedLogins);
 // Bodies are read after the limits above. A multipart one also needs an account first (uploadBody.ts).
 app.use(json());
 app.use(uploadBody);
