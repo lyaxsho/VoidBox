@@ -171,6 +171,7 @@ function passwordResetEmailHtml(link: string, email: string): string {
     )
     .replace('This link expires in&nbsp;24&nbsp;hours.', 'This link expires in&nbsp;15&nbsp;minutes.')
     .replace(/Verify email/g, 'Reset password')
+    .replace('This link expires in&nbsp;15&nbsp;minutes.', 'This link expires in&nbsp;15&nbsp;minutes. A new password signs you out everywhere and ends your access tokens, so the CLI and your scripts will need new ones.')
     .replace("If you didn't create a VoidBox account, you can safely ignore this email.", "If you didn't request a password reset, you can safely ignore this email.");
 }
 
