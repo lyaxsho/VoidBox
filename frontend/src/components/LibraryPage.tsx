@@ -32,7 +32,7 @@ import InlineFolderName from './InlineFolderName';
 import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove, Palette, Send, AlertTriangle, Lock, ShieldCheck, KeyRound } from './icons';
 import MoveDialog from './MoveDialog';
 import EncryptedGate from './EncryptedGate';
-import { engine, loadVault, requireVault, useVault, withoutLocked } from '../lib/vault';
+import { engine, loadVault, requireVault, useVault, withoutLocked, ENC_MIME, getVault, isEncrypted } from '../lib/vault';
 import { FolderBreadcrumb, FolderPathBar, MobileFolderHeader } from './FolderNav';
 import { useFolders, createFolder, renameFolder, moveFolder, deleteFolder, folderHex, setUploadFolder, type FolderNode } from '../lib/folders';
 import { countLabel, folderCount, folderErrorMessage, isLive, subtreeTotals } from '../lib/folderCopy';
@@ -165,7 +165,10 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean; 
     : file.mimetype === 'application/pdf' || ext === 'pdf' ? 'pdf'
     : (kind === 'doc' || kind === 'code') && (file.mimetype?.startsWith('text/') || TEXT_THUMB.test(file.name || '')) ? 'text' : undefined;
   const docUrl = docThumb?.slug === slug ? docThumb.url : undefined;
-  const candidate = imgSrc && imgSrc !== failed ? imgSrc : poster?.slug === slug ? poster.url : docUrl;
+  // Locked again: what was drawn from the decrypted file goes too.
+  const locked = file.mimetype === ENC_MIME;
+  useEffect(() => { if (locked) { setPoster(undefined); setDocThumb(undefined); setPainted(undefined); } }, [locked]);
+  const candidate = locked ? undefined : imgSrc && imgSrc !== failed ? imgSrc : poster?.slug === slug ? poster.url : docUrl;
   const visibleImage = candidate === failed ? undefined : candidate;
 
   useEffect(() => {
@@ -921,8 +924,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const leftOut = searchAll && filter !== 'shared' && findable.length < files.length;
   const scoped = useMemo(() => filter === 'shared' ? (sharedFiles ?? []) : searchAll ? findable : files.filter((f) => (f.folder_id ?? null) === activeFolder),
     [filter, sharedFiles, activeFolder, files, findable, searchAll]);
-  const childFolders = useMemo(() => [...tree.children(activeFolder)]
-    .sort((a, b) => starredOnTop ? Number(!!b.starred) - Number(!!a.starred) : 0), [tree, activeFolder, starredOnTop]);
+  const childFolders = useMemo(() => (encryptedHere && vault.status !== 'open' ? [] : [...tree.children(activeFolder)]
+    .sort((a, b) => starredOnTop ? Number(!!b.starred) - Number(!!a.starred) : 0)), [tree, activeFolder, starredOnTop, encryptedHere, vault.status]);
   const liveFiles = useMemo(() => files.filter(isLive),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [files, minute]);
@@ -1045,6 +1048,23 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   // Quick preview is separate from opening a file.
   const [peek, setPeek] = useState<FileItem | null>(null);
   const [peekFolder, setPeekFolder] = useState<string | null>(null);
+  /** Quick Look into an encrypted folder asks for the passphrase first. */
+  const lookInto = async (id: string) => {
+    if (tree.byId.get(id)?.encrypted && getVault().status !== 'open' && !await requireVault().catch(() => false)) return;
+    setPeek(null); setPeekFolder(id);
+  };
+  // Locked: whatever was picked or opened from encrypted files is let go of.
+  useEffect(() => {
+    if (vault.status !== 'locked') return;
+    const secret = new Set(files.filter(isEncrypted).map((f) => f.slug || f.id));
+    const free = <T extends FileItem | null>(f: T) => (f && isEncrypted(f) ? null : f);
+    setSelectedSlugs((prev) => ([...prev].some((s) => secret.has(s)) ? new Set([...prev].filter((s) => !secret.has(s))) : prev));
+    setPeek(free); setRenamingFile(free);
+    setPeekFolder((id) => (id && tree.byId.get(id)?.encrypted ? null : id));
+    setMoving((m) => (m?.slugs.some((s) => secret.has(s)) ? null : m));
+    setUndo((u) => (u ? { ...u, detail: undefined } : u)); setDiscard(null); // these two name a file
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault.status]);
   // Windows-style new folder: /library?new=1 (from the sidebar, Dashboard…) or the New folder button.
   const [draftFolder, setDraftFolder] = useState(() => new URLSearchParams(window.location.search).get('new') === '1');
   useEffect(() => {
@@ -1069,7 +1089,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       if (target.closest('.flip-card') || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat ||
         (event.code !== 'Space' && event.key !== ' ' && event.key !== 'Spacebar')) return;
       const folderTile = target.closest<HTMLElement>('[data-folder-peek]') ?? document.querySelector<HTMLElement>('[data-folder-peek]:hover');
-      if (folderTile && !target.closest('[data-tile-menu]')) { event.preventDefault(); setPeek(null); setPeekFolder(folderTile.dataset.folderPeek!); return; }
+      if (folderTile && !target.closest('[data-tile-menu]')) { event.preventDefault(); void lookInto(folderTile.dataset.folderPeek!); return; }
       const control = target.closest('button, a, [role="button"], [role="checkbox"]');
       if (!event.altKey && control && !control.matches('[data-drop-handle]')) return;
       const tile = target.closest<HTMLElement>('[data-drop-slug]') ??
