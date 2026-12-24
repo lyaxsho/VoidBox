@@ -17,7 +17,6 @@
 import { Router, type Request, type Response } from 'express';
 import fs from 'fs/promises';
 import fsSync from 'fs';
-import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import { Transform } from 'stream';
@@ -25,19 +24,20 @@ import { pipeline } from 'stream/promises';
 import rateLimit from 'express-rate-limit';
 import { extractAuth } from './jwtAuth.js';
 import { resolveSecureMode, uploadMaxBytes, handleUpload, EMPTY_FILE, TELEGRAM_RECONNECT } from './routes.js';
-import { discardFailedUpload, hasRoomToPark, resumeInterruptedPushes } from './telegramPush.js';
+import { discardFailedUpload, hasRoomToPark, pausedShare, resumeInterruptedPushes } from './telegramPush.js';
+import { claimIsFile, claimSpace, NO_ROOM, releaseSpace, restoreClaims, TEMP_DIR } from './diskSpace.js';
+import { UPLOADS } from './limits.js';
 import { File, UserFile, FileChunk } from './models.js';
 import { getActiveTempPaths } from './bgUploadStore.js';
 import { LOCAL_DEV } from './mode.js';
 
-export const UPLOAD_TEMP_DIR = process.env.UPLOAD_TEMP_DIR || path.join(os.tmpdir(), 'voidbox_uploads');
+export const UPLOAD_TEMP_DIR = TEMP_DIR;
 export const RESUMABLE_DIR = path.join(UPLOAD_TEMP_DIR, 'resumable');
 /** What the app sends per PUT. Small enough for phones to finish a request between network hiccups. */
 export const RESUMABLE_CHUNK_BYTES = 8 * 1024 * 1024;
 /** Hard cap for one PUT body. */
 const MAX_PUT_BYTES = 64 * 1024 * 1024;
 export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_OPEN_SESSIONS_PER_USER = 20;
 
 interface Session {
   id: string;
@@ -71,6 +71,7 @@ async function writeSession(s: Session): Promise<void> {
 }
 
 async function dropSession(id: string): Promise<void> {
+  releaseSpace(partPath(id));
   await Promise.allSettled([fs.unlink(partPath(id)), fs.unlink(metaPath(id))]);
 }
 
@@ -108,6 +109,9 @@ const sessionLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 :
 // 8 MB per PUT: 1200/min is ~160 MB/s per IP, far above any real link, while still capping request floods.
 const chunkLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 50_000 : 1200, standardHeaders: true, legacyHeaders: false });
 
+/** Sessions being opened now: not on disk yet, but they count. */
+const starting = new Map<string, number>();
+
 const router = Router();
 
 router.post('/upload/resumable', sessionLimiter, async (req: Request, res: Response) => {
@@ -143,20 +147,35 @@ router.post('/upload/resumable', sessionLimiter, async (req: Request, res: Respo
   }
 
   if (secure && !(await hasRoomToPark(user, size))) return res.status(409).json(TELEGRAM_RECONNECT);
-  // Each open session reserves temp disk: cap them per account, and refuse what the disk cannot hold.
-  const mine = await listSessions();
-  if (mine.filter((s) => s.userId === String(auth.id) && s.state === 'open').length >= MAX_OPEN_SESSIONS_PER_USER) {
+  // Cap open sessions per account and together, and claim the disk space before the first byte.
+  const open = (await listSessions()).filter((s) => s.state === 'open');
+  const mine = open.filter((s) => s.userId === String(auth.id)).length + (starting.get(auth.id) ?? 0);
+  if (mine >= UPLOADS.sessions.perUser) {
     return res.status(429).json({ error: 'Too many unfinished uploads. Finish or remove some first.' });
   }
-  const disk = await fs.statfs(RESUMABLE_DIR).catch(() => null);
-  if (disk && disk.bavail * disk.bsize < size) {
-    return res.status(507).json({ error: 'The server is out of temporary space. Try again later.' });
-  }
+  if (open.length >= UPLOADS.sessions.total) return res.status(NO_ROOM.server.status).json(NO_ROOM.server.body);
 
   const now = Date.now();
   const session: Session = { id: crypto.randomUUID(), userId: String(auth.id), name, size, mimetype, lastModified, createdAt: now, updatedAt: now, state: 'open' };
-  await fs.writeFile(partPath(session.id), '');
-  await writeSession(session);
+  const part = partPath(session.id);
+  starting.set(auth.id, (starting.get(auth.id) ?? 0) + 1);
+  try {
+    await fs.writeFile(part, '');
+    const share = secure ? pausedShare(user as any) : undefined;
+    const no = await claimSpace(part, String(auth.id), size, { file: part, share });
+    if (no) {
+      await fs.unlink(part).catch(() => {});
+      return no === 'user' && share ? res.status(409).json(TELEGRAM_RECONNECT) : res.status(NO_ROOM[no].status).json(NO_ROOM[no].body);
+    }
+    await writeSession(session);
+  } catch (err) {
+    await dropSession(session.id);
+    console.error('[resumable] could not open a session:', err);
+    return res.status(500).json({ error: 'Could not start the upload.' });
+  } finally {
+    const n = (starting.get(auth.id) ?? 1) - 1;
+    if (n > 0) starting.set(auth.id, n); else starting.delete(auth.id);
+  }
   res.status(201).json({ id: session.id, offset: 0, size, state: 'open', chunkBytes: RESUMABLE_CHUNK_BYTES });
 });
 
@@ -254,6 +273,7 @@ router.post('/upload/resumable/:id/complete', sessionLimiter, async (req: Reques
   s.state = 'stored';
   await writeSession(s);
   const tempFilePath = partPath(s.id);
+  claimIsFile(tempFilePath, tempFilePath);
   // From here on it is exactly a POST /upload whose file express-fileupload already wrote to disk.
   req.body = { ...(req.body ?? {}), is_note: undefined };
   (req as any).files = {
@@ -321,6 +341,16 @@ export async function cleanupResumableSessions(now = Date.now()): Promise<number
   return removed;
 }
 
+/** Boot: what already waits on the disk counts from the start. */
+async function claimWaitingFiles(files: { slug: string; temp_file_path?: string; size?: number }[]): Promise<void> {
+  const waiting = files.filter((f) => f.temp_file_path);
+  const owners = new Map((await UserFile.find({ slug: { $in: waiting.map((f) => f.slug) } }).select('slug user_id').lean() as any[]).map((r) => [r.slug, String(r.user_id)]));
+  await restoreClaims([
+    ...(await listSessions()).map((s) => ({ file: partPath(s.id), user: s.userId, bytes: s.size })),
+    ...waiting.map((f) => ({ file: f.temp_file_path!, user: owners.get(f.slug) ?? '', bytes: f.size ?? 0 })),
+  ]);
+}
+
 /**
  * Boot: a push still pending/uploading was cut off by the last process. If its temp file is intact it
  * resumes from the last confirmed part (telegramPush.ts). The rest (and drops left failed) leave My
@@ -332,6 +362,7 @@ export async function recoverInterruptedUploads(): Promise<{ discarded: number; 
   const stuck = await File.find({ tg_upload_status: { $in: ['pending', 'uploading', 'failed'] } })
     .select('slug temp_file_path size bg_upload_id tg_upload_status').lean() as Array<{ slug: string; temp_file_path?: string; size?: number; bg_upload_id?: string; tg_upload_status?: string }>;
   // Pushes whose bytes are still on disk continue from the last part Telegram confirmed (telegramPush.ts).
+  await claimWaitingFiles(stuck);
   const { resumed, notResumed } = await resumeInterruptedPushes(stuck.filter((f) => f.tg_upload_status !== 'failed'));
   let discarded = 0, resumable = 0;
   for (const f of [...notResumed, ...stuck.filter((f) => f.tg_upload_status === 'failed')]) {

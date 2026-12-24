@@ -9,6 +9,9 @@ import fs from 'fs/promises';
  */
 export const STANDARD_CHUNK_SIZE = 19 * 1024 * 1024;
 
+/** Chunks of one file in line at the same time. */
+const CHUNK_LANES = 6;
+
 /** Total file size limit for standard uploads. */
 export const STANDARD_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
@@ -38,7 +41,7 @@ export async function uploadViaStandardQueue(
 
 /**
  * Upload a large file in STANDARD_CHUNK_SIZE pieces via the bot queue.
- * Chunks are enqueued in parallel, with standardUploadQueue limiting actual concurrency.
+ * A few chunks are in line at a time; standardUploadQueue limits how many are really sent at once.
  * Calls onChunk after each chunk is successfully stored in Telegram.
  */
 export async function uploadChunkedViaQueue(
@@ -62,16 +65,13 @@ export async function uploadChunkedViaQueue(
   }
 
   try {
-    const promises: Promise<void>[] = [];
     let aborted = false; // one chunk failed: chunks still queued don't start
-    for (let i = 0; i < totalChunks; i++) {
-      const chunkIndex = i;
-      if (skip.has(chunkIndex)) continue;
+    const left = Array.from({ length: totalChunks }, (_, i) => i).filter((i) => !skip.has(i));
+    const send = (chunkIndex: number) => {
       const start = chunkIndex * STANDARD_CHUNK_SIZE;
       const chunkSize = Math.min(STANDARD_CHUNK_SIZE, size - start);
 
-      promises.push(
-        standardUploadQueue.enqueue(async () => {
+      return standardUploadQueue.enqueue(async () => {
           if (aborted) throw new Error('aborted');
           let chunk: Buffer;
           if (fileHandle) {
@@ -87,12 +87,12 @@ export async function uploadChunkedViaQueue(
           const chunkFilename = `chunk_${chunkIndex}_${filename}`;
           const tgInfo = await sendFileToSharedChannel(chunk, chunkFilename, 'application/octet-stream', 3, captionFor?.(chunkIndex));
           await onChunk(chunkIndex, totalChunks, tgInfo);
-        }).catch((err) => { aborted = true; throw err; })
-      );
-    }
+        }).catch((err) => { aborted = true; throw err; });
+    };
+    const lane = async () => { while (!aborted && left.length) await send(left.shift()!); };
 
     // Let every chunk settle before failing: a chunk still in flight must not land after a retry started.
-    const settled = await Promise.allSettled(promises);
+    const settled = await Promise.allSettled(Array.from({ length: CHUNK_LANES }, lane));
     const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected' && (r.reason as any)?.message !== 'aborted')
       ?? settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed) throw failed.reason;

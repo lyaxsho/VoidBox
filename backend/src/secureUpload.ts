@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url';
 import path from 'path';
 import { TelegramFileInfo } from './types.js';
 import { setUploadProgressBytes } from './uploadProgressStore.js';
+import { UPLOADS } from './limits.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -90,8 +91,17 @@ function runWorker(opts: SecureUploadOptions): Promise<StoredPartInfo[]> {
     let recorded: Promise<void> = Promise.resolve();
     let recordError: unknown = null;
     // Always end the thread once it answered (a GramJS client left open would keep it alive).
-    const end = () => { worker.terminate().catch(() => {}); };
+    const end = () => { clearTimeout(silence); worker.terminate().catch(() => {}); };
+    // Telegram can ask for minutes of patience, but a worker that says nothing at all is stuck: end it, or it
+    // keeps one of the few places for good. The push tries again from the last stored part.
+    let silence: NodeJS.Timeout | undefined;
+    const heard = () => {
+      clearTimeout(silence);
+      silence = setTimeout(() => { recorded.finally(() => reject(new Error('TIMEOUT: the upload stopped making progress'))); end(); }, UPLOADS.workerSilenceMs);
+    };
+    heard();
     worker.on('message', (msg: any) => {
+      heard();
       if (msg.type === 'progress') {
         if (opts.uploadId) {
           setUploadProgressBytes(opts.uploadId, (opts.baseBytes ?? 0) + msg.bytes);
@@ -112,11 +122,11 @@ function runWorker(opts: SecureUploadOptions): Promise<StoredPartInfo[]> {
     });
 
     // 8: records already sent still land before the caller sees the failure.
-    worker.on('error', (err) => { recorded.finally(() => reject(err)); });
+    worker.on('error', (err) => { clearTimeout(silence); recorded.finally(() => reject(err)); });
+    // Also with code 0: after an answer this changes nothing, without one nobody else would say so.
     worker.on('exit', (code) => {
-      if (code !== 0) {
-        recorded.finally(() => reject(new Error(`Upload worker exited with code ${code}`)));
-      }
+      clearTimeout(silence);
+      recorded.finally(() => setImmediate(() => reject(new Error(`Upload worker exited with code ${code}`))));
     });
   });
 }

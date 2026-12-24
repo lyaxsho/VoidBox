@@ -2,9 +2,12 @@
  * In-process upload queue for standard (shared) storage under load.
  * Concurrency is mutable so a runtime memory monitor can scale it up/down.
  */
+import { QueueFull } from './fairQueue.js';
+import { UPLOADS } from './limits.js';
+
 type Job<T> = () => Promise<T>;
 
-class UploadQueue {
+export class UploadQueue {
   private concurrency: number;
   private running = 0;
   private readonly waiting: Array<{
@@ -13,7 +16,7 @@ class UploadQueue {
     reject: (e: unknown) => void;
   }> = [];
 
-  constructor(concurrency = 2) {
+  constructor(concurrency = 2, private readonly maxWaiting = UPLOADS.notesWaiting) {
     this.concurrency = Math.max(1, concurrency);
   }
 
@@ -28,7 +31,9 @@ class UploadQueue {
     return this.concurrency;
   }
 
+  /** Refused with QueueFull when the line is too long: every waiting job holds on to its file. */
   enqueue<T>(job: Job<T>): Promise<T> {
+    if (this.waiting.length >= this.maxWaiting) return Promise.reject(new QueueFull());
     return new Promise<T>((resolve, reject) => {
       this.waiting.push({
         job: job as Job<unknown>,

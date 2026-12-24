@@ -14,7 +14,7 @@ process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const defaults = {
   PORT: String(await freePort()), JWT_SECRET: 'a-secret-only-used-by-the-tests-0123456789', ADMIN_SECRET: 'admin-secret-only-used-by-the-tests',
-  UPLOAD_TEMP_DIR: path.join(dir, 'temp'), VOIDBOX_LOCAL_UPLOAD_DIR: path.join(dir, 'store'), VOIDBOX_LOCAL_DEV: '1', FRONTEND_URL: 'https://app.test',
+  UPLOAD_TEMP_DIR: path.join(dir, 'temp'), VOIDBOX_LOCAL_UPLOAD_DIR: path.join(dir, 'store'), VOIDBOX_LOCAL_DEV: '1', UPLOAD_IDLE_SECONDS: '1', FRONTEND_URL: 'https://app.test',
 };
 for (const [k, v] of Object.entries(defaults)) process.env[k] ??= v;
 fs.mkdirSync(process.env.UPLOAD_TEMP_DIR, { recursive: true });

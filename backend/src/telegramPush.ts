@@ -21,7 +21,9 @@ import fs from 'fs/promises';
 import path from 'path';
 import { File, FileChunk, UserFile, User } from './models.js';
 import { uploadPartsInWorker, splitParts } from './secureUpload.js';
-import { secureMaxBytes, TELEGRAM_FILE_MAX, MAX_UPLOAD_BYTES, acquireClient, releaseClient } from './telegramPool.js';
+import { secureMaxBytes, TELEGRAM_FILE_MAX, acquireClient, releaseClient } from './telegramPool.js';
+import { MAX_UPLOAD_BYTES, UPLOADS } from './limits.js';
+import { FairQueue } from './fairQueue.js';
 import { isBotMtprotoConfigured, botChannelId, botSessionString } from './botMtproto.js';
 import { uploadViaStandardQueue, uploadChunkedViaQueue, STANDARD_CHUNK_SIZE } from './standardStorage.js';
 import { deleteBotMessage } from './telegramBot.js';
@@ -64,26 +66,23 @@ export function startPush(slug: string, opts: { session?: string } = {}): void {
   running.add(slug);
   if (opts.session) firstRunSession.set(slug, opts.session);
   setImmediate(() => {
-    runPush(slug)
+    // Noted before waiting: if the drop is deleted meanwhile, its temp file still has to go.
+    snapshotOf(slug)
+      .then((snap) => alive.run(snap?.owner ?? '', () => runPush(slug, snap)))
       .catch((err) => console.error(`[push] unexpected error | slug=${slug} |`, err?.message || err))
       .finally(() => { running.delete(slug); firstRunSession.delete(slug); if (again.delete(slug)) startPush(slug); });
   });
 }
 
 /**
- * At most PUSH_CONCURRENCY pushes run at once (default 3); the rest wait as 'pending'. A folder of
- * 500 files or an extracted archive would otherwise start 500 Telegram uploads (and worker threads)
- * together on a 1 GB server.
+ * At most PUSH_CONCURRENCY pushes send at once (default 3), taking turns between accounts; the rest wait
+ * as 'pending'. A folder of 500 files or an extracted archive would otherwise start 500 Telegram
+ * uploads (and worker threads) together on a 1 GB server. Only a few dozen are even loaded: the rest
+ * are a slug in line.
  */
-const MAX_PUSHES = Math.max(1, parseInt(process.env.PUSH_CONCURRENCY || '3', 10) || 3);
-let activePushes = 0;
-const pushWaiters: (() => void)[] = [];
-async function withPushSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (activePushes >= MAX_PUSHES) await new Promise<void>((r) => pushWaiters.push(r));
-  activePushes++;
-  try { return await fn(); } finally { activePushes--; pushWaiters.shift()?.(); }
-}
-export function pushQueueStats() { return { active: activePushes, waiting: pushWaiters.length, max: MAX_PUSHES }; }
+const sending = new FairQueue(UPLOADS.pushes);
+const alive = new FairQueue(UPLOADS.alive);
+export function pushQueueStats() { const s = sending.stats(); return { active: s.running, waiting: s.waiting + alive.stats().waiting, max: s.max }; }
 
 export function isPushRunning(slug: string): boolean {
   return running.has(slug);
@@ -98,6 +97,13 @@ async function ownerSession(slug: string, userId?: string): Promise<string | und
 
 /** What a push needs to clean up after itself even when the drop's rows are already gone. */
 interface PushSnapshot { slug: string; storage_mode: string; channel_id?: number; temp_file_path?: string; bg_upload_id?: string; owner?: string }
+
+async function snapshotOf(slug: string): Promise<PushSnapshot | null> {
+  const file = await File.findOne({ slug }).select('storage_mode channel_id temp_file_path bg_upload_id').lean() as any;
+  if (!file) return null;
+  const owner = (await UserFile.findOne({ slug }).select('user_id').lean() as any)?.user_id;
+  return { slug, storage_mode: file.storage_mode, channel_id: file.channel_id, temp_file_path: file.temp_file_path, bg_upload_id: file.bg_upload_id, owner };
+}
 
 /** The owner deleted the drop while it was being pushed: remove whatever the push already put in Telegram. */
 class DropRemoved extends Error {}
@@ -192,6 +198,11 @@ export async function securePushState(userId: string) {
   };
 }
 
+/** While paused, everything one person has waiting on the server, arriving uploads included, stays within one
+ *  largest upload. undefined: the usual share. */
+export const pausedShare = (user: { secure_upload_enabled?: boolean; secure_push_pause?: unknown }) =>
+  (user.secure_upload_enabled && user.secure_push_pause ? MAX_UPLOAD_BYTES : undefined);
+
 /** While paused, one person's waiting uploads may take at most one largest upload of temp disk. */
 export async function hasRoomToPark(user: { _id: string; secure_push_pause?: unknown }, size: number): Promise<boolean> {
   if (!user.secure_push_pause) return true;
@@ -216,15 +227,11 @@ export async function dropExpiredParkedPushes(now = Date.now()): Promise<void> {
   }
 }
 
-async function runPush(slug: string): Promise<void> {
-  let snap: PushSnapshot | null = null;
+async function runPush(slug: string, snap: PushSnapshot | null): Promise<void> {
   let moves = 0;
   for (;;) {
     const file: any = await File.findOne({ slug }).lean();
     const owner = file ? (await UserFile.findOne({ slug }).select('user_id').lean() as any)?.user_id : undefined;
-    if (file && !snap) {
-      snap = { slug, storage_mode: file.storage_mode, channel_id: file.channel_id, temp_file_path: file.temp_file_path, bg_upload_id: file.bg_upload_id, owner };
-    }
     if (snap && (!file || !owner)) return abandonPush(snap);
     if (!file || !['pending', 'uploading'].includes(file.tg_upload_status)) return;
     const tempPath: string | undefined = file.temp_file_path;
@@ -235,7 +242,7 @@ async function runPush(slug: string): Promise<void> {
     try {
       if (!tempPath) throw Object.assign(new Error('The uploaded bytes are gone from the server.'), { code: 'ENOENT' });
       // The slot is held per attempt: a push sleeping in retry backoff doesn't block the queue.
-      await withPushSlot(async () => {
+      await sending.run(owner, async () => {
         if (file.storage_mode === 'secure') await useCurrentChannel(file, owner, moves > 0);
         // 'uploading' only once it really starts; queued pushes stay 'pending'.
         await File.updateOne({ slug, tg_upload_status: { $in: ['pending', 'uploading'] } }, { tg_upload_status: 'uploading' });
