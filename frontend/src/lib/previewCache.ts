@@ -1,4 +1,5 @@
 import { engine, entries } from './vault';
+import { isShowable } from './safeType';
 import { BASE_URL, getFileInfo, getDownloadUrl, pdfThumbFromData, textThumbFromString } from './api';
 
 const TTL_MS = 5 * 60 * 1000;
@@ -97,6 +98,7 @@ export async function getCachedPreviewUrl(slug: string): Promise<string> {
   const res = await fetch(url);
   if (!res.ok) throw new Error('Failed to fetch preview data');
   const blob = await res.blob();
+  if (!isShowable(blob.type)) return url; // an SVG draws from its own address, never from one that belongs to the app
   const objectUrl = URL.createObjectURL(blob);
   setEntry(previewUrlCache, slug, objectUrl, PREVIEW_TTL_MS);
   return objectUrl;

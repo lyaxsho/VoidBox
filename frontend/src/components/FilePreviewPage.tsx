@@ -28,6 +28,7 @@ import { useNavigate } from 'react-router-dom';
 import { ZIP_LIKE } from '../lib/zipList';
 import { dateTime } from '../lib/dates';
 import { runAt } from '../lib/runAt';
+import { opensInTab } from '../lib/safeType';
 const CodeBlock = lazy(() => import('./CodeBlock'));
 const MarkdownView = lazy(() => import('./MarkdownView'));
 
@@ -988,7 +989,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const mime: string = fileInfo?.mimetype || '';
   const viewable = !isChannelMismatch && !tooLargeToPreview && !previewFailed;
   const isAudio = viewable && mime.startsWith('audio/');
-  const canOpen = viewable && (mime === 'application/pdf' || (mime.startsWith('image/') && kind !== 'heic'));
+  const canOpen = viewable && opensInTab(mime) && kind !== 'heic';
   const downloadLabel = downloading ? (downloadProgress > 0 ? `${downloadProgress}%` : 'Starting…') : 'Download';
 
   if (loading) return <PreviewSkeleton />;

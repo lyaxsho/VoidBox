@@ -3,6 +3,7 @@
  * /__vault/… : fetches the matching encrypted range, decrypts it and hands the plain bytes to the
  * page, so <video>, <img> and downloads work and seek as usual. All other requests pass untouched.
  */
+import { blobType, isShowable } from '../safeType';
 import { decryptRange, fromB64, openThumb, plainSize, ready } from './crypto';
 
 interface Item { key: Uint8Array; head: string; stored: number; name: string; type: string; url: string; thumb: string }
@@ -67,18 +68,17 @@ function storedReader(url: string) {
 
 /** Decrypted files share the app's origin: nothing in them may run as a page of it. */
 const SAFE = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
-const showable = /^(image\/(?!svg)|video\/|audio\/|application\/pdf$|text\/plain$)/;
 
 async function file(req: Request, x: Item, q: URLSearchParams): Promise<Response> {
   await ready();
   const total = plainSize(x.stored);
   const opened = req.mode === 'navigate';
-  const attach = q.has('dl') || (opened && !showable.test(x.type));
+  const attach = q.has('dl') || (opened && !isShowable(x.type));
   const headers: Record<string, string> = {
     ...SAFE, 'Accept-Ranges': 'bytes', 'Content-Type': attach ? 'application/octet-stream' : x.type,
     'Content-Disposition': `${attach ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(x.name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`,
     // Browsers' own PDF viewer doesn't work inside a sandbox; a PDF can't script the page anyway.
-    ...(x.type !== 'application/pdf' && { 'Content-Security-Policy': "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; media-src 'self'" }),
+    ...(blobType(x.type) !== 'application/pdf' && { 'Content-Security-Policy': "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; media-src 'self'" }),
   };
   let start = 0, end = total, status = 200;
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');

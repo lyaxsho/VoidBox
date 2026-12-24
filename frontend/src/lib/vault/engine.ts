@@ -4,6 +4,7 @@ import { forgetDecrypted } from '../previewCache';
 import { EncryptedSource, HEADER_BYTES, decryptRange, fileIdOf, fileKeyFor, fromB64, openMeta, openText, plainSize, random, ready, sealMeta, sealText, splitHeader, toB64, wipe, type FileMeta } from './crypto';
 import { MASTER, RECOVERY, cleanPhrase, fileSlot, kdf, lockKey, parseRecovery, unlockKey, verifier, type Kdf, type RecoveryFile, type Slot } from './keys';
 import { ENC_MIME, entries, getVault, lockSettings, setVault, type Entry, type VaultInfo } from './index';
+import { blobType } from '../safeType';
 import type { FileItem } from '../../types';
 
 let master: Uint8Array | null = null;
@@ -261,5 +262,5 @@ export async function prepare(slug: string): Promise<void> {
 }
 async function wholeFile(e: Entry): Promise<Blob> {
   const s = decryptRange(e.key, fromB64(e.head), e.stored, 0, e.meta.size, (a, b) => storedRange(storedUrl(e.slug), a, b));
-  return new Blob([await new Response(s as BodyInit).arrayBuffer()], { type: e.meta.type });
+  return new Blob([await new Response(s as BodyInit).arrayBuffer()], { type: blobType(e.meta.type) });
 }
