@@ -1,6 +1,7 @@
 'use client';
 
 /* eslint-disable react-hooks/exhaustive-deps */
+import { copyField, isActive, isField, quietTwin } from './twin';
 import { useEffect, useState, useRef, useId, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import './GlassSurface.css';
 
@@ -769,6 +770,7 @@ const createMirror = (glass: HTMLElement, host: HTMLElement, pick: () => HTMLEle
   let shells: [Element, Element][] = [];
   let links: HTMLLinkElement[] = [];
   let copy: HTMLElement | null = null;
+  let fields: (HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement)[] = [];
   let frame = 0;
   let waiting = false;
   let alive = true;
@@ -809,7 +811,8 @@ const createMirror = (glass: HTMLElement, host: HTMLElement, pick: () => HTMLEle
     }
     const tag = node.tagName;
     let twin: HTMLElement;
-    tally++;
+    // Past the limit the mirror is given up anyway: stop copying now, not when everything is copied.
+    if (++tally + pageStyles.nodes - weight > MIRROR_LIMIT) return null;
     if (tag === 'VIDEO') {
       twin = document.createElement('canvas');
       for (const name of ['class', 'style', 'id']) {
@@ -821,6 +824,11 @@ const createMirror = (glass: HTMLElement, host: HTMLElement, pick: () => HTMLEle
       if (tag === 'IFRAME') {
         twin.removeAttribute('src');
         twin.removeAttribute('srcdoc');
+      }
+      quietTwin(twin);
+      if (isField(node)) {
+        copyField(node, twin as HTMLInputElement);
+        fields.push(node);
       }
     }
     pairs.set(node, twin);
@@ -851,6 +859,7 @@ const createMirror = (glass: HTMLElement, host: HTMLElement, pick: () => HTMLEle
     for (const twin of extras.values()) twin.cancel();
     extras = new Map();
     media = [];
+    fields = [];
     shells = [];
     tally = 0;
     copy = reflect(source) as HTMLElement | null;
@@ -864,6 +873,7 @@ const createMirror = (glass: HTMLElement, host: HTMLElement, pick: () => HTMLEle
     let top: Element = copy;
     for (let node = source.parentElement; node; node = node.parentElement) {
       const shell = node.cloneNode(false) as Element;
+      quietTwin(shell);
       shell.setAttribute('data-glass-shell', '');
       shell.appendChild(top);
       shells.push([node, shell]);
@@ -918,6 +928,15 @@ const createMirror = (glass: HTMLElement, host: HTMLElement, pick: () => HTMLEle
     copy.style.setProperty('height', `${height}px`, 'important');
     copy.style.setProperty('transform', `translate(${x}px, ${y}px) scale(${kx}, ${ky})`, 'important');
     return box;
+  };
+
+  /** A field emptied by the page itself fires no event: its copy has to be emptied too. */
+  const followFields = () => {
+    fields = fields.filter(field => field.isConnected);
+    for (const field of fields) {
+      const twin = pairs.get(field) as HTMLInputElement | undefined;
+      if (twin) copyField(field, twin);
+    }
   };
 
   const paint = (box: DOMRect) => {
@@ -1037,7 +1056,7 @@ const createMirror = (glass: HTMLElement, host: HTMLElement, pick: () => HTMLEle
       const tag = target.tagName;
       if (entry.type === 'attributes') {
         const name = entry.attributeName;
-        if (!name || name === 'autofocus' || (tag === 'IFRAME' && (name === 'src' || name === 'srcdoc'))) continue;
+        if (!name || name === 'autofocus' || isActive(name) || (isField(target) && name === 'value') || (tag === 'IFRAME' && (name === 'src' || name === 'srcdoc'))) continue;
         if (tag === 'VIDEO' && name !== 'class' && name !== 'style' && name !== 'id') continue;
         const space = entry.attributeNamespace;
         const value = space ? target.getAttributeNS(space, name) : target.getAttribute(name);
@@ -1076,7 +1095,7 @@ const createMirror = (glass: HTMLElement, host: HTMLElement, pick: () => HTMLEle
     for (const entry of records) {
       const shell = shells.find(item => item[0] === entry.target)?.[1];
       const name = entry.attributeName;
-      if (!shell || !name) continue;
+      if (!shell || !name || isActive(name)) continue;
       const value = (entry.target as Element).getAttribute(name);
       if (value === null) shell.removeAttribute(name);
       else shell.setAttribute(name, value);
@@ -1089,8 +1108,7 @@ const createMirror = (glass: HTMLElement, host: HTMLElement, pick: () => HTMLEle
     const from = event.target as HTMLInputElement;
     const twin = pairs.get(from) as HTMLInputElement | undefined;
     if (!twin || twin.nodeType !== 1) return;
-    if ('checked' in from) twin.checked = from.checked;
-    if ('value' in from && from.type !== 'file') twin.value = from.value;
+    if (isField(from)) copyField(from, twin);
   };
 
   const onScroll = (event: Event) => {
@@ -1152,6 +1170,7 @@ const createMirror = (glass: HTMLElement, host: HTMLElement, pick: () => HTMLEle
     const box = place();
     if (!box) return;
     paint(box);
+    if (beat % 10 === 0) followFields();
     if (beat++ % 4 === 0) follow();
   };
 
