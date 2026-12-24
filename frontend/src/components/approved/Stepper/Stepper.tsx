@@ -462,7 +462,7 @@ export default function Stepper({
           if (renderStepIndicator) {
             return (
               <div key={number} ref={ref} className="stepper__segment" data-status={status}>
-                {renderStepIndicator({ step: number, currentStep: current, onStepClick: clicked => go(clicked) })}
+                {renderStepIndicator({ step: number, currentStep: current, onStepClick: clicked => { if (reachable(clicked)) go(clicked); } })}
                 {text}
               </div>
             );
