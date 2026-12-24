@@ -18,7 +18,9 @@ import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
 import { ENC_MIME, PLAIN_IN_VAULT, cleanEnc, cleanEncThumb } from './vault.js';
-import { resolveFolderTarget, Folder, isInternalRead } from './folders.js';
+import { resolveFolderTarget, Folder } from './folders.js';
+import { isInternalRead } from './internalRead.js';
+import { begin, goOn, isDownload, isReading } from './openings.js';
 import {
   streamBotFileToResponse,
   downloadBotFileBuffer,
@@ -609,6 +611,8 @@ function cachePreview(req: Request, res: Response) {
   res.json = (body: any) => { res.removeHeader('Cache-Control'); return json(body); };
 }
 
+/** One file for one reader; a share link is a file of its own. */
+export const openingKey = (req: Request) => req.params.token ? `link:${req.params.token.toLowerCase()}` : `drop:${req.params.slug}`;
 export const downloadLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: LOCAL_DEV ? 5_000 : 20,
@@ -617,8 +621,8 @@ export const downloadLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many download requests for this file. Try again in a minute.' },
-  // Video players send many Range requests while buffering and seeking; only count real downloads.
-  skip: (req) => req.query.preview === '1' || isInternalRead(req) || (typeof req.headers.range === 'string' && !/^bytes=0-/.test(req.headers.range)),
+  // Video players send many Range requests while buffering and seeking: they are one opening (openings.ts).
+  skip: (req) => isInternalRead(req) || (typeof req.headers.range === 'string' && isReading(req, openingKey(req))),
 });
 
 router.get('/download/:slug', downloadLimiter, async (req: Request, res: Response) => {
@@ -635,7 +639,11 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
     }
     const role = await roleFor(file, auth);
     if (!role) return denyAccess(res, auth, req.params.slug);
-    if (countsAsDownload(req)) await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
+    if (!isInternalRead(req)) {
+      const going = goOn(req, res, openingKey(req), file.size);
+      if (!going) begin(req, res, openingKey(req), file.size);
+      if (isDownload(req, going)) await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
+    }
     await streamDrop(req, res, file, role, auth);
   } catch (err: any) {
     console.error('Download error:', err.message);
@@ -646,12 +654,6 @@ router.get('/download/:slug', downloadLimiter, async (req: Request, res: Respons
     }
   }
 });
-
-/** In-app previews (?preview=1) and range requests after the first byte are not downloads. */
-export function countsAsDownload(req: Request): boolean {
-  const rangeHdr = typeof req.headers.range === 'string' ? req.headers.range : '';
-  return req.query.preview !== '1' && !isInternalRead(req) && (!rangeHdr || /^bytes=0-/.test(rangeHdr));
-}
 
 const streams = new FairQueue({ running: STREAMS.running, perUser: STREAMS.perViewer, waiting: STREAMS.waiting });
 

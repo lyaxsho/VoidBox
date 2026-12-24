@@ -16,6 +16,7 @@ import jwt from 'jsonwebtoken';
 import { File, User, UserFile, liveDropStages } from './models.js';
 import { extractAuth, buildJwtPayload, JWT_SECRET } from './jwtAuth.js';
 import { roleFor } from './sharing.js';
+import { INTERNAL_READ_KEY } from './internalRead.js';
 import { purgeDate } from './trash.js';
 import { FOLDERS } from './limits.js';
 import { Slots } from './fairQueue.js';
@@ -417,10 +418,6 @@ async function zipManifests(userId: string, rootIds: string[]) {
 }
 
 /** Open the server's own GET /api/download/:slug for a user (one code path for every storage kind). */
-/** Marks the server's own loopback reads: not rate limited, not counted as downloads. Per process. */
-export const INTERNAL_READ_KEY = crypto.randomBytes(24).toString('hex');
-export const isInternalRead = (req: Request) => req.headers['x-vb-internal'] === INTERNAL_READ_KEY;
-
 export function internalDownload(userId: string, user: any, slug: string): Promise<http.IncomingMessage> {
   const token = jwt.sign(buildJwtPayload(user), JWT_SECRET, { expiresIn: '15m' });
   const port = Number(process.env.PORT || 4000);

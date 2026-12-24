@@ -11,7 +11,7 @@ const SECRET_PATTERNS: [RegExp, string][] = [
   [/(authorization['"]?\s*[:=]\s*['"]?)(?:(?:Bearer|Basic|Bot|Token)\s+)?[^\s'",}]+/gi, '$1<redacted>'],
   [/(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1<redacted>'],
   // Tokens in query strings: download links (?token=<jwt>), API keys
-  [/([?&](?:token|access_token|download_token|key|api_key|sig|signature)=)[^&\s'"]+/gi, '$1<redacted>'],
+  [/([?&](?:token|access_token|download_token|key|api_key|sig|signature|grant)=)[^&\s'"]+/gi, '$1<redacted>'],
   // Any JWT, wherever it appears (download tokens, session tokens)
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '<redacted-jwt>'],
   // GramJS session strings passed around as sessionStr / session

@@ -6,8 +6,8 @@
  * off, and they work again when the owner picks another setting. Making a link on a Restricted drop
  * moves it to "links". The drop's own address (/file/:slug) opens for everyone only on "link".
  *
- * Passwords: bcrypt cost 12. At most 5 tries per link per 5 minutes, reserved BEFORE bcrypt runs,
- * so parallel guesses can't slip past the cap. A right password gives a 30-minute grant, signed
+ * Passwords: bcrypt cost 12. At most 5 tries per link and address in 5 minutes, reserved BEFORE bcrypt
+ * runs, so parallel guesses can't slip past the cap; a much higher cap holds for a link over all addresses. A right password gives a 30-minute grant, signed
  * over sha256(token + password hash): changing or removing the password ends every old grant. The
  * grant is set as an httpOnly cookie and also returned, because the app and the API live on
  * different sites (browsers may drop third-party cookies) and the CLI has no cookie jar.
@@ -17,6 +17,7 @@
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { Router, type Request, type Response } from 'express';
+import { ipKeyGenerator } from 'express-rate-limit';
 import mongoose, { Schema } from 'mongoose';
 import { File, UserFile } from './models.js';
 import { ENC_MIME } from './vault.js';
@@ -24,12 +25,15 @@ import { extractAuth, JWT_SECRET } from './jwtAuth.js';
 import { effectiveAccess } from './sharing.js';
 import { ShareLink, type IShareLink } from './shareLinkModel.js';
 export { ShareLink, type IShareLink };
-import { streamDrop, countsAsDownload, downloadLimiter } from './routes.js';
+import { streamDrop, downloadLimiter, openingKey } from './routes.js';
+import { begin, goOn, isDownload, isReading, oneByOne } from './openings.js';
+import { Budget } from './fairQueue.js';
+import { LINK_PASSWORDS } from './limits.js';
 import { LOCAL_DEV } from './mode.js';
 
 export const BCRYPT_COST = 12;
-export const MAX_TRIES = 5;
-export const TRY_WINDOW_MS = 5 * 60_000;
+export const MAX_TRIES = LINK_PASSWORDS.perAddress.max;
+export const TRY_WINDOW_MS = LINK_PASSWORDS.perAddress.ms;
 export const GRANT_MS = 30 * 60_000;
 const DEFAULT_DAYS = 7;
 const MAX_LINKS_PER_DROP = 50;
@@ -46,17 +50,27 @@ export function linkState(l: Pick<IShareLink, 'revoked_at' | 'expires_at' | 'max
 }
 
 // ── Password tries: reserved before bcrypt ────────────────────────────────────────────────────
-const tries = new Map<string, number[]>();
-/** Take one try for this link. null when allowed, else ms until the oldest try leaves the window. */
-export function reserveTry(token: string, now = Date.now()): number | null {
-  const list = (tries.get(token) ?? []).filter((t) => now - t < TRY_WINDOW_MS);
-  if (list.length >= MAX_TRIES) { tries.set(token, list); return TRY_WINDOW_MS - (now - list[0]); }
-  list.push(now); tries.set(token, list);
+const budgets = {
+  address: new Budget(LINK_PASSWORDS.perAddress.max, LINK_PASSWORDS.perAddress.ms),
+  hour: new Budget(LINK_PASSWORDS.perAddressHour.max, LINK_PASSWORDS.perAddressHour.ms),
+  link: new Budget(LINK_PASSWORDS.perLink.max, LINK_PASSWORDS.perLink.ms),
+};
+/** Take one try for this link from this address. null when allowed, else ms until the next one is. */
+export function reserveTry(token: string, now = Date.now(), who = ''): number | null {
+  const key = `${token} ${who}`;
+  const wait = Math.max(budgets.address.wait(key, now), budgets.hour.wait(key, now), budgets.link.wait(token, now));
+  if (wait) return wait;
+  budgets.address.take(key, now); budgets.hour.take(key, now); budgets.link.take(token, now);
   return null;
 }
-export const triesLeft = (token: string, now = Date.now()) =>
-  Math.max(0, MAX_TRIES - (tries.get(token) ?? []).filter((t) => now - t < TRY_WINDOW_MS).length);
-export const resetTries = (token: string) => tries.delete(token);
+export const triesLeft = (token: string, now = Date.now(), who = '') =>
+  Math.min(budgets.address.left(`${token} ${who}`, now), budgets.hour.left(`${token} ${who}`, now), budgets.link.left(token, now));
+/** After a right password: this address starts fresh. After a new password (no `who`): everybody does. */
+export function resetTries(token: string, who?: string) {
+  for (const b of [budgets.address, budgets.hour]) b.forget(who === undefined ? `${token} ` : `${token} ${who}`, who === undefined);
+  if (who === undefined) budgets.link.forget(token);
+}
+const addressOf = (req: Request) => ipKeyGenerator(req.ip || 'anon');
 
 // ── Grants ────────────────────────────────────────────────────────────────────────────────────
 const pwKey = (token: string, pwHash: string) => crypto.createHash('sha256').update(token + pwHash).digest('hex');
@@ -138,7 +152,7 @@ function parseMax(v: unknown): number | null | undefined | 'bad' {
 function parsePassword(v: unknown): string | null | undefined | 'bad' {
   if (v === undefined) return undefined;
   if (v === null || v === '') return null;
-  return typeof v === 'string' && v.length >= 4 && v.length <= 128 ? v : 'bad';
+  return typeof v === 'string' && v.length >= LINK_PASSWORDS.minLength && v.length <= 128 ? v : 'bad';
 }
 
 // ── Owner routes ──────────────────────────────────────────────────────────────────────────────
@@ -169,7 +183,7 @@ router.post('/mydrops/:slug/links', async (req, res) => {
     const max = parseMax(body.max_downloads);
     if (max === 'bad') return res.status(400).json({ error: 'Max downloads must be a whole number above 0.' });
     const pw = parsePassword(body.password);
-    if (pw === 'bad') return res.status(400).json({ error: 'Password must be 4 to 128 characters.' });
+    if (pw === 'bad') return res.status(400).json({ error: `Password must be ${LINK_PASSWORDS.minLength} to 128 characters.` });
     if (await ShareLink.countDocuments({ slug: req.params.slug, user_id: auth.id, revoked_at: null }) >= MAX_LINKS_PER_DROP) {
       return res.status(409).json({ error: `At most ${MAX_LINKS_PER_DROP} active links per drop.` });
     }
@@ -217,7 +231,7 @@ router.patch('/links/:id', async (req, res) => {
     if (max === 'bad') return res.status(400).json({ error: 'Max downloads must be a whole number above 0.' });
     if (max !== undefined) link.max_downloads = max;
     const pw = parsePassword(body.password);
-    if (pw === 'bad') return res.status(400).json({ error: 'Password must be 4 to 128 characters.' });
+    if (pw === 'bad') return res.status(400).json({ error: `Password must be ${LINK_PASSWORDS.minLength} to 128 characters.` });
     if (pw !== undefined) { link.password_hash = pw ? await bcrypt.hash(pw, BCRYPT_COST) : undefined; resetTries(link.token); }
     if (typeof body.label === 'string') link.label = body.label.trim().slice(0, 60);
     if (body.revoked === false) link.revoked_at = null; // Undo
@@ -263,7 +277,8 @@ async function openLink(req: Request, res: Response): Promise<{ link: IShareLink
   if (!link) { res.status(404).json({ error: 'Link not found.', code: 'not_found' }); return null; }
   const state = linkState(link);
   const gone = (code: string) => { res.status(410).json({ error: ENDED[code], code, ...(code === 'expired' && { expired_at: link.expires_at }) }); return null; };
-  if (state !== 'active') return gone(state);
+  // Used up, but this reader's count still covers them: a video goes on, and the page can be opened again.
+  if (state !== 'active' && !(state === 'limit' && isReading(req, openingKey(req)))) return gone(state);
   const [file, own] = await Promise.all([
     File.findOne({ slug: link.slug }).lean(),
     UserFile.findOne({ slug: link.slug, user_id: link.user_id }, { trashed_at: 1 }).lean() as any,
@@ -301,16 +316,17 @@ router.post('/s/:token/unlock', async (req, res) => {
     const o = await openLink(req, res); if (!o) return;
     const { link } = o;
     if (!link.password_hash) return res.json({ grant: null, expires_at: null });
-    const wait = reserveTry(link.token);
+    const who = addressOf(req);
+    const wait = reserveTry(link.token, Date.now(), who);
     if (wait !== null) {
       res.setHeader('Retry-After', String(Math.ceil(wait / 1000)));
       return res.status(429).json({ error: 'Too many tries. Try again later.', code: 'locked', retry_after: Math.ceil(wait / 1000) });
     }
     const pw = typeof req.body?.password === 'string' ? req.body.password.slice(0, 128) : '';
     if (!pw || !await bcrypt.compare(pw, link.password_hash)) {
-      return res.status(401).json({ error: 'Wrong password.', code: 'wrong_password', tries_left: triesLeft(link.token) });
+      return res.status(401).json({ error: 'Wrong password.', code: 'wrong_password', tries_left: triesLeft(link.token, Date.now(), who) });
     }
-    resetTries(link.token);
+    resetTries(link.token, who);
     const { grant, exp } = makeGrant(link.token, link.password_hash);
     const secure = !LOCAL_DEV;
     res.setHeader('Set-Cookie', `${cookieName(link.token)}=${grant}; Max-Age=${GRANT_MS / 1000}; Path=/api/s/${link.token}; HttpOnly;${secure ? ' Secure; SameSite=None' : ' SameSite=Lax'}`);
@@ -321,7 +337,27 @@ router.post('/s/:token/unlock', async (req, res) => {
   }
 });
 
-// GET /s/:token/download (?preview=1, ?grant=) — the bytes. Counts toward max_downloads.
+/**
+ * Counts what is about to be sent. With a limit, whoever reads bytes takes one: a preview or a piece only goes
+ * free as part of a reading that was counted. Without one, only downloads are counted. False: the limit is reached.
+ */
+async function count(req: Request, res: Response, link: IShareLink, file: any): Promise<boolean> {
+  const tight = !!link.max_downloads, key = openingKey(req);
+  const going = goOn(req, res, key, file.size, tight), download = isDownload(req, going);
+  const last_used_at = new Date();
+  if (tight ? !going : download) {
+    // Taken atomically, so parallel requests can't pass the limit.
+    const took = await ShareLink.updateOne(
+      { _id: link._id, revoked_at: null, $or: [{ max_downloads: null }, { $expr: { $lt: ['$downloads', '$max_downloads'] } }] },
+      { $inc: { downloads: 1 }, $set: { last_used_at } });
+    if (!took.modifiedCount) return false;
+  } else ShareLink.updateOne({ _id: link._id }, { $set: { last_used_at } }).catch(() => {});
+  if (!going) begin(req, res, key, file.size, { tight, ...(tight && { cookiePath: `/api/s/${link.token}` }) });
+  if (download) await File.updateOne({ slug: link.slug }, { $inc: { download_count: 1 } });
+  return true;
+}
+
+// GET /s/:token/download (?preview=1, ?grant=) — the bytes.
 router.get('/s/:token/download', downloadLimiter, async (req, res) => {
   try {
     const o = await openLink(req, res); if (!o) return;
@@ -329,16 +365,7 @@ router.get('/s/:token/download', downloadLimiter, async (req, res) => {
     if (!unlocked(req, link)) return res.status(401).json({ error: 'This link needs its password.', code: 'password_required' });
     const auth = extractAuth(req);
     const isOwner = !!auth && auth.id === link.user_id;
-    if (countsAsDownload(req) && !isOwner) {
-      // Take one download atomically, so parallel requests can't pass the cap.
-      const took = await ShareLink.updateOne(
-        { _id: link._id, revoked_at: null, $or: [{ max_downloads: null }, { $expr: { $lt: ['$downloads', '$max_downloads'] } }] },
-        { $inc: { downloads: 1 }, $set: { last_used_at: new Date() } });
-      if (!took.modifiedCount) return res.status(410).json({ error: ENDED.limit, code: 'limit' });
-      await File.updateOne({ slug: link.slug }, { $inc: { download_count: 1 } });
-    } else if (!isOwner) {
-      ShareLink.updateOne({ _id: link._id }, { $set: { last_used_at: new Date() } }).catch(() => {});
-    }
+    if (!isOwner && !await oneByOne(req, openingKey(req), () => count(req, res, link, file))) return res.status(410).json({ error: ENDED.limit, code: 'limit' });
     await streamDrop(req, res, file, 'viewer', null);
   } catch (err: any) {
     console.error('[links] download:', err?.message);

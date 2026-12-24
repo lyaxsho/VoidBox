@@ -107,3 +107,9 @@ export const INVITES = { perOwner: 30, perRecipient: 5 };
 
 /** Kept answers for repeated requests (idempotency.ts). */
 export const IDEMPOTENCY = { perUser: 2000, bodyBytes: MB };
+
+/** How long, and with how many bytes to spare, one count covers a reader who goes on with a file (openings.ts). */
+export const READINGS = { ms: 6 * 60 * 60_000, spareBytes: 64 * 1024 ** 2, kept: 20_000 };
+
+/** Tries at a link's password: by one address, and by everybody together (high, so that nobody can lock others out). */
+export const LINK_PASSWORDS = { perAddress: { max: 5, ms: 5 * 60_000 }, perAddressHour: { max: 15, ms: 60 * 60_000 }, perLink: { max: 60, ms: 60 * 60_000 }, minLength: 8 };

@@ -3,6 +3,7 @@
  * for a tool that got stuck, and a cap on what it may print. A tool that breaks one is killed.
  */
 import { spawn } from 'node:child_process';
+import { INTERNAL_READ_KEY } from './internalRead.js';
 import { MEDIA } from './limits.js';
 
 export const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -17,7 +18,7 @@ const CONTAINERS = [
   'mp3', 'aac', 'flac', 'ogg', 'wav', 'w64', 'aiff', 'caf', 'au', 'ac3', 'eac3', 'dts', 'amr', 'ape', 'tta', 'wv',
 ].join(',');
 /** The input arguments for both tools. */
-export const readFrom = (url: string) => ['-protocol_whitelist', 'http,tcp', '-format_whitelist', CONTAINERS, '-i', url];
+export const readFrom = (url: string) => ['-headers', `X-VB-Internal: ${INTERNAL_READ_KEY}\r\n`, '-protocol_whitelist', 'http,tcp', '-format_whitelist', CONTAINERS, '-i', url];
 
 export interface ToolOptions {
   /** Longest it may run. */

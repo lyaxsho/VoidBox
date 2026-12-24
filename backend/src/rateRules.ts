@@ -4,7 +4,7 @@
  */
 import type { Request } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
-import { isInternalRead } from './folders.js';
+import { isInternalRead } from './internalRead.js';
 import { extractAuth } from './jwtAuth.js';
 import { LOCAL_DEV } from './mode.js';
 import { isMediaRead } from './routes.js';

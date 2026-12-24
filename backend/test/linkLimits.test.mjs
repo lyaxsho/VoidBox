@@ -1,0 +1,110 @@
+// Share links with a download limit, how files are counted, and tries at a link's password.
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { account, api, base, drop, models, stop } from './helpers/app.mjs';
+import { raw } from './helpers/memoryDb.mjs';
+import { reserveTry, triesLeft, resetTries } from '../dist/shareLinks.js';
+after(stop);
+
+const SIZE = 200_000;
+const owner = await account();
+const make = async (body = {}, file = {}) => {
+  const slug = await drop(owner, { name: 'v.mp4', mimetype: 'video/mp4', bytes: Buffer.alloc(SIZE, 1), ...file });
+  const r = await api(`/mydrops/${slug}/links`, { as: owner, method: 'POST', json: body });
+  assert.equal(r.status, 201, await r.clone().text());
+  const { token } = await r.json();
+  return { slug, token, used: () => raw('sharelinks').find((l) => l.token === token).downloads };
+};
+/** One reader is one browser. `cut`: hang up after this many bytes. */
+const read = async (l, who, { range, preview, headers = {}, cut } = {}) => {
+  const r = await fetch(`${base}/s/${l.token}/download${preview ? '?preview=1' : ''}`, { headers: { 'user-agent': who, ...(range && { range }), ...headers } });
+  if (cut) await r.body.cancel(); else await r.arrayBuffer();
+  await new Promise((ok) => setTimeout(ok, 15));
+  return r;
+};
+
+test('previews and pieces count when nothing was counted for them yet', async () => {
+  for (const how of [{ preview: true }, { range: 'bytes=1-' }, { preview: true, range: 'bytes=5-' }, { range: 'bytes=-199999' }]) {
+    const l = await make({ max_downloads: 1 });
+    assert.ok((await read(l, 'a', how)).ok);
+    assert.equal(l.used(), 1, JSON.stringify(how));
+    assert.equal((await read(l, 'b', how)).status, 410);
+    assert.equal((await read(l, 'b')).status, 410);
+  }
+});
+test('after its download, a reader gets no second copy in any form', async () => {
+  const l = await make({ max_downloads: 1 });
+  assert.equal((await read(l, 'a')).status, 200);
+  for (const how of [{}, { preview: true }, { range: 'bytes=1-' }, { range: 'bytes=0-' }, { preview: true, range: 'bytes=0-' }]) assert.equal((await read(l, 'a', how)).status, 410, JSON.stringify(how));
+});
+test('watching with seeking, then downloading, is one', async () => {
+  const l = await make({ max_downloads: 1 });
+  // A player asks for the start and the end at once, before the first is counted.
+  const first = await Promise.all([read(l, 'tv', { preview: true, range: 'bytes=0-1000' }), read(l, 'tv', { preview: true, range: 'bytes=190000-' })]);
+  assert.deepEqual(first.map((r) => r.status), [206, 206]);
+  for (const at of [100_000, 20_000, 150_000]) {
+    const r = await read(l, 'tv', { preview: true, range: `bytes=${at}-` });
+    assert.equal(r.status, 206); assert.equal(r.headers.get('content-range'), `bytes ${at}-${SIZE - 1}/${SIZE}`);
+  }
+  assert.equal((await api(`/s/${l.token}`, { headers: { 'user-agent': 'tv' } })).status, 200); // the page opens again
+  assert.equal((await api(`/s/${l.token}`, { headers: { 'user-agent': 'other' } })).status, 410);
+  assert.equal((await read(l, 'tv')).status, 200);
+  assert.equal(l.used(), 1);
+});
+test('what one count covers runs out', async () => {
+  const l = await make({ max_downloads: 1 });
+  let copies = 0;
+  while ((await read(l, 'a', { preview: true, range: 'bytes=0-' })).ok) if (++copies > 10) break;
+  assert.ok(copies >= 2 && copies <= 3, `${copies}`);
+});
+test('a phone that changes address keeps its place by cookie', async () => {
+  const l = await make({ max_downloads: 1 });
+  const r = await read(l, 'wifi', { preview: true, range: 'bytes=0-9' });
+  const cookie = r.headers.get('set-cookie').split(';')[0];
+  assert.match(r.headers.get('set-cookie'), /HttpOnly/);
+  assert.equal((await read(l, 'mobile', { preview: true, range: 'bytes=10-20', headers: { cookie } })).status, 206);
+  assert.equal((await read(l, 'mobile', { preview: true, range: 'bytes=10-20' })).status, 410);
+});
+test('without a limit nothing changes: previews are free, downloads are counted', async () => {
+  const l = await make();
+  await read(l, 'a', { preview: true }); await read(l, 'a', { preview: true, range: 'bytes=9-' });
+  assert.equal(l.used(), 0);
+  await read(l, 'a'); await read(l, 'a'); await read(l, 'a', { range: 'bytes=100-' });
+  assert.equal(l.used(), 2);
+  assert.equal(raw('files').find((f) => f.slug === l.slug).download_count, 2);
+});
+test('a file\'s own address counts a download that starts past the first byte', async () => {
+  const slug = await drop(owner, { bytes: Buffer.alloc(1000), file: { access: 'link' } });
+  const get = (range) => api(`/download/${slug}`, { headers: { 'user-agent': 'z', range } }).then((r) => r.arrayBuffer());
+  await get('bytes=1-'); await get('bytes=500-');
+  assert.equal(raw('files').find((f) => f.slug === slug).download_count, 1);
+});
+test('the per-file rate limit covers previews and pieces that start a reading', async () => {
+  const slug = await drop(owner, { bytes: Buffer.alloc(1000), file: { access: 'link' } });
+  const left = async (path, range) => { const r = await api(path, { headers: { 'user-agent': 'q', ...(range && { range }) } }); await r.arrayBuffer(); return Number(r.headers.get('ratelimit-remaining') ?? NaN); };
+  const a = await left(`/download/${slug}?preview=1`), b = await left(`/download/${slug}?preview=1`);
+  assert.equal(b, a - 1);
+  assert.ok(await left(`/download/${slug}?preview=1`, 'bytes=5-9') > 5000, 'seeking is free'); // only the wide limit for all media
+});
+test('tries are per address, with a high cap for everybody together', () => {
+  const t = 'd'.repeat(32), now = 5_000_000;
+  for (let i = 0; i < 5; i++) assert.equal(reserveTry(t, now, 'guesser'), null);
+  assert.ok(reserveTry(t, now, 'guesser') > 0);
+  assert.equal(reserveTry(t, now, 'recipient'), null, 'somebody else still gets in');
+  resetTries(t, 'recipient');
+  assert.equal(triesLeft(t, now, 'recipient'), 5); assert.equal(triesLeft(t, now, 'guesser'), 0);
+  let all = 0; for (let i = 0; i < 200; i++) if (reserveTry(t, now, `x${i}`) === null) all++;
+  assert.ok(all < 60);
+  resetTries(t);
+  assert.equal(reserveTry(t, now, 'guesser'), null, 'a new password starts everybody fresh');
+});
+test('new link passwords are longer, old ones keep working', async () => {
+  const slug = await drop(owner);
+  const link = (password) => api(`/mydrops/${slug}/links`, { as: owner, method: 'POST', json: { password } });
+  assert.equal((await link('1234')).status, 400);
+  const { token } = await (await link('longer-one')).json();
+  const bcrypt = (await import('bcrypt')).default;
+  await models.File.db.collection('sharelinks').updateOne({ token }, { $set: { password_hash: await bcrypt.hash('1234', 4) } });
+  assert.equal((await api(`/s/${token}/unlock`, { method: 'POST', json: { password: '1234' } })).status, 200);
+});
