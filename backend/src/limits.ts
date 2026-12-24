@@ -79,8 +79,13 @@ export const MEDIA = {
 export const FOLDERS = {
   /** Folders one upload may create, and how deep a path may go. */
   treeItems: 10_000, depth: 32,
-  zipPick: 2000, zipEntries: 20_000, zipTicketsPerUser: 5, zipTickets: 100, zipsRunning: 6, zipsPerUser: 2,
+  zipPick: 2000, zipEntries: 20_000, zipTicketsPerUser: 5, zipTickets: 100, zips: { running: 6, perUser: 2 },
 };
+
+/** Instant copies need no upload, so they need a limit: of one file, and of drops in one library. */
+export const COPIES = { perFile: 500, dropsPerUser: 200_000 };
+/** The newest this many are listed. */
+export const TRASH = { listed: 5000 };
 
 export const IMPORT = { folders: 5000, drops: 50_000, depth: 32 };
 
@@ -99,4 +104,4 @@ export const TELEGRAM = {
 export const INVITES = { perOwner: 30, perRecipient: 5 };
 
 /** Kept answers for repeated requests (idempotency.ts). */
-export const IDEMPOTENCY = { perUser: 2000 };
+export const IDEMPOTENCY = { perUser: 2000, bodyBytes: MB };
