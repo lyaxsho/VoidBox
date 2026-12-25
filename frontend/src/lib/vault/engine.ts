@@ -312,10 +312,9 @@ export async function openVersion(slug: string, stored: Uint8Array): Promise<{ n
 
 /** An unsaved note for an encrypted folder, as this browser may store it. Null while locked. */
 export async function sealDraft(text: string) {
-  const key = master;
+  const key = master?.slice(); // locking wipes the other one
   if (!key) return null;
-  await ready();
-  return sealText(key, text);
+  try { await ready(); return await sealText(key, text); } finally { wipe(key); }
 }
 export async function openDraft(sealed: { head: string; box: string }) {
   if (!master) throw new Error('Unlock your encrypted folders first.');

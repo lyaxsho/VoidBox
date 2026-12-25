@@ -111,17 +111,20 @@ export default function NoteCard({ slug, name, text, rev, owner, userId, folderI
   }, [slug, owner, userId]);
   const latest = useRef<NoteEdit | null>(null);
   latest.current = dirty ? edit : null;
+  /** The draft to keep: an older one that is still being sealed gives way to it. */
+  const wanted = useRef<NoteEdit | null>(null);
   const keep = useCallback(async (e: NoteEdit | null) => {
     if (!userId) return;
+    wanted.current = e;
     if (!e) { writeEdit(userId, slug, null); setKept(null); return; }
     let ok = false;
     if (!encrypted) ok = writeEdit(userId, slug, e);
     else {
       const same = sameAccount(), sealed = await engine().then((v) => v.sealDraft(JSON.stringify(e))).catch(() => null);
-      if (!sealed || !same() || latest.current !== e) return;
+      if (!sealed || !same() || wanted.current !== e) return;
       ok = writeEdit(userId, slug, { sealed, at: e.at });
     }
-    if (latest.current === e) setKept(ok ? 'yes' : 'no');
+    if (wanted.current === e) setKept(ok ? 'yes' : 'no');
   }, [userId, slug, encrypted]);
   const unsaved = useRef(false);
   useEffect(() => {
@@ -131,20 +134,24 @@ export default function NoteCard({ slug, name, text, rev, owner, userId, folderI
     const t = setTimeout(() => void keep(edit).then(() => { if (latest.current === edit) unsaved.current = false; }), 400);
     return () => clearTimeout(t);
   }, [edit, dirty, keep]);
+  const lost = (dirty || !!waiting) && kept === 'no'; // also after Cancel: only this page has it
   useEffect(() => {
-    // Leaving before the draft had its turn: a plain one is written on the way out.
-    const flush = () => { if (unsaved.current && latest.current && !encrypted && userId && writeEdit(userId, slug, latest.current)) unsaved.current = false; };
-    const ask = (e: BeforeUnloadEvent) => { flush(); if (latest.current && (unsaved.current || kept === 'no')) { e.preventDefault(); e.returnValue = ''; } };
+    // Leaving before the draft had its turn: a plain one is written on the way out, a sealed one a moment later.
+    const flush = () => {
+      if (!unsaved.current || !latest.current || !userId) return;
+      if (encrypted) void keep(latest.current); else if (writeEdit(userId, slug, latest.current)) unsaved.current = false;
+    };
+    const ask = (e: BeforeUnloadEvent) => { flush(); if (lost || (latest.current && unsaved.current)) { e.preventDefault(); e.returnValue = ''; } };
     window.addEventListener('beforeunload', ask);
     return () => { flush(); window.removeEventListener('beforeunload', ask); };
-  }, [encrypted, kept, slug, userId]);
-  const guard = useLeaveGuard(dirty && kept === 'no');
+  }, [encrypted, keep, lost, slug, userId]);
+  const guard = useLeaveGuard(lost);
 
   // ── Editing ──
   const start = (d?: NoteEdit) => {
     from.current = parts;
     setEdit(d ?? { title: titleOf(parts), body: parts.body, base: rev, at: Date.now() });
-    setKept(d ? 'yes' : null); setWaiting(null); setProblem(null); setPreview(false);
+    setKept((k) => (d ? k ?? 'yes' : null)); setWaiting(null); setProblem(null); setPreview(false);
   };
   const change = (c: Partial<NoteEdit>) => setEdit((e) => e && { ...e, ...c, at: Date.now() });
   const close = () => {
@@ -152,19 +159,21 @@ export default function NoteCard({ slug, name, text, rev, owner, userId, folderI
     unsaved.current = false;
     setEdit(null); setProblem(null); setTheirs(null);
   };
-  const finish = (saved: Saved, said: string) => {
-    if (userId) writeEdit(userId, slug, null);
+  const finish = (saved: Saved, restored: boolean) => {
     unsaved.current = false; latest.current = null;
-    setEdit(null); setWaiting(null); setProblem(null); setTheirs(null); setKept(null);
+    // Restoring a version is no answer to an edit that waits here: it stays, now on top of that version.
+    const draft = restored && waiting ? { ...waiting, base: saved.rev } : null;
+    if (draft || !restored) void keep(draft);
+    setEdit(null); setWaiting(draft); setProblem(null); setTheirs(null);
     onSaved(saved);
-    toast.success(said);
+    toast.success(restored ? 'Version restored' : 'Note saved');
   };
-  const send = async (what: { title: string; body: string }, base: number, said = 'Note saved') => {
+  const send = async (what: { title: string; body: string }, base: number, restored = false) => {
     if (saving) return;
     setSaving(true); setProblem(null);
     const free = encrypted ? await engine().then((v) => v.hold()).catch(() => undefined) : undefined;
     try {
-      finish(await saveNote(slug, base, name, parts, what, !!encrypted), said);
+      finish(await saveNote(slug, base, name, parts, what, !!encrypted), restored);
     } catch (err) {
       const e = err as NoteError;
       if (e.code === 'changed') { setProblem({ kind: 'changed', rev: e.rev ?? 0, at: e.edited_at }); setTheirs(null); onStale(); }
@@ -177,7 +186,7 @@ export default function NoteCard({ slug, name, text, rev, owner, userId, folderI
     try {
       if (folderId === undefined || (encrypted && !entries.has(slug))) throw new Error('Unlock the folder first.');
       const r = await uploadNote(edit.title.trim(), edit.body, { ...(folderId && { folder_id: folderId }), encrypted });
-      if (userId) writeEdit(userId, slug, null);
+      void keep(null);
       unsaved.current = false; latest.current = null;
       setEdit(null); guard.release();
       toast.success('Saved as a new note');
@@ -194,6 +203,9 @@ export default function NoteCard({ slug, name, text, rev, owner, userId, folderI
     if (await copyText([p.title, p.body].filter((x) => x.trim()).join('\n\n'))) toast.success('Text copied'); else toast.error('Couldn’t copy the text.');
   };
 
+  const mine = edit ?? waiting;
+  const leave = guard.leaving && mine && <LeaveNoteDialog text={[mine.title, mine.body].filter((x) => x.trim()).join('\n\n')} onLeave={guard.go} onStay={guard.stay} />;
+
   // ── Reading ──
   if (!edit || old) {
     const p = old?.parts ?? parts;
@@ -202,13 +214,13 @@ export default function NoteCard({ slug, name, text, rev, owner, userId, folderI
         {old ? (
           <Say actions={<>
             <button type="button" className="vv-btn line" onClick={onBack}>Back to now</button>
-            <button type="button" className="vv-btn lav" disabled={saving || !!edit} onClick={() => void send({ title: titleOf(old.parts), body: old.parts.body }, rev, 'Version restored')}><Undo size={17} /><span>{saving ? 'Restoring…' : 'Restore this version'}</span></button>
+            <button type="button" className="vv-btn lav" disabled={saving || !!edit} onClick={() => void send({ title: titleOf(old.parts), body: old.parts.body }, rev, true)}><Undo size={17} /><span>{saving ? 'Restoring…' : 'Restore this version'}</span></button>
           </>}><b>Version from {dayTimeIn(old.at)}.</b> The note as it is now stays until you restore this one.</Say>
         ) : waiting && (
           <Say actions={<>
-            <button type="button" className="vv-btn line" onClick={() => { if (userId) writeEdit(userId, slug, null); setWaiting(null); }}>Discard</button>
+            <button type="button" className="vv-btn line" onClick={() => { void keep(null); setWaiting(null); }}>Discard</button>
             <button type="button" className="vv-btn lav" onClick={() => start(waiting)}>Continue editing</button>
-          </>}><b>You have unsaved changes</b> from {clockOrDay(waiting.at)} on this device.</Say>
+          </>}><b>You have unsaved changes</b> from {clockOrDay(waiting.at)}{kept === 'no' ? '. This browser can’t keep them, so they’re gone if you leave.' : ' on this device.'}</Say>
         )}
         {old && problem && <Say warn alert>{problem.kind === 'changed' ? <><b>This note was just changed in another tab.</b> Nothing was overwritten. Go back to now to see it.</> : <><b>The version wasn’t restored.</b> The note is still as it was. {problem.why}</>}</Say>}
         <div className="vv-bar">
@@ -217,6 +229,7 @@ export default function NoteCard({ slug, name, text, rev, owner, userId, folderI
           {owner && !old && <button type="button" className="vv-btn ink" onClick={() => start(waiting ?? undefined)}><Pencil size={17} /><span>Edit</span></button>}
         </div>
         <div className="vv-pad">{p.body.trim() || p.named ? <NoteBody title={p.named ? p.title : undefined} body={p.body} /> : <p className="vv-mut">This note is empty.</p>}</div>
+        {leave}
       </div>
     );
   }
@@ -255,7 +268,7 @@ export default function NoteCard({ slug, name, text, rev, owner, userId, folderI
           {problem?.kind !== 'changed' && <button type="button" className="vv-btn lav" disabled={saving || !dirty || !edit.body.trim()} onClick={() => void send(edit, edit.base)}>{saving ? 'Saving…' : problem ? 'Try again' : 'Save changes'}</button>}
         </span>
       </div>
-      {guard.leaving && <LeaveNoteDialog text={[edit.title, edit.body].filter((x) => x.trim()).join('\n\n')} onLeave={guard.go} onStay={guard.stay} />}
+      {leave}
     </div>
   );
 }

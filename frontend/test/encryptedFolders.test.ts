@@ -95,6 +95,14 @@ test('locking while a note is being sealed sends nothing readable', async () => 
   await work.catch(() => {});
   for (const r of requests as any[]) if (r.body instanceof FormData) assert.ok(!(await (r.body.get('file') as File).text()).includes('my own words'));
 });
+test('a draft is sealed with the real key, also when locking comes in between', async () => {
+  await unlocked();
+  const work = engine.sealDraft('typed just now');
+  engine.lock();
+  const sealed = await work;
+  await unlocked();
+  assert.equal(await engine.openDraft(sealed), 'typed just now');
+});
 test('a vault removed or replaced on another device closes this one', async () => {
   for (const now of [null, { ...info, id: 'v2' }]) {
     await unlocked();
