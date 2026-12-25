@@ -525,7 +525,7 @@ export const revokeLinks = (ids: string[]) => jsonReq<{ revoked: number }>('/lin
 // Public side (/s/:token): no auth needed; the owner's own token rides along so their downloads don't count.
 /** With a password still to give there is nothing about the file, only who shares it (when they gave a name). */
 export type PublicLink = { needs_password: true; unlocked: false; shared_by?: string | null }
-  | { kind?: undefined; label: string; needs_password: boolean; unlocked: true; shared_by?: string | null; expires_at: string | null; downloads_left: number | null; name: string; size: number; mimetype?: string; download_path: string }
+  | { kind?: undefined; label: string; needs_password: boolean; unlocked: true; shared_by?: string | null; expires_at: string | null; downloads_left: number | null; /** Left out by an older server. */ can_download?: boolean; name: string; size: number; mimetype?: string; download_path: string }
   | SharedSet;
 /** A folder or several files. The ids mean something only with this link. */
 export interface SharedSet {
@@ -546,8 +546,17 @@ export function publicLinkDownloadUrl(token: string, opts: { grant?: string | nu
   return `${BASE_URL}/s/${encodeURIComponent(token)}/download${s ? '?' + s : ''}`;
 }
 
+/** Asks whether a download would work now, so a refusal shows on the page. Counts nothing. */
+export const checkPublicDownload = (token: string, opts: { grant?: string | null; file?: string }) => {
+  const url = publicLinkDownloadUrl(token, opts);
+  return jsonReq<{ ok: true }>(`${url}${url.includes('?') ? '&' : '?'}check=1`.slice(BASE_URL.length), { credentials: 'include' }, 'Could not start the download.').then(() => url);
+};
+/** The first lines of a text on a link with a download limit; null for anything else. */
+export const publicPeek = (token: string, opts: { grant?: string | null; file?: string }) =>
+  jsonReq<{ text: string | null }>(publicSetUrl(token, 'peek', opts).slice(BASE_URL.length), { credentials: 'include' }).then((r) => r.text);
+
 /** The small picture of a shared file, or the ZIP of everything (of one `folder`). */
-export function publicSetUrl(token: string, what: 'thumb' | 'zip', opts: { grant?: string | null; file?: string; folder?: string }) {
+export function publicSetUrl(token: string, what: 'thumb' | 'zip' | 'peek', opts: { grant?: string | null; file?: string; folder?: string }) {
   const q = new URLSearchParams(Object.entries(opts).filter((e): e is [string, string] => !!e[1])).toString();
   return `${BASE_URL}/s/${encodeURIComponent(token)}/${what}${q ? '?' + q : ''}`;
 }
