@@ -17,8 +17,9 @@ import { useStableActions } from '../lib/useStableActions';
 import StarBorder from './approved/StarBorder/StarBorder';
 import { useCardTilt } from '../lib/useCardTilt';
 import Shredder from './approved/Shredder/Shredder';
-import FuseButton from './approved/FuseButton/FuseButton';
-import { trashDrops, trashRequest } from '../lib/trash';
+import TrashUndo, { UNDO_MS, type PendingUndo } from './TrashUndo';
+import { trashDrops } from '../lib/trash';
+import { copyFileLink, downloadFile, downloadFiles, shareFiles, slugOf } from '../lib/fileActions';
 import { PrimaryAction } from './approved/controls';
 import { IconAction } from './approved/controls';
 import React, { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo, useDeferredValue, memo } from 'react';
@@ -42,10 +43,10 @@ import { useFolders, createFolder, renameFolder, moveFolder, deleteFolder, folde
 import { countLabel, folderCount, folderErrorMessage, isLive, subtreeTotals } from '../lib/folderCopy';
 import { useFolderStars } from '../hooks/useFolderStars';
 import { FileItem, PageType } from '../types';
-import { startDownload, startZip } from '../lib/transfers';
+import { startDownload } from '../lib/transfers';
 import { syncTelegram } from '../lib/telegramFiles';
-import { shareOrCopy, TEXT_THUMB, fetchSharedWithMe, thumbUrl } from '../lib/api';
-import { openSetShare, openShareDialog } from './ShareDialog';
+import { TEXT_THUMB, fetchSharedWithMe, thumbUrl } from '../lib/api';
+import { openSetShare } from './ShareDialog';
 import SharedEmailGate, { NothingShared } from './SharedEmailGate';
 import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
@@ -239,6 +240,7 @@ interface LibraryPageProps {
   /** Open a folder (null = My Drops). */
   onOpenFolder: (id: string | null) => void;
   onUpdateFile?: (slug: string, patch: Partial<Pick<FileItem, 'folder_id' | 'starred' | 'tags' | 'name'>>) => Promise<void>;
+  onUpdateMany: (slugs: string[], patch: { folder_id?: string | null; starred?: boolean }) => Promise<number>;
 }
 
 
@@ -429,6 +431,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   activeFolder = null,
   onOpenFolder,
   onUpdateFile,
+  onUpdateMany,
 }) => {
   const toast = useToast();
   const tree = useFolders();
@@ -582,7 +585,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
         // Files picked together with the folders went first: one Undo for all of it.
         if (files) { operations.unshift(files.operation); count += files.moved.length; }
         const drops = `${count} ${count === 1 ? 'drop' : 'drops'}`;
-        setUndo({ operation: operations[0], operations, count, expiresAt: Date.now() + 10000,
+        setUndo({ operation: operations[0], operations, count, expiresAt: Date.now() + UNDO_MS,
           detail: files ? `${files.moved.length} ${files.moved.length === 1 ? 'file' : 'files'} and ${names.length === 1 ? names[0] : `${names.length} folders`}`
             : names.length === 1 ? `${names[0]}, ${drops}` : `${names.length} folders, ${drops}` });
         if (user?.id) void fetchUserFiles(user.id);
@@ -615,7 +618,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   };
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
   const [discard, setDiscard] = useState<{id: string; name: string} | null>(null);
-  const [undo, setUndo] = useState<{ operation: string; operations?: string[]; count: number; expiresAt: number; detail?: string } | null>(null);
+  const [undo, setUndo] = useState<PendingUndo | null>(null);
   useEffect(() => {
     const raw = sessionStorage.getItem('voidbox-trash-undo');
     if (!raw) return;
@@ -635,7 +638,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
         setDiscard({ id: data.operation, name: data.moved.length > 1 ? `${data.moved.length} files` : first?.name || 'File' });
       }
       setSelectedSlugs(previous => new Set([...previous].filter(slug => !data.moved.includes(slug))));
-      setUndo({ operation: data.operation, count: data.moved.length, expiresAt: Date.now() + 10000,
+      setUndo({ operation: data.operation, count: data.moved.length, expiresAt: Date.now() + UNDO_MS,
         detail: data.moved.length === 1 ? files.find(f => (f.slug || f.id) === data.moved[0])?.name : undefined });
       void fetchUserFiles(user.id);
       if (data.error) toast.error(`${slugs.length - data.moved.length} files could not be moved to Trash. Try again.`);
@@ -655,14 +658,14 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     const moving = files.filter(file => slugs.includes(file.slug || file.id) && (file.folder_id ?? null) !== target);
     const movingFolders = folderIds.filter(id => (tree.byId.get(id)?.parent_id ?? null) !== target && id !== target);
     if (!moving.length && !movingFolders.length) return;
-    const results = await Promise.allSettled([
-      ...moving.map(file => onUpdateFile(file.slug || file.id, { folder_id: target })),
-      ...movingFolders.map(id => moveFolder(id, target)),
-    ]);
-    const failed = results.filter(result => result.status === 'rejected') as PromiseRejectedResult[];
-    const moved = results.length - failed.length;
+    const failed: unknown[] = [];
+    let moved = 0;
+    if (moving.length) {
+      try { moved = await onUpdateMany(moving.map(slugOf), { folder_id: target }); } catch (e) { failed.push(...moving.map(() => e)); }
+    }
+    for (const r of await Promise.allSettled(movingFolders.map(id => moveFolder(id, target)))) if (r.status === 'fulfilled') moved++; else failed.push(r.reason);
     if (moved) toast.success(`${moved} ${moved === 1 ? 'item' : 'items'} moved to ${folderName(target)}`);
-    if (failed.length) throw new Error(failed.length === 1 ? folderErrorMessage(failed[0].reason) : `${failed.length} items could not be moved`);
+    if (failed.length) throw new Error(failed.length === 1 || failed.every(e => e === failed[0]) ? folderErrorMessage(failed[0]) : `${failed.length} items could not be moved`);
   };
   function dropVerdict(items: DragItems, target: string): true | false | string {
     if (target === '__more__') return false;
@@ -747,29 +750,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     if (!onUpdateFile) return;
     const chosen = files.filter(f => selectedSlugs.has(f.slug || f.id));
     const star = !chosen.every(f => f.starred);
-    void Promise.allSettled(chosen.filter(f => !!f.starred !== star).map(f => onUpdateFile(f.slug || f.id, { starred: star })))
-      .then(r => { if (r.some(x => x.status === 'rejected')) toast.error('Some files could not be updated'); });
+    void onUpdateMany(chosen.filter(f => !!f.starred !== star).map(slugOf), { starred: star }).catch(e => toast.error(e instanceof Error ? e.message : 'Some files could not be updated'));
   };
-  const downloadSelected = () => {
-    const chosen = files.filter(f => selectedSlugs.has(f.slug || f.id));
-    const folders = [...selectedFolders];
-    if (chosen.length === 1 && !folders.length) return downloadDrop(chosen[0]);
-    // Browsers block a page that starts several downloads, so a selection is one ZIP.
-    void startZip({ slugs: chosen.map(f => f.slug || f.id), folders }).then(zip => {
-      toast.info(`Downloading ${zip.files} ${zip.files === 1 ? 'file' : 'files'} as ${zip.name} · ${formatBytes(zip.bytes)}`, 5000);
-      if (zip.locked) toast.error(`${zip.locked} encrypted ${zip.locked === 1 ? 'file isn’t' : 'files aren’t'} in the ZIP. Download ${zip.locked === 1 ? 'it' : 'them'} one by one.`);
-    }, e => toast.error(e instanceof Error ? e.message : 'Could not start the download.'));
-  };
-
-  const restore = async (operations: string[]) => {
-    if (!user?.id) return;
-    const data = await trashRequest<{ restored: number }>('/restore', { operations });
-    setUndo(current => current?.operation === operations[0] ? null : current);
-    // A deleted folder's Undo brings its folders back too (server side, same ids).
-    void tree.refresh().catch(() => {});
-    toast.info(data.restored ? 'Restored from Trash' : 'No matching files in Trash');
-    void fetchUserFiles(user.id);
-  };
+  const downloadSelected = () => downloadFiles(files.filter(f => selectedSlugs.has(slugOf(f))), [...selectedFolders], toast);
 
   /** Everything picked: files first, then folders with what is in them. */
   const trashSelected = async () => {
@@ -1071,11 +1054,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     else if (peek) setPeek(files.find((f) => (f.slug || f.id) === (peek.slug || peek.id)) || null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, activeFolder]);
-  const copyDropLink = async (f: FileItem) => {
-    const r = await shareOrCopy({ title: f.name || 'VoidBox file', text: 'Shared via VoidBox', url: `${window.location.origin}/file/${f.slug || f.id}` });
-    if (r === 'copied') toast.success('Link copied'); else if (r === 'failed') toast.error('Could not copy the link');
-  };
-  const downloadDrop = (f: FileItem) => startDownload({ name: f.name || 'File', size: f.size, slug: f.slug || f.id });
+  const copyDropLink = (f: FileItem) => copyFileLink(f, toast);
+  const downloadDrop = downloadFile;
 
   const handleFileView = (file: FileItem) => {
     onFileSelect(file);
@@ -1099,7 +1079,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     closeMenu: () => setActionMenu(null),
     peek: setPeek,
     open: handleFileView,
-    share: (file) => openShareDialog({ slug: file.slug || file.id, name: file.name, storage_mode: file.storage_mode }),
+    share: (file) => shareFiles([file])?.(),
     copyLink: (file) => { void copyDropLink(file); },
     download: downloadDrop,
     rename: setRenamingFile,
@@ -1145,10 +1125,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     const n = selectedSlugs.size, folders = selectedFolders.size;
     const one = n === 1 && !folders ? files.find(f => selectedSlugs.has(f.slug || f.id)) : undefined;
     const folder = !n && folders === 1 ? tree.byId.get([...selectedFolders][0]) : undefined;
-    const several = !folders && n > 1 ? files.filter(f => selectedSlugs.has(f.slug || f.id) && !f.shared_with_me && !isEncrypted(f)) : [];
-    const share = one && !one.shared_with_me ? () => tileActions.share(one)
-      : folder && !folder.encrypted ? () => openSetShare({ folder })
-      : several.length ? () => openSetShare({ files: several.map(f => ({ slug: f.slug || f.id, name: f.name, size: f.size, mimetype: f.mimetype })), leftOut: n - several.length }) : undefined;
+    const share = folder ? (folder.encrypted ? undefined : () => openSetShare({ folder })) : folders ? undefined : shareFiles(files.filter(f => selectedSlugs.has(slugOf(f))));
     return [
       share && { label: 'Share', Icon: UserPlus, run: share },
       { label: 'Download', Icon: Download, run: folder ? () => downloadFolderZip(folder.id) : downloadSelected },
@@ -1234,14 +1211,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               onFeedComplete={() => setDiscard(current => current?.id === discard.id ? null : current)} />
           </div>}
         </div>, document.body)}
-      {undo && <aside className="vb-glass vb-above-bar fixed bottom-24 lg:bottom-6 right-6 z-[100001] flex items-center gap-3 rounded-full py-2 pl-4 pr-2 text-sm text-black dark:text-white">
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-black/[0.07] dark:bg-white/[0.12]" aria-hidden="true"><Trash2 size={14} /></span>
-        <span role="status" className="min-w-0 max-w-[60vw] sm:max-w-[320px]"><span className="block font-medium leading-snug">Moved to Trash</span>
-          <span className="block truncate text-[12.5px] text-black/60 dark:text-white/60">{undo.detail ?? `${undo.count} ${undo.count === 1 ? 'file' : 'files'}`} · 30 days to restore</span></span>
-        <FuseButton key={undo.operation} startArmed size="sm" fuseColor="#cfc9ff" undoWindow={Math.max(1, undo.expiresAt - Date.now())} pauseOnHover={false}
-          onUndo={() => void restore(undo.operations ?? [undo.operation]).catch(error => { toast.error(error.message); setUndo(null); })}
-          onFuseEnd={() => setUndo(current => current?.operation === undo.operation ? null : current)} />
-      </aside>}
+      {undo && <TrashUndo undo={undo} onDone={operation => setUndo(current => (current?.operation === operation ? null : current))} onRestored={() => { if (user?.id) void fetchUserFiles(user.id); }} />}
       {(pullDistance > 0 || refreshing) && (
         <div
           className="lg:hidden fixed left-0 right-0 flex items-center justify-center pointer-events-none z-20"

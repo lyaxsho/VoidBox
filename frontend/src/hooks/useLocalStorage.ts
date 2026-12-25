@@ -113,11 +113,21 @@ export function useUserFiles() {
     if ('folder_id' in patch || 'folder' in patch) void refreshFolders().catch(() => {});
   };
 
-  /** Patch drops locally after a server-side move (lib/folders.ts moveDropToFolder). */
-  const patchLocal = (slugs: string[], patch: Partial<FileItem>) => {
-    const set = new Set(slugs);
-    setFiles((prev) => prev.map((f) => (set.has(f.slug || f.id) ? { ...f, ...patch } : f)));
+  /** The same change for many drops in one request. Resolves with how many were changed. */
+  const updateMany = async (slugs: string[], patch: { folder_id?: string | null; starred?: boolean }): Promise<number> => {
+    let changed = 0;
+    try {
+      for (let i = 0; i < slugs.length; i += 2000) { // the most the server takes at once
+        const res = await fetch(`${BASE_URL}/mydrops/update`, { method: 'POST', headers: authHeaders(), body: JSON.stringify({ slugs: slugs.slice(i, i + 2000), ...patch }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Could not update these files');
+        const done = new Set<string>(data.updated);
+        changed += done.size;
+        setFiles((prev) => prev.map((f) => (done.has(f.slug || f.id) ? { ...f, ...patch } : f)));
+      }
+    } finally { if ('folder_id' in patch && changed) void refreshFolders().catch(() => {}); }
+    return changed;
   };
 
-  return { files, setUserFiles, fetchUserFiles, fetchIfStale, error, loading, hasFetched, updateFile, patchLocal };
+  return { files, setUserFiles, fetchUserFiles, fetchIfStale, error, loading, hasFetched, updateFile, updateMany };
 }

@@ -164,7 +164,7 @@ function App() {
   const reducedMotion = useReducedMotion();
   const [selectedFile, setSelectedFile] = useState<FileItem | undefined>();
   const [showLoginModal, setShowLoginModal] = useState(false);
-  const { files, setUserFiles, fetchUserFiles, fetchIfStale, error: filesError, loading: filesLoading, hasFetched: filesFetched, updateFile } = useUserFiles();
+  const { files, setUserFiles, fetchUserFiles, fetchIfStale, error: filesError, loading: filesLoading, hasFetched: filesFetched, updateFile, updateMany } = useUserFiles();
   // Folder being viewed in My Drops: /library?folder=<folder id> (lib/folders.ts).
   const tree = useFolders();
   const folderParam = new URLSearchParams(location.search).get('folder');
@@ -606,6 +606,7 @@ function App() {
             activeFolder={activeFolder}
             onOpenFolder={openFolder}
             onUpdateFile={updateFile}
+            onUpdateMany={updateMany}
             filesLoading={filesLoading}
             filesFetched={filesFetched}
             fetchIfStale={fetchIfStale}
