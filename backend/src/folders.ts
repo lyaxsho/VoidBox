@@ -20,6 +20,7 @@ import { shownText } from './shownText.js';
 import { INTERNAL_READ_KEY } from './internalRead.js';
 import { purgeDate } from './trash.js';
 import { FOLDERS } from './limits.js';
+import { ShareLink, linkState, type IShareLink } from './shareLinkModel.js';
 import { Slots } from './fairQueue.js';
 
 // archiver 7 is CommonJS; its typings don't line up with an ESM default import.
@@ -116,14 +117,14 @@ export async function resolveFolderTarget(userId: string, body: { folder_id?: un
 }
 
 /** A user's folders, read once, for the questions below. */
-interface Tree { byId: Map<string, IFolder>; kids: Map<string | null, IFolder[]> }
-async function loadTree(userId: string): Promise<Tree> {
+export interface Tree { byId: Map<string, IFolder>; kids: Map<string | null, IFolder[]> }
+export async function loadTree(userId: string): Promise<Tree> {
   const all = await Folder.find({ user_id: userId }).lean() as IFolder[];
   const kids: Tree['kids'] = new Map();
   for (const f of all) { const k = kids.get(f.parent_id); if (k) k.push(f); else kids.set(f.parent_id, [f]); }
   return { byId: new Map(all.map((f) => [f._id, f])), kids };
 }
-function under(tree: Tree, rootId: string): IFolder[] {
+export function under(tree: Tree, rootId: string): IFolder[] {
   const root = tree.byId.get(rootId);
   if (!root) return [];
   const out: IFolder[] = [];
@@ -192,7 +193,7 @@ function requireAuth(req: Request, res: Response) {
 // GET /folders — the whole tree, flat, with counts (drops directly inside, not trashed or expired).
 router.get('/folders', safe(async (req, res) => {
   const auth = requireAuth(req, res); if (!auth) return;
-  const [folders, counts] = await Promise.all([
+  const [folders, counts, links] = await Promise.all([
     Folder.find({ user_id: auth.id }).sort({ name_key: 1 }).lean(),
     UserFile.aggregate([
       { $match: { user_id: auth.id, trashed_at: null, folder_id: { $exists: true, $ne: null } } },
@@ -200,7 +201,10 @@ router.get('/folders', safe(async (req, res) => {
       ...liveDropStages(),
       { $group: { _id: '$folder_id', n: { $sum: 1 }, bytes: { $sum: '$size' } } },
     ]),
+    ShareLink.find({ user_id: auth.id, folder_id: { $exists: true }, revoked_at: null }).lean() as Promise<IShareLink[]>,
   ]);
+  const linked = new Map<string, number>();
+  for (const l of links) if (linkState(l) === 'active') linked.set(l.folder_id!, (linked.get(l.folder_id!) ?? 0) + 1);
   const byId = new Map(counts.map((c: any) => [c._id, c]));
   const subs = new Map<string, number>();
   for (const f of folders) if (f.parent_id) subs.set(f.parent_id, (subs.get(f.parent_id) ?? 0) + 1);
@@ -208,7 +212,7 @@ router.get('/folders', safe(async (req, res) => {
     folders: folders.map((f) => ({
       id: f._id, parent_id: f.parent_id, name: f.name, created_at: f.created_at,
       drops: (byId.get(f._id) as any)?.n ?? 0, bytes: (byId.get(f._id) as any)?.bytes ?? 0, subfolders: subs.get(f._id) ?? 0,
-      starred: !!f.starred, color: f.color ?? 'default', icon: f.icon ?? '', encrypted: !!f.encrypted,
+      starred: !!f.starred, color: f.color ?? 'default', icon: f.icon ?? '', encrypted: !!f.encrypted, links: linked.get(f._id) ?? 0,
     })),
   });
 }));
@@ -364,7 +368,7 @@ router.post('/folders/tree', safe(async (req, res) => {
 
 // ── Folder → ZIP ───────────────────────────────────────────────────────────────────────────────
 
-interface ZipEntry { slug: string; path: string; size: number }
+export interface ZipEntry { slug: string; path: string; size: number }
 
 /** A free path for a drop inside a ZIP. `used` holds the lowercase paths already taken. */
 export function zipPath(used: Set<string>, dir: string, drop: { name: string; type?: string }): string {
@@ -379,7 +383,7 @@ export function zipPath(used: Set<string>, dir: string, drop: { name: string; ty
   return p;
 }
 
-class TooMany extends Error {}
+export class TooMany extends Error {}
 const TOO_MANY = { error: `A ZIP holds up to ${FOLDERS.zipEntries.toLocaleString('en')} files. Pick fewer.`, code: 'too_many' };
 
 /** Paths + slugs of every drop in the picked folder trees, names made unique per directory. One read of the
@@ -434,15 +438,23 @@ export function internalDownload(userId: string, user: any, slug: string): Promi
 }
 
 const zipping = new Slots(FOLDERS.zips.running, FOLDERS.zips.perUser);
+/** ZIPs for people with a link have places of their own, so they can't take the ones of signed-in people. */
+const zippingLinks = new Slots(FOLDERS.linkZips.running, FOLDERS.linkZips.perAddress);
+export const linkZipFree = (who: string) => { const ok = zippingLinks.take(who); if (ok) zippingLinks.give(who); return ok; };
+export const ZIP_BUSY = { error: 'Other ZIPs are still downloading. Let one finish, then try again.', code: 'busy' };
+/** A ZIP through a share link. `start` counts it (false: the link is used up); `still` is asked again before each file. */
+export interface ViaLink { who: string; start: () => Promise<boolean>; still: (slug: string) => Promise<boolean> }
 /** Stream drops as one ZIP. Files that can't be read are listed in _missing.txt instead of failing it all. */
-async function streamZip(req: Request, res: Response, userId: string, zipName: string, entries: ZipEntry[], emptyDirs: string[], locked: number) {
+export async function streamZip(req: Request, res: Response, userId: string, zipName: string, entries: ZipEntry[], emptyDirs: string[], locked: number, via?: ViaLink) {
+  const slots = via ? zippingLinks : zipping, who = via?.who ?? userId;
   const user = await User.findById(userId);
   if (!user) return void res.status(401).json({ error: 'Authentication required' });
-  if (!zipping.take(userId)) {
+  if (!slots.take(who)) {
     res.setHeader('Retry-After', '30');
-    return void res.status(429).json({ error: 'Other ZIPs are still downloading. Let one finish, then try again.', code: 'busy' });
+    return void res.status(429).json(ZIP_BUSY);
   }
-  res.once('close', () => zipping.give(userId));
+  res.once('close', () => slots.give(who));
+  if (via && !await via.start()) return void res.status(410).json({ error: 'This link reached its download limit.', code: 'limit' });
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename="${zipName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, "'")}"; filename*=UTF-8''${encodeURIComponent(zipName)}`);
   res.setHeader('X-Zip-Files', String(entries.length));
@@ -465,6 +477,7 @@ async function streamZip(req: Request, res: Response, userId: string, zipName: s
     if (aborted) break;
     let appended = false;
     try {
+      if (via && !await via.still(e.slug)) { missing.push(`${e.path} (no longer shared)`); continue; }
       const up = await internalDownload(userId, user, e.slug);
       current = up;
       if (aborted) { up.destroy(); break; }

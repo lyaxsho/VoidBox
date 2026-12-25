@@ -149,7 +149,7 @@ export function forbiddenPath(method: string, path: string): boolean {
   return false;
 }
 
-const LINK_WRITE = /^\/api\/(links(\/|$)|mydrops\/[^/]+\/links$)/;
+const LINK_WRITE = /^\/api\/(links(\/|$)|(mydrops|folders)\/[^/]+\/links(\/|$))/;
 /** Null when the scopes allow this request, else the scope it needs. */
 export function missingScope(method: string, path: string, scopes: readonly string[]): Scope | null {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return scopes.includes('files:read') ? null : 'files:read';

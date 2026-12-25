@@ -37,7 +37,8 @@ import {
 } from './standardStorage.js';
 import { extractAuth, usesSecureStorage, sameLogin, signDownloadToken } from './jwtAuth.js';
 import { protectBytes, servedAs } from './safeServe.js';
-import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Role, inTrash, sharedPeople, accessEnds, MAX_SHARED_PEOPLE, sharedBy } from './sharing.js';
+import { openId } from './sealedIds.js';
+import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Access, type Role, inTrash, sharedPeople, accessEnds, MAX_SHARED_PEOPLE, sharedBy } from './sharing.js';
 import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MAX_SOURCE } from './videoPreview.js';
 import { sendShareInvite } from './email.js';
 import { queueProbes } from './mediaLibrary.js';
@@ -93,7 +94,7 @@ function buildCandidateChannels(
  * or one video seek makes dozens of these, so they get their own generous per-IP budget instead of
  * sharing the general one (which used to 429 previews and thumbnails during normal browsing).
  */
-const MEDIA_READ = /^\/(download|thumb|file|note-content|zip-list|video-preview)\//;
+const MEDIA_READ = /^\/(download|thumb|file|note-content|zip-list|video-preview)\/|^\/s\/[0-9a-f]{32}\/thumb$/i;
 export function isMediaRead(method: string, path: string): boolean {
   return (method === 'GET' || method === 'HEAD') && MEDIA_READ.test(path);
 }
@@ -237,7 +238,6 @@ export async function handleUpload(req: Request, res: Response) {
   const { auth, user, effectiveSession, effectiveChannelId } = resolved;
   const isNote = req.body.is_note === 'true';
   // Who can open it (sharing.ts). New drops are private unless the uploader picks "Anyone with the link".
-  const access = req.body.access === 'link' ? 'link' as const : 'restricted' as const;
   const target = await resolveFolderTarget(user._id, req.body);
   if (!target.ok) {
     return res.status(400).json({ error: 'The selected folder no longer exists.', code: 'folder_gone' });
@@ -247,6 +247,8 @@ export async function handleUpload(req: Request, res: Response) {
   const enc = !isNote && req.body.enc ? cleanEnc(req.body.enc) : null;
   if (req.body.enc && !enc) return res.status(400).json({ error: 'Bad encrypted data.' });
   if (target.encrypted && !enc) return res.status(400).json(PLAIN_IN_VAULT);
+  // "links": for a shared folder, whose link opens it (setLinks.ts). Encrypted files are in no such link.
+  const access: Access = req.body.access === 'link' ? 'link' : req.body.access === 'links' && !enc ? 'links' : 'restricted';
   const sealed = enc ? { enc, enc_thumb: cleanEncThumb(req.body.enc_thumb) } : {};
   const secure = isNote ? false : resolved.secure;
 
@@ -616,13 +618,15 @@ function cachePreview(req: Request, res: Response) {
   res.json = (body: any) => { res.removeHeader('Cache-Control'); return json(body); };
 }
 
+/** The link in the address, and for a link to several files the one asked for (`?file=`; an id it didn't give out is ignored). */
+const linkKey = (req: Request) => { const t = req.params.token.toLowerCase(), f = req.query.file && openId(t, req.query.file); return f ? `${t}:${f}` : t; };
 /** One file for one reader; a share link is a file of its own. */
-export const openingKey = (req: Request) => req.params.token ? `link:${req.params.token.toLowerCase()}` : `drop:${req.params.slug}`;
+export const openingKey = (req: Request) => req.params.token ? `link:${linkKey(req)}` : `drop:${req.params.slug}`;
 export const downloadLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: LOCAL_DEV ? 5_000 : 20,
   // req.ip honours 'trust proxy' (Caddy); the raw X-Forwarded-For header can be set by anyone.
-  keyGenerator: (req) => `${req.params.slug ?? req.params.token}:${ipKeyGenerator(req.ip || 'anon')}`,
+  keyGenerator: (req) => `${req.params.slug ?? linkKey(req)}:${ipKeyGenerator(req.ip || 'anon')}`,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many download requests for this file. Try again in a minute.' },

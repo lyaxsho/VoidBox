@@ -82,6 +82,10 @@ export const FOLDERS = {
   /** Folders one upload may create, and how deep a path may go. */
   treeItems: 10_000, depth: 32,
   zipPick: 2000, zipEntries: 20_000, zipTicketsPerUser: 5, zipTickets: 100, zips: { running: 6, perUser: 2 },
+  /** ZIPs through share links. */
+  linkZips: { running: 4, perAddress: 2 },
+  /** Files in one link, or included in one request. */
+  linkFiles: 2000,
 };
 
 /** Instant copies need no upload, so they need a limit: of one file, and of drops in one library. */
