@@ -351,7 +351,7 @@ router.post('/me/organisation/import', safe(async (req, res) => {
       counts.tags.will_add += next.length - (mine.tags?.length ?? 0);
       set.tags = next;
     }
-    if (!mine.folder_id && typeof d.folder_id === 'string' && map.has(d.folder_id) && (mine.enc || !sealed.has(map.get(d.folder_id)!))) { counts.moved_into_folders++; set.folder_id = map.get(d.folder_id); }
+    if (!mine.folder_id && typeof d.folder_id === 'string' && map.has(d.folder_id) && (mine.enc || !sealed.has(map.get(d.folder_id)!))) { counts.moved_into_folders++; set.folder_id = map.get(d.folder_id); set.folder_at = new Date(); }
     // The same drop can be listed twice: the second time it counts as it is after the first.
     Object.assign(mine, set);
     if (Object.keys(set).length) changes.push({ updateOne: { filter: { _id: mine._id, user_id: auth.id }, update: { $set: set } } });

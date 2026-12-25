@@ -223,6 +223,8 @@ export interface IUserFile extends Document {
     folder?: string;
     /** Folder (folders.ts) the drop is in; unset/null = top level. */
     folder_id?: string | null;
+    /** When it was last moved to another folder; unset = never since it was added. A folder's "last change" reads it. */
+    folder_at?: Date;
     starred?: boolean;
     tags?: string[];
     /** Copy of File.sha256 for per-user duplicate lookups. */
@@ -255,6 +257,7 @@ const userFileSchema = new Schema<IUserFile>({
     trash_purge_at: { type: Date, index: true, sparse: true },
     folder: { type: String, default: '' },
     folder_id: { type: String, default: null, index: true },
+    folder_at: { type: Date },
     starred: { type: Boolean, default: false },
     tags: { type: [String], default: [] },
     sha256: { type: String },

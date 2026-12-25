@@ -1512,6 +1512,8 @@ router.patch('/mydrops/:slug', async (req, res) => {
       set.tags = [...new Set(req.body.tags.map(cleanName).filter(Boolean))].slice(0, 12);
     }
     if (Object.keys(set).length === 0) return res.status(400).json({ error: 'Nothing to update' });
+    // Only a real move counts as a change of the folder.
+    if ('folder_id' in set) await UserFile.updateOne({ slug: req.params.slug, user_id: auth.id, folder_id: { $ne: set.folder_id as string | null } }, { $set: { folder_id: set.folder_id, folder_at: new Date() } });
     const file = await UserFile.findOneAndUpdate({ slug: req.params.slug, user_id: auth.id }, { $set: set }, { new: true });
     if (!file) return res.status(404).json({ error: 'File not found' });
     // Preview pages and downloads read the name from the File record: keep it in step.

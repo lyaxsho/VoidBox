@@ -197,9 +197,9 @@ router.get('/folders', safe(async (req, res) => {
     Folder.find({ user_id: auth.id }).sort({ name_key: 1 }).lean(),
     UserFile.aggregate([
       { $match: { user_id: auth.id, trashed_at: null, folder_id: { $exists: true, $ne: null } } },
-      { $project: { slug: 1, folder_id: 1, size: 1, expiry_at: 1 } },
+      { $project: { slug: 1, folder_id: 1, size: 1, expiry_at: 1, created_at: 1, folder_at: 1 } },
       ...liveDropStages(),
-      { $group: { _id: '$folder_id', n: { $sum: 1 }, bytes: { $sum: '$size' } } },
+      { $group: { _id: '$folder_id', n: { $sum: 1 }, bytes: { $sum: '$size' }, added: { $max: '$created_at' }, moved: { $max: '$folder_at' } } },
     ]),
     ShareLink.find({ user_id: auth.id, folder_id: { $exists: true }, revoked_at: null }).lean() as Promise<IShareLink[]>,
   ]);
@@ -208,10 +208,12 @@ router.get('/folders', safe(async (req, res) => {
   const byId = new Map(counts.map((c: any) => [c._id, c]));
   const subs = new Map<string, number>();
   for (const f of folders) if (f.parent_id) subs.set(f.parent_id, (subs.get(f.parent_id) ?? 0) + 1);
+  /** The last file added or moved in; null for a folder with no files of its own. */
+  const changed = (c: any) => { const t = Math.max(+(c?.added ?? 0), +(c?.moved ?? 0)); return t ? new Date(t) : null; };
   res.json({
     folders: folders.map((f) => ({
       id: f._id, parent_id: f.parent_id, name: f.name, created_at: f.created_at,
-      drops: (byId.get(f._id) as any)?.n ?? 0, bytes: (byId.get(f._id) as any)?.bytes ?? 0, subfolders: subs.get(f._id) ?? 0,
+      drops: (byId.get(f._id) as any)?.n ?? 0, bytes: (byId.get(f._id) as any)?.bytes ?? 0, subfolders: subs.get(f._id) ?? 0, changed_at: changed(byId.get(f._id)),
       starred: !!f.starred, color: f.color ?? 'default', icon: f.icon ?? '', encrypted: !!f.encrypted, links: linked.get(f._id) ?? 0,
     })),
   });
