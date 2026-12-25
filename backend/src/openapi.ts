@@ -1,13 +1,22 @@
 /**
  * openapi.ts — OpenAPI 3.1 description of the developer-facing API, served at
- * GET /api/openapi.json and as a readable page at GET /api/docs (public, D8).
+ * GET /api/openapi.json (public, D8). The website's /docs page is drawn from it; GET /api/docs goes there.
  * Account, login and admin routes are left out on purpose: access tokens cannot use them.
  */
 import { Router } from 'express';
+import { allowedOrigins } from './origins.js';
 
 type Op = [method: string, path: string, tag: string, summary: string, opts?: { scope?: string; public?: boolean; body?: Record<string, string>; idem?: boolean }];
 
 const R = 'files:read', W = 'files:write', S = 'share (or files:write)';
+/** Fields as 'type: what it does'. The page at /docs shows the second part. */
+const END = {
+  expires_in_days: 'number: 0 means it never ends. 7 if you leave it out',
+  expires_at: 'string: An exact end, in place of days',
+  password: 'string: 8 to 128 characters',
+  max_downloads: 'integer: The link stops after this many',
+};
+const LINK = { label: 'string: A name only you see', ...END };
 const OPS: Op[] = [
   ['get', '/limits', 'Meta', 'Upload size limits', { public: true }],
   ['get', '/tokens/me', 'Meta', 'Who this token belongs to (whoami)', { scope: R }],
@@ -42,14 +51,14 @@ const OPS: Op[] = [
   ['patch', '/mydrops/{slug}/share', 'Sharing', 'Change who can open it (restricted | links | link) or people. Restricted turns every share link off', { scope: W, idem: true }],
   ['get', '/mydrops/{slug}/links', 'Links', "A drop's share links", { scope: R }],
   ['post', '/mydrops/{slug}/links', 'Links', 'New share link (default 7 days, capped at the drop expiry). A restricted drop moves to "links"', { scope: S, idem: true,
-    body: { label: 'string', expires_in_days: 'number (0 = never)', expires_at: 'string (date-time)', password: 'string (8-128)', max_downloads: 'integer' } }],
+    body: LINK }],
   ['get', '/folders/{id}/links', 'Links', "A folder's share links, and a summary of what they open", { scope: R }],
   ['post', '/folders/{id}/links', 'Links', 'New link to a folder and what is below it (default 7 days). Follows the folder. Restricted files stay out unless their slugs are in include; encrypted ones always do', { scope: S, idem: true,
-    body: { label: 'string', include: 'array', expires_in_days: 'number (0 = never)', expires_at: 'string (date-time)', password: 'string (8-128)', max_downloads: 'integer' } }],
+    body: { ...LINK, include: 'array: Slugs of Restricted files to open as well' } }],
   ['post', '/folders/{id}/links/include', 'Links', 'Take Restricted files of the folder off Restricted, so its links open them', { scope: S, idem: true, body: { slugs: 'array' } }],
   ['post', '/links/check', 'Links', 'What one link to these files would open', { scope: S, body: { slugs: 'array' } }],
   ['post', '/links', 'Links', 'One link to several files. The files are fixed when it is made', { scope: S, idem: true,
-    body: { slugs: 'array', title: 'string', include: 'array', expires_in_days: 'number (0 = never)', expires_at: 'string (date-time)', password: 'string (8-128)', max_downloads: 'integer' } }],
+    body: { slugs: 'array: The files the link opens', title: 'string: What the page is called', include: 'array: Slugs of Restricted files to open as well', ...END } }],
   ['get', '/links', 'Links', 'All my links (off: the drop is restricted). ?defaults=1 adds default_links: drops open to anyone at their own address', { scope: R }],
   ['patch', '/links/{id}', 'Links', 'Change a link (password null removes it; revoked false = undo)', { scope: S, idem: true }],
   ['delete', '/links/{id}', 'Links', 'Revoke a link', { scope: S, idem: true }],
@@ -65,6 +74,8 @@ const OPS: Op[] = [
   ['get', '/playback', 'Media', 'Continue watching', { scope: R }],
 ];
 
+const field = (t: string) => { const [type, ...words] = t.split(': '); return { type, ...(words.length && { description: words.join(': ') }) }; };
+
 export function buildSpec() {
   const paths: Record<string, any> = {};
   for (const [m, p, tag, summary, o = {}] of OPS) {
@@ -74,7 +85,7 @@ export function buildSpec() {
       tags: [tag], summary,
       ...(o.public ? { security: [] } : { description: `Scope: \`${o.scope}\`` }),
       ...(params.length && { parameters: params }),
-      ...(o.body && { requestBody: { content: { 'application/json': { schema: { type: 'object', properties: Object.fromEntries(Object.entries(o.body).map(([k, t]) => [k, { type: t.split(' ')[0], description: t }])) } } } } }),
+      ...(o.body && { requestBody: { content: { 'application/json': { schema: { type: 'object', properties: Object.fromEntries(Object.entries(o.body).map(([k, t]) => [k, field(t)])) } } } } }),
       responses: { 200: { description: 'OK' }, 401: { description: 'No or bad token' }, 403: { description: 'Missing scope' } },
     };
   }
@@ -91,14 +102,6 @@ export function buildSpec() {
 const router = Router();
 let cached: string | null = null;
 router.get('/openapi.json', (_req, res) => { res.type('application/json').send(cached ??= JSON.stringify(buildSpec())); });
-/** Redoc as published on npm; the browser refuses it when the bytes ever differ. */
-const REDOC = 'https://cdn.jsdelivr.net/npm/redoc@2.1.5/bundles/redoc.standalone.js';
-const REDOC_HASH = 'sha384-0GrsyTQc9Oqd8h+b2dbc4XdR2T/DYpy0tLNNstyx+LBMUyiBbcWPbEs9aRmUcaxD';
-router.get('/docs', (_req, res) => {
-  res.setHeader('Content-Security-Policy', `default-src 'none'; script-src ${REDOC}; style-src 'unsafe-inline'; img-src data: https://cdn.redoc.ly; connect-src 'self'; worker-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
-  res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><title>VoidBox API</title>
-<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#000}</style></head>
-<body><redoc spec-url="openapi.json" hide-download-button theme='{"colors":{"primary":{"main":"#b9b1f5"}},"typography":{"fontFamily":"Inter,system-ui,sans-serif","headings":{"fontFamily":"Playfair Display,Georgia,serif"}}}'></redoc>
-<script src="${REDOC}" integrity="${REDOC_HASH}" crossorigin="anonymous"></script></body></html>`);
-});
+/** The readable page is part of the website (frontend DocsPage), in its look and both themes. */
+router.get('/docs', (_req, res) => { res.redirect(302, `${[...allowedOrigins(process.env.FRONTEND_URL)][0]}/docs`); });
 export default router;
