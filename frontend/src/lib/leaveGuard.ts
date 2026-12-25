@@ -34,5 +34,5 @@ export function useLeaveGuard(active: boolean) {
     window.addEventListener('popstate', back, true);
     return () => { nav.push = real.push; nav.replace = real.replace; window.removeEventListener('popstate', back, true); };
   }, [active, navigator]);
-  return { leaving: !!leaving, go: () => { leaving?.(); setLeaving(null); }, stay: () => setLeaving(null) };
+  return { leaving: !!leaving, /** Saved: the next step may go through. */ release: () => { off.current = true; }, go: () => { leaving?.(); setLeaving(null); }, stay: () => setLeaving(null) };
 }

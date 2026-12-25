@@ -8,6 +8,11 @@ import { readDraft, sealedKey, takePasted, writeDraft } from '../lib/noteDraft';
 import { useFolders } from '../lib/folders';
 import { engine, requireVault, useVault } from '../lib/vault';
 import { guardSignOut, type UnsavedNote } from '../lib/signOutGuard';
+import { useLeaveGuard } from '../lib/leaveGuard';
+import { wordCount } from '../lib/noteText';
+import { plural } from '../lib/plural';
+import LeaveNoteDialog from './LeaveNoteDialog';
+import { DraftKept, NoteBody, PaneSwitch, type Kept } from './NoteCard';
 import { EXPIRY_PRESETS as presets, EXPIRY_WORDS, getMinDateTimeString } from '../lib/expiryUtils';
 
 interface TextDropPageProps {
@@ -36,6 +41,8 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
   const [showExpiryInput, setShowExpiryInput] = useState(initial?.showExpiry ?? false);
   const [selectedPreset, setSelectedPreset] = useState<Preset>(initial?.preset ?? 'none');
   const [customExpiryDate, setCustomExpiryDate] = useState(initial?.custom ?? '');
+  const [preview, setPreview] = useState(false);
+  const [kept, setKept] = useState<Kept>(null);
   const savedRef = useRef(false);
   const savingRef = useRef(false);
 
@@ -91,6 +98,8 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
   }, [encrypted, vaultStatus]);
 
   const unkept = useRef(false);
+  const locked = encrypted && vaultStatus !== 'open';
+  const guard = useLeaveGuard(!empty && (kept === 'no' || locked));
   /** What is on screen but not kept yet: written when the page or the account is left before its turn comes. */
   const keepNow = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -116,21 +125,27 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
     if (savedRef.current || (folderId && !folder)) return;
     unkept.current = Boolean(title.trim() || content.trim());
     const draft: Draft | null = unkept.current ? { title, content, showExpiry: showExpiryInput, preset: selectedPreset, custom: customExpiryDate } : null;
-    const keepPlain = () => { if (draftRead.current && !savedRef.current) { writeDraft(user?.id, draft); unkept.current = false; } };
+    const keepPlain = () => { if (draftRead.current && !savedRef.current) {
+      const ok = writeDraft(user?.id, draft);
+      unkept.current = !ok && !!draft;
+      setKept(!draft ? null : !ok ? 'no' : user?.id ? 'yes' : 'tab');
+    } };
     if (!encrypted) keepNow.current = keepPlain;
     const timer = setTimeout(async () => {
       if (!draftRead.current) return;
       keepNow.current = null;
       if (!encrypted) return keepPlain();
       try {
-        if (!draft) return void localStorage.removeItem(sealedKey(user?.id));
+        if (!draft) { setKept(null); return void localStorage.removeItem(sealedKey(user?.id)); }
         const same = sameAccount();
         const value = await (await engine()).sealDraft(JSON.stringify(draft));
+        if (!value) setKept(null);
         if (!value || savedRef.current || !same()) return;
         localStorage.setItem(sealedKey(user?.id), JSON.stringify(value));
         sealedText.current = JSON.stringify([title, content]);
         unkept.current = false;
-      } catch { /* storage full or blocked */ }
+        setKept('yes');
+      } catch { setKept('no'); /* storage full or blocked */ }
     }, 400);
     return () => clearTimeout(timer);
   }, [title, content, showExpiryInput, selectedPreset, customExpiryDate, folderId, folder?.id, encrypted, user?.id]);
@@ -167,7 +182,7 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
     if (!ta) return;
     ta.style.height = 'auto';
     ta.style.height = `${Math.max(ta.scrollHeight, 140)}px`;
-  }, [content]);
+  }, [content, preview]);
 
   /** Says what went wrong, or '' once it is saved. `any`: a title alone will do. */
   const handleSave = async (any = false): Promise<string> => {
@@ -209,7 +224,7 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
 
         const response = await uploadNote(title, content, options);
         savedRef.current = true;
-        unkept.current = false; keepNow.current = null;
+        unkept.current = false; keepNow.current = null; guard.release();
         if (draftRead.current) { if (home?.encrypted) localStorage.removeItem(sealedKey(user?.id)); else writeDraft(user?.id, null); }
         onFileAdd({
           name: response.file.name,
@@ -229,8 +244,8 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
         const reason = String((err as Error)?.message || '');
         const why = err instanceof NotSaved || (err as any)?.code ? reason
           : !navigator.onLine || /failed to fetch|network/i.test(reason)
-          ? 'You’re offline, so the note wasn’t saved. It’s kept on this device: try again when you’re back online.'
-          : 'The server couldn’t save your note right now. Your text is kept on this device: try again in a moment.';
+          ? `You’re offline, so the note wasn’t saved. ${kept === 'no' ? 'Copy the text before you leave, or try' : 'It’s kept on this device: try'} again when you’re back online.`
+          : `The server couldn’t save your note right now. ${kept === 'no' ? 'Copy the text before you leave, or try' : 'Your text is kept on this device: try'} again in a moment.`;
         setSaveError(why);
         setSaving(false);
         return why;
@@ -240,7 +255,6 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
   };
 
   const panel = 'rounded-[22px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]';
-  const words = content.trim() ? content.trim().split(/\s+/).length : 0;
 
   return (
     <motion.div
@@ -264,7 +278,14 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
         </header>
 
         <section className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">
-          <div className={`${panel} rounded-[28px] flex flex-col`}>
+          <div className={`${panel} rounded-[28px] flex flex-col min-w-0`}>
+            <div className="vv-bar">
+              <span className="what"><DraftKept kept={empty ? null : kept} /></span>
+              <PaneSwitch preview={preview} onChange={setPreview} />
+            </div>
+            {preview ? (
+              <div className="vv-pad min-h-[440px]">{empty ? <p className="vv-mut">Nothing to preview yet.</p> : <NoteBody title={title.trim() || undefined} body={content} />}</div>
+            ) : <>
             <label className="sr-only" htmlFor="vb-note-title">Title (optional)</label>
             <input
               id="vb-note-title"
@@ -285,8 +306,9 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
               className="w-full min-w-0 bg-transparent border-0 px-5 sm:px-7 pb-6 sm:pb-7 text-[16px] leading-[1.65] placeholder-black/35 dark:placeholder-white/35 focus:outline-none resize-none overflow-hidden"
               style={{ minHeight: '360px' }}
             />
+            </>}
             <div className="flex items-center justify-between px-5 sm:px-7 py-3.5 border-t border-black/[0.06] dark:border-white/[0.06] text-[13px] text-black/50 dark:text-white/50 tabular">
-              <span>{words} {words === 1 ? 'word' : 'words'}</span>
+              <span>{plural(wordCount(content), 'word')}</span>
               <span>{content.length} characters</span>
             </div>
           </div>
@@ -347,6 +369,7 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
           </aside>
         </section>
       </div>
+      {guard.leaving && <LeaveNoteDialog locked={locked} text={[title, content].filter((t) => t.trim()).join('\n\n')} onLeave={guard.go} onStay={guard.stay} />}
     </motion.div>
   );
 };

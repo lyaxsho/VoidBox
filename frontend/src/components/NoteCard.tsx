@@ -179,7 +179,7 @@ export default function NoteCard({ slug, name, text, rev, owner, userId, folderI
       const r = await uploadNote(edit.title.trim(), edit.body, { ...(folderId && { folder_id: folderId }), encrypted });
       if (userId) writeEdit(userId, slug, null);
       unsaved.current = false; latest.current = null;
-      setEdit(null);
+      setEdit(null); guard.release();
       toast.success('Saved as a new note');
       navigate(`/file/${r.slug}`);
     } catch (err) { toast.error((err as Error).message || 'Couldn’t save it as a new note. Try again.'); } finally { setSaving(false); }
