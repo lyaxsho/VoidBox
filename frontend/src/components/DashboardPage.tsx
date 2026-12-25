@@ -18,6 +18,8 @@ import { useMaxUploadText } from '../hooks/useMaxUpload';
 import { shortDate } from '../lib/dates';
 import { TiltCard } from './physics/TiltCard';
 import DashboardSearch from './DashboardSearch';
+import StorageSplit from './StorageSplit';
+import { panel } from './panel';
 import { useFolders, folderHex } from '../lib/folders';
 import { noteDay } from '../lib/dates';
 import { shownName } from '../lib/fileName';
@@ -68,8 +70,6 @@ const BUCKET_COLOR: Record<Bucket, string> = {
   Documents: 'var(--vb-part-3)',
   'Images and other': 'var(--vb-part-4)',
 };
-
-const panel = 'rounded-[22px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]';
 
 const tile = 'grid shrink-0 place-items-center rounded-[14px] bg-[#6f64d6]/[0.12] text-[#5d52c4] dark:bg-[#cfc9ff]/[0.13] dark:text-[#cfc9ff]';
 const quietButton = 'inline-flex whitespace-nowrap min-h-[46px] items-center justify-center gap-2 rounded-[14px] border border-black/10 px-4 text-[13.5px] font-medium text-black hover:bg-black/[0.045] dark:border-white/[0.11] dark:text-white dark:hover:bg-white/[0.055]';
@@ -127,7 +127,6 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
     const now = Date.now();
     const created = (f: FileItem) => new Date(f.created_at || f.uploadedAt || 0).getTime();
     const week = live.filter((f) => now - created(f) < 7 * DAY);
-    const total = live.reduce((s, f) => s + (f.size || 0), 0);
     const byBucket = new Map<Bucket, number>();
     live.forEach((f) => byBucket.set(bucketOf(f), (byBucket.get(bucketOf(f)) || 0) + (f.size || 0)));
     const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
@@ -150,7 +149,6 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
       folders: tree.folders.length,
       weekCount: week.length,
       weekBytes: week.reduce((s, f) => s + (f.size || 0), 0),
-      total,
       buckets: (['Videos', 'Archives', 'Documents', 'Images and other'] as Bucket[]).map((b) => ({ b, bytes: byBucket.get(b) || 0 })),
       days,
       topFolders,
@@ -164,14 +162,6 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
   const fresh = ready && !loadError && all.length === 0 && tree.folders.length === 0;
   const quietWeek = ready && stats.days.every((d) => d.count === 0);
   const maxDay = Math.max(1, ...stats.days.map((d) => d.bytes));
-  const C = 2 * Math.PI * 68;
-  let offset = 0;
-  const arcs = stats.buckets.filter((x) => x.bytes > 0).map(({ b, bytes }) => {
-    const len = stats.total ? (bytes / stats.total) * C : 0;
-    const arc = { b, len: Math.max(0, len - 6), offset };
-    offset += len;
-    return arc;
-  });
 
   const statCards = [
     { label: 'Drops', value: String(stats.drops), icon: FolderOpen, note: stats.weekCount ? `+${stats.weekCount} this week` : '' },
@@ -232,30 +222,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
         <section className="grid lg:grid-cols-2 gap-4">
           <div className={`${panel} p-6 flex flex-col gap-4`}>
             <div className="flex"><strong className="font-medium text-[17px]">Storage</strong><span className="ml-auto text-[13px] text-black/50 dark:text-white/50">No limit</span></div>
-            {/* Ring and legend stay side by side: the ring shrinks on phones instead of wrapping. */}
-            <div className="flex items-center gap-5 sm:gap-10">
-              <svg width="170" height="170" className="w-[112px] h-[112px] min-[400px]:w-[132px] min-[400px]:h-[132px] sm:w-[170px] sm:h-[170px] shrink-0" viewBox="0 0 170 170" role="img" aria-label={`${formatSize(stats.total)} stored across ${stats.drops} drops`}>
-                <circle cx="85" cy="85" r="68" fill="none" className="stroke-black/[0.08] dark:stroke-white/[0.07]" strokeWidth="12" />
-                {arcs.map((a) => (
-                  <motion.circle
-                    key={a.b} cx="85" cy="85" r="68" fill="none" style={{ stroke: BUCKET_COLOR[a.b] }} strokeWidth="12" strokeLinecap="round"
-                    strokeDasharray={`${a.len} ${C}`} strokeDashoffset={-a.offset} transform="rotate(-90 85 85)"
-                    initial={{ strokeDasharray: `0 ${C}` }} animate={{ strokeDasharray: `${a.len} ${C}` }} transition={{ duration: 0.9, ease: EASE }}
-                  />
-                ))}
-                <text x="85" y="84" textAnchor="middle" className="fill-black dark:fill-white" fontSize="22" fontWeight="500">{formatSize(stats.total)}</text>
-                <text x="85" y="106" textAnchor="middle" className="fill-black/50 dark:fill-white/50" fontSize="12.5">{stats.drops} drops</text>
-              </svg>
-              <div className="flex-1 min-w-0 grid grid-cols-[14px_1fr_auto] gap-x-2.5 gap-y-3 items-center text-[13px] sm:text-[14px]">
-                {stats.buckets.map(({ b, bytes }) => (
-                  <React.Fragment key={b}>
-                    <span className="size-[11px] rounded-full" style={{ background: BUCKET_COLOR[b] }} />
-                    <span className="min-w-0 leading-snug text-black/70 dark:text-white/75">{b}</span>
-                    <span className="tabular whitespace-nowrap text-right">{formatSize(bytes)}</span>
-                  </React.Fragment>
-                ))}
-              </div>
-            </div>
+            <StorageSplit parts={stats.buckets.map(({ b, bytes }) => ({ label: b, bytes, color: BUCKET_COLOR[b] }))} drops={stats.drops} />
           </div>
 
           <div className={`${panel} p-6 flex flex-col gap-4`}>
