@@ -417,7 +417,20 @@ button, a, [role='button'], input, textarea, select {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 10px 28px -12px rgba(150, 138, 230, .7);
   font-weight: 600;
 }
-.vb-specular.specular-button:disabled { opacity: .5; cursor: not-allowed; }
+/* A button that can't be pressed yet looks it: flat and grey, never a faded gradient. */
+.vb-specular.specular-button:disabled, .vb-accent:disabled, .vbl-go:disabled, button[class*="from-[#e2deff]"]:disabled {
+  opacity: 1; cursor: not-allowed; filter: none; box-shadow: none; border-color: rgba(0, 0, 0, .1) !important;
+  background: #f1f1f3 !important; color: #6b6b73 !important;
+}
+.dark .vb-specular.specular-button:disabled, .dark .vb-accent:disabled, .dark .vbl-go:disabled, .dark button[class*="from-[#e2deff]"]:disabled {
+  border-color: rgba(255, 255, 255, .1) !important; background: #1b1b1e !important; color: #97979f !important;
+}
+.vb-specular.specular-button:disabled canvas { display: none; }
+/* A small control with room around it: the area that takes the tap is 40 px and more, what is drawn stays as it is. */
+:where(.vb-hit, .vb-hit-y) { position: relative; }
+.vb-hit::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 45px); height: max(100%, 45px); transform: translate(-50%, -50%); }
+/* The same where neighbours stand close: taller, and no wider than half the gap. */
+.vb-hit-y::after { content: ''; position: absolute; left: -4px; right: -4px; top: 50%; height: max(100%, 45px); transform: translateY(-50%); }
 .vb-atmosphere { position: absolute; inset: 0; pointer-events: none; z-index: -1; }
 /* Desktop: the backdrop runs on under the sidebar spine, so the spine's curves show page, not a seam. */
 @media (min-width: 1024px) { .vb-app-zoom .vb-atmosphere { left: -240px; } }
@@ -440,6 +453,10 @@ button, a, [role='button'], input, textarea, select {
 .vb-upload-modes .jelly-radio__chip { width: 100%; min-width: 0; }
 .vb-upload-modes .jelly-radio__skin { width: 100%; min-height: 68px; }
 .vb-upload-modes .jelly-radio__chip[data-on=true] .jelly-radio__skin { background: #cfc9ff19; box-shadow: inset 0 1px 0 #fff2; }
+/* The chosen option: a thick edge and a tick, so it can't be missed. */
+.vb-upload-modes .jelly-radio__chip[data-on=true] .jelly-radio__skin { border-color: #a89de9; box-shadow: inset 0 0 0 1px #a89de9; padding-right: 38px; }
+.vb-upload-modes .jelly-radio__chip[data-on=true] .jelly-radio__skin::after { content: ''; position: absolute; top: 10px; right: 10px; width: 20px; height: 20px; border-radius: 50%; background: #cfc9ff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230f0c1a' stroke-width='3'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 12px no-repeat; }
+.vb-upload-rows .glide-select__trigger { min-height: 40px; }
 .vb-tour-stack { height: 350px; }
 .vb-tour-expand { height: 500px; overflow-y: auto; }
 .vb-tour-card { background: #eeebf3; color: #211a27; }
@@ -762,5 +779,13 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .vb-transfer-pill { bottom: calc(env(safe-area-inset-bottom) + 92px); }
 @media (min-width: 1024px) { .vb-transfer-pill { bottom: 24px; } }
 /* Room to scroll the last upload row clear of the pill, which would cover its buttons. */
-html:has(.vb-transfer-pill) .vb-upload-queue { margin-bottom: 64px; }
+html:has(.vb-transfer-pill) .vb-upload-slots { margin-bottom: 64px; }
 html.vb-typing .vb-transfer-pill, html.vb-sheet-open .vb-transfer-pill { display: none; }
+
+/* Who shared it (SharedBy.tsx) */
+.vbs-from { display: flex; align-items: center; gap: 12px; min-width: 0; font-size: 14.5px; line-height: 1.4; color: rgba(0, 0, 0, .75); }
+.dark .vbs-from { color: rgba(255, 255, 255, .78); }
+.vbs-from b { font-weight: 500; color: #000; } .dark .vbs-from b { color: #fff; }
+.vbs-line { display: block; font-size: 13px; color: rgba(0, 0, 0, .6); } .dark .vbs-line { color: rgba(255, 255, 255, .6); }
+.vbs-av { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 600; color: #4a3fb0; background: rgba(168, 157, 233, .22); }
+.dark .vbs-av { color: #cfc9ff; background: rgba(168, 157, 233, .18); }

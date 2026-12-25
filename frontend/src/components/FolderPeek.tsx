@@ -32,7 +32,7 @@ export default function FolderPeek({ name, files, onClose, onOpenFolder, onPeekF
           <strong className="font-medium text-[16px] truncate">{name}</strong>
           <span className="text-[12.5px] text-black/52 dark:text-white/52">{files.length} {files.length === 1 ? 'drop' : 'drops'} · {formatSize(total)}</span>
         </span>
-        <IconAction type="button" autoFocus onClick={onClose} aria-label="Close Quick Look" className="w-[30px] h-[30px] rounded-[9px] flex items-center justify-center bg-black/[0.05] dark:bg-white/[0.06] hover:bg-black/[0.1] dark:hover:bg-white/[0.12]"><X size={14} /></IconAction>
+        <IconAction type="button" autoFocus onClick={onClose} aria-label="Close Quick Look" className="w-10 h-10 rounded-[12px] flex items-center justify-center bg-black/[0.05] dark:bg-white/[0.06] hover:bg-black/[0.1] dark:hover:bg-white/[0.12]"><X size={14} /></IconAction>
       </div>
 
       {files.length === 0 ? (

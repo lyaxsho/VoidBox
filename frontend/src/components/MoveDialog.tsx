@@ -206,7 +206,7 @@ const MoveDialog: React.FC<Props> = ({ open, title, subtitle, currentId, disable
             <Glass radius={24} className="text-black dark:text-white max-sm:!rounded-b-none">
               <div className="relative p-5 sm:p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex flex-col">
                 <span aria-hidden="true" className="mx-auto -mt-2 mb-3.5 h-1 w-10 rounded-full bg-black/15 dark:bg-white/15 sm:hidden" />
-                <button type="button" onClick={onClose} aria-label="Close" className="absolute right-4 top-4 hidden size-8 place-items-center rounded-[10px] bg-black/[0.05] text-black/60 dark:bg-white/[0.06] dark:text-white/60 sm:grid"><X size={16} /></button>
+                <button type="button" onClick={onClose} aria-label="Close" className="absolute right-3 top-3 hidden size-10 place-items-center rounded-[10px] bg-black/[0.05] text-black/60 dark:bg-white/[0.06] dark:text-white/60 sm:grid"><X size={16} /></button>
                 <h2 id="vb-move-title" className="pr-10 font-serif text-[24px] font-normal leading-[1.15] tracking-[-0.015em]">
                   <span className="block truncate">{title}</span>
                   {subtitle && <small className="mt-1 block font-sans text-[13px] tracking-normal text-black/58 dark:text-white/58">{subtitle}</small>}

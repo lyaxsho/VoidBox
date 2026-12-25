@@ -116,7 +116,7 @@ export function ExtractDialog({ open, onClose, slug, name, size, folderId, summa
             <Glass radius={24} className="text-black dark:text-white max-sm:!rounded-b-none">
               <div className="relative flex max-h-[92dvh] flex-col overflow-y-auto p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:p-6">
                 <span aria-hidden="true" className="mx-auto -mt-2 mb-3.5 h-1 w-10 shrink-0 rounded-full bg-black/15 dark:bg-white/15 sm:hidden" />
-                <button type="button" onClick={onClose} aria-label="Close" className="absolute right-4 top-4 hidden size-8 place-items-center rounded-[10px] bg-black/[0.05] text-black/60 dark:bg-white/[0.06] dark:text-white/60 sm:grid"><X size={16} /></button>
+                <button type="button" onClick={onClose} aria-label="Close" className="absolute right-3 top-3 hidden size-10 place-items-center rounded-[10px] bg-black/[0.05] text-black/60 dark:bg-white/[0.06] dark:text-white/60 sm:grid"><X size={16} /></button>
                 <h2 id="vb-extract-title" className="pr-10 font-serif text-[24px] font-normal leading-[1.15] tracking-[-0.015em]">
                   <span className="block truncate">Extract “{name}”</span>
                   <small className={`mt-1 block font-sans text-[13px] tracking-normal ${muted}`}>{subtitle}</small>

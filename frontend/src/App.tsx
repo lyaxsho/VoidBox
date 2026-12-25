@@ -697,7 +697,7 @@ function App() {
                   <ThemeToggle theme={theme} onToggle={toggleTheme} />
                   <button
                     onClick={() => setShowNotifications(true)}
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] relative" aria-label="Notifications"
+                    className="w-10 h-10 rounded-full flex items-center justify-center text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] relative" aria-label="Notifications"
                     title="Notifications"
                   >
                     <Bell size={18} />
@@ -712,7 +712,7 @@ function App() {
                       type="button"
                       onClick={() => setProfileOpen(true)}
                       aria-label="Account"
-                      className="w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center bg-neutral-100 dark:bg-white/5 border border-neutral-200 dark:border-white/10"
+                      className="w-10 h-10 rounded-xl overflow-hidden flex items-center justify-center bg-neutral-100 dark:bg-white/5 border border-neutral-200 dark:border-white/10"
                       title="Profile"
                     >
                       {user.photo_url ? (

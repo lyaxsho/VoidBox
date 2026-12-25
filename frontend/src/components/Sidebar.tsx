@@ -306,7 +306,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           <WarmTooltip content={expanded ? 'Collapse sidebar' : 'Expand sidebar'} shortcut="[" side="right" radius={8} gap={8} popDuration={150} popBlur={1} popScale={0.98}
             longPress={500} surfaceColor="#ded8ee" inkColor="#1a1721" arrow={false} showFuse={false}>
             <button type="button" onClick={onToggleCollapse} aria-expanded={expanded} aria-label={expanded ? 'Collapse sidebar' : 'Expand sidebar'}
-              className="vb-glass-pill grid size-8 place-items-center rounded-full text-black/55 hover:text-black dark:text-white/55 dark:hover:text-white">
+              className="vb-hit vb-glass-pill grid size-8 place-items-center rounded-full text-black/55 hover:text-black dark:text-white/55 dark:hover:text-white">
               {expanded ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
             </button>
           </WarmTooltip>

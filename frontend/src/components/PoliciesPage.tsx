@@ -532,7 +532,7 @@ const PoliciesPage: React.FC = () => {
             const on = activeTab === id;
             return (
               <button key={id} type="button" role="tab" data-tab={id} aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => setActiveTab(id)}
-                className={`h-[38px] px-[15px] rounded-full border text-[13.5px] whitespace-nowrap inline-flex items-center gap-2 transition-colors ${on
+                className={`h-10 px-[15px] rounded-full border text-[13.5px] whitespace-nowrap inline-flex items-center gap-2 transition-colors ${on
                   ? 'border-[#cfc9ff]/50 bg-gradient-to-b from-[#cfc9ff]/[0.22] to-[#cfc9ff]/[0.06] text-black dark:text-white'
                   : 'border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-black/75 dark:text-white/75 hover:text-black dark:hover:text-white'}`}>
                 <Icon size={14} />{label}

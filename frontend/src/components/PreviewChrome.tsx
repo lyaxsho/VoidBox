@@ -211,7 +211,7 @@ export function TagsEditor({ tags, saving, onTags }: { tags: string[]; saving: b
           onKeyDown={(e) => { if (e.key === 'Enter') add(); if (e.key === 'Escape') { e.stopPropagation(); setDraft(''); setAdding(false); } }}
           aria-label="New tag" className="h-8 w-28 px-3 rounded-full border border-dashed border-black/25 dark:border-white/25 bg-transparent text-[13.5px]" />
       ) : tags.length < 12 && (
-        <IconAction type="button" onClick={() => setAdding(true)} aria-label="Add tag" className="w-8 h-8 rounded-full border border-dashed border-black/25 dark:border-white/25 flex items-center justify-center"><Plus size={14} /></IconAction>
+        <IconAction type="button" onClick={() => setAdding(true)} aria-label="Add tag" className="vb-hit w-8 h-8 rounded-full border border-dashed border-black/25 dark:border-white/25 flex items-center justify-center"><Plus size={14} /></IconAction>
       )}
     </div>
   );

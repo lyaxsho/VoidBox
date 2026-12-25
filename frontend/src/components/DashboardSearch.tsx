@@ -70,7 +70,7 @@ export default function DashboardSearch({ files, onOpenFile, onOpenFolder, onSee
           }}
           className="flex-1 min-w-0 bg-transparent border-0 text-black dark:text-white placeholder-black/45 dark:placeholder-white/45 [&::-webkit-search-cancel-button]:hidden" />
         {q ? (
-          <button type="button" aria-label="Clear search" onClick={() => { setQ(''); input.current?.focus(); }} className="grid size-8 place-items-center rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"><X size={14} /></button>
+          <button type="button" aria-label="Clear search" onClick={() => { setQ(''); input.current?.focus(); }} className="vb-hit grid size-8 place-items-center rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"><X size={14} /></button>
         ) : <kbd className="mr-1 text-[11px] font-sans border border-black/10 dark:border-white/15 rounded-md px-1.5">/</kbd>}
       </label>
       {showList && (

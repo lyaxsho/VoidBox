@@ -421,7 +421,7 @@ const MediaPreview: React.FC<Props> = (p) => {
             <span className="hidden sm:contents"><LiquidGlass radius={14} /></span>
             <div className="sm:hidden h-5 flex items-center">{seekBar}</div>
             <div className="flex items-center gap-2 sm:gap-4">
-            <button type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'} className="w-7 h-7 flex items-center justify-center">
+            <button type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'} className="vb-hit-y w-7 h-7 flex items-center justify-center">
               {playing
                 ? <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
                 : <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>}
@@ -430,7 +430,7 @@ const MediaPreview: React.FC<Props> = (p) => {
             <span className="hidden sm:flex flex-1 items-center">{seekBar}</span>
             <span className="flex-1 sm:hidden" />
             <span className="flex items-center gap-1.5">
-              <button type="button" onClick={() => applyVolume(volume || 1, !muted && volume > 0 ? true : false)} aria-label={muted || volume === 0 ? 'Unmute (M)' : 'Mute (M)'} className="w-7 h-7 flex items-center justify-center">
+              <button type="button" onClick={() => applyVolume(volume || 1, !muted && volume > 0 ? true : false)} aria-label={muted || volume === 0 ? 'Unmute (M)' : 'Mute (M)'} className="vb-hit-y w-7 h-7 flex items-center justify-center">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="#fff" />
                   {muted || volume === 0 ? <path d="M16 9.5l5 5M21 9.5l-5 5" /> : <>{volume > 0.05 && <path d="M15.5 9.2a4 4 0 010 5.6" />}{volume > 0.5 && <path d="M18.2 6.6a7.6 7.6 0 010 10.8" />}</>}
@@ -449,15 +449,15 @@ const MediaPreview: React.FC<Props> = (p) => {
               setRate(next); if (vRef.current) vRef.current.playbackRate = next;
             }} className="tabular min-w-[34px] max-sm:hidden">{rate}x</button>
             <button type="button" onClick={ccPress} aria-label={engine.subs.kind !== 'off' ? 'Turn subtitles off (C)' : engine.hasSubs ? 'Turn subtitles on (C)' : 'Subtitles: none in this video, add a file (C)'} aria-pressed={engine.subs.kind !== 'off'}
-              className={`relative w-8 h-8 rounded-[9px] flex items-center justify-center ${engine.subs.kind !== 'off' ? 'bg-white/[0.18]' : ''}`}>
+              className={`vb-hit-y w-8 h-8 rounded-[9px] flex items-center justify-center ${engine.subs.kind !== 'off' ? 'bg-white/[0.18]' : ''}`}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M10.5 10.2a2.2 2.2 0 100 3.6M17 10.2a2.2 2.2 0 100 3.6" /></svg>
               {engine.subs.kind !== 'off' && <span className="absolute right-[3px] top-[4px] h-1.5 w-1.5 rounded-full bg-[#cfc9ff]" aria-hidden="true" />}
             </button>
             <button type="button" ref={gearRef} data-player-gear onClick={() => setMenuOpen((o) => !o)} aria-label="Playback settings" aria-haspopup="dialog" aria-expanded={menuOpen}
-              className={`w-8 h-8 rounded-[9px] flex items-center justify-center ${menuOpen ? 'bg-white/[0.18]' : ''}`}>
+              className={`vb-hit-y w-8 h-8 rounded-[9px] flex items-center justify-center ${menuOpen ? 'bg-white/[0.18]' : ''}`}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /></svg>
             </button>
-            <button type="button" onClick={fullscreen} aria-label="Full screen" className="w-7 h-7 flex items-center justify-center">
+            <button type="button" onClick={fullscreen} aria-label="Full screen" className="vb-hit-y w-7 h-7 flex items-center justify-center">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
             </button>
             </div>

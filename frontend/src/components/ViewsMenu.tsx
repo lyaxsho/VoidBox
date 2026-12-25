@@ -122,7 +122,7 @@ export default function ViewsMenu({ counts, saved, tags, activeLabel, onPick, on
     els[(i + (e.key === 'ArrowDown' ? 1 : els.length - 1)) % els.length]?.focus();
   };
   const pick = (p: ViewsPick) => { onPick(p); setOpen(false); btn.current?.focus(); };
-  const chip = 'h-10 lg:h-[38px] shrink-0 px-[15px] rounded-full border text-[13.5px] whitespace-nowrap inline-flex items-center gap-2 transition-colors';
+  const chip = 'h-10 shrink-0 px-[15px] rounded-full border text-[13.5px] whitespace-nowrap inline-flex items-center gap-2 transition-colors';
   const on = 'border-[#cfc9ff]/50 bg-gradient-to-b from-[#cfc9ff]/[0.22] to-[#cfc9ff]/[0.06] text-black dark:text-white';
   const off = 'border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-black/75 dark:text-white/75 hover:text-black dark:hover:text-white';
   const items = (
@@ -183,7 +183,7 @@ export default function ViewsMenu({ counts, saved, tags, activeLabel, onPick, on
           {activeLabel.saved ? <Bookmark size={14} /> : <Views size={14} />}
           <span className="min-w-0 truncate" title={activeLabel.label}>{activeLabel.label}</span>
           <span className="text-[12px] text-black/45 dark:text-white/45 tabular-nums">{activeLabel.count}</span>
-          <button type="button" onClick={onClear} aria-label={`Clear ${activeLabel.label}`} className="grid size-7 place-items-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"><X size={13} /></button>
+          <button type="button" onClick={onClear} aria-label={`Clear ${activeLabel.label}`} className="vb-hit grid size-7 place-items-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"><X size={13} /></button>
         </span>
       )}
       <div ref={root} className="relative shrink-0">

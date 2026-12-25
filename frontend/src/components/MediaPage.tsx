@@ -139,7 +139,7 @@ export default function MediaPage({ onOpenFile }: Props) {
     else if (!done) void load(false); // not loaded yet: fetch the next page, user can tap again
   };
 
-  const chip = (on: boolean) => `h-9 px-4 rounded-full text-[13.5px] font-medium transition-colors ${on ? 'bg-black text-white dark:bg-white dark:text-black' : 'text-black/65 dark:text-white/65 hover:text-black dark:hover:text-white'}`;
+  const chip = (on: boolean) => `h-10 px-4 rounded-full text-[13.5px] font-medium transition-colors ${on ? 'bg-black text-white dark:bg-white dark:text-black' : 'text-black/65 dark:text-white/65 hover:text-black dark:hover:text-white'}`;
 
   return (
     <section className="relative px-5 md:px-12 py-6 xl:py-10">
