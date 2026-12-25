@@ -63,6 +63,7 @@ import Modal from './components/Modal';
 import { unsavedNote, type UnsavedNote } from './lib/signOutGuard';
 const SignOutDialog = lazy(() => import('./components/SignOutDialog'));
 
+const DocsPage = lazy(() => import('./components/DocsPage'));
 const PoliciesPage = lazy(() => import('./components/PoliciesPage'));
 const IntoTheVoid = lazy(() => import('./landing/IntoTheVoid'));
 const AdminPage = lazy(() => import('./components/AdminPage'));
@@ -662,7 +663,7 @@ function App() {
   };
 
   return (
-    <div className={`bg-white dark:bg-black min-h-screen transition-colors flex flex-col${showLanding ? '' : ' vb-app-zoom'}`}>
+    <div className={`bg-white dark:bg-black min-h-screen transition-colors flex flex-col${showLanding || pathname === '/docs' ? '' : ' vb-app-zoom'}`}>
       <RouteMetadata pathname={pathname} />
       <a href="#main-content" className="vb-skip-link">Skip to main content</a>
       <GlobalDropOverlay onFiles={handleGlobalDrop} hideVisual={currentPage === 'upload'} onDragActive={(a, label) => { setPageDragging(a); if (a && label) setDragLabel(label); }} />
@@ -671,6 +672,7 @@ function App() {
         <Route path="/magic-link" element={<main id="main-content" tabIndex={-1}><Suspense fallback={<p role="status" className="p-8">Loading…</p>}> <MagicLinkPage /> </Suspense></main>} />
         <Route path="/change-password" element={<main id="main-content" tabIndex={-1}><Suspense fallback={<p role="status" className="p-8">Loading…</p>}> <ChangePasswordPage /> </Suspense></main>} />
         <Route path="/s/:token" element={<Suspense fallback={<BootSplash />}><PublicLinkPage /></Suspense>} />
+        <Route path="/docs" element={<Suspense fallback={<BootSplash />}><DocsPage theme={theme} /></Suspense>} />
         <Route path="/admin" element={<main id="main-content" tabIndex={-1}><Suspense fallback={<p role="status" className="p-8">Loading…</p>}> <AdminPage currentUser={user} /> </Suspense></main>} />
         <Route path="*" element={
           <>
