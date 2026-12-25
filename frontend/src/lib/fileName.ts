@@ -38,5 +38,10 @@ export function nameParts(name: string): [start: string, end: string] {
   const base = letters(type ? name.slice(0, -type.length) : name);
   return base.length < 10 ? [name, ''] : [base.slice(0, -6).join(''), base.slice(-6).join('') + type];
 }
+/** Where a match lies across the cut between those two parts: [from, to] in the whole name. */
+export function matchAcross(name: string, cut: number, query: string): [from: number, to: number] | null {
+  const from = name.toLowerCase().indexOf(query, Math.max(0, cut - query.length + 1));
+  return from >= 0 && from < cut ? [from, from + query.length] : null;
+}
 /** What a file is called on screen: a note goes by its title. */
 export const shownName = (f: { type?: string; name?: string; note?: { title?: string } }) => (f.type === 'note' ? titleOf(f) : f.name || '');
