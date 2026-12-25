@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { IconAction } from './approved/controls';
+import Switch from './Switch';
 import { useToast } from './Toast';
 import { formatSize } from './DropsList';
 import { when } from './SecurePause';
@@ -234,10 +235,7 @@ function Drawer() {
             <span className="block text-[13.5px] font-medium">Upload in order</span>
             <span className={`block text-[12.5px] ${muted}`}>Start each file only after the one before is saved. Slower.</span>
           </span>
-          <button type="button" role="switch" aria-checked={t.inOrder} aria-label="Upload in order" onClick={() => setInOrder(!t.inOrder)}
-            className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${t.inOrder ? 'bg-[#a89de9]' : 'bg-black/20 dark:bg-white/20'}`}>
-            <span className={`absolute top-[3px] size-4 rounded-full bg-white transition-[left] ${t.inOrder ? 'left-[19px]' : 'left-[3px]'}`} />
-          </button>
+          <Switch on={t.inOrder} onChange={setInOrder} label="Upload in order" />
         </label>
         <input ref={pickFiles} type="file" multiple className="hidden" onChange={onPicked} aria-hidden="true" tabIndex={-1} />
         <input ref={pickFolder} type="file" multiple className="hidden" onChange={onPicked} aria-hidden="true" tabIndex={-1} {...{ webkitdirectory: '', directory: '' }} />
