@@ -62,21 +62,39 @@ async function issueCode(email: string): Promise<void> {
   const row: CodeFields | null = user ?? await SignupCode.findById(email).lean();
   if (row?.email_code_expires_at && now - (row.email_code_expires_at.getTime() - TTL_MS) < RESEND_MS) return;
   if (user) await keepProof(user._id);
-  const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+  const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0'), hash = hashCode(email, code);
   const windowOpen = row?.email_code_window_at && now - row.email_code_window_at.getTime() < WINDOW_MS;
   await rows.updateOne({ _id }, {
     $set: {
-      email_code_hash: hashCode(email, code),
+      email_code_hash: hash,
       email_code_expires_at: new Date(now + TTL_MS),
       // Only a new window resets the wrong-guess count.
       ...(windowOpen ? {} : { email_code_attempts: 0, email_code_window_at: new Date(now) }),
       ...(!user && { expires_at: new Date(now + 24 * 60 * 60_000) }),
     },
   }, { upsert: !user });
-  await sendEmailCode(email, code);
+  try { await sendEmailCode(email, code); } catch (err) {
+    // Nobody has this code: without it the next request sends a new one at once.
+    await rows.updateOne({ _id, email_code_hash: hash }, { $unset: { email_code_hash: 1, email_code_expires_at: 1 } });
+    throw err;
+  }
 }
-/** The answer goes out first: it shows neither by its words nor by its time whether there is an account. */
-export const sendCodeLater = (email: string) => void issueCode(email).catch((err) => console.error('[email-code] not sent:', err?.message));
+/** Answers wait for the next full step, and no longer than `most` for a slow mail service. */
+const ANSWER_MS = { step: 500, most: 8000 };
+const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+/**
+ * Sends a code; false when the mail service refused it. Every address gets a mail, with an account or without,
+ * so a failure says nothing about one. The steps hide the few milliseconds by which the two differ.
+ */
+export async function sendCode(email: string): Promise<boolean> {
+  const from = Date.now();
+  const sent = await Promise.race([
+    issueCode(email).then(() => true, (err) => { console.error('[email-code] not sent:', err?.message); return false; }),
+    pause(ANSWER_MS.most).then(() => true),
+  ]);
+  await pause(ANSWER_MS.step - ((Date.now() - from) % ANSWER_MS.step));
+  return sent;
+}
 
 type Checked = { error: string; status: number } | { user: IUser; isNew: boolean };
 const INVALID = { status: 400, error: "That code didn't match. Check the email and try again." };

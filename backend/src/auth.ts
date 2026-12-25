@@ -22,7 +22,7 @@ import { openDriveChannel, withChannelLock } from './channelRecovery.js';
 import { resumeSecurePushes } from './telegramPush.js';
 import { cancelQr, finishQr, startQr, waitQr } from './telegramQr.js';
 import { canEmail, sendPasswordResetEmail } from './email.js';
-import { cleanEmail, looksLikeEmail, sendCodeLater, takeCode, useCode } from './emailCodes.js';
+import { cleanEmail, looksLikeEmail, sendCode, takeCode, useCode } from './emailCodes.js';
 import { LOCAL_DEV } from './mode.js';
 import { requireAdmin } from './admin.js';
 import { standardUploadQueue } from './uploadQueue.js';
@@ -117,22 +117,23 @@ export async function expireOldLinks(): Promise<number> {
   );
   return r.modifiedCount;
 }
+const NO_EMAIL = { error: "This server can't send email right now. Please try again later.", code: 'email_unavailable' };
 /** Answers every address the same way when this server has no way to send mail. */
 const needsEmail: RequestHandler = (_req, res, next) => {
   if (canEmail) return next();
-  res.status(503).json({ error: "This server can't send email right now. Please try again later.", code: 'email_unavailable' });
+  res.status(503).json(NO_EMAIL);
 };
 
 /** Checked against when an address has no password, so that a wrong password takes the same time everywhere. */
 const NO_PASSWORD = bcrypt.hashSync(crypto.randomUUID(), 12);
 
-/** Mails a code to whatever address was typed. The same answer, at once, for every one of them. */
-const askForCode: RequestHandler = (req, res) => {
+/** Mails a code to whatever address was typed. The same answer for every one of them. */
+const askForCode: RequestHandler = async (req, res) => {
   const email = cleanEmail(req.body?.email);
   if (!looksLikeEmail(email)) return void res.status(400).json({ error: 'Enter a full email address.' });
   const wait = takeCode(email, req.ip || '');
   if (wait) return void tooManyCodes(res, wait);
-  sendCodeLater(email);
+  if (!await sendCode(email)) return void res.status(503).json(NO_EMAIL);
   // 201 and `verify` are what a page from before expects from /signup.
   res.status(req.path === '/signup' ? 201 : 200).json({ message: 'A 6-digit code is on its way.', verify: 'code' });
 };
@@ -257,7 +258,7 @@ router.post('/confirm/code', needsEmail, async (req, res) => {
     if (!user?.email) return res.status(400).json({ error: 'This account has no email address.' });
     const wait = takeCode(user.email, req.ip || '');
     if (wait) return tooManyCodes(res, wait);
-    sendCodeLater(user.email);
+    if (!await sendCode(user.email)) return res.status(503).json(NO_EMAIL);
     res.json({ message: 'A 6-digit code is on its way.' });
   } catch (err) {
     console.error('confirm/code error:', err);
