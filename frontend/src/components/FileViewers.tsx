@@ -7,8 +7,9 @@ import { Archive, ChevronDown, ChevronRight, Code, File as FileIcon, FileText, F
 import { formatSize } from './DropsList';
 import { ExtractIcon } from './ExtractDialog';
 import { buildTree, visibleRows, type TreeRow } from '../lib/archiveTree';
+import CsvTableView from './CsvView';
 import { JsonText, TextView } from './TextViews';
-import { MAX_ROWS, parseDelimited, tableSize } from '../lib/tableData';
+import { tableSize } from '../lib/tableData';
 import { unpacksTo } from '../lib/zipCheck';
 import { summarizeZip, type ArchiveSummary } from '../lib/zipSummary';
 import { fullDate } from '../lib/dates';
@@ -204,14 +205,11 @@ const TEXT_LIMIT = 2 * 1024 * 1024;
 
 export function CsvView({ url, name }: { url: string; name: string }) {
   const { data, error, truncated } = useBytes(url, TEXT_LIMIT);
+  const text = useMemo(() => data && readText(data, truncated), [data, truncated]);
   if (error) return <Note>Couldn't load this file ({error}). Download it to open it.</Note>;
-  if (!data) return <Note>Loading table…</Note>;
-  const text = new TextDecoder().decode(data);
-  const delimiter = /\.tsv$/i.test(name) ? '\t' : ([',', ';', '\t'].map((d) => [d, text.slice(0, 2000).split(d).length] as const).sort((a, b) => b[1] - a[1])[0][0]);
-  const rows = parseDelimited(text, delimiter, MAX_ROWS);
-  return <Table rows={rows} label={/\.tsv$/i.test(name) ? 'TSV' : 'CSV'} note={truncated || rows.length >= MAX_ROWS ? 'Showing the start of the file' : undefined} />;
+  if (text === undefined) return <Note>Loading table…</Note>;
+  return <CsvTableView key={url} text={text} name={name} part={truncated} />;
 }
-
 /** The text, without a line that the limit cut in two. */
 function readText(data: ArrayBuffer, truncated?: boolean): string {
   const text = new TextDecoder().decode(data);
