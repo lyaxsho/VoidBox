@@ -98,7 +98,8 @@ export function LinksSkeleton() {
 
 /** Media while the first page loads: header line, month heading, square tiles (or rows in List/Details). */
 export function MediaSkeleton({ view, cols }: { view: ViewMode; cols: string }) {
-  if (view === 'list' || view === 'details') {
+  if (view === 'list') return <ListSkeleton label="Loading media" />;
+  if (view === 'details') {
     return (
       <div role="status" aria-label="Loading media" className="flex flex-col gap-1">
         {Array.from({ length: 10 }, (_, i) => (
@@ -106,7 +107,7 @@ export function MediaSkeleton({ view, cols }: { view: ViewMode; cols: string }) 
             <span className="vb-skel size-10 rounded-[8px] shrink-0" />
             <span className={`${line} h-3 ${NAME[i % NAME.length]} max-w-[360px]`} />
             <span className="flex-1" />
-            {view === 'details' && <><span className={`${line} hidden h-3 w-14 md:block`} /><span className={`${line} hidden h-3 w-14 md:block`} /><span className={`${line} hidden h-3 w-20 md:block`} /></>}
+            <span className={`${line} hidden h-3 w-14 md:block`} /><span className={`${line} hidden h-3 w-14 md:block`} /><span className={`${line} hidden h-3 w-20 md:block`} />
           </div>
         ))}
         <span className="sr-only">Loading media…</span>

@@ -25,6 +25,9 @@ export type RowActions = DropMenuActions & {
   contextMenu: (event: MouseEvent) => void;
 };
 
+/** Shift+click picks a range of files, not of text. */
+export const keepText = (event: MouseEvent) => { if (event.shiftKey) event.preventDefault(); };
+
 const Row = memo(function Row({ file, selected, menuAnchor, pictures, note, canUpdate, actions }: {
   file: FileItem; selected: boolean; menuAnchor: HTMLButtonElement | null; pictures?: boolean; note?: string; canUpdate: boolean; actions: RowActions; minute: number;
 }) {
@@ -34,7 +37,7 @@ const Row = memo(function Row({ file, selected, menuAnchor, pictures, note, canU
   return (
     <div data-drop-slug={slug} data-drop-name={file.name} className={`vb-row ${selected ? 'on' : ''}`}
       onPointerDown={(e) => actions.pointerDown(slug, e)} onPointerMove={actions.pointerMove} onPointerUp={actions.pointerUp} onPointerCancel={actions.pointerCancel}
-      onContextMenu={actions.contextMenu} onClick={(e) => actions.click(file, e)}>
+      onContextMenu={actions.contextMenu} onMouseDown={keepText} onClick={(e) => actions.click(file, e)}>
       {file.shared_with_me ? <span /> : <Tick on={selected} label={`Select ${name}`} onPick={(e) => actions.tick(slug, e)} />}
       <span className="vb-row-pic">{pictures ? <><MediaArt file={file} iconSize={16} />{video && <span aria-hidden="true" className="vb-row-play"><svg width="11" height="11" viewBox="0 0 24 24" fill="#fff"><path d="M7 4v16l13-8z" /></svg></span>}</> : <Icon size={18} />}</span>
       <span className="min-w-0">

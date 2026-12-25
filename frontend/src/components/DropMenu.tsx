@@ -3,7 +3,7 @@ import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
 import { ArrowRight, CheckSquare, Download, Eye, FolderOpen, LinkIcon, Pencil, Star, Trash2, UserPlus } from './icons';
 import type { FileItem } from '../types';
 
-export interface DropMenuActions {
+export type DropMenuActions = {
   /** Quick preview: My Drops only. */
   peek?: (file: FileItem) => void;
   open: (file: FileItem) => void;
@@ -15,7 +15,7 @@ export interface DropMenuActions {
   move: (slug: string) => void;
   toggleSelected: (slug: string) => void;
   trash: (file: FileItem) => void;
-}
+};
 
 /** The ⋯ menu of a file, the same on cards, rows and in Media. What can't be taken back lightly sits behind a line. */
 export default function DropMenu({ file, anchor, close, selected, actions, canUpdate = true, starClass = '' }: {

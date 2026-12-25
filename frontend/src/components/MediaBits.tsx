@@ -19,7 +19,7 @@ const CODEC: Record<string, string> = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1',
 export const codecLabel = (c?: string) => (c ? CODEC[c] || c.toUpperCase() : null);
 
 /** Solid, not blurred: a page of videos has dozens of these, and each blur is redrawn on every scrolled frame. */
-const chip = 'pointer-events-none rounded-md bg-black/[0.68] px-1.5 py-1 text-[11px] font-medium leading-none text-white tabular-nums';
+const chip = 'pointer-events-none rounded-md bg-black/[0.68] px-1.5 py-1 text-[11px] font-medium leading-none text-white tabular-nums vb-tile-chip';
 
 /** Quality bottom-left, duration bottom-right (videos with metadata only). */
 export function MediaBadges({ file, extra }: { file: FileItem; extra?: boolean }) {

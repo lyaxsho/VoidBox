@@ -615,7 +615,7 @@ function App() {
         );
       case 'media':
         if (!user) return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
-        return <MediaPage files={files} loading={!filesFetched} error={files.length ? null : filesError} onVisit={() => void fetchIfStale(user.id).catch(() => {})} onRetry={() => void fetchUserFiles(user.id).catch(() => {})} onOpenFile={handleFileSelect} />;
+        return <MediaPage files={files} loading={!filesFetched} error={files.length ? null : filesError} onVisit={() => void fetchIfStale(user.id).catch(() => {})} onRefresh={() => void fetchUserFiles(user.id).catch(() => {})} onOpenFile={handleFileSelect} onUpdateFile={updateFile} onUpdateMany={updateMany} />;
       case 'links':
         if (!user) return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
         return <LinksPage />;
