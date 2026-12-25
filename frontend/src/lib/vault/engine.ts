@@ -169,10 +169,10 @@ let picking = false;
 window.addEventListener('click', (e) => { if ((e.target as HTMLElement)?.closest?.('input[type=file],label')) { picking = true; setTimeout(() => { picking = false; }, 1000); } }, true);
 
 // ── Drops ──
-type EncRow = Pick<FileItem, 'id' | 'slug' | 'size' | 'stored_size' | 'mimetype' | 'encrypted' | 'enc' | 'shared_with_me'>;
+type EncRow = Pick<FileItem, 'id' | 'slug' | 'size' | 'stored_size' | 'mimetype' | 'encrypted' | 'enc' | 'shared_with_me' | 'note_rev'>;
 const storedUrl = (slug: string) => {
   const t = getDownloadToken();
-  return new URL(`${BASE_URL}/download/${encodeURIComponent(slug)}?preview=1${t ? `&token=${encodeURIComponent(t)}` : ''}`, location.origin).href;
+  return new URL(`${BASE_URL}/download/${encodeURIComponent(slug)}?preview=1&v=${entries.get(slug)?.rev ?? 0}${t ? `&token=${encodeURIComponent(t)}` : ''}`, location.origin).href;
 };
 async function storedRange(url: string, start: number, end: number): Promise<ReadableStream<Uint8Array>> {
   const res = await fetch(url, { headers: { Range: `bytes=${start}-${end - 1}` } });
@@ -189,7 +189,9 @@ export async function openRows(rows: EncRow[]) {
   await Promise.all(rows.map(async (r) => {
     const slug = r.slug || r.id;
     if ((r.mimetype !== ENC_MIME && !r.encrypted) || r.shared_with_me || damaged.has(slug + r.enc?.box)) return;
-    if (entries.has(slug) && (!r.enc || entries.get(slug)!.box === r.enc.box)) return;
+    const open = entries.get(slug);
+    // A list asked for before a save can arrive after it: what was saved here is newer.
+    if (open && (!r.enc || open.box === r.enc.box || (open.rev ?? 0) > (r.note_rev ?? 0))) return;
     try {
       const stored = r.stored_size ?? r.size ?? 0;
       // Brought back from Telegram without its details: they are also sealed inside the file itself.
@@ -199,7 +201,8 @@ export async function openRows(rows: EncRow[]) {
       if (meta.size !== plainSize(stored)) throw new Error('size mismatch');
       const tags = await openTags(key, meta);
       if (master !== key) return; // locked meanwhile
-      entries.set(slug, { slug, key: fileKey, head: enc.head, box: enc.box, stored, meta, tags });
+      if (open && open.head !== enc.head) freshBytes(slug);
+      entries.set(slug, { slug, key: fileKey, head: enc.head, box: enc.box, stored, meta, tags, rev: r.note_rev ?? 0 });
       changed = true;
     } catch (err) { if (r.enc) damaged.add(slug + r.enc.box); console.warn('[encryption] could not open', slug, (err as Error)?.message); }
   }));
@@ -214,14 +217,14 @@ async function repair(key: Uint8Array, slug: string) {
   return enc;
 }
 /** Someone the drop was shared with: the file's own passphrase gives this file's key only. */
-export async function openWithPassphrase(slug: string, info: { enc: { head: string; box: string }; enc_slot: Slot; size: number }, pass: string) {
+export async function openWithPassphrase(slug: string, info: { enc: { head: string; box: string }; enc_slot: Slot; size: number; note_rev?: number }, pass: string) {
   await ready();
   const at = locks, same = sameAccount();
   const head = fromB64(info.enc.head);
   const key = await unlockKey(info.enc_slot, pass, fileSlot(fileIdOf(head)), slowKdf);
   const meta = await openMeta(key, head, fromB64(info.enc.box));
   if (at !== locks || !same()) throw new Error('Locked meanwhile. Try again.');
-  entries.set(slug, { slug, key, head: info.enc.head, box: info.enc.box, stored: info.size, meta, guest: true });
+  entries.set(slug, { slug, key, head: info.enc.head, box: info.enc.box, stored: info.size, meta, guest: true, rev: info.note_rev ?? 0 });
   touch(); watch();
   await ensureSw();
   setVault({});
@@ -263,6 +266,50 @@ export async function encryptFile(file: File, notes?: string, note = false, tags
   const key = master.slice();
   return EncryptedSource.create(key, file, { name: file.name.slice(0, 255), type: (file.type || 'application/octet-stream').slice(0, 120), size: file.size, ...(notes && { notes: notes.slice(0, 5000) }), ...(note && { note }), ...(tags.length && await sealTags(key, tags)) });
 }
+// ── Notes ──
+/** Forget the readable copy and the header the worker holds: the file's bytes are other ones now. */
+function freshBytes(slug: string) {
+  const e = entries.get(slug);
+  if (e?.blobUrl) URL.revokeObjectURL(e.blobUrl);
+  tellWorkers({ type: 'changed', slug });
+}
+/** An encrypted note's new text, sealed for sending. `done` takes it over here once the server has it. */
+export async function sealNote(slug: string, file: File) {
+  const e = entries.get(slug);
+  if (!e || !master || e.guest) throw new Error('Unlock your encrypted folders to save this note.');
+  const src = await EncryptedSource.again(e.key.slice(), fromB64(e.head), file, { ...e.meta, name: file.name.slice(0, 255), size: file.size });
+  const enc = await src.record();
+  return {
+    bytes: await src.read(0, src.size), name: src.name, enc,
+    done: async (rev: number) => {
+      const now = entries.get(slug);
+      if (!now) return; // locked meanwhile: saved all the same
+      freshBytes(slug);
+      entries.set(slug, { ...now, head: enc.head, box: enc.box, stored: src.size, meta: src.meta, rev, blobUrl: undefined });
+      setVault({});
+      await prepare(slug).catch(() => {});
+    },
+  };
+}
+/** The whole text of an open encrypted note. */
+export async function readNote(slug: string): Promise<string> {
+  const e = entries.get(slug);
+  if (!e) throw new Error('Unlock your encrypted folders first.');
+  if (!e.meta.size) return '';
+  await ready();
+  return (await wholeFile(e)).text();
+}
+/** An older version, from its stored bytes: its details are in its own header, and the key is the note's. */
+export async function openVersion(slug: string, stored: Uint8Array): Promise<{ name: string; text: string }> {
+  const e = entries.get(slug);
+  if (!e) throw new Error('Unlock your encrypted folders first.');
+  await ready();
+  const { prelude, box } = splitHeader(stored);
+  const meta = await openMeta(e.key, prelude, box);
+  const s = decryptRange(e.key, prelude, stored.length, 0, plainSize(stored.length), async (a, b) => new Response(stored.slice(a, b)).body!);
+  return { name: meta.name, text: meta.size ? await new Response(s as BodyInit).text() : '' };
+}
+
 /** An unsaved note for an encrypted folder, as this browser may store it. Null while locked. */
 export async function sealDraft(text: string) {
   const key = master;

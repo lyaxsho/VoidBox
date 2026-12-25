@@ -42,6 +42,10 @@ export interface FileItem {
   has_passphrase?: boolean;
   /** Size of the encrypted bytes (size is the readable file's). */
   stored_size?: number;
+  /** Notes: when it was last edited, how many saves ago it was new, and what My Drops shows of its text (never for encrypted ones). */
+  edited_at?: string | null;
+  note_rev?: number;
+  note?: { title: string; snippet: string; words: number };
 }
 
 export interface AppState {
