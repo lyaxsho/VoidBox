@@ -1,0 +1,40 @@
+# Goes into the PRIVATE backup repository as .github/workflows/watch.yml, on its main branch.
+# It fails when the newest copy is missing, old or odd, and GitHub then mails whoever added this file.
+# It runs at GitHub, so it also notices a server that is switched off.
+name: Is there a fresh backup?
+on:
+  schedule:
+    - cron: '17 3 * * *' # the copy is made at 21:30 UTC
+  workflow_dispatch:
+    inputs:
+      alarm:
+        description: Fail on purpose, to see that the mail arrives
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ALARM: ${{ inputs.alarm }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bad() { echo "::error::$*"; exit 1; }
+          [ "$ALARM" != true ] || bad "Test alarm. If this reached your mail, the alarm works."
+          list=$(gh api "repos/$REPO/git/trees/copies" --jq '.tree[] | select(.path | test("^voidbox-[0-9-]{10}[.]vbk$")) | "\(.path[8:18]) \(.size)"') || bad "There are no backups here, or GitHub could not read them."
+          [ -n "$list" ] || bad "There are no backups here."
+          list=$(sort -r <<< "$list")
+          read -r day size <<< "$(sed -n 1p <<< "$list")"
+          read -r _ before <<< "$(sed -n 2p <<< "$list")" || true
+          echo "Newest backup: $day, $size bytes. Backups: $(wc -l <<< "$list")."
+          [[ ! $day < $(date -u -d yesterday +%F) ]] || bad "No new backup since $day. On the server: journalctl -u voidbox-backup -n 30"
+          [ "$((size * 2))" -ge "${before:-0}" ] || bad "The backup of $day has $size bytes, less than half of the one before ($before). Is data missing in the database?"
+          [ "$size" -le $((40 * 1024 * 1024)) ] || bad "The backup arrived, but has $size bytes. From 95 MB on GitHub gets none. See README, When copies get large."
+          kb=$(gh api "repos/$REPO" --jq .size)
+          [ "$kb" -le $((3 * 1024 * 1024)) ] || bad "The backup arrived, but this repository has grown to $kb KB. See README, When copies get large."

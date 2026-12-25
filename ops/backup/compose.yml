@@ -1,0 +1,14 @@
+# Runs next to the API, never inside it: when memory runs out, this one is stopped and the API stays.
+services:
+  copy:
+    image: ${APP_IMAGE}
+    pull_policy: never
+    env_file: ${APP_ENV}
+    command: [node, --max-old-space-size=96, dist/scripts/backup.js, --key, /public.pem, --out, /out/new.vbk]
+    volumes: ["./out:/out", "./public.pem:/public.pem:ro"]
+    network_mode: bridge
+    mem_limit: 256m
+    oom_score_adj: 900
+    cpus: 0.5
+    read_only: true
+    init: true

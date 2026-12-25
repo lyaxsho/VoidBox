@@ -1,0 +1,11 @@
+[Unit]
+Description=Encrypted copy of the VoidBox database to GitHub
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/var/lib/voidbox-backup/run.sh
+TimeoutStartSec=2h
+Nice=10
+MemoryMax=200M
