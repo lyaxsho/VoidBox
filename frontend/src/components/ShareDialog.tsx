@@ -177,7 +177,7 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
     <Modal label={`Share ${name}`} onClose={close} className="vbm-dialog vbm-share-dialog">
       <ModalPanel className="vbm">
         <CloseButton onClick={close} />
-        <h2 className="vbm-h pr-10 break-words [overflow-wrap:anywhere]">Share “{name}”</h2>
+        <h2 className="vbm-h pr-10 flex min-w-0" title={name}><span className="shrink-0 whitespace-pre">Share “</span><span className="truncate">{name}</span>”</h2>
         <p className="vbm-sub mt-1">{storageMode === 'secure' ? 'Secure · in your Telegram channel' : 'Standard · in VoidBox’s channel'}</p>
 
         {loadError ? <div className="mt-5"><FieldError>{loadError}</FieldError></div> : !state ? (
@@ -260,7 +260,7 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
           <div className="vbm-ga">
             <span className={'vbm-ga-ic' + (state.access === 'restricted' ? '' : ' on')}><current.icon size={17} /></span>
             <span className="flex-1 min-w-0">
-              <button type="button" className="vbm-ga-sel" aria-haspopup="menu" aria-expanded={menu} aria-describedby="vbm-share-access" onClick={() => setMenu((m) => !m)}>
+              <button type="button" className="vb-hit-y vbm-ga-sel" aria-haspopup="menu" aria-expanded={menu} aria-describedby="vbm-share-access" onClick={() => setMenu((m) => !m)}>
                 {current.title} <ChevronDown size={15} />
               </button>
               <span className="vbm-row-t2 block">{state.encrypted && state.access === 'link' ? 'Anyone with the link, who also needs the passphrase' : current.hint}</span>
@@ -296,7 +296,7 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
           )}
 
           <div className="mt-5 flex items-center justify-end gap-3">
-            <PrimaryAction type="button" className="vbm-primary-auto" onClick={close}>Done</PrimaryAction>
+            <button type="button" className="vbm-btn" onClick={close}>Done</button>
           </div>
           </>)}
         </>)}

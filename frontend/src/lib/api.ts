@@ -468,6 +468,10 @@ async function jsonReq<T>(path: string, init?: RequestInit, fallback = 'Request 
 export const linkUrl = (token: string) => new URL('/s/' + token, window.location.origin).href;
 export const listDropLinks = (slug: string) => jsonReq<{ links: ShareLink[] }>(`/mydrops/${encodeURIComponent(slug)}/links`).then((r) => r.links);
 export const listAllLinks = () => jsonReq<{ links: ShareLink[] }>('/links').then((r) => r.links);
+/** A file open to anyone at its own address. It has no settings of its own: they are in its Share dialog. */
+export interface DefaultLink { slug: string; name: string; mimetype?: string; size?: number; created_at: string; expires_at: string | null; downloads: number }
+export const listLinksPage = () => jsonReq<{ links: ShareLink[]; default_links?: DefaultLink[] }>('/links?defaults=1');
+export const fileUrl = (slug: string) => new URL('/file/' + slug, window.location.origin).href;
 export const createLink = (slug: string, body: NewLinkInput) =>
   jsonReq<ShareLink & { access: ShareAccess }>(`/mydrops/${encodeURIComponent(slug)}/links`, { method: 'POST', body: JSON.stringify(body), headers: { ...jsonAuthHeaders(), 'Idempotency-Key': crypto.randomUUID() } as any }, 'Could not create the link.');
 export const editLink = (id: string, patch: NewLinkInput & { revoked?: boolean }) =>
@@ -478,7 +482,7 @@ export const revokeLinks = (ids: string[]) => jsonReq<{ revoked: number }>('/lin
 // Public side (/s/:token): no auth needed; the owner's own token rides along so their downloads don't count.
 /** With a password still to give there is nothing about the file, only who shares it (when they gave a name). */
 export type PublicLink = { needs_password: true; unlocked: false; shared_by?: string | null }
-  | { label: string; needs_password: boolean; unlocked: true; expires_at: string | null; downloads_left: number | null; name: string; size: number; mimetype?: string; download_path: string };
+  | { label: string; needs_password: boolean; unlocked: true; shared_by?: string | null; expires_at: string | null; downloads_left: number | null; name: string; size: number; mimetype?: string; download_path: string };
 export const openPublicLink = (token: string, grant?: string) =>
   jsonReq<PublicLink>(`/s/${encodeURIComponent(token)}`, { credentials: 'include', headers: { ...jsonAuthHeaders(), ...(grant && { 'X-Link-Grant': grant }) } as any });
 export const unlockPublicLink = (token: string, password: string) =>
