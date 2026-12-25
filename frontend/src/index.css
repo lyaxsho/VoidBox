@@ -443,6 +443,7 @@ button, a, [role='button'], input, textarea, select {
 .vb-atmosphere-missing { opacity: .3; background: radial-gradient(ellipse at center, #8d7bac44, transparent 64%); }
 .vb-upload-modes.jelly-radio { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; gap: 10px; }
 .vb-upload-modes .jelly-radio__skin { display: flex; height: auto; min-height: 63px; padding: 12px 14px; justify-content: flex-start; border: 1px solid #0002; border-radius: 16px; background: transparent; color: inherit; white-space: normal; text-align: left; }
+.vb-upload-modes.three > :first-child { grid-column: 1 / -1; }
 .dark .vb-upload-modes .jelly-radio__skin { border-color: #fff2; }
 .vb-upload-modes .jelly-radio__chip[data-on=true] .jelly-radio__skin { color: inherit; border-color: #cfc9ff99; background: linear-gradient(#cfc9ff2e, #cfc9ff0a); box-shadow: inset 0 1px 0 #fff3, 0 0 24px -8px #cfc9ff99; }
 .vb-upload-modes .jelly-radio__label { display: grid; gap: 5px; }

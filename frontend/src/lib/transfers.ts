@@ -35,7 +35,7 @@ export interface SavedUpload {
   pickName?: string;
   bytes: number;
   group?: { id: string; name: string }; dir?: string; folderId?: string | null;
-  access?: 'restricted' | 'link'; expiryAt?: string; notes?: string;
+  access?: 'restricted' | 'links' | 'link'; expiryAt?: string; notes?: string;
   /** The server has the file and is storing it: nothing to pick unless that fails. */
   slug?: string; uploadId?: string; saving?: boolean;
 }

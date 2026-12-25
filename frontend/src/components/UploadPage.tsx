@@ -20,7 +20,7 @@ import { destination, lostItsVault, staysBehind } from '../lib/uploadTarget';
 import { LOCKED_NAME, engine, requireVault, useVault } from '../lib/vault';
 import { openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
 import type { EncryptedSource } from '../lib/vault/crypto';
-import { useFolders, getFoldersSnapshot, refreshFolders, getUploadFolder, setUploadFolder, UPLOAD_FOLDER_KEY, onUploadFolder as onFolderOpened, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
+import { sharedAbove, useFolders, getFoldersSnapshot, refreshFolders, getUploadFolder, setUploadFolder, UPLOAD_FOLDER_KEY, onUploadFolder as onFolderOpened, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
 import { collectFromEntries, collectFromRelativePaths, cleanDir, cleanSegment, numberedName, folderItemCount, MAX_FOLDER_ITEMS, type CollectedFolder } from '../lib/folderUpload';
 import UploadFolder from './UploadFolder';
 import { TiltCard } from './physics/TiltCard';
@@ -169,7 +169,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     /** The file's own name, when a folder upload stores it under another one. */
     pickName?: string;
     /** Fixed at the first try, so Retry and a file picked again after a reload keep what was chosen for them. */
-    settings?: { access: 'restricted' | 'link'; expiryAt?: string; notes?: string; tags?: string[] };
+    settings?: { access: 'restricted' | 'links' | 'link'; expiryAt?: string; notes?: string; tags?: string[] };
   }
   /** One folder upload: a grouped row in the queue; its files are ordinary queue items with groupId. */
   interface FolderGroup {
@@ -227,7 +227,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   /** "Do this for the rest" on an Ask row: applies to every later match until the page closes. */
   const dupForRest = useRef<'skip' | 'instant' | null>(null);
   // Who can open new drops (Drive-style sharing). Remembered between visits; each drop can change later.
-  const [shareAccess, setShareAccess] = useState<'restricted' | 'link'>(() => localStorage.getItem('vb-upload-access') === 'link' ? 'link' : 'restricted');
+  const [usualAccess, setUsualAccess] = useState<'restricted' | 'link'>(() => localStorage.getItem('vb-upload-access') === 'link' ? 'link' : 'restricted');
   const [uploadTags, setUploadTags] = useState<string[]>([]);
   const [namingFolder, setNamingFolder] = useState(false);
   const [maxUploadBytes, setMaxUploadBytes] = useState(8 * 1024 ** 3);
@@ -268,6 +268,14 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const invalidExpiry = selectedPreset === 'custom' && !(new Date(customExpiryDate).getTime() > Date.now());
   // A folder deleted meanwhile falls back to My Drops (only once the tree is known).
   const target = user && targetId && (!tree.loaded || tree.byId.has(targetId)) ? targetId : null;
+  // A folder with a share link: its files are shared too unless "Only me" is picked, for this folder only.
+  const [sharedPick, setSharedPick] = useState<{ root: string; value: 'restricted' | 'links' | 'link' } | null>(null);
+  const sharedRoot = sharedAbove(tree.folders, target);
+  const shareAccess = sharedRoot ? (sharedPick?.root === sharedRoot.id ? sharedPick.value : 'links') : usualAccess;
+  const accessText = shareAccess === 'link' ? 'Anyone with the link' : shareAccess === 'links' ? 'People with this folder’s link' : 'Only me';
+  /** "People with this folder's link" is about the folder on the page. A file going elsewhere stays private. */
+  const accessIn = (folderId: string | null | undefined, chosenAccess: typeof shareAccess, root?: string) =>
+    (chosenAccess === 'links' && (!root || sharedAbove(getFoldersSnapshot(), folderId)?.id !== root) ? 'restricted' : chosenAccess);
   const targetName = (id: string | null) => (id ? tree.byId.get(id)?.name ?? 'this folder' : 'My Drops');
   const folderOptions = (() => {
     const out: { value: string; label: string }[] = [{ value: '', label: 'My Drops' }];
@@ -829,8 +837,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
   /** Where a queued file goes. */
   const destOf = (it: QueueItem) => destination(it, target, isEncryptedFolder);
   /** What the page shows right now: a running upload loop belongs to an earlier render. */
-  const chosen = useRef({ target, shareAccess, selectedPreset, customExpiryDate, notes, uploadTags });
-  chosen.current = { target, shareAccess, selectedPreset, customExpiryDate, notes, uploadTags };
+  const chosen = useRef({ target, shareAccess, sharedRoot: sharedRoot?.id, selectedPreset, customExpiryDate, notes, uploadTags });
+  chosen.current = { target, shareAccess, sharedRoot: sharedRoot?.id, selectedPreset, customExpiryDate, notes, uploadTags };
   useEffect(() => onFolderOpened((id) => aimRef.current(id)), []);
   const aimRef = useRef<(id: string | null) => void>(() => {});
   aimRef.current = (id) => {
@@ -878,7 +886,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     // Sent partly in the clear before: those bytes are of no use to an encrypted folder.
     if (item.settings && to !== (item.folderId ?? null) && item.resumable) { void discardResumable(item.file); item = { ...item, resumable: false }; }
     item = { ...item, folderId: to, settings: item.settings
-      ?? { access: now.shareAccess, expiryAt: computeExpiryAt(now.selectedPreset, now.customExpiryDate), notes: now.notes.trim() || undefined, tags: now.uploadTags } };
+      ?? { access: accessIn(to, now.shareAccess, now.sharedRoot), expiryAt: computeExpiryAt(now.selectedPreset, now.customExpiryDate), notes: now.notes.trim() || undefined, tags: now.uploadTags } };
     const settings = item.settings!;
     let release: (() => void) | undefined;
     updateItem(item.id, { settings, secure: secureEnabled, folderId: item.folderId, status: 'uploading', error: undefined, waiting: undefined, ...(item.resumable ? {} : { progress: 0, uploadedBytes: 0 }) });
@@ -1263,7 +1271,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         id: it.id, name: it.file.name, size: it.file.size, lastModified: it.file.lastModified, pickName: it.pickName,
         bytes: it.resumable ? it.uploadedBytes : 0, dir: it.dir, group: it.groupId ? { id: it.groupId, name: groupName.get(it.groupId) ?? 'Folder' } : undefined,
         folderId: destOf(it),
-        access: it.settings?.access ?? shareAccess,
+        access: it.settings?.access ?? accessIn(destOf(it), shareAccess, sharedRoot?.id),
         expiryAt: it.settings ? it.settings.expiryAt : expiryNow,
         notes: (it.settings ? it.settings.notes : notes.trim()) || undefined,
         ...(it.status === 'processing' ? { saving: true, slug: it.slug, uploadId: it.uploadId } : {}),
@@ -1620,10 +1628,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
             </fieldset>
             <fieldset className={`${panel} p-[18px] flex flex-col gap-3`} disabled={isUploading}>
               <legend className="contents"><span className="flex items-center gap-2.5 font-medium text-[15.5px]"><Users size={18} /> Who can open</span></legend>
-              <JellyRadio ariaLabel="Who can open" className="vb-upload-modes" swell={0.012} shrink={0.008} barge={0} jelly={0.45} bounce={0.12} value={shareAccess}
-                disabled={isUploading} onChange={(value) => { const next = value === 'link' ? 'link' : 'restricted'; setShareAccess(next); localStorage.setItem('vb-upload-access', next); }}
+              <JellyRadio ariaLabel="Who can open" className={`vb-upload-modes${sharedRoot ? ' three' : ''}`} swell={0.012} shrink={0.008} barge={0} jelly={0.45} bounce={0.12} value={shareAccess}
+                disabled={isUploading} onChange={(value) => { const next = value as typeof shareAccess; if (sharedRoot || next === 'links') return void (sharedRoot && setSharedPick({ root: sharedRoot.id, value: next })); setUsualAccess(next); localStorage.setItem('vb-upload-access', next); }}
                 items={[
-                  { value: 'restricted', label: <><strong>Only me</strong><span>Add people later from Share</span></> },
+                  ...(sharedRoot ? [{ value: 'links', label: <><strong>People with this folder’s link</strong><span>{`“${sharedRoot.name}” is shared, so they see these files too`}</span></> }] : []),
+                  { value: 'restricted', label: <><strong>Only me</strong><span>{sharedRoot ? 'Kept out of the folder’s link' : 'Add people later from Share'}</span></> },
                   { value: 'link', label: <><strong>Anyone with the link</strong><span>{intoEncrypted ? 'They also need a file passphrase' : 'No sign-in needed'}</span></> },
                 ]} />
               {intoEncrypted && shareAccess === 'link' && <p className="text-[12.5px] leading-[1.5] text-black/50 dark:text-white/45">{'The link won’t open anything until you set a file passphrase in Share. Never give out the passphrase of your encrypted folders: it opens all of them.'}</p>}
@@ -1696,7 +1705,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
     <div className="flex flex-col gap-3.5">{modeCards}{settingRows}</div>
   ) : (<>
     <div className={`${panel} flex flex-wrap items-center gap-x-6 gap-y-1.5 px-5 py-2.5 min-h-16 text-[14.5px]`}>
-      {([[Shield, 'Upload mode', secureEnabled ? 'Secure' : 'Standard'], [Users, 'Who can open', shareAccess === 'link' ? 'Anyone with the link' : 'Only me'], [FolderOpen, 'Store in', targetName(target)], [Calendar, 'Delete files after', expiryText]] as const).map(([Icon, label, value]) => (
+      {([[Shield, 'Upload mode', secureEnabled ? 'Secure' : 'Standard'], [Users, 'Who can open', accessText], [FolderOpen, 'Store in', targetName(target)], [Calendar, 'Delete files after', expiryText]] as const).map(([Icon, label, value]) => (
         <span key={label} className="inline-flex min-w-0 max-w-full items-center gap-2"><Icon size={17} className="flex-none opacity-75" aria-hidden="true" /><span className="sr-only">{label}: </span><span className="truncate">{value}</span></span>
       ))}
       {isUploading ? <span className="ml-auto text-[13px] text-black/55 dark:text-white/55">Fixed until this upload ends</span>
@@ -1868,7 +1877,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         <input ref={fileInputRef} type="file" onChange={handleFileSelect} className="hidden" multiple />
         <input ref={folderInputRef} type="file" onChange={handleFolderSelect} className="hidden" multiple {...{ webkitdirectory: '', directory: '' }} />
         {linkOpen && <LinkUploadDialog onClose={() => setLinkOpen(false)} maxBytes={maxUploadBytes}
-          where={[secureEnabled ? 'Secure' : 'Standard', targetName(target), shareAccess === 'link' ? 'anyone with the link' : 'only you']}
+          where={[secureEnabled ? 'Secure' : 'Standard', targetName(target), shareAccess === 'link' ? 'anyone with the link' : shareAccess === 'links' ? 'people with this folder’s link' : 'only you']}
           options={{ access: shareAccess, expiry_at: invalidExpiry ? undefined : computeExpiryAt(selectedPreset, customExpiryDate), folder_id: target ?? undefined, notes: notes.trim() || undefined }}
           onTelegramNeeded={() => onRequestLinkTelegram?.()} />}
         {clash && <FolderClashDialog name={clash.name} where={clash.where} suggested={clash.suggested} others={clash.others}
