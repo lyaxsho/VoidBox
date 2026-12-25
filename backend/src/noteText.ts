@@ -1,7 +1,7 @@
 /**
  * A note's bytes are its title, a line of "=", an empty line and the text; without a title just the text.
  * Notes from before kept the title in capitals and a cut-down name, so their real title is put together
- * from both. The app has the same functions (frontend/src/lib/noteText.ts); a test there keeps them equal.
+ * from both. The server and the app each have this file (backend/src, frontend/src/lib); a test in the app keeps them equal.
  */
 /** `named` is false for a note without a title: `title` is then its first line. */
 export interface NoteParts { title: string; body: string; named: boolean }
@@ -75,3 +75,7 @@ export function matchIn(text: string, q: string): string | null {
   if (from) { const sp = line.indexOf(' ', from); if (sp >= 0 && sp < at) from = sp + 1; }
   return `${from || near > 400 ? '…' : ''}${line.slice(from, from + 160)}${line.length > from + 160 ? '…' : ''}`;
 }
+/** The file name a title gives; "note.txt" for a note without one. */
+export const nameForTitle = (title: string) => `${nameFrom(title) || 'note'}.txt`;
+/** What a note is called before its text is here: the title the list has, else its file name without the old "_" and ".txt". */
+export const titleOf = (f: { name?: string; note?: { title?: string } }) => f.note?.title || baseOf(f.name || '').replace(/^note$/, 'Note').replace(/_/g, ' ').trim() || 'Note';

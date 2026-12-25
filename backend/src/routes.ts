@@ -19,7 +19,8 @@ import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
 import { ENC_MIME, PLAIN_IN_VAULT, cleanEnc, cleanEncThumb } from './vault.js';
-import { noteCards, oneSave, queueNoteTexts, removeNoteData, saveNoteText } from './noteStore.js';
+import { baseOf } from './noteText.js';
+import { NoteText, noteCards, oneSave, queueNoteTexts, removeNoteData, saveNoteText } from './noteStore.js';
 import { resolveFolderTarget, Folder } from './folders.js';
 import { isInternalRead } from './internalRead.js';
 import { begin, goOn, isDownload, isReading } from './openings.js';
@@ -1527,7 +1528,10 @@ router.patch('/mydrops/:slug', async (req, res) => {
     const file = await UserFile.findOneAndUpdate({ slug: req.params.slug, user_id: auth.id }, { $set: set }, { new: true });
     if (!file) return res.status(404).json({ error: 'File not found' });
     // Preview pages and downloads read the name from the File record: keep it in step.
-    if (typeof set.name === 'string') await File.updateOne({ slug: req.params.slug }, { $set: { name: set.name } });
+    if (typeof set.name === 'string') {
+      await File.updateOne({ slug: req.params.slug }, { $set: { name: set.name } });
+      if (file.type === 'note') await NoteText.updateOne({ _id: req.params.slug }, { $set: { title: baseOf(set.name) } });
+    }
     res.json({ file });
   } catch (err) {
     console.error('mydrops patch error:', err);

@@ -215,6 +215,12 @@ test('My Drops shows a note\'s title and first lines, and search looks inside', 
   await models.File.updateOne({ slug }, { $set: { expiry_at: new Date(1) } });
   assert.deepEqual(await find('only trains'), []);
 });
+test('a renamed note is found and shown by its new name', async () => {
+  const me = await account(), slug = await newNote(me, 'Plan', 'one');
+  await api(`/mydrops/${slug}`, { as: me, method: 'PATCH', json: { name: 'Goa ideas.txt' } });
+  assert.equal((await list(me)).find((f) => f.slug === slug).note.title, 'Goa ideas');
+  assert.equal((await (await api('/note-search?q=ideas', { as: me })).json()).notes[0].slug, slug);
+});
 test('notes from before are read in the background, with their real title', async () => {
   const me = await account(), [slug] = await botNote(me, 'GOA TRIP PLAN\n=============\n\nscooters', { row: { name: 'Goa_trip_plan.txt' } });
   assert.equal((await list(me)).find((f) => f.slug === slug).note, undefined);
