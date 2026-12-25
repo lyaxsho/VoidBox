@@ -108,11 +108,14 @@ html { scrollbar-color: rgba(127, 127, 127, 0.35) transparent; scrollbar-width: 
   --vb-line: rgba(0, 0, 0, 0.1);
   --vb-line-strong: rgba(0, 0, 0, 0.18);
   --vb-danger: #d92d20;
+  /* Parts of a storage total: rings and their dots (Dashboard, Account). */
+  --vb-part-1: #2b2352; --vb-part-2: #6d61d8; --vb-part-3: #b3aaf0; --vb-part-4: #8b8b96;
 }
 .dark {
   --vb-line: rgba(255, 255, 255, 0.1);
   --vb-line-strong: rgba(255, 255, 255, 0.2);
   --vb-danger: #f04438;
+  --vb-part-1: #f1efff; --vb-part-2: #a196f0; --vb-part-3: #6458c8; --vb-part-4: #62626c;
 }
 
 ::selection { background: #000; color: #fff; }

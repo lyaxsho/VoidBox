@@ -605,6 +605,9 @@ function App() {
               loadError={filesError}
               retrying={filesLoading}
               onRetry={() => void fetchUserFiles(user.id).catch(() => {})}
+              loaded={filesFetched}
+              telegramLinked={user.telegram_linked}
+              onLinkTelegram={() => { setLinkWaiting(undefined); setShowLinkTelegram(true); }}
             />
           );
         }

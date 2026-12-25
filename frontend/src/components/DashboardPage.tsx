@@ -9,10 +9,13 @@ import { Atmosphere } from './approved/atmosphere';
 import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import type { FileItem, PageType } from '../types';
-import { FolderOpen, FileText, Zap, Upload, Plus, Lock } from './icons';
+import { Clock, FolderOpen, FolderPlus, FileText, Send, Zap, Upload, Plus, Lock } from './icons';
 import { requireVault, useVault, withoutLocked } from '../lib/vault';
 import { useToast } from './Toast';
 import { dropSize, fileKind, formatSize, relativeTime } from './DropsList';
+import MiddleName from './MiddleName';
+import { useMaxUploadText } from '../hooks/useMaxUpload';
+import { shortDate } from '../lib/dates';
 import { TiltCard } from './physics/TiltCard';
 import DashboardSearch from './DashboardSearch';
 import { useFolders, folderHex } from '../lib/folders';
@@ -36,6 +39,10 @@ interface Props {
   loadError?: string | null;
   onRetry?: () => void;
   retrying?: boolean;
+  /** The drops list has arrived. Until then nothing is called empty. */
+  loaded: boolean;
+  telegramLinked?: boolean;
+  onLinkTelegram: () => void;
 }
 
 const DAY = 86_400_000;
@@ -56,16 +63,56 @@ function bucketOf(f: FileItem): Bucket {
   return 'Images and other';
 }
 const BUCKET_COLOR: Record<Bucket, string> = {
-  Videos: '#f1efff',
-  Archives: '#b9b1f5',
-  Documents: 'rgba(255,255,255,.38)',
-  'Images and other': 'rgba(255,255,255,.16)',
+  Videos: 'var(--vb-part-1)',
+  Archives: 'var(--vb-part-2)',
+  Documents: 'var(--vb-part-3)',
+  'Images and other': 'var(--vb-part-4)',
 };
 
 const panel = 'rounded-[22px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]';
 
+const tile = 'grid shrink-0 place-items-center rounded-[14px] bg-[#6f64d6]/[0.12] text-[#5d52c4] dark:bg-[#cfc9ff]/[0.13] dark:text-[#cfc9ff]';
+const quietButton = 'inline-flex whitespace-nowrap min-h-[46px] items-center justify-center gap-2 rounded-[14px] border border-black/10 px-4 text-[13.5px] font-medium text-black hover:bg-black/[0.045] dark:border-white/[0.11] dark:text-white dark:hover:bg-white/[0.055]';
+const muted = 'text-black/60 dark:text-white/60';
+
+/** A new account: three things to do first, then what will show here. */
+function FirstSteps({ onUpload, onNote, onFolder, onLinkTelegram, telegramLinked }: { onUpload: () => void; onNote: () => void; onFolder: () => void; onLinkTelegram: () => void; telegramLinked?: boolean }) {
+  const max = useMaxUploadText();
+  const steps = [
+    { icon: Upload, title: 'Upload a file', text: `Up to ${max} each. There is no limit on how much you keep.`, button: 'Upload files', run: onUpload },
+    { icon: FileText, title: 'Write a note', text: 'Notes sit next to your files and can be shared the same way.', button: 'Write a note', run: onNote },
+    telegramLinked
+      ? { icon: FolderPlus, title: 'Make a folder', text: 'Keep a subject or a trip together, and share it with one link.', button: 'New folder', run: onFolder }
+      : { icon: Send, title: 'Link Telegram', text: 'Optional. Files then go to a private channel on your own account.', button: 'Link Telegram', run: onLinkTelegram },
+  ];
+  return (<>
+    <section className="grid gap-3 lg:grid-cols-3 lg:gap-4">
+      {steps.map((s, i) => (
+        <div key={s.title} className={`${panel} flex flex-col gap-2 p-[18px] text-[14.5px] leading-normal lg:min-h-[236px] lg:p-6 ${muted}`}>
+          <span className={`${tile} mb-2 size-[46px]`}><s.icon size={22} /></span>
+          <h2 className="font-serif text-[25px] font-normal leading-[1.15] text-black dark:text-white">{s.title}</h2>
+          <p>{s.text}</p>
+          <button type="button" onClick={s.run} className={i ? `${quietButton} mt-2 self-start !text-[14.5px] lg:mt-auto` : 'mt-2 min-h-[46px] self-start rounded-[14px] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] px-[18px] text-[14.5px] font-semibold text-[#0b0a14] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105 lg:mt-auto'}>{s.button}</button>
+        </div>
+      ))}
+    </section>
+    <section className="hidden grid-cols-2 gap-4 pb-6 lg:grid" aria-label="What will show here">
+      <div className={`${panel} flex min-h-[300px] flex-col items-center justify-center gap-4 p-6 text-center text-[14.5px] ${muted}`}>
+        <svg width="132" height="132" viewBox="0 0 170 170" aria-hidden="true"><circle cx="85" cy="85" r="68" fill="none" className="stroke-black/[0.08] dark:stroke-white/[0.09]" strokeWidth="12" /></svg>
+        <p><b className="block text-[16px] font-medium text-black dark:text-white">Storage</b>What you keep shows here, by type.</p>
+      </div>
+      <div className={`${panel} flex min-h-[300px] flex-col items-center justify-center gap-4 p-6 text-center text-[14.5px] ${muted}`}>
+        <span className={`${tile} size-[52px]`}><Clock size={23} /></span>
+        <p><b className="block text-[16px] font-medium text-black dark:text-white">Your last 7 days</b>Uploads show here, day by day.</p>
+      </div>
+    </section>
+  </>);
+}
+
 /** Signed-in home: what is in the vault right now, at a glance. All numbers come from the user's drops. */
-const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange, onOpenFile, onOpenFolder, onNewFolder, loadError, onRetry, retrying }) => {
+const recentLine = (f: FileItem) => (f.type === 'note' ? `Note · ${noteDay(f)}` : `${dropSize(f)} · ${relativeTime(f.created_at || f.uploadedAt)}`);
+
+const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange, onOpenFile, onOpenFolder, onNewFolder, loadError, onRetry, retrying, loaded, telegramLinked, onLinkTelegram }) => {
   const reduce = useReducedMotion();
   const tree = useFolders();
   const stars = useFolderStars(userId, tree.folders, tree.loaded);
@@ -86,8 +133,9 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
     const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
     const days = Array.from({ length: 7 }, (_, i) => {
       const start = startOfToday.getTime() - (6 - i) * DAY;
-      const bytes = live.filter((f) => created(f) >= start && created(f) < start + DAY).reduce((s, f) => s + (f.size || 0), 0);
-      return { label: new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(new Date(start)), bytes, today: i === 6 };
+      const made = live.filter((f) => created(f) >= start && created(f) < start + DAY);
+      const bytes = made.reduce((s, f) => s + (f.size || 0), 0);
+      return { label: new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(new Date(start)), bytes, count: made.length, today: i === 6 };
     });
     // Starred folders first, then the fullest (drops anywhere inside).
     const totals = (id: string) => subtreeTotals(tree.folders, id);
@@ -95,7 +143,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
       .map((f) => { const t = totals(f.id); return { id: f.id, name: f.name, folders: f.subfolders, count: t.drops, encrypted: f.encrypted, pinned: pinned.has(f.id), color: f.color, icon: f.icon }; })
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.count - a.count)
       .slice(0, 3);
-    const recent = [...live].sort((a, b) => created(b) - created(a)).slice(0, 4);
+    const recent = [...live].sort((a, b) => created(b) - created(a)).slice(0, 8);
     return {
       drops: live.length,
       notes: live.filter((f) => f.type === 'note').length,
@@ -107,9 +155,14 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
       days,
       topFolders,
       recent,
+      lastUpload: recent[0] && created(recent[0]),
     };
   }, [live, tree, pinned]);
 
+  // Locked files count as "something here": only an account with nothing at all gets the first steps.
+  const ready = loaded && tree.loaded;
+  const fresh = ready && !loadError && all.length === 0 && tree.folders.length === 0;
+  const quietWeek = ready && stats.days.every((d) => d.count === 0);
   const maxDay = Math.max(1, ...stats.days.map((d) => d.bytes));
   const C = 2 * Math.PI * 68;
   let offset = 0;
@@ -135,7 +188,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
           <div className="flex-1 min-w-[min(300px,100%)] flex flex-col gap-2">
             <span className="text-[16px] text-black/70 dark:text-white/75">{greeting()}{firstName ? `, ${firstName}` : ''}</span>
             <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Your vault, organized.</h1>
-            <p className="text-[16px] text-black/55 dark:text-white/55">Files, notes and links, kept on Telegram.</p>
+            <p className="text-[16px] text-black/55 dark:text-white/55">{fresh ? 'Three things you can do first. Any order is fine.' : 'Files, notes and links, kept on Telegram.'}</p>
           </div>
           {/* Search and Upload stay on one row at every width: the search takes what the button leaves. */}
           <div className="flex w-full sm:w-auto items-start gap-3">
@@ -155,6 +208,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
           </div>
         )}
 
+        {fresh ? <FirstSteps telegramLinked={telegramLinked} onUpload={() => onPageChange('upload')} onNote={() => onPageChange('text')} onFolder={onNewFolder} onLinkTelegram={onLinkTelegram} /> : (<>
         {/* framer-motion is already loaded (gsap's AnimatedContent loads lazily and held the cards back ~0.3 s). */}
         <motion.section initial={reduce ? false : { opacity: 0.85, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: EASE }}
           className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
@@ -184,7 +238,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                 <circle cx="85" cy="85" r="68" fill="none" className="stroke-black/[0.08] dark:stroke-white/[0.07]" strokeWidth="12" />
                 {arcs.map((a) => (
                   <motion.circle
-                    key={a.b} cx="85" cy="85" r="68" fill="none" stroke={BUCKET_COLOR[a.b]} strokeWidth="12" strokeLinecap="round"
+                    key={a.b} cx="85" cy="85" r="68" fill="none" style={{ stroke: BUCKET_COLOR[a.b] }} strokeWidth="12" strokeLinecap="round"
                     strokeDasharray={`${a.len} ${C}`} strokeDashoffset={-a.offset} transform="rotate(-90 85 85)"
                     initial={{ strokeDasharray: `0 ${C}` }} animate={{ strokeDasharray: `${a.len} ${C}` }} transition={{ duration: 0.9, ease: EASE }}
                   />
@@ -195,7 +249,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
               <div className="flex-1 min-w-0 grid grid-cols-[14px_1fr_auto] gap-x-2.5 gap-y-3 items-center text-[13px] sm:text-[14px]">
                 {stats.buckets.map(({ b, bytes }) => (
                   <React.Fragment key={b}>
-                    <span className="w-[9px] h-[9px] rounded-full border border-black/20 dark:border-white/20" style={{ background: BUCKET_COLOR[b] }} />
+                    <span className="size-[11px] rounded-full" style={{ background: BUCKET_COLOR[b] }} />
                     <span className="min-w-0 leading-snug text-black/70 dark:text-white/75">{b}</span>
                     <span className="tabular whitespace-nowrap text-right">{formatSize(bytes)}</span>
                   </React.Fragment>
@@ -206,6 +260,13 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
 
           <div className={`${panel} p-6 flex flex-col gap-4`}>
             <div className="flex items-center"><strong className="font-medium text-[17px]">Uploads</strong><span className="ml-auto text-[13px] text-black/50 dark:text-white/50">Last 7 days</span></div>
+            {quietWeek ? (
+              <div className={`flex min-h-[184px] flex-1 flex-col items-center justify-center gap-1.5 text-center text-[14px] ${muted}`}>
+                <b className="text-[16px] font-medium text-black dark:text-white">Nothing uploaded in the last 7 days</b>
+                {stats.lastUpload && <span>Last upload: {shortDate(stats.lastUpload)}</span>}
+                <button type="button" onClick={() => onPageChange('upload')} className={`${quietButton} mt-2.5`}><Upload size={16} />Upload files</button>
+              </div>
+            ) : (<>
             <div className="grid grid-cols-7 gap-3.5 items-end h-[150px]">
               {stats.days.map((d, i) => (
                 <motion.div
@@ -221,6 +282,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
             <div className="grid grid-cols-7 gap-3.5 text-center text-[12.5px]">
               {stats.days.map((d, i) => <span key={i} className={d.today ? 'text-black dark:text-white' : 'text-black/50 dark:text-white/50'}>{d.label}</span>)}
             </div>
+            </>)}
           </div>
         </section>
 
@@ -250,17 +312,25 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
             </button>
           </div>
         </section>}
+        {ready && tree.folders.length === 0 && <section className="flex flex-col gap-3.5">
+          <h2 className="font-serif font-normal text-[26px]">Folders</h2>
+          <div className={`${panel} flex min-h-[90px] items-center gap-4 px-[18px] py-3.5 text-[14.5px] lg:min-h-[118px] lg:px-6 ${muted}`}>
+            <span className={`${tile} size-12`}><FolderPlus size={21} /></span>
+            <p className="min-w-0 flex-1"><b className="block text-[16px] font-medium text-black dark:text-white">Keep things together</b>Make a folder for a subject or a trip, then drag files in.</p>
+            <button type="button" onClick={onNewFolder} className={`${quietButton} shrink-0`}><Plus size={16} />New folder</button>
+          </div>
+        </section>}
 
-        <section className="flex flex-col gap-3.5 pb-6">
+        {(ready || stats.recent.length > 0) && <section className="flex flex-col gap-3.5 pb-6">
           <h2 className="font-serif font-normal text-[26px]">Recent</h2>
           {stats.recent.length === 0 ? (
             <button type="button" onClick={() => onPageChange('upload')} className={`${panel} p-8 text-left text-[15px] text-black/60 dark:text-white/60`}>Nothing here yet. Upload your first file.</button>
           ) : (
-            <VaultRows items={stats.recent} rowKey={f => f.slug || f.id} grid="grid grid-cols-2 xl:grid-cols-4 gap-4" render={f => {
+            <VaultRows items={stats.recent} rowKey={f => f.slug || f.id} grid="grid grid-cols-2 xl:grid-cols-4 gap-4 max-md:[&>:nth-child(n+5)]:hidden" render={f => {
                 const { Icon } = fileKind(f);
                 return (
                   <TiltCard key={f.slug || f.id} bare maxTilt={6} className="h-[176px]">
-                  <button type="button" onClick={() => onOpenFile(f, stats.recent)} className={`${panel} relative overflow-hidden h-full w-full flex flex-col text-left`}>
+                  <button type="button" onClick={() => onOpenFile(f, stats.recent)} aria-label={`${shownName(f)}, ${recentLine(f)}`} className={`${panel} relative overflow-hidden h-full w-full flex flex-col text-left`}>
                     <CardLighting radius={22} />
                     {/* Preview area on top, caption below: text never sits on the image. */}
                     <span className="relative h-[104px] flex-none flex items-center justify-center overflow-hidden bg-black/[0.04] dark:bg-[#0c0c0f] border-b border-black/[0.06] dark:border-white/[0.06]">
@@ -269,15 +339,16 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                         : <Icon size={26} className="text-black/55 dark:text-white/60" />}
                     </span>
                     <span className="relative flex flex-col gap-0.5 px-4 py-3 min-w-0">
-                      <strong className="font-medium text-[14.5px] truncate">{shownName(f)}</strong>
-                      <span className="text-[12.5px] text-black/55 dark:text-white/55 truncate">{f.type === 'note' ? `Note · ${noteDay(f)}` : `${dropSize(f)} · ${relativeTime(f.created_at || f.uploadedAt)}`}</span>
+                      <strong className="font-medium text-[14.5px] min-w-0"><MiddleName name={shownName(f)} title={f.type === 'note'} /></strong>
+                      <span className="text-[12.5px] text-black/55 dark:text-white/55 truncate">{recentLine(f)}</span>
                     </span>
                   </button>
                   </TiltCard>
                 );
               }} />
           )}
-        </section>
+        </section>}
+        </>)}
       </div>
     </div>
   );
