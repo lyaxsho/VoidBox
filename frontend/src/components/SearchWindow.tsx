@@ -3,6 +3,7 @@ import type { FileItem } from '../types';
 import { useFolders, type FolderNode } from '../lib/folders';
 import { folderCount, isLive } from '../lib/folderCopy';
 import { shownName } from '../lib/fileName';
+import { useNoteHits } from '../lib/noteCards';
 import { find, lockedCount, newest, tidyQuery } from '../lib/search';
 import { requireVault, useVault, withoutLocked } from '../lib/vault';
 import { dropSize, fileKind } from './DropsList';
@@ -48,7 +49,8 @@ export default function SearchWindow({ files, loaded, theme, onClose, onOpenFile
   const uid = useId();
 
   const mine = useMemo(() => withoutLocked(files, tree.byId, status).filter(isLive), [files, tree.byId, status]);
-  const found = useMemo(() => find(query, mine, tree.folders, tree.byId, open), [query, mine, tree.folders, tree.byId, open]);
+  const inside = useNoteHits(mine, query);
+  const found = useMemo(() => find(query, mine, tree.folders, tree.byId, open, inside.found), [query, mine, tree.folders, tree.byId, open, inside.found]);
   const recent = useMemo(() => newest(mine, 3), [mine]);
   const locked = lockedCount(tree.folders, tree.byId, open);
   const q = tidyQuery(query), total = found.folders.length + found.files.length + found.notes.length;
@@ -92,13 +94,13 @@ export default function SearchWindow({ files, loaded, theme, onClose, onOpenFile
   };
   const fileRow = (f: FileItem): Row => {
     const name = shownName(f), folder = f.folder_id ? tree.byId.get(f.folder_id)?.name : undefined;
-    const Icon = fileKind(f).Icon;
+    const Icon = fileKind(f).Icon, words = inside.found.get(f.slug || f.id);
     return {
       id: f.slug || f.id, className: 'vbs-row', run: leave(() => onOpenFile(f)),
       content: <><span className="vbs-pic">{f.thumbnail ? <img src={f.thumbnail} alt="" loading="lazy" decoding="async" /> : <Icon size={18} aria-hidden="true" />}</span>
         <span className="vbs-text">
           <FoundName name={name} query={query} title={f.type === 'note'} />
-          <small><FoundIn file={f} folder={folder} query={query} /><i>·</i>{dropSize(f)}</small>
+          <small>{words ? <span className="cut"><Marked text={words} find={query} /></span> : <><FoundIn file={f} folder={folder} query={query} /><i>·</i>{dropSize(f)}</>}</small>
         </span></>,
     };
   };
@@ -152,10 +154,11 @@ export default function SearchWindow({ files, loaded, theme, onClose, onOpenFile
           <kbd aria-hidden="true">Esc</kbd>
           <button type="button" className="vbs-cancel" onClick={onClose}>Cancel</button>
         </div>
-        <p role="status" className="sr-only">{!q ? '' : total ? `${total} ${total === 1 ? 'result' : 'results'}` : nothing ? 'Nothing found' : 'Actions found'}</p>
+        <p role="status" className="sr-only">{!q ? '' : total ? `${total} ${total === 1 ? 'result' : 'results'}` : nothing ? (inside.busy ? 'Looking inside your notes…' : 'Nothing found') : 'Actions found'}</p>
         <div ref={list} className="vbs-list">
           {nothing && (loaded
-            ? <div className="vbs-none"><b>Nothing called “{query.trim()}”</b><p>Names, tags and folders were searched. The inside of files isn’t.</p></div>
+            ? <div className="vbs-none"><b>{inside.busy ? 'Looking inside your notes…' : <>Nothing called “{query.trim()}”</>}</b>
+              {!inside.busy && <p>{inside.failed ? 'Couldn’t look inside your notes. Names, tags and folders were searched.' : 'Names, tags, folders and the words in your notes were searched. The inside of other files isn’t.'}</p>}</div>
             : <div className="vbs-none"><b>Still loading your files…</b></div>)}
           <div id={`${uid}list`} role="listbox" aria-label="Results">
             {groups.map((g, i) => (

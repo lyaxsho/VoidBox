@@ -15,6 +15,8 @@ test('better name matches come first, then newer ones', () => {
   const r = find(' GOA ', files, folders, byId, false);
   assert.deepEqual(r.files.map((f) => f.name), ['Goa new.pdf', 'Goa old.pdf', 'lagoa.jpg', 'Beach.jpg']);
   assert.deepEqual(r.notes.map((f) => f.name), ['Goa plan']);
+  const text = new Map([['x.txt', '…to goa…']]);
+  assert.deepEqual(find('goa', [file('x.txt', 3, { type: 'note' }), ...files], folders, byId, false, text).notes.map((f) => f.name), ['Goa plan', 'x.txt'], 'a note whose text holds it comes after those named so');
   assert.deepEqual(newest(files, 2).map((f) => f.name), ['Beach.jpg', 'lagoa.jpg']);
 });
 

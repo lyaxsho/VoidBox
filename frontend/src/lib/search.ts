@@ -31,11 +31,12 @@ export const lockedCount = (folders: Node[], byId: Map<string, Node>, open: bool
 const time = (f: FileItem) => new Date(f.created_at || f.uploadedAt || 0).getTime();
 export const newest = (files: FileItem[], n: number) => [...files].sort((a, b) => time(b) - time(a)).slice(0, n);
 
-/** Folders, files and notes for what was typed, best match first, then newest. `files` leaves out locked and expired ones already. */
-export function find<T extends Node>(typed: string, files: FileItem[], folders: T[], byId: Map<string, Node>, open: boolean) {
+/** Folders, files and notes for what was typed, best match first, then newest. `files` leaves out locked and expired ones already;
+ *  `inside` has the notes that hold the words in their text (by slug), whatever they are called. */
+export function find<T extends Node>(typed: string, files: FileItem[], folders: T[], byId: Map<string, Node>, open: boolean, inside?: Map<string, string>) {
   const q = tidyQuery(typed);
   if (!q) return { folders: [] as T[], files: [] as FileItem[], notes: [] as FileItem[] };
-  const hits = files.filter((f) => matches(f, q, f.folder_id ? byId.get(f.folder_id) : undefined))
+  const hits = files.filter((f) => inside?.has(f.slug || f.id) || matches(f, q, f.folder_id ? byId.get(f.folder_id) : undefined))
     .sort((a, b) => nameRank(shownName(b), q) - nameRank(shownName(a), q) || time(b) - time(a));
   return {
     folders: namedFolders(folders, byId, open).filter((f) => nameRank(f.name, q))

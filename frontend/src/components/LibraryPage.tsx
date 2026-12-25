@@ -881,6 +881,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   // Folders with the typed words in their name. A filter or a view is about files, so no folders then.
   const foundFolders = useMemo(() => (search && filter === 'all' && !smart && !tagFilter ? find(search, [], tree.folders, tree.byId, vault.status === 'open').folders : []),
     [search, filter, smart, tagFilter, tree, vault.status]);
+  /** Nothing is called that, and the words are in the text of these notes. */
+  const onlyInside = !!search && filteredFiles.length > 0 && filteredFiles.every(f => noteHits.found.has(slugOf(f)) && !matches(f, search, f.folder_id ? tree.byId.get(f.folder_id) : undefined));
   const [allFolders, setAllFolders] = useState(false);
   useEffect(() => setAllFolders(false), [search]);
   const clearViews = () => { setSmart(null); setTagFilter(null); setSavedId(null); };
@@ -1385,7 +1387,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
             {foundFolders.length > FOLDERS_SHOWN && !allFolders && <button type="button" onClick={() => setAllFolders(true)} className="vb-glass-pill mt-3 h-10 px-4 text-sm">Show all {foundFolders.length} folders</button>}
           </section>
         )}
-        {found && filteredFiles.length > 0 && <FoundHeading count={filteredFiles.length}>{filter === 'all' ? 'Files and notes' : filter === 'notes' ? 'Notes' : 'Files'}</FoundHeading>}
+        {found && filteredFiles.length > 0 && <FoundHeading count={filteredFiles.length}>{onlyInside ? (filteredFiles.length === 1 ? 'Found inside a note' : 'Found inside your notes') : filter === 'all' ? 'Files and notes' : filter === 'notes' ? 'Notes' : 'Files'}</FoundHeading>}
 
         {/* No AnimatePresence mode="wait" here: waiting for the old state's exit animation made every
             filter and grid/list switch take ~0.4 s. The new state swaps in at once and fades in. */}

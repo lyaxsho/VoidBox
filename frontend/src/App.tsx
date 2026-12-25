@@ -926,7 +926,7 @@ function App() {
         refreshing={notificationsLoading}
       /></Suspense>}
       {user && searchOpen && <Suspense fallback={null}><SearchWindow files={files} loaded={filesFetched} theme={theme} onClose={() => setSearchOpen(false)}
-        onOpenFile={handleFileSelect} onOpenFolder={(id) => navigate(`/library?folder=${encodeURIComponent(id)}`, { state: { search: '' } })} onGo={navigate} onAction={runSearchAction}
+        onOpenFile={(f) => navigate(`/file/${f.slug || f.id}`)} onOpenFolder={(id) => navigate(`/library?folder=${encodeURIComponent(id)}`, { state: { search: '' } })} onGo={navigate} onAction={runSearchAction}
         onSeeAll={(query) => navigate('/library', { state: { search: query } })} /></Suspense>}
       {shortcutsOpen && <Suspense fallback={null}><ShortcutsHelp onClose={() => setShortcutsOpen(false)} /></Suspense>}
     </div>
