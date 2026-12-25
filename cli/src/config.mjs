@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { usageError } from './output.mjs';
 
-export const DEFAULT_API = 'https://voidbox-api.malaysiawest.cloudapp.azure.com/api';
+export const DEFAULT_API = 'https://api.voidbox.lyaxsh.com/api';
 export const DEFAULT_SITE = 'https://voidbox.lyaxsh.com';
 
 export function configDir() {
