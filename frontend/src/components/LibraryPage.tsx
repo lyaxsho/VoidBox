@@ -26,10 +26,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import DropsList, { fileKind } from './DropsList';
 import MiddleName from './MiddleName';
 import ArtPlaceholder from './ArtPlaceholder';
+import DropMenu, { type DropMenuActions } from './DropMenu';
 import DropPeek from './DropPeek';
 import FolderPeek from './FolderPeek';
 import InlineFolderName from './InlineFolderName';
-import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, Star, Eye, ArrowRight, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove, Palette, Send, AlertTriangle, Lock, ShieldCheck, KeyRound } from './icons';
+import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, Star, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove, Palette, Send, AlertTriangle, Lock, ShieldCheck, KeyRound } from './icons';
 import MoveDialog from './MoveDialog';
 import EncryptedGate from './EncryptedGate';
 import { engine, loadVault, requireVault, useVault, withoutLocked, ENC_MIME, getVault, isEncrypted } from '../lib/vault';
@@ -251,20 +252,10 @@ interface LibraryPageProps {
 
 
 /** Handlers shared by every tile. Identities never change (useStableActions), so tiles stay memoized. */
-type TileActions = {
+type TileActions = Required<DropMenuActions> & {
   click: (file: FileItem, event: React.MouseEvent) => void;
-  star: (file: FileItem) => void;
   toggleMenu: (slug: string, anchor: HTMLButtonElement) => void;
   closeMenu: () => void;
-  peek: (file: FileItem) => void;
-  open: (file: FileItem) => void;
-  share: (file: FileItem) => void;
-  copyLink: (file: FileItem) => void;
-  download: (file: FileItem) => void;
-  rename: (file: FileItem) => void;
-  move: (slug: string) => void;
-  toggleSelected: (slug: string) => void;
-  trash: (file: FileItem) => void;
   pointerDown: (slug: string, event: React.PointerEvent) => void;
   pointerMove: (event: React.PointerEvent) => void;
   pointerUp: () => void;
@@ -348,28 +339,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
             onClick={(e) => { e.stopPropagation(); actions.toggleMenu(slug, e.currentTarget); }}
             onDoubleClick={(e) => e.stopPropagation()}
             className="vb-hit-y grid h-[42px] w-10 place-items-center rounded-[10px] text-black/60 hover:bg-[#6f64d6]/[0.13] hover:text-black dark:text-white/60 dark:hover:bg-[#cfc9ff]/[0.14] dark:hover:text-white sm:w-[34px]"><MoreHorizontal size={17} /></button>
-          {menuAnchor && <DropActionsPopup anchor={menuAnchor} close={actions.closeMenu}>
-            {([
-              ['Quick preview', Eye, () => actions.peek(file)],
-              ['Open', ArrowRight, () => actions.open(file)],
-              ...(!file.shared_with_me ? [['Share…', UserPlus, () => actions.share(file)]] : []),
-              ['Copy link', LinkIcon, () => actions.copyLink(file)],
-              ...(file.type === 'file' ? [['Download', Download, () => actions.download(file)]] : []),
-              ...(canStar ? [[file.starred ? 'Remove star' : 'Star', Star, () => actions.star(file), compact ? '' : ' sm:hidden']] : []),
-              ...(!file.shared_with_me ? [
-                ...(canUpdate ? [['Rename', Pencil, () => actions.rename(file)], ['Move to…', FolderOpen, () => actions.move(slug)]] : []),
-                [isSelected ? 'Deselect' : 'Select', CheckSquare, () => actions.toggleSelected(slug)],
-                ['Move to Trash', Trash2, () => actions.trash(file)],
-              ] : []),
-            ] as [string, React.ComponentType<{size: number}>, () => void, string?][]).map(([label, Glyph, run, extra = '']) => (
-              <button key={label} role="menuitem" type="button"
-                className={dropActionClass + extra + (label === 'Move to Trash' ? ' !text-danger' : '')}
-                onClick={() => { actions.closeMenu(); run(); }}>
-                <Glyph size={15} />{label}
-                {label === 'Quick preview' && <kbd aria-hidden="true" className="ml-auto text-[10px] opacity-55">Space</kbd>}
-              </button>
-            ))}
-          </DropActionsPopup>}
+          {menuAnchor && <DropMenu file={file} anchor={menuAnchor} close={actions.closeMenu} selected={isSelected} actions={actions} canUpdate={canUpdate} starClass={compact ? '' : 'sm:hidden'} />}
         </div>
         </div>
       </div>
