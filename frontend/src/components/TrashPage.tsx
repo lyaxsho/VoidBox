@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronDown, Lock, Search, Trash2, Undo, X } from './icons';
 import Folder from './approved/Folder/Folder';
 import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
@@ -12,6 +10,8 @@ import { DropsSkeleton } from './Skeletons';
 import { useToast } from './Toast';
 import { dropSize } from './DropsList';
 import MiddleName from './MiddleName';
+import SelectionBar from './SelectionBar';
+import Tick from './Tick';
 import { useRenderBatches } from './VaultSurfaces';
 import { folderHex, refreshFolders } from '../lib/folders';
 import { daysLeft, getTrash, purgeTrash, restoreTrash, type TrashList, type TrashPick, type TrashedFile, type TrashedFolder } from '../lib/trash';
@@ -33,16 +33,11 @@ function compare(sort: Sort) {
 }
 const key = (x: TrashedFile | TrashedFolder) => ({ name: x.name, bytes: 'bytes' in x ? x.bytes : x.size ?? 0, at: x.trashed_at, end: x.trash_purge_at });
 
-const Tick = ({ on, className = '' }: { on: boolean; className?: string }) => (
-  <span aria-hidden="true" className={`grid h-[22px] w-[22px] flex-none place-items-center rounded-[7px] ${on ? 'bg-[#cfc9ff] text-black dark:bg-[#e2deff]' : 'border border-black/25 bg-white/70 dark:border-white/40 dark:bg-black/40'} ${className}`}>
-    {on && <Check size={13} strokeWidth={2.4} />}
-  </span>
-);
 const Left = ({ days, className }: { days: number; className: string }) => (
   <span className={`tabular whitespace-nowrap rounded-full px-[9px] text-[11.5px] font-medium leading-6 ${className} ${days <= 3 ? '!bg-[#d92d20] !text-white' : ''}`}>{many(days, 'day')} left</span>
 );
 
-/** Trash (docs/trash-mockups): same layout, tiles and selection bar as My Drops. Click selects; to open something, restore it first. */
+/** Trash (docs/trash-mockups): same layout, cards and selection bar as My Drops. Click selects; to open something, restore it first. */
 export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored }: {
   onHome: () => void; onLibrary: () => void; onOpenFolder: (id: string) => void; onRestored: () => void;
 }) {
@@ -165,9 +160,7 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
       {SORTS[sort]}<ChevronDown size={13} />
     </button>
   );
-  const picking = count > 0;
-  const barButton = 'flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-2.5 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40';
-  const edge = (on: boolean) => on ? 'border-[#a89de9] ring-1 ring-[#a89de9] dark:border-[#cfc9ff]/60 dark:ring-[#cfc9ff]/40'
+  const edge = (on: boolean) => on ? 'vb-picked'
     : 'border-black/[0.08] hover:border-black/20 dark:border-white/[0.09] dark:hover:border-white/20';
 
   return (
@@ -221,7 +214,7 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
               const art = (scale: number) => <Folder size={scale} badge={f.icon && <FolderBadge icon={f.icon} size={16} />} variant="matte" color={folderHex(f.color)} paperColor="#ece6f5" tilt={0} intro={false} draggable={false} zoomOnClick={false} open={false} items={[]} />;
               return (
                 <button key={f.operation} type="button" aria-pressed={on} onClick={e => toggle(f.operation, e.shiftKey)}
-                  className={`relative flex min-w-0 items-center gap-4 rounded-2xl border bg-black/[0.025] p-3 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.05] sm:min-h-[174px] sm:gap-5 sm:p-5 ${edge(on)}`}>
+                  className={`vb-pick relative flex min-w-0 items-center gap-4 rounded-2xl border bg-black/[0.025] p-3 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.05] sm:min-h-[174px] sm:gap-5 sm:p-5 ${edge(on)}`}>
                   <span aria-hidden="true" {...{ inert: '' }} className="pointer-events-none relative grid h-12 w-16 flex-none place-items-center sm:h-24 sm:w-32">
                     <span className="-translate-y-1 sm:hidden">{art(0.18)}</span><span className="hidden sm:block">{art(0.42)}</span>
                   </span>
@@ -230,7 +223,7 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
                     <span className="text-[12.5px] text-black/60 dark:text-white/60">{f.encrypted && <Lock size={12} aria-label="Encrypted" className="mr-1 inline-block align-[-1px]" />}{many(f.drops, 'drop')}<span className="sm:hidden"> · </span><span className={`sm:hidden ${days <= 3 ? 'text-danger' : ''}`}>{many(days, 'day')} left</span><span className="hidden sm:inline"> · was in {f.trash_from}</span></span>
                     <Left days={days} className="mt-1 hidden bg-black/[0.05] text-black/60 dark:bg-white/[0.07] dark:text-white/65 sm:inline-block" />
                   </span>
-                  {picking && <Tick on={on} className="sm:absolute sm:right-3 sm:top-3" />}
+                  <Tick over on={on} />
                 </button>
               );
             })}
@@ -246,11 +239,11 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
               const slug = slugOf(f), on = picked.has(slug), name = f.name || 'Untitled note';
               return (
                 <button key={slug} type="button" aria-pressed={on} aria-label={`${name}, ${many(daysLeft(f), 'day')} left`} onClick={e => toggle(slug, e.shiftKey)}
-                  className={`vb-card relative flex w-full flex-col rounded-[20px] border bg-black/[0.02] text-left transition-colors dark:bg-white/[0.03] ${edge(on)}`}>
+                  className={`vb-card vb-pick relative flex w-full flex-col rounded-[20px] border bg-black/[0.02] text-left transition-colors dark:bg-white/[0.03] ${edge(on)}`}>
                   <span className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] bg-black/[0.03] dark:border-white/[0.06] dark:bg-[#0c0c0f]">
                     {/* Encrypted files show their name while unlocked, to tell them apart, but never their picture here. */}
                     {f.encrypted ? <Lock size={24} className="text-black/45 dark:text-white/50" /> : <TileArt file={f} kind={tileKind(f)} />}
-                    {picking && <Tick on={on} className="absolute left-2.5 top-2.5 z-[4]" />}
+                    <Tick over on={on} />
                     <Left days={daysLeft(f)} className="absolute right-2.5 top-2.5 z-[4] bg-black/[0.62] text-white" />
                   </span>
                   <span className="block w-full px-[13px] pb-3 pt-[9px]">
@@ -270,17 +263,10 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
           <span className="w-[14px]">{k === sort && <Check size={14} />}</span>{SORTS[k]}</button>)}
       </DropActionsPopup>}
 
-      {createPortal(<AnimatePresence>{picking && (
-        <motion.div role="toolbar" aria-label="Selected items" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.15 }}
-          className="vb-drop-surface fixed left-2 right-2 top-2 z-[45] flex items-center gap-0.5 rounded-2xl p-1 text-[13px] text-black shadow-[0_16px_40px_-12px_rgba(0,0,0,.6)] dark:text-white lg:left-1/2 lg:right-auto lg:top-4 lg:-translate-x-1/2">
-          <button type="button" onClick={clear} aria-label="Clear selection (Esc)" title="Clear selection (Esc)" className="grid size-10 shrink-0 place-items-center rounded-xl hover:bg-black/5 dark:hover:bg-white/10"><X size={17} /></button>
-          <span role="status" className="whitespace-nowrap px-1.5 font-semibold tabular-nums">{count} selected</span>
-          <span className="min-w-2 flex-1" />
-          <button type="button" disabled={busy} className={barButton} onClick={() => void restore()}><Undo size={16} />Restore</button>
-          <button type="button" disabled={busy} className={`${barButton} text-danger hover:!bg-red-500/15`} title="Delete forever (Delete)" onClick={() => { setAskError(''); setAsking('picked'); }}><Trash2 size={16} /><span>Delete<span className="hidden sm:inline"> forever</span></span></button>
-          <button type="button" className={barButton} title="Select all (Ctrl+A)" onClick={() => setPicked(new Set(order))}>All</button>
-        </motion.div>
-      )}</AnimatePresence>, document.body)}
+      <SelectionBar label="Selected items" count={count} total={order.length} allPicked={order.every(id => picked.has(id))} onAll={() => setPicked(new Set(order))} onClear={clear} actions={[
+        { label: 'Restore', Icon: Undo, run: () => void restore(), disabled: busy },
+        { label: 'Delete forever', hotkey: 'Delete', Icon: Trash2, run: () => { setAskError(''); setAsking('picked'); }, disabled: busy, danger: true },
+      ]} />
 
       {asking && (
         <Modal label={question.title} onClose={() => !busy && setAsking(null)} className="vbm-dialog">

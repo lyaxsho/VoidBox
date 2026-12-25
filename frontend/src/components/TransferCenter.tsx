@@ -258,7 +258,7 @@ function Pill() {
         <motion.button type="button" onClick={openTransfers} aria-label={`Open transfers: ${label}`}
           initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: 0.2 }}
           style={{ position: 'fixed' }}
-          className={`vb-glass-pill vb-transfer-pill right-3 lg:right-6 z-40 inline-flex items-center gap-2.5 h-11 px-4 text-[13.5px] font-medium tabular ${s.active ? 'text-black dark:text-white' : amber}`}>
+          className={`vb-glass-pill vb-transfer-pill vb-above-bar right-3 lg:right-6 z-40 inline-flex items-center gap-2.5 h-11 px-4 text-[13.5px] font-medium tabular ${s.active ? 'text-black dark:text-white' : amber}`}>
           {s.active ? <Transfers size={16} /> : <AlertTriangle size={16} />}
           {label}
           {s.active > 0 && s.pct !== null && (

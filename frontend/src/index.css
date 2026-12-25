@@ -760,7 +760,47 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .vb-tick.on > svg { opacity: 1; }
 .vb-tick.on, .dark .vb-tick.on { border-color: #cfc9ff; background: #cfc9ff; }
 
-/* A picture that isn't there/* A picture that isn't there (yet): the file's type on soft grey, never a black box (ArtPlaceholder.tsx). */
+/* On a picture: white on a dark backing. Hidden until the pointer or the keyboard is there, or files are being picked. */
+.vb-tick-over, .dark .vb-tick-over { position: absolute; left: 10px; top: 10px; z-index: 6; width: 28px; height: 28px; border-color: #fff; background: rgba(0, 0, 0, .58); box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), 0 2px 8px rgba(0, 0, 0, .35); opacity: 0; pointer-events: none; }
+.vb-tick-over.on, .vb-tick-over:focus-visible, html.vb-picking .vb-tick-over { opacity: 1; pointer-events: auto; }
+.vb-tick-over.on, .dark .vb-tick-over.on { border-color: #cfc9ff; background: #cfc9ff; }
+/* What else sits in that corner moves beside it. */
+.vb-corner { left: 10px; top: 10px; transition: left .12s; }
+html.vb-picking .vb-pick .vb-corner, .vb-pick:has(.vb-tick-over:focus-visible) .vb-corner { left: 47px; }
+@media (hover: hover) { .vb-pick:hover .vb-tick-over { opacity: 1; pointer-events: auto; } .vb-pick:hover .vb-corner { left: 47px; } }
+@media (prefers-reduced-motion: reduce) { .vb-corner { transition: none; } }
+.vb-picked { border-color: #a89de9; box-shadow: 0 0 0 1px #a89de9; }
+.dark .vb-picked { border-color: #cfc9ff; box-shadow: 0 0 0 1px #cfc9ff; }
+
+/* The selection bar (SelectionBar.tsx) is outside the zoomed app, so these are real pixels. */
+.vb-pickbar { position: fixed; z-index: 45; left: 50%; bottom: 24px; translate: -50% 0; max-width: calc(100vw - 24px); display: flex; align-items: center; padding: 5px; border-radius: 18px; font-size: 13px; box-shadow: 0 18px 50px -10px rgba(0, 0, 0, .55); }
+.vb-pickbar > div { display: flex; align-items: center; gap: 2px; }
+.vb-pickbar button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; min-width: 40px; padding: 0 11px; border-radius: 12px; white-space: nowrap; }
+.vb-pickbar button:hover:enabled { background: rgba(111, 100, 214, .13); } .dark .vb-pickbar button:hover:enabled { background: rgba(207, 201, 255, .14); }
+.vb-pickbar button:disabled { opacity: .45; }
+.vb-pickbar [role=status] { padding: 0 6px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.vb-pickbar .vb-pickbar-x { padding: 0; }
+.vb-pickbar-all { color: #5d52c4; font-weight: 500; } .dark .vb-pickbar-all { color: #cfc9ff; }
+.vb-pickbar .danger { color: var(--vb-danger); } .vb-pickbar button.danger:hover:enabled, .dark .vb-pickbar button.danger:hover:enabled { background: rgba(239, 68, 68, .15); }
+.vb-pickbar-acts::before, .vb-pickbar-acts > .danger:not(:first-child)::before { content: ''; flex: none; width: 1px; height: 22px; margin: 0 5px; background: var(--vb-drop-edge); }
+.vb-pickbar-acts > .danger:not(:first-child) { position: relative; margin-left: 11px; }
+.vb-pickbar-acts > .danger:not(:first-child)::before { position: absolute; left: -12px; }
+@media (max-width: 1023.98px) {
+  .vb-pickbar { left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 10px); translate: none; max-width: 560px; margin: 0 auto; display: block; border-radius: 27px; }
+  .vb-pickbar-head { padding: 0 4px 4px 14px; margin-bottom: 4px; border-bottom: 1px solid var(--vb-line); }
+  .vb-pickbar-head [role=status] { order: -1; margin-right: auto; padding: 0; }
+  .vb-pickbar .vb-pickbar-x { order: 1; }
+  .vb-pickbar-acts::before, .vb-pickbar-acts > .danger:not(:first-child)::before { content: none; }
+  .vb-pickbar-acts > .danger:not(:first-child) { margin-left: 0; }
+  .vb-pickbar-acts button { flex: 1 1 0; min-width: 0; height: 52px; flex-direction: column; gap: 4px; padding: 0 2px; border-radius: 20px; font-size: 10.5px; font-weight: 500; }
+}
+html.vb-picking .vb-mobile-nav, html.vb-sheet-open .vb-pickbar, html.vb-typing .vb-pickbar { display: none !important; }
+/* Room to scroll the last row clear of the bar. */
+html.vb-picking #main-content { padding-bottom: 150px; }
+html.vb-picking .vb-above-bar { bottom: calc(env(safe-area-inset-bottom) + 150px); }
+@media (min-width: 1024px) { html.vb-picking #main-content { padding-bottom: 96px; } html.vb-picking .vb-above-bar { bottom: 92px; } }
+
+/* A picture that isn't there (yet): the file's type on soft grey, never a black box (ArtPlaceholder.tsx). */
 .vb-ph { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; background: #ececf0; color: rgba(0, 0, 0, .5); }
 .dark .vb-ph { background: #1d1d22; color: rgba(255, 255, 255, .5); }
 .vb-ph > span { display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }

@@ -37,3 +37,18 @@ export const purgeTrash = (pick: TrashPick | { all: true }) => trashRequest<{ de
 /** Whole days left, never below 1 while it is still there. */
 export const daysLeft = (item: InTrash, now = Date.now()) =>
   Math.max(1, Math.ceil(((item.trash_purge_at ? new Date(item.trash_purge_at).getTime() : now) - now) / 86_400_000));
+
+/** The most the server takes in one request. */
+const TRASH_STEP = 100;
+/** Moves files to Trash, any number of them, under one operation: one Undo brings all of them back. `error` when only part of them went. */
+export async function trashDrops(slugs: string[]): Promise<{ operation: string; moved: string[]; error?: unknown }> {
+  const operation = crypto.randomUUID(), moved: string[] = [];
+  for (let i = 0; i < slugs.length; i += TRASH_STEP) {
+    try { moved.push(...(await trashRequest<{ moved: string[] }>('', { slugs: slugs.slice(i, i + TRASH_STEP), operation })).moved); } catch (error) {
+      if (!moved.length) throw error;
+      return { operation, moved: [...new Set(moved)], error };
+    }
+  }
+  if (!moved.length) throw new Error('No files moved to Trash');
+  return { operation, moved: [...new Set(moved)] };
+}

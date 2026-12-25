@@ -18,7 +18,7 @@ import StarBorder from './approved/StarBorder/StarBorder';
 import { useCardTilt } from '../lib/useCardTilt';
 import Shredder from './approved/Shredder/Shredder';
 import FuseButton from './approved/FuseButton/FuseButton';
-import { trashRequest } from '../lib/trash';
+import { trashDrops, trashRequest } from '../lib/trash';
 import { PrimaryAction } from './approved/controls';
 import { IconAction } from './approved/controls';
 import React, { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo, useDeferredValue, memo } from 'react';
@@ -27,6 +27,8 @@ import DropsList, { fileKind, formatSize } from './DropsList';
 import FileRows from './FileRows';
 import MiddleName from './MiddleName';
 import ArtPlaceholder from './ArtPlaceholder';
+import SelectionBar, { type BarAction } from './SelectionBar';
+import Tick from './Tick';
 import DropMenu, { type DropMenuActions } from './DropMenu';
 import DropPeek from './DropPeek';
 import FolderPeek from './FolderPeek';
@@ -257,7 +259,6 @@ interface DropTileProps {
   file: FileItem;
   isSelected: boolean;
   isPeek: boolean;
-  selectMode: boolean;
   /** Set only on the tile whose ⋯ menu is open. */
   menuAnchor: HTMLButtonElement | null;
   lift: boolean;
@@ -269,7 +270,7 @@ interface DropTileProps {
 }
 
 /** One grid tile. Memoized: starring, selecting or opening a menu re-renders only the tiles involved. */
-const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, menuAnchor, lift, view, canUpdate, actions }: DropTileProps) {
+const DropTile = memo(function DropTile({ file, isSelected, isPeek, menuAnchor, lift, view, canUpdate, actions }: DropTileProps) {
   const slug = file.slug || file.id;
   const expiry = getExpiryInfo(file.expiry_at);
   const kind = tileKind(file);
@@ -281,9 +282,9 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
   return (
     <div
       data-drop-slug={slug} data-drop-name={file.name}
-      className={`vb-card group relative rounded-[20px] flex flex-col cursor-pointer ${menuOpen ? 'z-40' : ''} border bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] transition-[border-color,box-shadow,transform] duration-200 ${lift && !menuOpen ? 'hover:-translate-y-0.5 active:scale-[0.99]' : ''} ${isSelected || isPeek
+      className={`vb-card group relative ${file.shared_with_me ? '' : 'vb-pick'} rounded-[20px] flex flex-col cursor-pointer ${menuOpen ? 'z-40' : ''} border bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] transition-[border-color,box-shadow,transform] duration-200 ${lift && !menuOpen ? 'hover:-translate-y-0.5 active:scale-[0.99]' : ''} ${isSelected ? 'vb-picked' : isPeek
         ? 'border-[#cfc9ff]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_0_0_1px_rgba(207,201,255,0.3),0_0_40px_-10px_rgba(207,201,255,0.45)]'
-        : 'border-black/[0.08] dark:border-white/[0.09] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] hover:border-black/20 dark:hover:border-white/20'}`}
+        : menuOpen ? 'border-[#a89de9]' : 'border-black/[0.08] dark:border-white/[0.09] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] hover:border-black/20 dark:hover:border-white/20'}`}
       onPointerDown={event => actions.pointerDown(slug, event)}
       onPointerMove={actions.pointerMove}
       onPointerUp={actions.pointerUp}
@@ -295,18 +296,14 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
         <CardPixels />
         <TileArt file={file} kind={kind} extra={view === 'xl'} />
         {file.tg_missing ? (
-          <span title="Its message was deleted in Telegram, so the file can't be opened" className="absolute left-2.5 top-2.5 z-[3] flex items-center gap-1 text-[11.5px] px-2 py-0.5 rounded-full bg-black/70 text-white border border-white/15"><AlertTriangle size={11} />Deleted in Telegram</span>
+          <span title="Its message was deleted in Telegram, so the file can't be opened" className="vb-corner absolute z-[3] flex items-center gap-1 text-[11.5px] px-2 py-0.5 rounded-full bg-black/70 text-white border border-white/15"><AlertTriangle size={11} />Deleted in Telegram</span>
         ) : expiry && (
-          <span className={`absolute left-2.5 top-2.5 z-[3] text-[11.5px] px-2 py-0.5 rounded-full tabular ${expiry.tone === 'danger' || expiry.tone === 'expired' ? 'bg-white text-black dark:bg-white dark:text-black shadow' : 'bg-black/[0.62] text-white border border-white/15'}`}>
+          <span className={`vb-corner absolute z-[3] text-[11.5px] px-2 py-0.5 rounded-full tabular ${expiry.tone === 'danger' || expiry.tone === 'expired' ? 'bg-white text-black dark:bg-white dark:text-black shadow' : 'bg-black/[0.62] text-white border border-white/15'}`}>
             {expiry.label.replace('expires ', '')}
           </span>
         )}
-        {(isSelected || selectMode) && (
-          <span className={`absolute right-2.5 top-2.5 z-[3] w-[22px] h-[22px] rounded-[7px] flex items-center justify-center ${isSelected ? 'bg-[#e2deff] text-black' : 'border border-white/40 bg-black/40'}`}>
-            {isSelected && <Check size={13} strokeWidth={2.4} />}
-          </span>
-        )}
       </div>
+      {!file.shared_with_me && <Tick over on={isSelected} label={`Select ${name}`} onPick={event => actions.tick(slug, event)} />}
       <div className="relative z-[3] pb-[3px] pl-[13px] pr-1 pt-[9px]">
         <button type="button" data-drop-handle="" aria-keyshortcuts="Space" aria-label={name} className="block w-full pr-[9px] text-left text-[13.5px] leading-5 text-black dark:text-white sm:text-[14.5px]"><MiddleName name={name} /></button>
         <div className="-mt-px flex h-[42px] items-center">
@@ -551,9 +548,6 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       return next;
     });
   };
-  const selectAllVisible = (visible: FileItem[]) => {
-    setSelectedSlugs(new Set(visible.map((f) => f.slug || f.id)));
-  };
   const clearSelection = () => { setSelectedSlugs(new Set()); setSelectedFolders(new Set()); };
   const toggleFolderSelected = (id: string) => setSelectedFolders(previous => {
     const next = new Set(previous);
@@ -566,7 +560,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [pathEditing, setPathEditing] = useState(false);
   // Deleting folders: everything inside goes to Trash, without asking. Undo restores all of them.
-  const deleteFolders = async (picked: string[]) => {
+  const deleteFolders = async (picked: string[], files?: { operation: string; moved: string[] }) => {
     if (bulkDeleting) return;
     setBulkDeleting(true);
     const done: string[] = [], operations: string[] = [], names: string[] = [];
@@ -585,9 +579,12 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       toast.error(error instanceof Error ? error.message : 'Could not delete folders');
     } finally {
       if (operations.length) {
+        // Files picked together with the folders went first: one Undo for all of it.
+        if (files) { operations.unshift(files.operation); count += files.moved.length; }
         const drops = `${count} ${count === 1 ? 'drop' : 'drops'}`;
         setUndo({ operation: operations[0], operations, count, expiresAt: Date.now() + 10000,
-          detail: names.length === 1 ? `${names[0]}, ${drops}` : `${names.length} folders, ${drops}` });
+          detail: files ? `${files.moved.length} ${files.moved.length === 1 ? 'file' : 'files'} and ${names.length === 1 ? names[0] : `${names.length} folders`}`
+            : names.length === 1 ? `${names[0]}, ${drops}` : `${names.length} folders, ${drops}` });
         if (user?.id) void fetchUserFiles(user.id);
       }
       setSelectedFolders(current => new Set([...current].filter(id => !done.includes(id))));
@@ -632,9 +629,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const moveToTrash = async (slugs: string[], animate = false) => {
     if (!user?.id || !slugs.length) return false;
     try {
-      const operation = crypto.randomUUID();
-      const data = await trashRequest<{ operation: string; moved: string[] }>('', { slugs, operation });
-      if (!data.moved.length) throw new Error('No files moved to Trash');
+      const data = await trashDrops(slugs);
       if (animate && !reducedMotion) {
         const first = files.find(f => (f.slug || f.id) === data.moved[0]);
         setDiscard({ id: data.operation, name: data.moved.length > 1 ? `${data.moved.length} files` : first?.name || 'File' });
@@ -643,7 +638,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       setUndo({ operation: data.operation, count: data.moved.length, expiresAt: Date.now() + 10000,
         detail: data.moved.length === 1 ? files.find(f => (f.slug || f.id) === data.moved[0])?.name : undefined });
       void fetchUserFiles(user.id);
-      return true;
+      if (data.error) toast.error(`${slugs.length - data.moved.length} files could not be moved to Trash. Try again.`);
+      return data;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not move files to Trash');
       return false;
@@ -775,13 +771,17 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     void fetchUserFiles(user.id);
   };
 
-  const handleBulkDeleteRef = useRef<() => Promise<void>>(async () => {});
-  const handleBulkDelete = async () => {
+  /** Everything picked: files first, then folders with what is in them. */
+  const trashSelected = async () => {
+    if (bulkDeleting) return;
+    const slugs = [...selectedSlugs], folders = [...selectedFolders];
     setBulkDeleting(true);
-    try {
-      if (await moveToTrash(Array.from(selectedSlugs), true)) setSelectedSlugs(new Set());
-    } finally { setBulkDeleting(false); }
+    let files: Awaited<ReturnType<typeof moveToTrash>> = false;
+    try { if (slugs.length) files = await moveToTrash(slugs, true); } finally { setBulkDeleting(false); }
+    if (folders.length && (files || !slugs.length)) await deleteFolders(folders, files || undefined);
   };
+  const trashSelectedRef = useRef(trashSelected);
+  trashSelectedRef.current = trashSelected;
   const [searchInput, setSearchInput] = useState('');
   // Search filters on every keystroke; useDeferredValue keeps typing responsive while the grid
   // catches up. Only very large vaults (500+) also wait for a short pause in typing.
@@ -817,8 +817,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
       const st = shortcutState.current;
       if (e.key === 'Escape' && st.selectMode) { e.preventDefault(); setSelectedSlugs(new Set()); setSelectedFolders(new Set()); }
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedSlugs.size) { e.preventDefault(); void handleBulkDeleteRef.current(); }
-      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); setSelectedSlugs(new Set(st.filteredFiles.map(f => f.slug || f.id))); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectMode) { e.preventDefault(); void trashSelectedRef.current(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); setSelectedSlugs(new Set(st.filteredFiles.filter(f => !f.shared_with_me).map(f => f.slug || f.id))); }
       else if (e.key === 'F2' && st.selectedSlugs.size === 1) {
         const f = st.filteredFiles.find(x => (x.slug || x.id) === [...st.selectedSlugs][0]);
         if (f && !f.shared_with_me) { e.preventDefault(); setRenamingFile(f); }
@@ -994,8 +994,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const activeView = savedActive ? { label: savedActive.name, count: filteredFiles.length, saved: true }
     : smart ? { label: SMART_VIEWS.find((v) => v.id === smart)!.label, count: filteredFiles.length }
     : tagFilter ? { label: `#${tagFilter}`, count: filteredFiles.length } : null;
+  /** Files someone else shared can be opened and downloaded, not picked. */
+  const pickable = useMemo(() => filteredFiles.filter(f => !f.shared_with_me), [filteredFiles]);
   shortcutState.current = { selectMode, selectedSlugs, filteredFiles };
-  handleBulkDeleteRef.current = handleBulkDelete;
 
   // Phones: long-press a card to start selecting (like Drive). The click that follows is swallowed.
   const longPress = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
@@ -1089,7 +1090,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const tileActions = useStableActions<TileActions>({
     click: (file, e) => {
       if (swallowLongPressClick()) return;
-      if (selectMode || e.ctrlKey || e.metaKey || e.shiftKey) { toggleSelected(file.slug || file.id); return; }
+      if (!file.shared_with_me && (selectMode || e.ctrlKey || e.metaKey || e.shiftKey)) { toggleSelected(file.slug || file.id); return; }
       handleFileView(file);
     },
     star: (file) => { void onUpdateFile?.(file.slug || file.id, { starred: !file.starred }).catch(error => toast.error(error.message)); },
@@ -1106,7 +1107,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     toggleSelected,
     trash: (file) => { void handleDelete(file); },
     pointerDown: (slug, e) => {
-      if (e.pointerType !== 'touch') return;
+      if (e.pointerType !== 'touch' || !pickable.some(f => (f.slug || f.id) === slug)) return;
       const lp = { timer: 0, x: e.clientX, y: e.clientY, fired: false };
       lp.timer = window.setTimeout(() => { lp.fired = true; toggleSelected(slug); navigator.vibrate?.(12); }, 480);
       longPress.current = lp;
@@ -1140,9 +1141,26 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     searchAll && f.folder_id && ['My Drops', ...tree.pathTo(f.folder_id).map(x => x.name)].join(' / '),
   ].filter(Boolean).join(' · ') || undefined;
   const peekSlug = peek ? peek.slug || peek.id : undefined;
+  const barActions = (): (BarAction | false | undefined)[] => {
+    const n = selectedSlugs.size, folders = selectedFolders.size;
+    const one = n === 1 && !folders ? files.find(f => selectedSlugs.has(f.slug || f.id)) : undefined;
+    const folder = !n && folders === 1 ? tree.byId.get([...selectedFolders][0]) : undefined;
+    const several = !folders && n > 1 ? files.filter(f => selectedSlugs.has(f.slug || f.id) && !f.shared_with_me && !isEncrypted(f)) : [];
+    const share = one && !one.shared_with_me ? () => tileActions.share(one)
+      : folder && !folder.encrypted ? () => openSetShare({ folder })
+      : several.length ? () => openSetShare({ files: several.map(f => ({ slug: f.slug || f.id, name: f.name, size: f.size, mimetype: f.mimetype })), leftOut: n - several.length }) : undefined;
+    return [
+      share && { label: 'Share', Icon: UserPlus, run: share },
+      { label: 'Download', Icon: Download, run: folder ? () => downloadFolderZip(folder.id) : downloadSelected },
+      !!onUpdateFile && { label: 'Move', Icon: FolderOpen, run: () => unlockFirst(selectedFolders, () => setMoving({ slugs: [...selectedSlugs], folders: [...selectedFolders] })) },
+      n > 0 && !!onUpdateFile && { label: 'Star', Icon: Star, run: starSelected },
+      one && !!onUpdateFile && !one.shared_with_me && { label: 'Rename', hotkey: 'F2', Icon: Pencil, run: () => setRenamingFile(one) },
+      { label: 'Move to Trash', short: 'Trash', hotkey: 'Delete', Icon: Trash2, run: () => void trashSelected(), danger: true, disabled: bulkDeleting },
+    ];
+  };
   const renderTile = (file: FileItem) => {
     const slug = file.slug || file.id;
-    return <DropTile key={slug} file={file} isSelected={selectedSlugs.has(slug)} isPeek={peekSlug === slug} selectMode={selectMode}
+    return <DropTile key={slug} file={file} isSelected={selectedSlugs.has(slug)} isPeek={peekSlug === slug}
       menuAnchor={actionMenu?.key === slug ? actionMenu.anchor : null} lift={!reducedMotion}
       view={view} canUpdate={!!onUpdateFile} minute={minute} actions={tileActions} />;
   };
@@ -1216,7 +1234,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               onFeedComplete={() => setDiscard(current => current?.id === discard.id ? null : current)} />
           </div>}
         </div>, document.body)}
-      {undo && <aside className="vb-glass fixed bottom-24 lg:bottom-6 right-6 z-[100001] flex items-center gap-3 rounded-full py-2 pl-4 pr-2 text-sm text-black dark:text-white">
+      {undo && <aside className="vb-glass vb-above-bar fixed bottom-24 lg:bottom-6 right-6 z-[100001] flex items-center gap-3 rounded-full py-2 pl-4 pr-2 text-sm text-black dark:text-white">
         <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-black/[0.07] dark:bg-white/[0.12]" aria-hidden="true"><Trash2 size={14} /></span>
         <span role="status" className="min-w-0 max-w-[60vw] sm:max-w-[320px]"><span className="block font-medium leading-snug">Moved to Trash</span>
           <span className="block truncate text-[12.5px] text-black/60 dark:text-white/60">{undo.detail ?? `${undo.count} ${undo.count === 1 ? 'file' : 'files'}`} · 30 days to restore</span></span>
@@ -1342,42 +1360,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
           </div>
         </div>
 
-        <AnimatePresence>
-          {selectMode && (
-            <motion.div role="toolbar" aria-label="Selected files"
-              initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.15 }}
-              // Floats over the page (Drive-style): selecting never shifts the grid, and on phones it
-              // covers the app bar instead of the first row of files.
-              className="vb-drop-surface fixed left-2 right-2 top-2 lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:top-4 z-[45] flex items-center gap-0.5 rounded-2xl p-1 text-[13px] shadow-[0_16px_40px_-12px_rgba(0,0,0,.6)]">
-              <button type="button" onClick={clearSelection} aria-label="Clear selection (Esc)" title="Clear selection (Esc)"
-                className="grid size-10 shrink-0 place-items-center rounded-xl hover:bg-black/5 dark:hover:bg-white/10"><X size={17} /></button>
-              <span role="status" className="px-1.5 font-semibold tabular-nums whitespace-nowrap">{selectedSlugs.size + selectedFolders.size} selected</span>
-              <span className="flex-1 min-w-2" />
-              {(() => {
-                const one = selectedSlugs.size === 1 && selectedFolders.size === 0 ? files.find(f => (f.slug || f.id) === [...selectedSlugs][0]) : undefined;
-                const btn = 'flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-2.5 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40';
-                const label = 'hidden md:inline';
-                const folderOne = selectedSlugs.size === 0 && selectedFolders.size === 1 ? tree.byId.get([...selectedFolders][0]) : undefined;
-                const several = selectedFolders.size === 0 && selectedSlugs.size > 1 ? files.filter(f => selectedSlugs.has(f.slug || f.id) && !f.shared_with_me && !isEncrypted(f)) : [];
-                const share = one && !one.shared_with_me ? () => openShareDialog({ slug: one.slug || one.id, name: one.name, storage_mode: one.storage_mode })
-                  : folderOne && !folderOne.encrypted ? () => openSetShare({ folder: folderOne })
-                  : several.length ? () => openSetShare({ files: several.map(f => ({ slug: f.slug || f.id, name: f.name, size: f.size, mimetype: f.mimetype })), leftOut: selectedSlugs.size - several.length }) : undefined;
-                return <>
-                  {share && <button type="button" className={btn} onClick={share} aria-label="Share" title="Share"><UserPlus size={16} /><span className={label}>Share</span></button>}
-                  {(selectedSlugs.size > 0 || selectedFolders.size > 1) && <button type="button" className={btn} onClick={downloadSelected} aria-label="Download" title="Download"><Download size={16} /><span className={label}>Download</span></button>}
-                  {(selectedSlugs.size > 0 || selectedFolders.size > 0) && onUpdateFile && <button type="button" className={btn} onClick={() => unlockFirst(selectedFolders, () => setMoving({ slugs: [...selectedSlugs], folders: [...selectedFolders] }))} aria-label="Move to folder" title="Move to folder"><FolderOpen size={16} /><span className={label}>Move</span></button>}
-                  {selectedSlugs.size > 0 && onUpdateFile && <button type="button" className={btn} onClick={starSelected} aria-label="Star" title="Star"><Star size={16} /><span className={label}>Star</span></button>}
-                  {one && onUpdateFile && !one.shared_with_me && <button type="button" className={btn} onClick={() => setRenamingFile(one)} aria-label="Rename (F2)" title="Rename (F2)"><Pencil size={16} /><span className={label}>Rename</span></button>}
-                  {selectedSlugs.size > 0 && <button type="button" disabled={bulkDeleting} className={`${btn} text-danger hover:!bg-red-500/15`} onClick={() => void handleBulkDelete()} aria-label="Move to Trash (Delete)" title="Move to Trash (Delete)"><Trash2 size={16} /><span className={label}>Trash</span></button>}
-                  {selectedFolders.size === 1 && selectedSlugs.size === 0 && <button type="button" className={btn} onClick={() => downloadFolderZip([...selectedFolders][0])} aria-label="Download as ZIP" title="Download as ZIP"><Download size={16} /><span className={label}>Download</span></button>}
-                  {selectedFolders.size > 0 && <button type="button" disabled={bulkDeleting} className={`${btn} text-danger hover:!bg-red-500/15`} onClick={() => void deleteFolders([...selectedFolders])} aria-label={`Delete ${selectedFolders.size} folders`}><Trash2 size={16} /><span className={label}>Delete folders</span></button>}
-                  <button type="button" className={`${btn} hidden sm:flex`} onClick={() => selectAllVisible(filteredFiles)} title="Select all (Ctrl+A)">All</button>
-                </>;
-              })()}
-            </motion.div>
-          )}
-        </AnimatePresence>
+        <SelectionBar label="Selected files" count={selectedSlugs.size + selectedFolders.size} total={pickable.length} hidden={dragCount > 0}
+          allPicked={pickable.every(f => selectedSlugs.has(f.slug || f.id))} onAll={() => setSelectedSlugs(new Set(pickable.map(f => f.slug || f.id)))} onClear={clearSelection} actions={selectMode ? barActions() : []} />
 
         {leftOut && (
           <p className="mb-4 flex flex-wrap items-center gap-2 text-[13.5px] text-black/60 dark:text-white/60">
@@ -1416,7 +1400,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                   <motion.div key={id} initial={reducedMotion ? false : { opacity: 0, y: 5 }}
                     animate={{ opacity: 1, y: 0 }} whileHover={reducedMotion ? undefined : { y: -2 }}
                     whileTap={reducedMotion ? undefined : { scale: 0.99 }} data-drop-folder={id} data-drop-label={name} data-drag-folder={id} data-drop-name={name} data-folder-peek={id}
-                    className={`vb-folder-card relative isolate min-w-0 rounded-2xl ${menuFor === folderMenu ? 'z-40' : ''}`}
+                    className={`vb-folder-card vb-pick relative isolate min-w-0 rounded-2xl ${menuFor === folderMenu ? 'z-40' : ''}`}
                     onMouseEnter={() => setPreviewFolder(id)} onMouseLeave={() => setPreviewFolder(null)}>
                     <CardPixels />
                     <CardLighting />
@@ -1438,17 +1422,14 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                       if (event.ctrlKey || event.metaKey || selectMode) toggleFolderSelected(id); else onOpenFolder(id);
                     }} onFocus={() => setPreviewFolder(id)} onBlur={() => setPreviewFolder(null)}
                       onKeyDown={event => { if (event.key === 'F2') { event.preventDefault(); unlockFirst([id], () => setRenamingFolder(id)); } else if (event.key === 'Delete') { event.preventDefault(); void deleteFolders([id]); } }}
-                      className={`vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-end sm:justify-center gap-0.5 sm:gap-1 rounded-2xl border bg-black/[0.025] pb-3 pl-3 pr-3 pt-[76px] sm:pb-0 sm:pl-40 sm:pr-4 sm:pt-8 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.06] ${selectedFolders.has(id) ? 'border-[#cfc9ff] ring-1 ring-[#cfc9ff]/40' : 'border-black/10 dark:border-white/10'}`}>
+                      className={`vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-end sm:justify-center gap-0.5 sm:gap-1 rounded-2xl border bg-black/[0.025] pb-3 pl-3 pr-3 pt-[76px] sm:pb-0 sm:pl-40 sm:pr-4 sm:pt-8 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.06] ${selectedFolders.has(id) ? 'vb-picked' : 'border-black/10 dark:border-white/10'}`}>
                       <strong title={name} className="max-w-full line-clamp-2 [overflow-wrap:anywhere] text-[13.5px] sm:text-sm font-medium leading-[1.35]">{name}</strong>
                       <span className="text-[11.5px] sm:text-xs text-neutral-600 dark:text-neutral-400">{node.encrypted && <><Lock size={12} aria-hidden="true" className="mr-1 inline-block align-[-1px]" />{vault.status === 'open' ? 'Unlocked' : 'Locked'} · </>}{folderCount(tree.folders, node)}</span>
                       {overOk && <span className="mt-1 hidden items-center gap-1.5 text-[12px] font-medium text-[#5d52c4] dark:text-[#cfc9ff] sm:flex"><FolderMove size={14} />Move {dragCount === 1 ? '1 item' : `${dragCount} items`} into {name}</span>}
                     </button>
                     )}
+                    <Tick over on={selectedFolders.has(id)} label={`Select folder ${name}`} onPick={() => toggleFolderSelected(id)} />
                     <div className="absolute right-1.5 top-1.5 sm:right-2 sm:top-2 z-[4] flex gap-1" data-tile-menu>
-                      {selectMode && <button type="button" aria-label={`Select folder ${name}`} aria-pressed={selectedFolders.has(id)}
-                        onClick={() => toggleFolderSelected(id)} className={`grid size-8 place-items-center rounded-lg border ${selectedFolders.has(id) ? 'bg-[#cfc9ff] text-black border-transparent' : 'border-black/20 dark:border-white/20'}`}>
-                        {selectedFolders.has(id) && <Check size={15} />}
-                      </button>}
                       <button type="button" aria-label={starred ? `Unstar folder ${name}` : `Star folder ${name}`} aria-pressed={starred}
                         className="hidden sm:grid size-10 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
                         onClick={() => stars.toggle(id)}>
