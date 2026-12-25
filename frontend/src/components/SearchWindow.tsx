@@ -132,12 +132,16 @@ export default function SearchWindow({ files, loaded, theme, onClose, onOpenFile
   const at = rowAt(rows.map((r) => r.id), active, unlock.id);
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }); }, [at]);
 
+  /** Enter came before the list caught up with the typing: it opens the first of the new results. */
+  const enter = useRef(false);
+  useEffect(() => { if (enter.current && typed === query) { enter.current = false; rows[at]?.run(); } });
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
     if (e.key === '?' && !typed) { e.preventDefault(); leave(() => onAction('shortcuts'))(); return; }
     const move = e.key === 'ArrowDown' ? at + 1 : e.key === 'ArrowUp' ? at - 1 : e.key === 'PageDown' ? Math.min(at + 6, rows.length - 1) : e.key === 'PageUp' ? Math.max(at - 6, 0) : null;
     if (move !== null) { e.preventDefault(); if (rows.length) setActive(rows[(move + rows.length) % rows.length].id); }
-    else if (e.key === 'Enter') { e.preventDefault(); rows[at]?.run(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (typed === query) rows[at]?.run(); else enter.current = true; }
     else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); onClose(); }
   };
 
@@ -150,7 +154,7 @@ export default function SearchWindow({ files, loaded, theme, onClose, onOpenFile
           <input ref={input} type="text" value={typed} autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} enterKeyHint="go"
             role="combobox" aria-expanded="true" aria-controls={`${uid}list`} aria-activedescendant={rows.length ? `${uid}${at}` : undefined} aria-autocomplete="list"
             aria-label="Search files, folders and notes, or type an action" placeholder="Search files, folders and notes, or type an action"
-            onChange={(e) => { setTyped(e.target.value); setActive(null); }} onKeyDown={onKeyDown} />
+            onChange={(e) => { enter.current = false; setTyped(e.target.value); setActive(null); }} onKeyDown={onKeyDown} />
           <kbd aria-hidden="true">Esc</kbd>
           <button type="button" className="vbs-cancel" onClick={onClose}>Cancel</button>
         </div>
