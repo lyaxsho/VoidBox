@@ -28,13 +28,16 @@ import DropsList, { fileKind, formatSize } from './DropsList';
 import FileRows from './FileRows';
 import MiddleName from './MiddleName';
 import ArtPlaceholder from './ArtPlaceholder';
+import SortMenu from './SortMenu';
+import { useLongPress } from '../lib/useLongPress';
+import { usePickKeys } from '../lib/usePickKeys';
 import SelectionBar, { type BarAction } from './SelectionBar';
 import Tick from './Tick';
 import DropMenu, { type DropMenuActions } from './DropMenu';
 import DropPeek from './DropPeek';
 import FolderPeek from './FolderPeek';
 import InlineFolderName from './InlineFolderName';
-import { Trash2, FolderOpen, Search, X, Check, RefreshCw, ChevronUp, ChevronDown, Star, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove, Palette, Send, AlertTriangle, Lock, ShieldCheck, KeyRound } from './icons';
+import { Trash2, FolderOpen, Search, X, Check, RefreshCw, Star, LinkIcon, Download, Pencil, CheckSquare, MoreHorizontal, Globe, Users, UserPlus, FolderPlus, Plus, Upload, FileText, FolderUp, FolderMove, Palette, Send, AlertTriangle, Lock, ShieldCheck, KeyRound } from './icons';
 import MoveDialog from './MoveDialog';
 import EncryptedGate from './EncryptedGate';
 import { engine, loadVault, requireVault, useVault, withoutLocked, ENC_MIME, getVault, isEncrypted } from '../lib/vault';
@@ -336,73 +339,9 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, menuAnchor, 
   );
 });
 
-/** Sort menu (WAI-ARIA menu button): arrow keys move between options, Esc closes and returns focus. */
 type SortKey = 'date' | 'name' | 'size' | 'type';
-const SORT_KEYS: SortKey[] = ['date', 'name', 'size', 'type'];
 const sortLabels: Record<SortKey, string> = { date: 'Updated', name: 'Name', size: 'Size', type: 'Type' };
-
-function SortMenu({ sortKey, sortDir, onChoose }: { sortKey: SortKey; sortDir: 'asc' | 'desc'; onChoose: (key: SortKey) => void }) {
-  const [open, setOpen] = useState(false);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []);
-  const close = (refocus: boolean) => { setOpen(false); if (refocus) buttonRef.current?.focus(); };
-  useEffect(() => {
-    if (!open) return;
-    // Focus the checked option when the menu opens (keyboard and pointer alike, as native menus do).
-    const id = requestAnimationFrame(() => (items().find(item => item.getAttribute('aria-checked') === 'true') ?? items()[0])?.focus());
-    const handler = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest('[data-sort-menu]')) setOpen(false); };
-    window.addEventListener('mousedown', handler);
-    return () => { cancelAnimationFrame(id); window.removeEventListener('mousedown', handler); };
-  }, [open]);
-  const onMenuKey = (event: React.KeyboardEvent) => {
-    const list = items();
-    const index = list.indexOf(document.activeElement as HTMLElement);
-    let next = -1;
-    if (event.key === 'ArrowDown') next = (index + 1) % list.length;
-    else if (event.key === 'ArrowUp') next = (index - 1 + list.length) % list.length;
-    else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = list.length - 1;
-    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return; }
-    else if (event.key === 'Tab') { close(false); return; }
-    if (next < 0) return;
-    event.preventDefault();
-    list[next]?.focus();
-  };
-  return (
-    <div data-sort-menu className="relative">
-      <button ref={buttonRef} type="button" id="vb-sort-button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
-        aria-controls={open ? 'vb-sort-menu' : undefined} aria-label={`Sort by ${sortLabels[sortKey]}, ${sortDir === 'asc' ? 'ascending' : 'descending'}`}
-        onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); } }}
-        className="h-10 px-[15px] rounded-full border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] flex items-center gap-2 text-black/75 dark:text-white/75">
-        {sortLabels[sortKey]}
-        {sortDir === 'asc' ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-      </button>
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            ref={menuRef} id="vb-sort-menu" role="menu" aria-labelledby="vb-sort-button" onKeyDown={onMenuKey}
-            initial={{ opacity: 0, y: -6, scale: 0.98, filter: 'blur(4px)' }}
-            animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
-            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute right-0 mt-2 w-48 rounded-xl vb-drop-surface z-30 p-1.5"
-          >
-            {SORT_KEYS.map((k) => (
-              <button key={k} type="button" role="menuitemradio" aria-checked={sortKey === k} tabIndex={-1}
-                onClick={() => onChoose(k)}
-                className="w-full flex items-center justify-between px-3 h-10 rounded-xl text-sm text-black/80 dark:text-white/85 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] focus-visible:bg-black/[0.05] dark:focus-visible:bg-white/[0.08]"
-              >
-                <span className="flex items-center gap-2">{sortKey === k ? <Check size={14} /> : <span className="w-[14px]" />}{sortLabels[k]}</span>
-                {sortKey === k && <span className="text-xs text-black/45 dark:text-white/45">{sortDir === 'asc' ? 'Ascending' : 'Descending'}</span>}
-              </button>
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
+const SORT_KEYS = Object.keys(sortLabels) as SortKey[];
 
 /** ≤ 640 px (Tailwind `sm` and below): phone layouts. */
 function useIsPhone() {
@@ -763,8 +702,6 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     try { if (slugs.length) files = await moveToTrash(slugs, true); } finally { setBulkDeleting(false); }
     if (folders.length && (files || !slugs.length)) await deleteFolders(folders, files || undefined);
   };
-  const trashSelectedRef = useRef(trashSelected);
-  trashSelectedRef.current = trashSelected;
   const [searchInput, setSearchInput] = useState('');
   // Search filters on every keystroke; useDeferredValue keeps typing responsive while the grid
   // catches up. Only very large vaults (500+) also wait for a short pause in typing.
@@ -789,27 +726,6 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
   const savedSearches = useSavedSearches();
-
-  // Grid shortcuts (Drive): Esc clears the selection, Delete trashes it, Ctrl/Cmd+A selects all,
-  // F2 renames the one selected file. Ignored while typing or when a dialog is open.
-  const shortcutState = useRef({ selectMode, selectedSlugs, filteredFiles: [] as FileItem[] });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (e.defaultPrevented || (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable], [role="dialog"], dialog[open]'))) return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
-      const st = shortcutState.current;
-      if (e.key === 'Escape' && st.selectMode) { e.preventDefault(); setSelectedSlugs(new Set()); setSelectedFolders(new Set()); }
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectMode) { e.preventDefault(); void trashSelectedRef.current(); }
-      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); setSelectedSlugs(new Set(st.filteredFiles.filter(f => !f.shared_with_me).map(f => f.slug || f.id))); }
-      else if (e.key === 'F2' && st.selectedSlugs.size === 1) {
-        const f = st.filteredFiles.find(x => (x.slug || x.id) === [...st.selectedSlugs][0]);
-        if (f && !f.shared_with_me) { e.preventDefault(); setRenamingFile(f); }
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   // Ctrl+L / Cmd+L: type a folder path (not while typing in a field or with a dialog open).
   useEffect(() => {
@@ -979,16 +895,10 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     : tagFilter ? { label: `#${tagFilter}`, count: filteredFiles.length } : null;
   /** Files someone else shared can be opened and downloaded, not picked. */
   const pickable = useMemo(() => filteredFiles.filter(f => !f.shared_with_me), [filteredFiles]);
-  shortcutState.current = { selectMode, selectedSlugs, filteredFiles };
-
-  // Phones: long-press a card to start selecting (like Drive). The click that follows is swallowed.
-  const longPress = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
-  const swallowLongPressClick = () => {
-    const lp = longPress.current;
-    if (lp?.fired) { longPress.current = null; return true; }
-    return false;
-  };
-
+  const oneFile = selectedSlugs.size === 1 ? filteredFiles.find(f => selectedSlugs.has(slugOf(f))) : undefined;
+  usePickKeys({ picking: selectMode, clear: clearSelection, trash: () => void trashSelected(),
+    all: () => setSelectedSlugs(new Set(pickable.map(slugOf))), rename: oneFile && !oneFile.shared_with_me ? () => setRenamingFile(oneFile) : undefined });
+  const longPress = useLongPress((slug) => { if (pickable.some(f => slugOf(f) === slug)) toggleSelected(slug); });
 
   // Quick preview is separate from opening a file.
   const [peek, setPeek] = useState<FileItem | null>(null);
@@ -1069,7 +979,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
 
   const tileActions = useStableActions<TileActions>({
     click: (file, e) => {
-      if (swallowLongPressClick()) return;
+      if (longPress.swallow()) return;
       if (!file.shared_with_me && (selectMode || e.ctrlKey || e.metaKey || e.shiftKey)) { toggleSelected(file.slug || file.id); return; }
       handleFileView(file);
     },
@@ -1086,19 +996,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     move: (slug) => setMovingSlugs([slug]),
     toggleSelected,
     trash: (file) => { void handleDelete(file); },
-    pointerDown: (slug, e) => {
-      if (e.pointerType !== 'touch' || !pickable.some(f => (f.slug || f.id) === slug)) return;
-      const lp = { timer: 0, x: e.clientX, y: e.clientY, fired: false };
-      lp.timer = window.setTimeout(() => { lp.fired = true; toggleSelected(slug); navigator.vibrate?.(12); }, 480);
-      longPress.current = lp;
-    },
-    pointerMove: (e) => {
-      const lp = longPress.current;
-      if (lp && !lp.fired && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) { window.clearTimeout(lp.timer); longPress.current = null; }
-    },
-    pointerUp: () => { const lp = longPress.current; if (lp && !lp.fired) { window.clearTimeout(lp.timer); longPress.current = null; } },
-    pointerCancel: () => { const lp = longPress.current; if (lp) window.clearTimeout(lp.timer); longPress.current = null; },
-    contextMenu: (e) => { if (longPress.current) e.preventDefault(); },
+    pointerDown: longPress.pointerDown, pointerMove: longPress.pointerMove, pointerUp: longPress.pointerUp, pointerCancel: longPress.pointerCancel, contextMenu: longPress.contextMenu,
   });
   const listActions = useStableActions({
     star: (f: FileItem) => { void onUpdateFile?.(f.slug || f.id, { starred: !f.starred }).catch((e) => toast.error(e.message)); },
@@ -1325,7 +1223,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
             currentQuery={currentQuery} describe={describeQuery} />
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <SortMenu sortKey={sortKey} sortDir={sortDir} onChoose={chooseSort} />
+            <SortMenu labels={sortLabels} value={sortKey} dir={sortDir} hint={(_, dir) => (dir === 'asc' ? 'Ascending' : 'Descending')} onChoose={chooseSort}
+              className="h-10 px-[15px] rounded-full border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] flex items-center gap-2 text-black/75 dark:text-white/75" />
             <ViewMenu value={view} onChange={setView} starredOnTop={{ on: starredOnTop, set: setStarredOnTop }} />
           </div>
         </div>
