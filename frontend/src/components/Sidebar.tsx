@@ -62,7 +62,9 @@ interface SidebarProps {
   user?: User | null;
   triggerLoginModal?: () => void;
   toggleTheme?: () => void;
-  setProfileOpen?: (open: boolean) => void;
+  /** The account button was pressed: its menu opens at it. */
+  onAccount?: (button: HTMLButtonElement) => void;
+  accountOpen?: boolean;
   unreadNotificationsCount?: number;
   onNotificationClick?: () => void;
   /** Folder id being viewed in My Drops (My Drops stays lit inside folders). */
@@ -70,7 +72,7 @@ interface SidebarProps {
 }
 
 const Sidebar: React.FC<SidebarProps> = ({
-  currentPage, theme, user, triggerLoginModal, toggleTheme, setProfileOpen,
+  currentPage, theme, user, triggerLoginModal, toggleTheme, onAccount, accountOpen = false,
   unreadNotificationsCount = 0, onNotificationClick,
 }) => {
   // Expanded state lives here, not in App: toggling re-rendered the whole app on the tween's first
@@ -365,7 +367,7 @@ const Sidebar: React.FC<SidebarProps> = ({
               transfers.active || needsUser ? <i className="vb-spine-dot" /> : null)}
             {onNotificationClick && footRow(Bell, unreadNotificationsCount ? `Notifications, ${unreadNotificationsCount} unread` : 'Notifications', onNotificationClick,
               unreadNotificationsCount > 0 ? <i className="vb-spine-dot" /> : null)}
-            <button type="button" className={`vb-spine-account ${footHot === 'account' ? 'is-hot' : ''}`} onPointerEnter={() => setFootHot('account')} onPointerLeave={() => setFootHot(null)} onClick={() => setProfileOpen?.(true)} aria-haspopup="dialog" aria-label="Account and settings" title={wide ? undefined : 'Account and settings'}>
+            <button type="button" className={`vb-spine-account ${footHot === 'account' ? 'is-hot' : ''}`} onPointerEnter={() => setFootHot('account')} onPointerLeave={() => setFootHot(null)} onClick={(e) => onAccount?.(e.currentTarget)} aria-haspopup="menu" aria-expanded={accountOpen} aria-label="Account and settings" title={wide ? undefined : 'Account and settings'}>
               <Lens radius={wide ? 14 : 16} />
               {user.photo_url ? <img src={user.photo_url} alt="" className="vb-spine-avatar object-cover" /> : <span className="vb-spine-avatar">{initials}</span>}
               <span className="vb-spine-who" aria-hidden="true">

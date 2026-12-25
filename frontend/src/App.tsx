@@ -32,7 +32,9 @@ import { useUserFiles } from './hooks/useLocalStorage';
 import { useAuth } from './hooks/useAuth';
 import { useTheme } from './hooks/useTheme';
 import { PageType, FileItem } from './types';
-const ProfileMenu = lazy(() => import('./components/ProfileMenu'));
+const loadAccountMenu = () => import('./components/AccountMenu');
+const AccountMenu = lazy(loadAccountMenu);
+const AccountDialog = lazy(() => import('./components/AccountDialog'));
 import GlobalDropOverlay from './components/GlobalDropOverlay';
 import MobileBottomNav from './components/MobileBottomNav';
 import { Link, Routes, Route, useNavigate, useParams, useLocation } from 'react-router-dom';
@@ -220,6 +222,7 @@ function App() {
       void import('./components/TextDropPage');
       void import('./components/FilePreviewPage');
       void import('./components/PoliciesPage');
+      void loadAccountMenu();
     } : () => { void import('./components/LoginPage'); };
     const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
     if (w.requestIdleCallback) {
@@ -259,8 +262,10 @@ function App() {
   /** Set when Telegram is being linked again for uploads that wait on it: how many. */
   const [linkWaiting, setLinkWaiting] = useState<number | undefined>();
   const { theme, toggleTheme: baseToggleTheme } = useTheme();
-  // Add profileOpen state to App
   const [profileOpen, setProfileOpen] = useState(false);
+  /** The picture in the sidebar or top bar whose menu is open. */
+  const [accountAnchor, setAccountAnchor] = useState<HTMLButtonElement | null>(null);
+  const onAccount = useCallback((button: HTMLButtonElement) => setAccountAnchor((a) => (a ? null : button)), []);
   const [pendingDropFiles, setPendingDropFiles] = useState<File[] | null>(null);
 
   const [showNotifications, setShowNotifications] = useState(false);
@@ -411,7 +416,7 @@ function App() {
     navigate('/');
   });
   useEffect(() => onLeaveAccount(() => {
-    setPendingDropFiles(null); setSelectedFile(undefined); setProfileOpen(false); setLeaving(null); setShowLinkTelegram(false); setLinkWaiting(undefined); setNewFolderOpen(false);
+    setPendingDropFiles(null); setSelectedFile(undefined); setProfileOpen(false); setAccountAnchor(null); setLeaving(null); setShowLinkTelegram(false); setLinkWaiting(undefined); setNewFolderOpen(false);
   }), []);
 
   const handleLoginSuccess = () => setShowLoginModal(false);
@@ -746,7 +751,9 @@ function App() {
                   {user ? (
                     <button
                       type="button"
-                      onClick={() => setProfileOpen(true)}
+                      onClick={(e) => onAccount(e.currentTarget)}
+                      aria-haspopup="menu"
+                      aria-expanded={!!accountAnchor}
                       aria-label="Account"
                       className="w-10 h-10 rounded-xl overflow-hidden flex items-center justify-center bg-neutral-100 dark:bg-white/5 border border-neutral-200 dark:border-white/10"
                       title="Profile"
@@ -779,7 +786,8 @@ function App() {
                 user={user}
                 triggerLoginModal={triggerLoginModal}
                 toggleTheme={toggleTheme}
-                setProfileOpen={setProfileOpen}
+                onAccount={onAccount}
+                accountOpen={!!accountAnchor}
                 unreadNotificationsCount={unreadNotificationsCount}
                 onNotificationClick={() => setShowNotifications(true)}
                 activeFolder={currentPage === 'library' ? activeFolder : null}
@@ -838,13 +846,14 @@ function App() {
             </main>
 
             {user && <Suspense fallback={null}><TransferCenter key={user.id} /></Suspense>}
-            {profileOpen && (
-                <Suspense fallback={null}><ProfileMenu
-                  open={profileOpen}
+            {user && accountAnchor && <Suspense fallback={null}><AccountMenu anchor={accountAnchor} user={user} theme={theme} onToggleTheme={toggleTheme} onClose={() => setAccountAnchor(null)}
+              onOpen={() => setProfileOpen(true)} onShortcuts={() => setShortcutsOpen(true)} onSignOut={() => void handleSignOut()} /></Suspense>}
+            {user && profileOpen && (
+                <Suspense fallback={null}><AccountDialog
                   theme={theme}
                   onToggleTheme={toggleTheme}
                   onClose={() => setProfileOpen(false)}
-                  user={user ? {
+                  user={{
                     firstName: user.first_name || '',
                     lastName: user.last_name || '',
                     username: user.username || '',
@@ -852,18 +861,13 @@ function App() {
                     photoUrl: user.photo_url || '',
                     createdAt: user.created_at || '',
                     telegramLinked: user.telegram_linked,
-                  } : { firstName: '', lastName: '', username: '', email: '', photoUrl: '', createdAt: '' }}
-                  onSignOut={user ? handleSignOut : () => { }}
-                  onUnlinkTelegram={user ? async () => { await unlinkTelegram(); } : undefined}
-                  onLinkTelegram={user ? () => { setLinkWaiting(undefined); setShowLinkTelegram(true); } : undefined}
-                  onChangeName={user ? changeName : undefined}
-                  onRequestPasswordChange={user ? requestPasswordChange : undefined}
-                  stats={user ? (() => {
-                    const live = files.filter(isLive);
-                    const used = live.reduce((n, f) => n + (f.size || 0), 0);
-                    const secure = live.filter((f) => f.storage_mode === 'secure').reduce((n, f) => n + (f.size || 0), 0);
-                    return { usedBytes: used, secureBytes: secure, drops: live.length };
-                  })() : undefined}
+                  }}
+                  onSignOut={handleSignOut}
+                  onUnlinkTelegram={async () => { await unlinkTelegram(); }}
+                  onLinkTelegram={() => { setLinkWaiting(undefined); setShowLinkTelegram(true); }}
+                  onChangeName={changeName}
+                  onRequestPasswordChange={requestPasswordChange}
+                  files={files}
                 /></Suspense>
             )}
             </>)}
