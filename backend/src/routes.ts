@@ -919,6 +919,39 @@ async function readTempCopy(file: any): Promise<Buffer | null> {
   try { return await fs.readFile(file.temp_file_path); } catch { return null; }
 }
 
+/** Why a drop's bytes can't be read now, as the answer to send. */
+export class Unreadable extends Error { constructor(readonly status: number, message: string) { super(message); } }
+
+/** A whole drop in memory, wherever it is stored. The caller has checked its size and who asks. */
+export async function readDrop(file: any, role: Role, auth: ReturnType<typeof extractAuth>): Promise<Buffer> {
+  const tempCopy = await readTempCopy(file);
+  if (tempCopy) return tempCopy;
+  if ((file.tg_upload_status ?? 'done') !== 'done') throw new Unreadable(503, 'File is still being processed. Please try again in a moment.');
+  if (file.storage_mode === 'secure') {
+    const { session, channels } = await secureSource(file, role, auth);
+    if (!session || channels.length === 0) throw new Unreadable(401, 'Telegram session / channel required');
+    const client = await acquireClient(session);
+    try {
+      let lastErr: any = null;
+      for (const channelId of channels) {
+        try {
+          return await downloadFile(client, channelId, parseInt(file.telegram_message_id, 10));
+        } catch (err: any) {
+          lastErr = err;
+          console.warn(`[read] ${file.slug} failed attempting channel ${channelId}:`, err?.message || err);
+        }
+      }
+      throw lastErr || new Error('All download channel attempts failed');
+    } finally {
+      releaseClient(session);
+    }
+  }
+  if (!file.is_chunked) return downloadBotFileBuffer(file.telegram_file_id);
+  const chunks = await FileChunk.find({ file_slug: file.slug }).sort({ chunk_index: 1 });
+  if (file.part_transport !== 'mtproto') return downloadChunkedBotFileBuffer(chunks);
+  return downloadParts(await getBotClient(), botChannelId(), chunks.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })));
+}
+
 // ── Playable copies of videos the browser can't decode (HEVC from phones) ──────────────────
 // Same access as the drop itself (see sharing.ts).
 async function videoPreviewAccess(req: Request): Promise<{ ok: true; file: any; auth: any } | { ok: false; status: number; error: string }> {
@@ -1032,60 +1065,13 @@ router.get('/note-content/:slug', readWhole, async (req, res) => {
     if (!role) return denyAccess(res, auth, req.params.slug);
     if ((file.size || 0) > MAX_TEXT_READ_BYTES) return res.status(413).json({ error: 'File too large to show as text. Download it instead.' });
 
-    let buffer = Buffer.alloc(0);
-    const tempCopy = await readTempCopy(file);
-
-    if (tempCopy) {
-      buffer = tempCopy;
-    } else if ((file.tg_upload_status ?? 'done') !== 'done') {
-      return res.status(503).json({ error: 'File is still being processed. Please try again in a moment.' });
-    } else if (file.storage_mode === 'secure') {
-      const { session: noteSession, channels: candidateChannels } = await secureSource(file, role, auth);
-
-      if (!noteSession || candidateChannels.length === 0) {
-        return res.status(401).json({ error: 'Telegram session / channel required' });
-      }
-
-      const client = await acquireClient(noteSession);
-      try {
-        let bufferSuccess = false;
-        let lastErr: any = null;
-        for (const channelId of candidateChannels) {
-          try {
-            buffer = await downloadFile(
-              client,
-              channelId,
-              parseInt(file.telegram_message_id, 10)
-            );
-            bufferSuccess = true;
-            break;
-          } catch (err: any) {
-            lastErr = err;
-            console.warn(`[note-content] failed attempting channel ${channelId}:`, err?.message || err);
-          }
-        }
-        if (!bufferSuccess) {
-          throw lastErr || new Error('All download channel attempts failed');
-        }
-      } finally {
-        releaseClient(noteSession);
-      }
-    } else if (file.is_chunked && (file as any).part_transport === 'mtproto') {
-      const parts = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
-      buffer = await downloadParts(await getBotClient(), botChannelId(),
-        parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })));
-    } else if (file.is_chunked) {
-      const chunks = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
-      buffer = await downloadChunkedBotFileBuffer(chunks);
-    } else {
-      buffer = await downloadBotFileBuffer(file.telegram_file_id);
-    }
-
+    const buffer = await readDrop(file, role, auth);
     res.set('Content-Type', 'text/plain; charset=utf-8');
     protectBytes(res, 'text/plain');
     res.set('Cache-Control', 'private, max-age=604800, immutable'); // a drop's text never changes
     res.send(buffer.toString('utf-8'));
   } catch (err) {
+    if (err instanceof Unreadable) return res.status(err.status).json({ error: err.message });
     console.error('Note content error:', err);
     res.status(500).json({ error: 'Failed to fetch note content.' });
   }
@@ -1108,59 +1094,12 @@ router.get('/zip-list/:slug', readWhole, async (req, res) => {
       return res.status(400).json({ error: 'ZIP file too large for preview.' });
     }
 
-    let buffer = Buffer.alloc(0);
-    const tempCopy = await readTempCopy(file);
-
-    if (tempCopy) {
-      buffer = tempCopy;
-    } else if ((file.tg_upload_status ?? 'done') !== 'done') {
-      return res.status(503).json({ error: 'File is still being processed. Please try again in a moment.' });
-    } else if (file.storage_mode === 'secure') {
-      const { session: zipSession, channels: candidateChannels } = await secureSource(file, role, auth);
-
-      if (!zipSession || candidateChannels.length === 0) {
-        return res.status(401).json({ error: 'Telegram session / channel required' });
-      }
-
-      const client = await acquireClient(zipSession);
-      try {
-        let bufferSuccess = false;
-        let lastErr: any = null;
-        for (const channelId of candidateChannels) {
-          try {
-            buffer = await downloadFile(
-              client,
-              channelId,
-              parseInt(file.telegram_message_id, 10)
-            );
-            bufferSuccess = true;
-            break;
-          } catch (err: any) {
-            lastErr = err;
-            console.warn(`[zip-list] failed attempting channel ${channelId}:`, err?.message || err);
-          }
-        }
-        if (!bufferSuccess) {
-          throw lastErr || new Error('All download channel attempts failed');
-        }
-      } finally {
-        releaseClient(zipSession);
-      }
-    } else if (file.is_chunked && (file as any).part_transport === 'mtproto') {
-      const parts = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
-      buffer = await downloadParts(await getBotClient(), botChannelId(),
-        parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })));
-    } else if (file.is_chunked) {
-      const chunks = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
-      buffer = await downloadChunkedBotFileBuffer(chunks);
-    } else {
-      buffer = await downloadBotFileBuffer(file.telegram_file_id);
-    }
-
+    const buffer = await readDrop(file, role, auth);
     const zip = new AdmZip(buffer);
     const files = zip.getEntries().map((e: AdmZip.IZipEntry) => e.entryName);
     res.json({ files });
   } catch (err) {
+    if (err instanceof Unreadable) return res.status(err.status).json({ error: err.message });
     console.error('ZIP list error:', err);
     res.status(500).json({ error: 'Failed to extract ZIP file list.' });
   }
