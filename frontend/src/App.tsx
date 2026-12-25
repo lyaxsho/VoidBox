@@ -1,5 +1,5 @@
 import { Atmosphere } from './components/approved/atmosphere';
-import { useState, useCallback, useRef, useEffect, lazy, Suspense, type ComponentProps } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect, lazy, Suspense, type ComponentProps } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import Sidebar from './components/Sidebar';
 import Glass from './components/Glass';
@@ -53,6 +53,7 @@ import { syncTelegram } from './lib/telegramFiles';
 import RouteMetadata from './components/RouteMetadata';
 import { useFolders, createFolder, refreshFolders, getUploadFolder } from './lib/folders';
 import { folderErrorMessage, isLive } from './lib/folderCopy';
+import { knownTags } from './lib/tags';
 import { noteAddress } from './lib/listPlace';
 import { runAt } from './lib/runAt';
 import Modal from './components/Modal';
@@ -90,6 +91,7 @@ function PublicFilePreview({ theme, user, files, updateFile, refresh }: {
     if (hit === undefined) return Promise.reject(new Error('The selected folder no longer exists.'));
     return updateFile(s, { ...rest, folder_id: hit?.id ?? null });
   };
+  const known = useMemo(() => (ownedFile ? knownTags(files, !ownedFile.encrypted) : []), [files, !!ownedFile, ownedFile?.encrypted]); // eslint-disable-line react-hooks/exhaustive-deps
   const openFolder = (path: string) => { const hit = tree.resolvePath(path); navigate(hit ? `/library?folder=${encodeURIComponent(hit.id)}` : '/library'); };
   return (
     <Suspense fallback={<PreviewSkeleton />}>
@@ -103,6 +105,7 @@ function PublicFilePreview({ theme, user, files, updateFile, refresh }: {
       onRefresh={refresh}
       theme={theme}
       user={user}
+      knownTags={known}
     />
     </Suspense>
   );

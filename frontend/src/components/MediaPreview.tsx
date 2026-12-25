@@ -7,8 +7,10 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { FileItem } from '../types';
 import { Download, X, FileText } from './icons';
+import TagsEditor from './TagsEditor';
+import type { KnownTag } from '../lib/tags';
 import { PlayerMenu, SubtitleOverlay, codecLabel, usePlayerEngine } from './PlayerTracks';
-import { InfoList, NotesPanel, SectionTabs, SharingPanel, TagsEditor, panel, primaryBtn, secondaryBtn, useDismiss, type PreviewTab } from './PreviewChrome';
+import { InfoList, NotesPanel, SectionTabs, SharingPanel, panel, primaryBtn, secondaryBtn, useDismiss, type PreviewTab } from './PreviewChrome';
 
 /** V2-PreviewMedia board: big player, details column, tabs, media info and jump-to frames.
  *  The page header (back, star, share) comes from FilePreviewPage, shared with every file type. */
@@ -33,7 +35,8 @@ interface Props {
   saving: boolean;
   downloading: boolean;
   downloadProgress: number;
-  onTags: (tags: string[]) => void;
+  knownTags: KnownTag[];
+  onTags: (tags: string[]) => Promise<boolean>;
   onCopyLink: () => void;
   onShowQR: () => void;
   onDownload: () => void;
@@ -470,7 +473,7 @@ const MediaPreview: React.FC<Props> = (p) => {
             {ext}<span aria-hidden="true">·</span>{p.sizeText}<span aria-hidden="true">·</span>{p.addedText}
           </span>
           {file.notes && <p className="text-[15px] leading-[1.55] text-black/75 dark:text-white/75 whitespace-pre-wrap break-words">Your note: {file.notes}</p>}
-          {p.canEdit && <TagsEditor tags={tags} saving={p.saving} onTags={p.onTags} />}
+          {p.canEdit && <TagsEditor tags={tags} known={p.knownTags} saving={p.saving} onTags={p.onTags} />}
           <div className="flex gap-2.5 mt-1.5 min-w-0">
             <button type="button" onClick={() => { boxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); togglePlayer(); }}
               className={`${primaryBtn} max-sm:flex-1`}>

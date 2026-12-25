@@ -5,9 +5,11 @@ import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Download, Clock, Code, Eye, X, AlertTriangle, File as FileIcon, Lock, ExternalLink, RefreshCw } from './icons';
-import { InfoList, MoreMenu, NotesPanel, PreviewHeader, PreviewTitle, RenameField, SectionTabs, SharingPanel, TagsEditor, panel, primaryBtn, secondaryBtn, type PreviewTab } from './PreviewChrome';
+import { InfoList, MoreMenu, NotesPanel, PreviewHeader, PreviewTitle, RenameField, SectionTabs, SharingPanel, panel, primaryBtn, secondaryBtn, type PreviewTab } from './PreviewChrome';
 import { QRCodeSVG } from 'qrcode.react';
 import MediaPreview from './MediaPreview';
+import TagsEditor from './TagsEditor';
+import type { KnownTag } from '../lib/tags';
 import { FileItem, PageType } from '../types';
 import PreviewSkeleton from './PreviewSkeleton';
 import { AccessLine, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
@@ -161,9 +163,11 @@ interface FilePreviewPageProps {
   onOpenFolder?: (folder: string) => void;
   onUpdateFile?: (slug: string, patch: Partial<Pick<FileItem, 'folder' | 'tags' | 'starred' | 'name'>>) => Promise<void>;
   onRefresh?: () => void;
+  /** The tags in use already. */
+  knownTags?: KnownTag[];
 }
 
-const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, theme, user, folders = [], onOpenFolder, onUpdateFile, onRefresh }) => {
+const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, theme, user, folders = [], onOpenFolder, onUpdateFile, onRefresh, knownTags = [] }) => {
   const toast = useToast();
   const [editor, setEditor] = useState<'tags' | 'folder' | 'expiry' | null>(null);
   const [expiryChoice, setExpiryChoice] = useState<ExpiryPreset['value']>('none');
@@ -839,14 +843,17 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const shownName = !note ? fileName : noteContent !== null ? parseNote(fileName, noteContent.text).title : titleOf({ name: fileName, note: file.note });
   const isVideoLayout = Boolean(fileInfo?.mimetype?.startsWith('video/')) && !isChannelMismatch;
   const tags = file.tags ?? [];
-  async function saveDetails(update: () => Promise<void>) {
-    if (saving) return;
+  /** Whether it was saved; if not, the reason was shown. */
+  async function saveDetails(update: () => Promise<void>): Promise<boolean> {
+    if (saving) return false;
     setSaving(true);
     try {
       await update();
       setEditor(null);
+      return true;
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not save file details.');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -1163,10 +1170,11 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
             accessLine={accessLine}
             onShare={isOwner ? openShare : undefined}
             canEdit={canEdit}
+            knownTags={knownTags}
             saving={saving}
             downloading={downloading}
             downloadProgress={downloadProgress}
-            onTags={(next) => void saveDetails(() => onUpdateFile!(slug, { tags: next }))}
+            onTags={(next) => saveDetails(() => onUpdateFile!(slug, { tags: next }))}
             onCopyLink={copyLink}
             onShowQR={() => setShowQR(true)}
             onDownload={handleDownload}
@@ -1190,7 +1198,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 {note ? 'Note' : (fileName.split('.').pop() || 'file').toUpperCase()}<span aria-hidden="true">·</span>{sizeText}<span aria-hidden="true">·</span>{editedAt ? `Edited ${dayTimeIn(editedAt)}` : addedText}
               </span>
               {file.notes && <p className="text-[15px] leading-[1.55] text-black/75 dark:text-white/75 whitespace-pre-wrap break-words">Your note: {file.notes}</p>}
-              {canEdit && <TagsEditor tags={tags} saving={saving} onTags={(next) => void saveDetails(() => onUpdateFile!(slug, { tags: next }))} />}
+              {canEdit && <TagsEditor tags={tags} known={knownTags} saving={saving} onTags={(next) => saveDetails(() => onUpdateFile!(slug, { tags: next }))} />}
               <div className="flex gap-2.5 mt-1.5 min-w-0">
                 {isAudio && (
                   <button type="button" className={`${primaryBtn} max-sm:flex-1`} onClick={() => { const a = audioRef.current; if (!a) return; if (a.paused) void a.play().catch(() => {}); else a.pause(); }}>
