@@ -1,7 +1,7 @@
 // Run: node --test frontend/test/fileName.test.ts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extensionOf, nameProblem, tidyName, typeChange } from '../src/lib/fileName.ts';
+import { extensionOf, nameParts, nameProblem, tidyName, typeChange } from '../src/lib/fileName.ts';
 
 test('names that would break a path are refused', () => {
   assert.match(nameProblem('Report 1/2.pdf')!, /\/ or \\/);
@@ -23,4 +23,12 @@ test('type change: only when a type is changed or lost', () => {
   assert.deepEqual(typeChange('a.pdf', 'b'), { from: '.pdf', to: '' });
   assert.equal(typeChange('a.pdf', 'b.PDF'), null);
   assert.equal(typeChange('notes', 'notes.txt'), null);
+});
+test('long names keep their end and their type', () => {
+  assert.deepEqual(nameParts('WhatsApp Image 2026-12-22 at 10.42.17 AM (1).jpeg'), ['WhatsApp Image 2026-12-22 at 10.42.17 ', 'AM (1).jpeg']);
+  assert.notEqual(nameParts('IMG_20261222_001.jpg')[1], nameParts('IMG_20261222_002.jpg')[1]);
+  for (const n of ['a.pdf', 'Goa trip.jpg', '.env', 'IMG_20261222_001.JPG', 'no type at all here', 'v1.2 of a very long title. And more words after the dot', 'परीक्षा की तैयारी के नोट्स.pdf', '👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧.png']) assert.equal(nameParts(n).join(''), n);
+  assert.deepEqual(nameParts('Fort.jpg'), ['Fort.jpg', '']);
+  assert.equal(nameParts('IMG_20261222_001.JPG')[1], '22_001.JPG');
+  assert.ok(!nameParts('👨‍👩‍👧'.repeat(11) + '.png')[1].startsWith('\u200d'), 'never cut inside a letter');
 });

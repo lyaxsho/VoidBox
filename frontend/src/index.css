@@ -753,6 +753,11 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .vb-list-compact [data-drop-slug] { display: flex !important; padding-top: .45rem; padding-bottom: .45rem; }
 .vb-list-compact [data-drop-slug] > span:last-child { margin-left: auto; }
 
+/* A name shortened in the middle (MiddleName.tsx): its start gives way, its end stays. */
+.vb-mid { display: flex; min-width: 0; max-width: 100%; overflow: hidden; white-space: pre; }
+.vb-mid > :first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vb-mid > :last-child:not(:first-child) { flex: none; }
+
 /* The picture under the pointer leans toward it (lib/useCardTilt.ts). */
 .vb-lean { transition: transform .25s cubic-bezier(.22, 1, .36, 1); }
 

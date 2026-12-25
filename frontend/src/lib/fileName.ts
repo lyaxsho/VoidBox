@@ -22,3 +22,17 @@ export function typeChange(from: string, to: string): { from: string; to: string
   const a = extensionOf(from), b = extensionOf(to);
   return a && a !== b ? { from: a, to: b } : null;
 }
+
+type Segmenter = new () => { segment(s: string): Iterable<{ segment: string }> };
+/** Letters as people count them; older browsers count code points. */
+const letters = (s: string): string[] => {
+  const Segments = (Intl as unknown as { Segmenter?: Segmenter }).Segmenter;
+  return Segments ? Array.from(new Segments().segment(s), (x) => x.segment) : Array.from(s);
+};
+/** A long name in two parts for one line: the start, which may be shortened, and the end, which always shows (the
+ *  last six letters and the type), so "IMG_2026 (1).jpg" and "IMG_2026 (2).jpg" stay apart. */
+export function nameParts(name: string): [start: string, end: string] {
+  const type = /[^.](\.[a-z0-9]{1,10})$/i.exec(name)?.[1] ?? '';
+  const base = letters(type ? name.slice(0, -type.length) : name);
+  return base.length < 10 ? [name, ''] : [base.slice(0, -6).join(''), base.slice(-6).join('') + type];
+}
