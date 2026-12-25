@@ -1,7 +1,7 @@
 // JSON as lines, the CSV table, and finding words.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { insideText, jsonLines, lineLength, lineText, type JsonLines, type JsonMistake } from '../src/lib/jsonLines.ts';
+import { insideText, jsonLines, lineLength, lineText, openLines, type JsonLines, type JsonMistake } from '../src/lib/jsonLines.ts';
 import { countWords, findIn, firstOn, textLines } from '../src/lib/find.ts';
 import { arrange, asNumber, csvTable, nextSort } from '../src/lib/table.ts';
 
@@ -22,6 +22,8 @@ test('folding knows the closing line and what is inside', () => {
   const o = nice('{"a":[1,2,3],"b":{"c":1}}');
   assert.equal(lineText(o, 1), '  "a": ['); assert.equal(lineText(o, o.end[1]), '  ],'); assert.equal(insideText(o, 1), '3 items');
   assert.equal(insideText(o, 0), '2 keys'); assert.equal(insideText(o, o.end[1] + 1), '1 key');
+  assert.deepEqual([...Array.from(openLines(o, new Set([1])))], [0, 1, 5, 6, 7, 8, 9]);
+  assert.deepEqual([...Array.from(openLines(o, new Set([0, 1])))], [0, 9]);
 });
 test('a mistake is placed where it is, and everything JSON.parse refuses is refused', () => {
   const at = (t: string) => { const m = jsonLines(t) as JsonMistake; return [m.line, m.character]; };

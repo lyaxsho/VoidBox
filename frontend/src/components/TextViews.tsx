@@ -1,16 +1,14 @@
 /** Text and JSON files on their page: find, copy, and only the lines on screen drawn. */
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useFind } from './FindBox';
 import { ChevronDown, Code, Copy, FileText, type IconProps } from './icons';
 import LineView, { type LineViewHandle } from './LineView';
 import { copyText } from './ShareLinks';
 import { useToast } from './Toast';
-import { countWords, textLines } from '../lib/find';
-import { VALUE, insideText, jsonLines, lineLength, linePieces, lineText, type JsonLines, type JsonMistake } from '../lib/jsonLines';
+import { useFind } from './useFind';
+import { countWords, range, textLines } from '../lib/find';
+import { VALUE, insideText, jsonLines, lineLength, linePieces, lineText, openLines, type JsonLines, type JsonMistake } from '../lib/jsonLines';
 import { plural } from '../lib/plural';
 import './viewer.css';
-
-export const range = (n: number) => { const a = new Int32Array(n); for (let i = 0; i < n; i++) a[i] = i; return a; };
 
 /** The card every text viewer has: what it is, its tools, then the text. */
 export function ViewCard({ Icon, kind, count, tools, children }: { Icon: (p: IconProps) => ReactNode; kind: string; count: string; tools: ReactNode; children: ReactNode }) {
@@ -85,13 +83,6 @@ function RawJson({ text, part, mistake, tools }: { text: string; part?: boolean;
       <RawLines {...own} lines={lines} mistake={part ? undefined : mistake} />
     </ViewCard>
   );
-}
-/** What shows with some lines folded: a folded line keeps the line that closes it. */
-export function openLines(o: JsonLines, shut: Set<number>): ArrayLike<number> {
-  if (!shut.size) return range(o.count);
-  const out: number[] = [];
-  for (let i = 0; i < o.count; i++) { out.push(i); if (shut.has(i)) i = o.end[i] - 1; }
-  return out;
 }
 function NiceJson({ o, tools }: { o: JsonLines; tools: ReactNode }) {
   const [shut, setShut] = useState<Set<number>>(new Set());

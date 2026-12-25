@@ -24,3 +24,5 @@ export function countWords(text: string): number {
 }
 /** A line break at the very end closes the last line; it doesn't start another one. */
 export const textLines = (text: string) => (text ? text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n') : []);
+/** 0, 1, 2… */
+export const range = (n: number) => { const a = new Int32Array(n); for (let i = 0; i < n; i++) a[i] = i; return a; };

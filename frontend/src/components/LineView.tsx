@@ -79,7 +79,8 @@ export default function LineView({ lines, lengthOf, draw, className, label, hand
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
-  // Real heights once drawn. What is above the screen must not push the text away when it turns out higher or lower.
+  // Real heights once drawn, after every render: it stops by itself when they are known. What is above the screen must not push the text away when it turns out higher or lower.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;

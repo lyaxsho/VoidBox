@@ -72,7 +72,7 @@ function isCodeFile(fileInfo: any): boolean {
   return isCodeMimetype(fileInfo.mimetype);
 }
 
-const isJson = (info: any): boolean => getFileExt(info?.name) === 'json' || info?.mimetype === 'application/json';
+const isJson = (info?: { name?: string; mimetype?: string } | null): boolean => getFileExt(info?.name) === 'json' || info?.mimetype === 'application/json';
 
 const EXT_TO_PRISM_LANG: Record<string, string> = {
   md: 'markdown', markdown: 'markdown',
@@ -119,7 +119,7 @@ function withMime<T extends { name?: string; mimetype?: string } | null | undefi
 }
 
 /** Written in VoidBox. Other text files use the text card, which reads only the first 2 MB. */
-const isNote = (info: any, file: any): boolean => info?.mimetype === 'text/plain' && (file?.type === 'note' || info.type === 'note');
+const isNote = (info: { type?: string; mimetype?: string } | null | undefined, file: FileItem): boolean => info?.mimetype === 'text/plain' && (file.type === 'note' || info.type === 'note');
 
 /** Files up to this size are fetched whole into a blob (cached, instant re-open). */
 const BLOB_PREVIEW_MAX = 20 * 1024 * 1024;
@@ -709,7 +709,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     setOldNote(null); setNameOverride(null);
     setNoteContent({ text: saved.text, rev: saved.rev });
     const now = { name: saved.name, size: saved.size, edited_at: saved.edited_at, note_rev: saved.rev };
-    setFileInfo((info: any) => ({ ...info, ...now }));
+    setFileInfo((info: object) => ({ ...info, ...now }));
     patchFileInfo(slug, now);
     onRefresh?.();
   };

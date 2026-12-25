@@ -2,6 +2,8 @@
  * JSON as lines, one value on each, without building the values: numbers, repeated keys and their order stay
  * exactly as the file has them. Only positions in the text are kept, so a file with a million values is fine.
  */
+import { range } from './find.ts';
+
 export const VALUE = { string: 0, number: 1, word: 2, open: 3, close: 4, empty: 5 } as const;
 export interface JsonLines {
   text: string;
@@ -118,3 +120,10 @@ export const lineText = (o: JsonLines, i: number) => linePieces(o, i).map((p) =>
 export const lineLength = (o: JsonLines, i: number) => 2 * o.depth[i] + (o.keyFrom[i] < 0 ? 0 : o.keyTo[i] - o.keyFrom[i] + 2) + (o.kind[i] === VALUE.empty ? 2 : o.to[i] - o.from[i]) + (o.comma[i] ? 1 : 0);
 /** "3 keys", "1 item". */
 export const insideText = (o: JsonLines, i: number) => { const n = o.inside[i], key = o.text[o.from[i]] === '{'; return `${n.toLocaleString()} ${key ? (n === 1 ? 'key' : 'keys') : n === 1 ? 'item' : 'items'}`; };
+/** What shows with some lines folded: a folded line keeps the line that closes it. */
+export function openLines(o: JsonLines, shut: Set<number>): ArrayLike<number> {
+  if (!shut.size) return range(o.count);
+  const out: number[] = [];
+  for (let i = 0; i < o.count; i++) { out.push(i); if (shut.has(i)) i = o.end[i] - 1; }
+  return out;
+}
