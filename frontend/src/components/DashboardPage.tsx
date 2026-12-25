@@ -10,7 +10,8 @@ import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import type { FileItem, PageType } from '../types';
 import { FolderOpen, FileText, Zap, Upload, Plus, Lock } from './icons';
-import { useVault, withoutLocked } from '../lib/vault';
+import { requireVault, useVault, withoutLocked } from '../lib/vault';
+import { useToast } from './Toast';
 import { dropSize, fileKind, formatSize, relativeTime } from './DropsList';
 import { TiltCard } from './physics/TiltCard';
 import DashboardSearch from './DashboardSearch';
@@ -68,8 +69,11 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
   const stars = useFolderStars(userId, tree.folders, tree.loaded);
   const pinned = useMemo(() => new Set(stars.starred), [stars.starred]);
   const [hoverFolder, setHoverFolder] = React.useState<string | null>(null);
-  const live = useMemo(() => files.filter(isLive), [files]);
+  const all = useMemo(() => files.filter(isLive), [files]);
   const { status: vaultStatus } = useVault();
+  // Numbers and rows alike leave locked files out; the line under the numbers says so.
+  const live = useMemo(() => withoutLocked(all, tree.byId, vaultStatus), [all, tree.byId, vaultStatus]);
+  const toast = useToast();
   const stats = useMemo(() => {
     const now = Date.now();
     const created = (f: FileItem) => new Date(f.created_at || f.uploadedAt || 0).getTime();
@@ -89,7 +93,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
       .map((f) => { const t = totals(f.id); return { id: f.id, name: f.name, folders: f.subfolders, count: t.drops, encrypted: f.encrypted, pinned: pinned.has(f.id), color: f.color, icon: f.icon }; })
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.count - a.count)
       .slice(0, 3);
-    const recent = [...withoutLocked(live, tree.byId, vaultStatus)].sort((a, b) => created(b) - created(a)).slice(0, 4);
+    const recent = [...live].sort((a, b) => created(b) - created(a)).slice(0, 4);
     return {
       drops: live.length,
       notes: live.filter((f) => f.type === 'note').length,
@@ -102,7 +106,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
       topFolders,
       recent,
     };
-  }, [live, tree, pinned, vaultStatus]);
+  }, [live, tree, pinned]);
 
   const maxDay = Math.max(1, ...stats.days.map((d) => d.bytes));
   const C = 2 * Math.PI * 68;
@@ -164,6 +168,8 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
             </motion.div>
           ))}
         </motion.section>
+        {live.length < all.length && <p className="-mt-3 flex items-center gap-2 text-[13px] text-black/60 dark:text-white/60"><Lock size={14} aria-hidden="true" />Locked folders aren’t counted.
+          <button type="button" onClick={() => void requireVault().catch((e) => toast.error(e.message))} className="vb-hit-y text-[#5d52c4] underline underline-offset-4 dark:text-[#cfc9ff]">Unlock</button></p>}
 
         <ContinueWatching onOpenFile={onOpenFile} />
 
@@ -217,7 +223,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
         </section>
 
         {stats.topFolders.length > 0 && <section className="flex flex-col gap-3.5">
-          <div className="flex items-baseline"><h2 className="font-serif font-normal text-[26px]">Folders</h2><button type="button" onClick={() => onPageChange('library')} className="ml-auto text-[14px] text-black/55 dark:text-white/55 hover:text-black dark:hover:text-white">Open My Drops</button></div>
+          <div className="flex items-baseline"><h2 className="font-serif font-normal text-[26px]">Folders</h2><button type="button" onClick={() => onPageChange('library')} className="vb-hit-y ml-auto text-[14px] text-black/55 dark:text-white/55 hover:text-black dark:hover:text-white">Open My Drops</button></div>
           <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
             {stats.topFolders.map((f) => (
               <div key={f.id} className="relative isolate h-[118px] overflow-hidden rounded-[22px]" onMouseEnter={() => setHoverFolder(f.id)} onMouseLeave={() => setHoverFolder(null)} onFocus={() => setHoverFolder(f.id)} onBlur={() => setHoverFolder(null)}>

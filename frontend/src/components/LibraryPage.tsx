@@ -359,7 +359,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
           </span>
         </span>
         {canUpdate && !file.shared_with_me && <button type="button" aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred}
-          className="flex size-10 lg:size-8 shrink-0 items-center justify-center rounded-[10px] text-black/60 hover:bg-black/[0.05] dark:text-white/65 dark:hover:bg-white/[0.07]"
+          className="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-black/60 hover:bg-black/[0.05] dark:text-white/65 dark:hover:bg-white/[0.07]"
           onClick={event => { event.stopPropagation(); actions.star(file); }}>
           <Star size={16} className={file.starred ? 'fill-current text-[#a198d5] dark:text-[#e2deff]' : ''} />
         </button>}
@@ -367,7 +367,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
           <button type="button" aria-label={`More actions for ${file.name}`} aria-haspopup="menu" aria-expanded={menuOpen}
             onClick={(e) => { e.stopPropagation(); actions.toggleMenu(slug, e.currentTarget); }}
             onDoubleClick={(e) => e.stopPropagation()}
-            className="w-10 h-10 lg:w-8 lg:h-8 -mr-1.5 rounded-[10px] flex items-center justify-center text-black/52 dark:text-white/52 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07] tracking-[1px] text-[13px]"><MoreHorizontal size={17} /></button>
+            className="w-10 h-10 -mr-1.5 rounded-[10px] flex items-center justify-center text-black/52 dark:text-white/52 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07] tracking-[1px] text-[13px]"><MoreHorizontal size={17} /></button>
           {menuAnchor && <DropActionsPopup anchor={menuAnchor} close={actions.closeMenu}>
             {([
               ['Quick preview', Eye, () => actions.peek(file)],
@@ -433,7 +433,7 @@ function SortMenu({ sortKey, sortDir, onChoose }: { sortKey: SortKey; sortDir: '
       <button ref={buttonRef} type="button" id="vb-sort-button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
         aria-controls={open ? 'vb-sort-menu' : undefined} aria-label={`Sort by ${sortLabels[sortKey]}, ${sortDir === 'asc' ? 'ascending' : 'descending'}`}
         onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); } }}
-        className="h-[38px] px-[15px] rounded-full border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] flex items-center gap-2 text-black/75 dark:text-white/75">
+        className="h-10 px-[15px] rounded-full border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] flex items-center gap-2 text-black/75 dark:text-white/75">
         {sortLabels[sortKey]}
         {sortDir === 'asc' ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
       </button>
@@ -718,6 +718,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const folderName = (id: string | null) => (id ? tree.byId.get(id)?.name ?? 'folder' : 'My Drops');
   /** Move drops and folders into `target` (null = My Drops). Throws with a readable message. */
   const moveItems = async (slugs: string[], folderIds: string[], target: string | null) => {
+    // Dragging a locked folder.
+    if (getVault().status !== 'open' && folderIds.some(id => tree.byId.get(id)?.encrypted) && !await requireVault()) return;
     if (!onUpdateFile) return;
     const moving = files.filter(file => slugs.includes(file.slug || file.id) && (file.folder_id ?? null) !== target);
     const movingFolders = folderIds.filter(id => (tree.byId.get(id)?.parent_id ?? null) !== target && id !== target);
@@ -780,12 +782,18 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     }
     return { title, subtitle, currentId, disabledIds };
   };
+  /** Rename and Move show or change what is behind the lock, so a locked folder asks for the passphrase first. */
+  const lockedAmong = (ids: Iterable<string>) => getVault().status !== 'open' && [...ids].some(id => tree.byId.get(id)?.encrypted);
+  const unlockFirst = (ids: Iterable<string>, then: () => void) => {
+    if (!lockedAmong(ids)) return then();
+    void requireVault().then(ok => { if (ok) then(); }, e => toast.error(e.message));
+  };
   /** Folder ⋯ menu: Open, Rename, Move, Download as ZIP, Star, then Delete in red (mockup section 4). */
   const folderMenuItems = (node: FolderNode) => ([
     ['Open', FolderOpen, () => onOpenFolder(node.id), 'Enter'],
     ...(!node.encrypted ? [] : vault.status === 'open' ? [['Lock encrypted folders', Lock, () => void engine().then(e => e.lock())]] : [['Unlock', KeyRound, () => void requireVault().catch(e => toast.error(e.message))]]),
-    ['Rename', Pencil, () => setRenamingFolder(node.id), 'F2'],
-    ['Move to…', FolderMove, () => setMoving({ slugs: [], folders: [node.id] })],
+    ['Rename', Pencil, () => unlockFirst([node.id], () => setRenamingFolder(node.id)), lockedAmong([node.id]) ? 'Unlock first' : 'F2'],
+    ['Move to…', FolderMove, () => unlockFirst([node.id], () => setMoving({ slugs: [], folders: [node.id] })), ...(lockedAmong([node.id]) ? ['Unlock first'] : [])],
     ...(node.encrypted ? [] : [['Download as ZIP', Download, () => downloadFolderZip(node.id)]]),
     [stars.isStarred(node.id) ? 'Remove star' : 'Star', Star, () => stars.toggle(node.id)],
     ['Colour and icon…', Palette, () => setLookFolder(node.id)],
@@ -1313,7 +1321,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
             <input ref={searchInputRef} type="text" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} aria-label="Search drops" placeholder="Search drops"
               className="flex-1 min-w-0 bg-transparent border-0 text-[14px] text-black dark:text-white placeholder-black/45 dark:placeholder-white/45" />
             {searchInput ? (
-              <IconAction type="button" onClick={() => setSearchInput('')} aria-label="Clear search" className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"><X size={14} /></IconAction>
+              <IconAction type="button" onClick={() => setSearchInput('')} aria-label="Clear search" className="vb-hit w-8 h-8 rounded-full flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"><X size={14} /></IconAction>
             ) : (
               <kbd className="text-[11px] font-sans border border-black/14 dark:border-white/14 rounded-md px-1.5 mr-1">/</kbd>
             )}
@@ -1361,7 +1369,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
             { id: 'starred', label: 'Starred' }, { id: 'shared', label: 'Shared with me' }, { id: 'expiring', label: 'Expiring' },
           ] as const).map((tab) => (
             <button key={tab.id} type="button" aria-pressed={filter === tab.id} onClick={() => setFilter(tab.id)}
-              className={`h-10 lg:h-[38px] shrink-0 px-[15px] rounded-full border text-[13.5px] whitespace-nowrap transition-colors ${filter === tab.id
+              className={`h-10 shrink-0 px-[15px] rounded-full border text-[13.5px] whitespace-nowrap transition-colors ${filter === tab.id
                 ? 'border-[#cfc9ff]/50 bg-gradient-to-b from-[#cfc9ff]/[0.22] to-[#cfc9ff]/[0.06] text-black dark:text-white'
                 : 'border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] text-black/75 dark:text-white/75 hover:text-black dark:hover:text-white'}`}>
               {tab.label}
@@ -1397,7 +1405,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                 return <>
                   {(selectedSlugs.size > 0 || selectedFolders.size > 1) && <button type="button" className={btn} onClick={downloadSelected} aria-label="Download" title="Download"><Download size={16} /><span className={label}>Download</span></button>}
                   {one && !one.shared_with_me && <button type="button" className={btn} onClick={() => openShareDialog({ slug: one.slug || one.id, name: one.name, storage_mode: one.storage_mode })} aria-label="Share" title="Share"><UserPlus size={16} /><span className={label}>Share</span></button>}
-                  {(selectedSlugs.size > 0 || selectedFolders.size > 0) && onUpdateFile && <button type="button" className={btn} onClick={() => setMoving({ slugs: [...selectedSlugs], folders: [...selectedFolders] })} aria-label="Move to folder" title="Move to folder"><FolderOpen size={16} /><span className={label}>Move</span></button>}
+                  {(selectedSlugs.size > 0 || selectedFolders.size > 0) && onUpdateFile && <button type="button" className={btn} onClick={() => unlockFirst(selectedFolders, () => setMoving({ slugs: [...selectedSlugs], folders: [...selectedFolders] }))} aria-label="Move to folder" title="Move to folder"><FolderOpen size={16} /><span className={label}>Move</span></button>}
                   {selectedSlugs.size > 0 && onUpdateFile && <button type="button" className={btn} onClick={starSelected} aria-label="Star" title="Star"><Star size={16} /><span className={label}>Star</span></button>}
                   {one && onUpdateFile && !one.shared_with_me && <button type="button" className={btn} onClick={() => setRenamingFile(one)} aria-label="Rename (F2)" title="Rename (F2)"><Pencil size={16} /><span className={label}>Rename</span></button>}
                   {selectedSlugs.size > 0 && <button type="button" disabled={bulkDeleting} className={`${btn} text-danger hover:!bg-red-500/15`} onClick={() => void handleBulkDelete()} aria-label="Move to Trash (Delete)" title="Move to Trash (Delete)"><Trash2 size={16} /><span className={label}>Trash</span></button>}
@@ -1467,7 +1475,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                     <button type="button" data-drop-handle="" aria-pressed={selectedFolders.has(id)} onClick={event => {
                       if (event.ctrlKey || event.metaKey || selectMode) toggleFolderSelected(id); else onOpenFolder(id);
                     }} onFocus={() => setPreviewFolder(id)} onBlur={() => setPreviewFolder(null)}
-                      onKeyDown={event => { if (event.key === 'F2') { event.preventDefault(); setRenamingFolder(id); } else if (event.key === 'Delete') { event.preventDefault(); void deleteFolders([id]); } }}
+                      onKeyDown={event => { if (event.key === 'F2') { event.preventDefault(); unlockFirst([id], () => setRenamingFolder(id)); } else if (event.key === 'Delete') { event.preventDefault(); void deleteFolders([id]); } }}
                       className={`vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-end sm:justify-center gap-0.5 sm:gap-1 rounded-2xl border bg-black/[0.025] pb-3 pl-3 pr-3 pt-[76px] sm:pb-0 sm:pl-40 sm:pr-4 sm:pt-8 text-left transition-colors hover:bg-black/[0.05] dark:bg-white/[0.025] dark:hover:bg-white/[0.06] ${selectedFolders.has(id) ? 'border-[#cfc9ff] ring-1 ring-[#cfc9ff]/40' : 'border-black/10 dark:border-white/10'}`}>
                       <strong title={name} className="max-w-full line-clamp-2 [overflow-wrap:anywhere] text-[13.5px] sm:text-sm font-medium leading-[1.35]">{name}</strong>
                       <span className="text-[11.5px] sm:text-xs text-neutral-600 dark:text-neutral-400">{node.encrypted && <><Lock size={12} aria-hidden="true" className="mr-1 inline-block align-[-1px]" />{vault.status === 'open' ? 'Unlocked' : 'Locked'} · </>}{folderCount(tree.folders, node)}</span>
@@ -1480,12 +1488,12 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                         {selectedFolders.has(id) && <Check size={15} />}
                       </button>}
                       <button type="button" aria-label={starred ? `Unstar folder ${name}` : `Star folder ${name}`} aria-pressed={starred}
-                        className="hidden sm:grid size-8 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+                        className="hidden sm:grid size-10 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
                         onClick={() => stars.toggle(id)}>
                         <Star size={16} className={starred ? 'fill-current text-[#a198d5] dark:text-[#e2deff]' : ''} />
                       </button>
                       <button type="button" aria-label={`More actions for folder ${name}`} aria-haspopup="menu" aria-expanded={menuFor === folderMenu}
-                        className="grid size-8 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+                        className="grid size-10 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
                         onClick={event => toggleMenu(folderMenu, event.currentTarget)}><MoreHorizontal size={17} /></button>
                       {actionMenu?.key === folderMenu && <DropActionsPopup anchor={actionMenu.anchor} close={() => setActionMenu(null)}>
                         {folderMenuItems(node).map(([label, Glyph, run, kbd, danger]) => (

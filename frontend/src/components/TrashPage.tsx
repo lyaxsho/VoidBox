@@ -14,7 +14,7 @@ import { VaultRows, useRenderBatches } from './VaultSurfaces';
 import { folderHex, refreshFolders } from '../lib/folders';
 import { daysLeft, getTrash, purgeTrash, restoreTrash, type TrashList, type TrashPick, type TrashedFile, type TrashedFolder } from '../lib/trash';
 import { useMasonry } from '../lib/useMasonry';
-import { useVaultRows } from '../lib/vault';
+import { requireVault, useVault, useVaultRows } from '../lib/vault';
 
 const NONE: TrashedFile[] = [];
 const SORTS = { recent: 'Recently deleted', ending: 'Fewest days left', name: 'Name', size: 'Largest' } as const;
@@ -67,6 +67,7 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
   const load = useCallback(() => getTrash().then(d => { setData(d); setError(''); }, e => setError(e instanceof Error ? e.message : 'Could not load Trash')), []);
   useEffect(() => { void load(); }, [load]);
 
+  const vault = useVault();
   const files = useVaultRows(data?.files ?? NONE) as TrashedFile[];
   const { shownFiles, shownFolders } = useMemo(() => {
     const q = query.trim().toLowerCase(), by = compare(sort);
@@ -161,7 +162,7 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
 
   const sorter = (
     <button type="button" aria-haspopup="menu" aria-expanded={!!sortMenu} aria-label={`Sort: ${SORTS[sort]}`} onClick={e => setSortMenu(sortMenu ? null : e.currentTarget)}
-      className="flex h-[38px] items-center gap-2 rounded-full border border-black/10 bg-black/[0.02] px-[15px] text-[13.5px] text-black/75 dark:border-white/10 dark:bg-white/[0.02] dark:text-white/75">
+      className="flex h-10 items-center gap-2 rounded-full border border-black/10 bg-black/[0.02] px-[15px] text-[13.5px] text-black/75 dark:border-white/10 dark:bg-white/[0.02] dark:text-white/75">
       {SORTS[sort]}<ChevronDown size={13} />
     </button>
   );
@@ -189,7 +190,7 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
             <Search size={17} />
             <input ref={searchRef} value={query} onChange={e => setQuery(e.target.value)} aria-label="Search Trash" placeholder="Search Trash"
               className="min-w-0 flex-1 border-0 bg-transparent text-[14px] text-black placeholder-black/45 dark:text-white dark:placeholder-white/45" />
-            {query ? <button type="button" onClick={() => setQuery('')} aria-label="Clear search" className="grid size-8 place-items-center rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"><X size={14} /></button>
+            {query ? <button type="button" onClick={() => setQuery('')} aria-label="Clear search" className="vb-hit grid size-8 place-items-center rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"><X size={14} /></button>
               : <kbd className="mr-1 rounded-md border border-black/14 px-1.5 font-sans text-[11px] dark:border-white/14">/</kbd>}
           </label>
           <button type="button" onClick={() => { setAskError(''); setAsking('all'); }} className="h-[46px] shrink-0 rounded-full border border-[#d92d20]/40 px-5 text-[13.5px] font-medium text-danger hover:bg-red-500/10 dark:border-[#f04438]/40">Empty Trash</button>
@@ -208,6 +209,9 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
         </div>
       )}
       {data && !empty && !order.length && <p role="status" className="py-12 text-center text-[14px] text-black/60 dark:text-white/60">Nothing in Trash matches “{query.trim()}”.</p>}
+
+      {vault.status === 'locked' && files.some(f => f.encrypted) && <p className="mb-5 flex items-center gap-2 text-[13px] text-black/60 dark:text-white/60"><Lock size={14} aria-hidden="true" />Names show after you unlock.
+        <button type="button" onClick={() => void requireVault().catch(e => toast.error(e.message))} className="vb-hit-y text-[#5d52c4] underline underline-offset-4 dark:text-[#cfc9ff]">Unlock</button></p>}
 
       {shownFolders.length > 0 && (
         <section aria-labelledby="trash-folders" className="mb-7">
