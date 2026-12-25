@@ -1,6 +1,6 @@
 import NewFolderDialog from './NewFolderDialog';
 import { MediaBadges, DropWatchBar } from './MediaBits';
-import { useViewMode, isGridMode, useStarredOnTop } from '../lib/viewMode';
+import { useViewMode, isGridMode, useStarredOnTop, type ViewMode } from '../lib/viewMode';
 import FolderLookDialog, { FolderBadge } from './FolderLookDialog';
 import { DropsSkeleton } from './Skeletons';
 import ViewsMenu, { type ViewsPick } from './ViewsMenu';
@@ -128,7 +128,7 @@ function useImageSrcState(file: FileItem, kind: string, enabled = true): { src?:
   return state;
 }
 
-export const TileArt: React.FC<{ file: FileItem; kind: TileKind }> = ({ file, kind }) => {
+export const TileArt: React.FC<{ file: FileItem; kind: TileKind; /** Room for more details on a video. */ extra?: boolean }> = ({ file, kind, extra }) => {
   const posterAnchor = useRef<HTMLDivElement>(null);
   // One visibility check per tile: image bytes, video posters and PDF/text thumbnails are fetched only
   // once the tile is within 200px of the screen (stored /thumb images are <img loading="lazy">).
@@ -143,7 +143,6 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind }> = ({ file, ki
   // Video posters and PDF/text thumbnails are made on demand: the placeholder shimmers until that settles.
   const [artSettled, setArtSettled] = useState(false);
   const [painted, setPainted] = useState<string>();
-  const tileExtra = useViewMode()[0] === 'xl';
   const [poster, setPoster] = useState<{ slug: string; url: string }>();
   const [failed, setFailed] = useState<string>();
   const slug = file.slug || file.id;
@@ -187,7 +186,7 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind }> = ({ file, ki
         {painted !== visibleImage && <ArtPlaceholder file={file} waiting />}
         <div className="vb-lean absolute inset-0 z-0">{thumbnail}</div>
         {kind === 'video' && painted === visibleImage && <PlayBadge />}
-        {kind === 'video' && <><MediaBadges file={file} extra={tileExtra} /><DropWatchBar file={file} /></>}
+        {kind === 'video' && <><MediaBadges file={file} extra={extra} /><DropWatchBar file={file} /></>}
         {!(kind === 'video' && file.media?.w) && painted === visibleImage && <span className="pointer-events-none absolute bottom-2 left-2 z-[3]">{paper}</span>}
       </>
     );
@@ -198,7 +197,7 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind }> = ({ file, ki
   return (
     <div ref={posterAnchor} className="absolute inset-0 flex items-center justify-center gap-3 px-3">
       {pictured ? <ArtPlaceholder file={file} waiting={artPending} /> : paper}
-      {kind === 'video' && <><MediaBadges file={file} extra={tileExtra} /><DropWatchBar file={file} /></>}
+      {kind === 'video' && <><MediaBadges file={file} extra={extra} /><DropWatchBar file={file} /></>}
       {kind === 'note' && <span className="min-w-0 max-w-[65%] line-clamp-2 text-left text-xs text-black/60 dark:text-white/60">
         {file.content || file.notes || 'Open to read this note.'}
       </span>}
@@ -281,8 +280,7 @@ interface DropTileProps {
   /** Set only on the tile whose ⋯ menu is open. */
   menuAnchor: HTMLButtonElement | null;
   lift: boolean;
-  /** Small icons: the star waits in the ⋯ menu, as on a phone, so the size and date fit. */
-  compact: boolean;
+  view: ViewMode;
   canUpdate: boolean;
   /** Changes once a minute so "5 min ago" and expiry badges stay current. */
   minute: number;
@@ -290,13 +288,15 @@ interface DropTileProps {
 }
 
 /** One grid tile. Memoized: starring, selecting or opening a menu re-renders only the tiles involved. */
-const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, menuAnchor, lift, compact, canUpdate, actions }: DropTileProps) {
+const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, menuAnchor, lift, view, canUpdate, actions }: DropTileProps) {
   const slug = file.slug || file.id;
   const expiry = getExpiryInfo(file.expiry_at);
   const kind = tileKind(file);
   const when = relTime(file.created_at || file.uploadedAt), name = file.name || (file.type === 'note' ? 'Untitled note' : '');
   const menuOpen = !!menuAnchor;
   const canStar = canUpdate && !file.shared_with_me;
+  /** Small icons: the star waits in the ⋯ menu, as on a phone, so the size and date fit. */
+  const compact = view === 'sm' || view === 'md';
   return (
     <div
       data-drop-slug={slug} data-drop-name={file.name}
@@ -312,7 +312,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
     >
       <div data-art="" className="relative aspect-[4/3] flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]">
         <CardPixels />
-        <TileArt file={file} kind={kind} />
+        <TileArt file={file} kind={kind} extra={view === 'xl'} />
         {file.tg_missing ? (
           <span title="Its message was deleted in Telegram, so the file can't be opened" className="absolute left-2.5 top-2.5 z-[3] flex items-center gap-1 text-[11.5px] px-2 py-0.5 rounded-full bg-black/70 text-white border border-white/15"><AlertTriangle size={11} />Deleted in Telegram</span>
         ) : expiry && (
@@ -577,7 +577,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     setActionMenu(current => current?.key === key ? null : { key, anchor });
   };
   // Windows-style View menu (lib/viewMode.ts): icon sizes are the grid, List/Details the rows.
-  const [view, setView] = useViewMode();
+  const [view, setView] = useViewMode('drops');
   const viewMode: 'grid' | 'list' = isGridMode(view) ? 'grid' : 'list';
   const [selectedSlugs, setSelectedSlugs] = useState<Set<string>>(new Set());
   const [selectedFolders, setSelectedFolders] = useState<Set<string>>(new Set());
@@ -1178,7 +1178,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     const slug = file.slug || file.id;
     return <DropTile key={slug} file={file} isSelected={selectedSlugs.has(slug)} isPeek={peekSlug === slug} selectMode={selectMode}
       menuAnchor={actionMenu?.key === slug ? actionMenu.anchor : null} lift={!reducedMotion}
-      compact={view === 'sm' || view === 'md'} canUpdate={!!onUpdateFile} minute={minute} actions={tileActions} />;
+      view={view} canUpdate={!!onUpdateFile} minute={minute} actions={tileActions} />;
   };
 
   // Quick Look: centered dialog over a blurred page; the grid never changes shape.

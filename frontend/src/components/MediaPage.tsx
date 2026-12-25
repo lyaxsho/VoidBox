@@ -84,7 +84,7 @@ export default function MediaPage({ files, loading, error, onVisit, onRetry, onO
   useEffect(onVisit, []); // eslint-disable-line react-hooks/exhaustive-deps
   const place = useListPlace<Kind>('media', !loading);
   const [kind, setKind] = useState<Kind>(place.back?.state ?? 'all');
-  const [view, setView] = useViewMode();
+  const [view, setView] = useViewMode('media');
   /** The photos as they were when the viewer opened: a refresh meanwhile doesn't change the one on screen. */
   const [lightbox, setLightbox] = useState<{ photos: FileItem[]; start: number } | null>(null);
   const items = useMemo(() => mediaFiles(files, kind), [files, kind]);

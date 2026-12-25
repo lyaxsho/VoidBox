@@ -1,6 +1,6 @@
 // Windows File Explorer style "View" choice (Phase 4): Extra large / Large / Medium / Small icons,
-// List, Details. Shared by My Drops and Media, remembered in localStorage.
-import { useSyncExternalStore } from 'react';
+// List, Details. My Drops and Media each remember their own, in localStorage.
+import { useCallback, useSyncExternalStore } from 'react';
 
 export type ViewMode = 'xl' | 'lg' | 'md' | 'sm' | 'list' | 'details';
 export const VIEW_MODES: { id: ViewMode; label: string }[] = [
@@ -11,21 +11,24 @@ export const VIEW_MODES: { id: ViewMode; label: string }[] = [
   { id: 'list', label: 'List' },
   { id: 'details', label: 'Details' },
 ];
-const KEY = 'vb-view-mode';
-const read = (): ViewMode => {
-  try { const v = localStorage.getItem(KEY) as ViewMode; if (VIEW_MODES.some((m) => m.id === v)) return v; } catch { /* private mode */ }
+type Page = 'drops' | 'media';
+/** My Drops keeps the name both pages used to share, so nobody's choice there is lost. */
+const KEY: Record<Page, string> = { drops: 'vb-view-mode', media: 'vb-view-media' };
+const read = (page: Page): ViewMode => {
+  try { const v = localStorage.getItem(KEY[page]) as ViewMode; if (VIEW_MODES.some((m) => m.id === v)) return v; } catch { /* private mode */ }
   return 'lg';
 };
-let mode: ViewMode = read();
+const mode: Record<Page, ViewMode> = { drops: read('drops'), media: read('media') };
+export const viewModeOf = (page: Page) => mode[page];
 const subs = new Set<() => void>();
-export function setViewMode(m: ViewMode) {
-  mode = m;
-  try { localStorage.setItem(KEY, m); } catch { /* ignore */ }
+export function setViewMode(page: Page, m: ViewMode) {
+  mode[page] = m;
+  try { localStorage.setItem(KEY[page], m); } catch { /* ignore */ }
   subs.forEach((f) => f());
 }
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
-export function useViewMode(): [ViewMode, (m: ViewMode) => void] {
-  return [useSyncExternalStore(subscribe, () => mode, () => mode), setViewMode];
+export function useViewMode(page: Page): [ViewMode, (m: ViewMode) => void] {
+  return [useSyncExternalStore(subscribe, () => mode[page], () => mode[page]), useCallback((m: ViewMode) => setViewMode(page, m), [page])];
 }
 /** Icon views are grids; list + details are rows. */
 export const isGridMode = (m: ViewMode) => m === 'xl' || m === 'lg' || m === 'md' || m === 'sm';
