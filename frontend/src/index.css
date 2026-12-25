@@ -844,7 +844,6 @@ html.vb-picking .vb-above-bar { bottom: calc(env(safe-area-inset-bottom) + 150px
 }
 /* Cards off the screen cost nothing to draw. The height is a first guess; the browser remembers the real one. */
 .vb-card { content-visibility: auto; contain-intrinsic-height: auto 240px; }
-.vb-media-tile { content-visibility: auto; }
 /* A photo or video in Media (MediaPage.tsx): tick, ⋯ and details show under the pointer or the keyboard, not on touch. */
 .vb-media-tile.on { box-shadow: 0 0 0 3px #a89de9; } .dark .vb-media-tile.on { box-shadow: 0 0 0 3px #cfc9ff; }
 .vb-media-tile.on img { opacity: .82; }
@@ -858,6 +857,11 @@ html.vb-picking .vb-above-bar { bottom: calc(env(safe-area-inset-bottom) + 150px
   .vb-media-tile:is(:hover, :focus-within) .vb-tile-chip { display: none; }
   .vb-media-tile:is(:hover, :focus-within) .vb-tile-more, .vb-tile-more[aria-expanded=true] { opacity: 1; }
 }
+/* At rest a tile's tick and ⋯ stay in the page for the keyboard and screen readers, but cost nothing to scroll: clear colours
+   instead of opacity, no icon and no tap area. Hundreds of them made Media stutter on a slow device. */
+html:not(.vb-picking) .vb-media-tile:not(:hover, :focus-within, .on) > .vb-hit:not([aria-expanded=true]) { opacity: 1; border-color: transparent; background: none; box-shadow: none; }
+html:not(.vb-picking) .vb-media-tile:not(:hover, :focus-within, .on) > .vb-hit:not([aria-expanded=true])::after { content: none; }
+html:not(.vb-picking) .vb-media-tile:not(:hover, :focus-within, .on) > .vb-hit:not([aria-expanded=true]) > svg { display: none; }
 .vb-month-pick { height: 40px; margin: -4px 0; padding: 0 8px; border-radius: 10px; font-size: 13px; font-weight: 500; color: #5d52c4; } .dark .vb-month-pick { color: #cfc9ff; }
 .vb-month-pick:hover { background: rgba(111, 100, 214, .13); } .dark .vb-month-pick:hover { background: rgba(207, 201, 255, .14); }
 @media (prefers-reduced-motion: no-preference) {
