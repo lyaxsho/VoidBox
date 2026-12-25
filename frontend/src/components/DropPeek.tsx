@@ -59,7 +59,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
     if (isText) {
       if (file.content != null || file.size === 0) update({ text: file.content ?? '' });
       else {
-        const text = file.type === 'note' ? getCachedNoteContent(slug, file.note_rev).then(all => parseNote(file.name, all).body) : getQuickPreviewText(slug, request.signal);
+        const text = file.type === 'note' ? getCachedNoteContent(slug, file.note_rev, !!file.encrypted).then(all => parseNote(file.name, all).body) : getQuickPreviewText(slug, request.signal);
         void text.then(value => update({ text: value })).catch(() => update({ error: true }));
       }
     } else if (kindWord === 'video' && !thumbnail) {
@@ -67,7 +67,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
         .catch(() => update({ error: true }));
     }
     return () => request.abort();
-  }, [file.content, file.name, file.note_rev, file.size, file.type, isText, kindWord, slug, thumbnail]);
+  }, [file.content, file.encrypted, file.name, file.note_rev, file.size, file.type, isText, kindWord, slug, thumbnail]);
   const folderPath = useFolders().pathTo(file.folder_id ?? null).map((f) => f.name).join(' / ');
   const rows: [string, string][] = [
     ['Type', file.type === 'note' ? 'Note' : `${label.toUpperCase()} ${kindWord}`],

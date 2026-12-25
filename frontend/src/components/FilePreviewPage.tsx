@@ -196,6 +196,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const initialSlug = (file as any).slug || file.id;
   const cachedInfo = peekFileInfo(initialSlug);
   const cachedNote = peekNoteContent(initialSlug, cachedInfo?.note_rev);
+  const readable = useVaultEntry(initialSlug);
 
   const [fileInfo, setFileInfoRaw] = useState<any>(() => withMime(cachedInfo));
   const setFileInfo = useCallback((next: any) => {
@@ -426,8 +427,9 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     return () => { cancelled = true; };
   }, [file, retryKey]);
 
+  /** Encrypted and locked: nothing of it is read, so nothing scrambled is shown as its text later. */
+  const closed = !!fileInfo?.encrypted && !readable;
   // Encrypted drop: load it again when it is unlocked, and drop what is on screen when it locks.
-  const readable = useVaultEntry((file as any).slug || file.id);
   const { status: vaultStatus } = useVault();
   const triedAs = useRef('');
   useEffect(() => {
@@ -435,7 +437,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     if (!fileInfo?.encrypted || triedAs.current === as || (fileInfo.locked ? !readable && !(vaultStatus === 'open' && fileInfo.role === 'owner') : readable)) return;
     triedAs.current = as;
     invalidateFileInfo((file as any).slug || file.id);
-    setPreviewUrl(null);
+    setPreviewUrl(null); setOldNote(null);
     setRetryKey((k) => k + 1);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readable, vaultStatus, fileInfo]);
@@ -464,7 +466,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
 
   useEffect(() => {
     setPreviewFailed(false);
-    if (isChannelMismatch) {
+    if (isChannelMismatch || closed) {
       setPreviewUrl(null);
       return;
     }
@@ -514,7 +516,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     return () => {
       cancelled = true;
     };
-  }, [fileInfo?.mimetype, fileInfo?.size, initialSlug, isChannelMismatch]);
+  }, [fileInfo?.mimetype, fileInfo?.size, initialSlug, isChannelMismatch, closed]);
 
   useEffect(() => {
     let active = true;
@@ -544,7 +546,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   }, [showQR]);
 
   useEffect(() => {
-    if (isChannelMismatch) {
+    if (isChannelMismatch || closed) {
       setNoteContent(null);
       return;
     }
@@ -557,7 +559,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       }
       let cancelled = false;
       setNoteLoading(true);
-      getCachedNoteContent(slug, rev)
+      getCachedNoteContent(slug, rev, !!fileInfo.encrypted)
         .then((text) => { if (!cancelled) setNoteContent({ text, rev }); })
         .catch(() => { if (!cancelled) setPreviewFailed(true); })
         .finally(() => { if (!cancelled) setNoteLoading(false); });
@@ -565,11 +567,11 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     } else {
       setNoteContent(null);
     }
-  }, [fileInfo, file]);
+  }, [fileInfo, file, closed]);
 
   // Fetch source for code files (reuses /note-content/ which serves any file as text)
   useEffect(() => {
-    if (isChannelMismatch) {
+    if (isChannelMismatch || closed) {
       setCodeContent(null);
       return;
     }
@@ -585,12 +587,12 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     }
     let cancelled = false;
     setCodeLoading(true);
-    getCachedNoteContent(slug)
+    getCachedNoteContent(slug, undefined, !!fileInfo.encrypted)
       .then((text) => { if (!cancelled) setCodeContent(text); })
       .catch(() => {})
       .finally(() => { if (!cancelled) setCodeLoading(false); });
     return () => { cancelled = true; };
-  }, [fileInfo, file]);
+  }, [fileInfo, file, closed]);
 
   useEffect(() => {
     if (!fileInfo?.expiry_at) return;
@@ -1258,7 +1260,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 {expiryEditor}
               </div>
               {note && isOwner && canEdit && (
-                <NoteVersions slug={slug} rev={fileInfo.note_rev ?? 0} shown={oldNote?.rev ?? null} onView={(v) => {
+                <NoteVersions slug={slug} rev={fileInfo.note_rev ?? 0} encrypted={!!fileInfo.encrypted} shown={oldNote?.rev ?? null} onView={(v) => {
                   setOldNote(v);
                   requestAnimationFrame(() => viewerRef.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
                 }} />

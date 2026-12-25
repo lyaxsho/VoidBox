@@ -8,7 +8,7 @@ import type { NoteParts } from '../lib/noteText';
 import { formatSize } from './DropsList';
 
 /** What each save replaced, for its owner: Details → Versions. Nothing until the note was edited once. */
-export default function NoteVersions({ slug, rev, shown, onView }: { slug: string; rev: number; shown: number | null; onView: (v: { rev: number; at: string; parts: NoteParts }) => void }) {
+export default function NoteVersions({ slug, rev, encrypted, shown, onView }: { slug: string; rev: number; encrypted: boolean; shown: number | null; onView: (v: { rev: number; at: string; parts: NoteParts }) => void }) {
   const toast = useToast();
   const [list, setList] = useState<Version[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -24,7 +24,7 @@ export default function NoteVersions({ slug, rev, shown, onView }: { slug: strin
   if (!rev) return null;
   const view = async (v: Version) => {
     setOpening(v.rev);
-    try { onView({ rev: v.rev, at: v.saved_at, parts: await readVersion(slug, v) }); } catch (err) { toast.error((err as Error).message || 'Couldn’t open this version.'); } finally { setOpening(null); }
+    try { onView({ rev: v.rev, at: v.saved_at, parts: await readVersion(slug, v, encrypted) }); } catch (err) { toast.error((err as Error).message || 'Couldn’t open this version.'); } finally { setOpening(null); }
   };
   return (
     <div className="min-w-0">

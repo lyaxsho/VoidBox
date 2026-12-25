@@ -46,7 +46,7 @@ async function readNow(file: FileItem, slug: string, rev: number): Promise<void>
   busy++;
   try {
     if (secret && !entries.has(slug)) return;
-    const text = await getCachedNoteContent(slug, rev);
+    const text = await getCachedNoteContent(slug, rev, secret);
     if (!same() || (secret && !entries.has(slug))) return; // locked or signed out while it was read
     const { title, body } = parseNote(file.name, text);
     held.set(slug, { rev, secret, card: { title, snippet: snippetOf(body), words: wordCount(body) }, text: secret ? `${title}\n${body}` : '' });

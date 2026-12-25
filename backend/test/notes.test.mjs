@@ -331,6 +331,10 @@ test('an older version keeps its text when the last copy of it goes', async () =
   await store.purgeVersions(Date.now() + 40 * DAYS);
   assert.ok(!bot.has(at));
 });
+test('sealed bytes are never handed out as a text', async () => {
+  const me = await account(), { slug } = await sealedNote(me, 'standard', 0, 7), r = await api(`/note-content/${slug}`, { as: me });
+  assert.deepEqual([r.status, (await r.json()).code], [409, 'encrypted']);
+});
 test('notes in Trash do not push the others out of the search', async () => {
   const me = await account(), rows = Array.from({ length: 230 }, (_, i) => `trashed${me.id}${i}`);
   await models.UserFile.insertMany(rows.map((slug) => ({ user_id: me.id, slug, name: 'a.txt', size: 1, mimetype: 'text/plain', type: 'note', trashed_at: new Date() })));

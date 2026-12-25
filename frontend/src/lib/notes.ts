@@ -8,10 +8,13 @@ export class NoteError extends Error {
   code?: string; rev?: number; edited_at?: string | null;
   constructor(message: string, more: { code?: string; rev?: number; edited_at?: string | null } = {}) { super(message); Object.assign(this, more); }
 }
+const LOCKED = 'This note is locked. Unlock your encrypted folders first.';
 export interface Saved { rev: number; edited_at: string; size: number; name: string; text: string }
 
-/** `base`: the version the edit was made on. If somebody saved since, this throws with code "changed" and nothing is overwritten. */
-export async function saveNote(slug: string, base: number, name: string, before: NoteParts, after: { title: string; body: string }): Promise<Saved> {
+/** `base`: the version the edit was made on. If somebody saved since, this throws with code "changed" and nothing is overwritten.
+ *  An encrypted note only ever leaves sealed: while it is locked this throws before anything is sent. */
+export async function saveNote(slug: string, base: number, name: string, before: NoteParts, after: { title: string; body: string }, encrypted: boolean): Promise<Saved> {
+  if (encrypted && !entries.has(slug)) throw new NoteError(LOCKED, { code: 'locked' });
   const title = after.title.replace(/\s+/g, ' ').trim();
   // The name follows the title, unless it says the same already (also "trip.md", which keeps its ending).
   const next = title === baseOf(name) || (!title && !before.named) ? name : nameForTitle(title);
@@ -20,8 +23,8 @@ export async function saveNote(slug: string, base: number, name: string, before:
   const form = new FormData();
   form.append('base', String(base));
   let sealed: Awaited<ReturnType<Awaited<ReturnType<typeof engine>>['sealNote']>> | null = null;
-  if (entries.has(slug)) {
-    sealed = await (await engine()).sealNote(slug, file);
+  if (encrypted) {
+    sealed = await (await engine()).sealNote(slug, file).catch(() => { throw new NoteError(LOCKED, { code: 'locked' }); });
     form.append('enc', JSON.stringify(sealed.enc));
     form.append('file', sealed.bytes, sealed.name);
   } else {
@@ -33,7 +36,7 @@ export async function saveNote(slug: string, base: number, name: string, before:
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new NoteError(data.error || 'The server couldn’t save the note.', data);
   await sealed?.done(data.rev);
-  keepNoteContent(slug, data.rev, text);
+  if (!encrypted || entries.has(slug)) keepNoteContent(slug, data.rev, text); // locked meanwhile: saved all the same
   return { rev: data.rev, edited_at: data.edited_at, size: file.size, name: next, text };
 }
 
@@ -45,9 +48,9 @@ async function get(path: string): Promise<Response> {
 }
 export const listVersions = async (slug: string): Promise<Version[]> => (await (await get(`/notes/${encodeURIComponent(slug)}/versions`)).json()).versions;
 /** An older version's title and text. */
-export async function readVersion(slug: string, v: Version): Promise<NoteParts> {
+export async function readVersion(slug: string, v: Version, encrypted: boolean): Promise<NoteParts> {
   const res = await get(`/notes/${encodeURIComponent(slug)}/versions/${v.rev}`);
-  if (!entries.has(slug)) return parseNote(v.name ?? 'note.txt', await res.text());
+  if (!encrypted) return parseNote(v.name ?? 'note.txt', await res.text());
   const { name, text } = await (await engine()).openVersion(slug, new Uint8Array(await res.arrayBuffer()));
   return parseNote(name, text);
 }

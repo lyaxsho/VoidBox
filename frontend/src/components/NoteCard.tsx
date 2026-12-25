@@ -164,7 +164,7 @@ export default function NoteCard({ slug, name, text, rev, owner, userId, folderI
     setSaving(true); setProblem(null);
     const free = encrypted ? await engine().then((v) => v.hold()).catch(() => undefined) : undefined;
     try {
-      finish(await saveNote(slug, base, name, parts, what), said);
+      finish(await saveNote(slug, base, name, parts, what, !!encrypted), said);
     } catch (err) {
       const e = err as NoteError;
       if (e.code === 'changed') { setProblem({ kind: 'changed', rev: e.rev ?? 0, at: e.edited_at }); setTheirs(null); onStale(); }
@@ -187,7 +187,7 @@ export default function NoteCard({ slug, name, text, rev, owner, userId, folderI
   const seeTheirs = async () => {
     try {
       const info = await refreshFileInfo(slug);
-      setTheirs(parseNote(info.name, await getCachedNoteContent(slug, info.note_rev)));
+      setTheirs(parseNote(info.name, await getCachedNoteContent(slug, info.note_rev, !!encrypted)));
     } catch { toast.error('Couldn’t load the other version. Try again.'); }
   };
   const copy = async (p: { title: string; body: string }) => {

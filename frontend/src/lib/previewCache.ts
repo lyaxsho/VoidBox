@@ -89,8 +89,10 @@ function authHeaders(): HeadersInit {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export async function getCachedNoteContent(slug: string, rev?: number): Promise<string> {
+/** `secret`: the file is encrypted. While it is locked this throws: what the server has of it is scrambled, and must never pass for its text. */
+export async function getCachedNoteContent(slug: string, rev?: number, secret = !!peekFileInfo(slug)?.encrypted): Promise<string> {
   const key = textKey(slug, rev);
+  if (secret && !entries.has(slug)) throw new Error('Unlock your encrypted folders first.');
   const hit = getEntry(noteContentCache, key);
   if (hit !== null) return hit;
   const wanted = stillWanted(slug);

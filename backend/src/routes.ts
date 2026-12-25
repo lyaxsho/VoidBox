@@ -1092,6 +1092,8 @@ router.get('/note-content/:slug', readWhole, async (req, res) => {
     if (file.expiry_at && new Date(file.expiry_at) < new Date()) return res.status(410).json({ error: 'File expired.' });
     const role = await roleFor(file, auth);
     if (!role) return denyAccess(res, auth, req.params.slug);
+    // Sealed bytes are no text: only the app can open them, from /download.
+    if (file.mimetype === ENC_MIME) return res.status(409).json({ error: 'This file is encrypted. Open it in the VoidBox app.', code: 'encrypted' });
     if ((file.size || 0) > MAX_TEXT_READ_BYTES) return res.status(413).json({ error: 'File too large to show as text. Download it instead.' });
 
     if (req.headers['if-none-match'] === `"${slug}-${file.note_rev ?? 0}"` && cacheOrAsk(req, res, file)) return;
