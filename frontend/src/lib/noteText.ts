@@ -12,6 +12,7 @@ export const baseOf = (name: string) => name.replace(/\.txt$/i, '');
 /** The file name a title gave before titles were kept as typed. */
 const oldName = (title: string) => title.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
 /** As the server cleans names, so a title and the name made from it can be compared. */
+// eslint-disable-next-line no-control-regex
 export const nameFrom = (title: string) => title.replace(/[/\\\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 190).trim();
 
 /** "GOA TRIP PLAN" with the file name "Goa_trip_plan" is "Goa trip plan". */
