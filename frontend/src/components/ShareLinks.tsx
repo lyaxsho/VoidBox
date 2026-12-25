@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react';
 import { Check, Copy, ExternalLink, Eye, LinkIcon, Lock, MoreHorizontal, Plus } from './icons';
 import { PrimaryAction } from './approved/controls';
 import { FieldError } from './ModalKit';
@@ -23,13 +23,22 @@ export async function copyText(text: string) {
 const PRESETS: [string, number | null][] = [['Never', 0], ['1 day', 1], ['7 days', 7], ['30 days', 30], ['Custom', null]];
 
 /** New / edit form (inline, no second modal). */
-export function LinkForm({ initial, busy, onSubmit, onCancel, submitLabel, wide }: {
+export function LinkForm({ initial, busy, onSubmit, onCancel, submitLabel, wide, first, hint, title, placeholder = 'e.g. Client review', children }: {
+  /** The whole dialog is this form (first link to a folder, several files): no box, password and limit folded away. */
+  first?: boolean;
+  hint?: string; placeholder?: string;
+  /** Several files: a title that receivers see takes the place of the name. Left as it was, the server picks it. */
+  title?: string;
+  /** Between the fields and the buttons. */
+  children?: ReactNode;
   /** Two columns, on the Links page. */
   wide?: boolean;
   initial?: ShareLink; busy?: boolean; submitLabel: string;
   onSubmit: (body: NewLinkInput) => void; onCancel: () => void;
 }) {
-  const [label, setLabel] = useState(initial?.label ?? '');
+  const asTitle = title !== undefined || initial?.kind === 'files', startName = title ?? (asTitle ? initial?.title : initial?.label) ?? '';
+  const [label, setLabel] = useState(startName);
+  const [more, setMore] = useState(!first);
   const [preset, setPreset] = useState<number | null | 'keep'>(initial ? 'keep' : 7);
   const [custom, setCustom] = useState('');
   const [pwOn, setPwOn] = useState(!!initial?.has_password);
@@ -39,7 +48,7 @@ export function LinkForm({ initial, busy, onSubmit, onCancel, submitLabel, wide 
   const [err, setErr] = useState('');
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const body: NewLinkInput = { label };
+    const body: NewLinkInput = asTitle ? (label.trim() && label !== startName ? { title: label } : {}) : { label };
     if (preset === null) {
       const d = new Date(custom);
       if (!custom || isNaN(d.getTime()) || d.getTime() <= Date.now()) return setErr('Pick a date in the future.');
@@ -58,12 +67,13 @@ export function LinkForm({ initial, busy, onSubmit, onCancel, submitLabel, wide 
     onSubmit(body);
   };
   return (
-    <form className={'vbl-form' + (wide ? ' wide' : '')} onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); } }}>
-      {initial && <b className="vbl-form-h">Edit “{initial.label || 'Untitled link'}”</b>}
+    <form className={first ? 'mt-[18px]' : 'vbl-form' + (wide ? ' wide' : '')} onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); } }}>
+      {initial && <b className="vbl-form-h">Edit “{startName || 'Untitled link'}”</b>}
       <div className="vbl-form-in">
       <div>
-      <label className="vbm-label" htmlFor="vbl-label">Name (optional)</label>
-      <div className="vbm-field"><input id="vbl-label" value={label} maxLength={60} placeholder="e.g. Client review" onChange={(e) => setLabel(e.target.value)} autoFocus /></div>
+      <label className="vbm-label" htmlFor="vbl-label">{asTitle ? 'Title' : first ? 'Link name (optional)' : 'Name (optional)'}</label>
+      <div className="vbm-field"><input id="vbl-label" value={label} maxLength={60} placeholder={placeholder} aria-describedby={hint ? 'vbl-label-hint' : undefined} onChange={(e) => setLabel(e.target.value)} autoFocus={!first} /></div>
+      {hint && <p id="vbl-label-hint" className="vbm-row-t2 mt-1.5">{hint}</p>}
       </div>
       <div>
       <span className="vbm-label">Expires</span>
@@ -75,6 +85,7 @@ export function LinkForm({ initial, busy, onSubmit, onCancel, submitLabel, wide 
       </div>
       {preset === null && <div className="vbm-field mt-2"><input type="datetime-local" aria-label="Link expires on" value={custom} onChange={(e) => setCustom(e.target.value)} /></div>}
       </div>
+      {!more ? <button type="button" className="vbm-text inline-flex h-10 items-center gap-1.5 justify-self-start" onClick={() => setMore(true)}><Plus size={14} />Password or download limit</button> : (<>
       <div>
       {wide && <span className="vbm-label">Password</span>}
       <label className="vbl-check"><input type="checkbox" checked={pwOn} onChange={(e) => setPwOn(e.target.checked)} />Require a password</label>
@@ -90,13 +101,20 @@ export function LinkForm({ initial, busy, onSubmit, onCancel, submitLabel, wide 
       <label className="vbm-label" htmlFor="vbl-max">Download limit (optional)</label>
       <div className="vbm-field"><input id="vbl-max" inputMode="numeric" value={max} placeholder="No limit" onChange={(e) => setMax(e.target.value.replace(/\D/g, ''))} /></div>
       </div>
+      </>)}
       </div>
+      {children}
       {err && <FieldError>{err}</FieldError>}
-      <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
+      {first ? (
+        <div className="mt-5 flex items-center justify-end gap-3">
+          <button type="button" className="vbm-btn" onClick={onCancel}>Cancel</button>
+          <button type="submit" className="vbm-btn vbl-go main" disabled={busy}>{busy ? 'Creating…' : submitLabel}</button>
+        </div>
+      ) : <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
         {initial && <span className="vbm-row-t2 mr-auto">The address stays the same.</span>}
         <button type="button" className="vbm-btn sm" onClick={onCancel}>Cancel</button>
         <button type="submit" className="vbm-btn sm vbl-go" disabled={busy}>{busy ? 'Saving…' : submitLabel}</button>
-      </div>
+      </div>}
     </form>
   );
 }
@@ -108,13 +126,15 @@ export const OpenLink = ({ href, name }: { href: string; name: string }) => (
 
 /** One link row: label, token, lock, chips, Copy, Open, Edit, Revoke / Undo. `off`: its file is Restricted; the text says so in place of Copy.
  *  `menu`: Open, Edit and Revoke behind ••• (Share dialog, where the row is narrow). */
-export function LinkRow({ link, off, onEdit, onRevoke, onUndo, extra, lead, menu }: {
+export function LinkRow({ link, off, onEdit, onRevoke, onUndo, extra, lead, menu, title, icon, kind }: {
   menu?: boolean;
+  /** Links page, for a folder or several files: its name, picture and first chip. */
+  title?: string; icon?: ReactNode; kind?: ReactNode;
   link: ShareLink; off?: string; lead?: React.ReactNode; onEdit?: () => void; onRevoke?: () => void; onUndo?: () => void; extra?: React.ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
   const [more, setMore] = useState(false);
-  const name = link.label || 'Untitled link';
+  const name = title || link.label || 'Untitled link';
   const t = useRef<number>();
   useEffect(() => () => window.clearTimeout(t.current), []);
   const soon = link.expires_at && link.state === 'active' && new Date(link.expires_at).getTime() - Date.now() < 864e5;
@@ -123,10 +143,11 @@ export function LinkRow({ link, off, onEdit, onRevoke, onUndo, extra, lead, menu
     <li className={'vbl-row vbl-link' + (link.state !== 'active' ? ' ended' : off ? ' off' : '')}
       onKeyDown={(e) => { if (more && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setMore(false); } }}>
       {lead}
-      <span className="vbl-ic">{link.has_password ? <Lock size={15} /> : <LinkIcon size={15} />}</span>
+      <span className="vbl-ic">{icon ?? (link.has_password ? <Lock size={15} /> : <LinkIcon size={15} />)}</span>
       <span className="vbm-row-t min-w-0">
-        <span className="vbm-row-t1 truncate">{link.label || 'Untitled link'} <span className="vbl-tok">/s/{link.token.slice(0, 6)}…</span></span>
+        <span className="vbm-row-t1 truncate">{name} <span className="vbl-tok">/s/{link.token.slice(0, 6)}…</span></span>
         <span className="vbl-chips">
+          {kind}
           {link.has_password && <span className="vbl-chip accent inline-flex items-center gap-1"><Lock size={11} />Password</span>}
           {link.state !== 'active' ? <span className="vbl-chip">{STATE_LABEL[link.state]}</span>
             : <span className={'vbl-chip' + (soon ? ' warn' : '')}>{link.expires_at ? `Expires ${shortWhen(link.expires_at)}` : 'No expiry'}</span>}

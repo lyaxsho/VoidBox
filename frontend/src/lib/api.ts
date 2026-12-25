@@ -202,7 +202,7 @@ export async function uploadFile(
     folder_id?: string | null;
     notes?: string;
     /** Who can open it: 'restricted' (default) or 'link'. */
-    access?: 'restricted' | 'link';
+    access?: ShareAccess;
     onProgress?: (progress: number, loaded: number, total: number) => void;
     signal?: AbortSignal;
   }
@@ -456,8 +456,19 @@ export interface ShareLink {
   /** Would work, but its file is Restricted. */
   off?: boolean;
   file?: { name: string; mimetype?: string; size?: number; trashed?: boolean } | null;
+  /** A link to a folder or to several files; without it, to one drop. */
+  kind?: 'folder' | 'files'; folder_id?: string | null; title?: string;
+  /** Links page: what it opens now. null: the folder is gone. */
+  set?: { name: string; files: number; names: string[] } | null;
 }
-export interface NewLinkInput { label?: string; expires_in_days?: number; expires_at?: string; password?: string | null; max_downloads?: number | null }
+/** What a link to a folder or to several files would open, and what it leaves out. */
+export interface SetSummary {
+  name: string; files: number; bytes: number; deeper: { files: number; folders: number; name: string };
+  restricted: { slug: string; name: string; people: number }[]; sealed: number; not_yours: number;
+  /** Links the restricted files already have, which work again once they are included. */
+  waiting: number;
+}
+export interface NewLinkInput { label?: string; title?: string; include?: string[]; expires_in_days?: number; expires_at?: string; password?: string | null; max_downloads?: number | null }
 
 async function jsonReq<T>(path: string, init?: RequestInit, fallback = 'Request failed.'): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, { headers: jsonAuthHeaders(), ...init });
@@ -474,6 +485,14 @@ export const listLinksPage = () => jsonReq<{ links: ShareLink[]; default_links?:
 export const fileUrl = (slug: string) => new URL('/file/' + slug, window.location.origin).href;
 export const createLink = (slug: string, body: NewLinkInput) =>
   jsonReq<ShareLink & { access: ShareAccess }>(`/mydrops/${encodeURIComponent(slug)}/links`, { method: 'POST', body: JSON.stringify(body), headers: { ...jsonAuthHeaders(), 'Idempotency-Key': crypto.randomUUID() } as any }, 'Could not create the link.');
+const linkPost = <T,>(path: string, body: unknown, fallback: string) =>
+  jsonReq<T>(path, { method: 'POST', body: JSON.stringify(body), headers: { ...jsonAuthHeaders(), 'Idempotency-Key': crypto.randomUUID() } as any }, fallback);
+const folderLinks = (id: string) => `/folders/${encodeURIComponent(id)}/links`;
+export const listFolderLinks = (id: string) => jsonReq<{ links: ShareLink[]; summary: SetSummary }>(folderLinks(id), undefined, 'Could not load the links.');
+export const createFolderLink = (id: string, body: NewLinkInput) => linkPost<ShareLink & { summary: SetSummary }>(folderLinks(id), body, 'Could not create the link.');
+export const includeInFolderLinks = (id: string, slugs: string[]) => linkPost<{ summary: SetSummary }>(`${folderLinks(id)}/include`, { slugs }, 'Could not include it.').then((r) => r.summary);
+export const checkFilesLink = (slugs: string[]) => linkPost<{ summary: SetSummary }>('/links/check', { slugs }, 'Could not check these files.').then((r) => r.summary);
+export const createFilesLink = (slugs: string[], body: NewLinkInput) => linkPost<ShareLink>('/links', { slugs, ...body }, 'Could not create the link.');
 export const editLink = (id: string, patch: NewLinkInput & { revoked?: boolean }) =>
   jsonReq<ShareLink>(`/links/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }, 'Could not change the link.');
 export const revokeLink = (id: string) => jsonReq<ShareLink>(`/links/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Could not revoke the link.');

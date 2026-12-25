@@ -845,7 +845,8 @@ function App() {
       {user && leaving && <Suspense fallback={null}><SignOutDialog note={leaving.note} onClose={() => setLeaving(null)} onSignOut={() => { setLeaving(null); void leaving.go(); }} /></Suspense>}
       {user && <EncryptionDialogHost key={`encryption:${user.id}`} />}
       {user && <ShareHost key={`share:${user.id}`} onChanged={(slug, state) => setUserFiles(files.map((f) => (f.slug || f.id) === slug
-        ? { ...f, access: state.access, shared_count: state.people.length } : f))} />}
+        ? { ...f, access: state.access, shared_count: state.people.length } : f))}
+        onIncluded={(slugs) => { const now = new Set(slugs); setUserFiles(files.map((f) => now.has(f.slug || f.id) && f.access !== 'link' ? { ...f, access: 'links' } : f)); }} />}
       {(newFolderOpen || folderDialogWanted) && <Suspense fallback={null}><NewFolderDialog
         open={newFolderOpen}
         onClose={() => setNewFolderOpen(false)}

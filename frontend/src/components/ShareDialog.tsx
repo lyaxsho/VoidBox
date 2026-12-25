@@ -8,6 +8,7 @@ import { sharingBusy, shareSaves } from '../lib/shareSaves';
 import { useToast } from './Toast';
 import { ShareLinksSection } from './ShareLinks';
 import FilePassphrase from './FilePassphrase';
+import { FilesShareDialog, FolderShareDialog, type SharedFile } from './SetShareDialog';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -22,7 +23,7 @@ const initials = (text: string) => (text.match(/\b\w/g) || ['?']).slice(0, 2).jo
 
 const ACCESS: Record<ShareAccess, { icon: typeof Lock; title: string; hint: string }> = {
   restricted: { icon: Lock, title: 'Restricted', hint: 'Only you and people you add' },
-  links: { icon: LinkIcon, title: 'Only links you made', hint: 'You, people you add, and anyone with a link below' },
+  links: { icon: LinkIcon, title: 'Only links you made', hint: 'You, people you add, and anyone with a link you made' },
   link: { icon: Globe, title: 'Anyone with the link', hint: 'No sign-in needed to view and download' },
 };
 
@@ -306,21 +307,27 @@ export default function ShareDialog({ slug, name, storageMode, onClose, onChange
 }
 
 // ── One dialog for the whole app: any page calls openShareDialog(file); App renders <ShareHost>. ──
+type SetTarget = { folder: { id: string; name: string } } | { files: SharedFile[]; /** Picked, but encrypted or somebody else's. */ leftOut?: number };
+const SHARE_SET_EVENT = 'vb-open-share-set';
+/** Share a whole folder, or several files with one link. */
+export const openSetShare = (what: SetTarget) => window.dispatchEvent(new CustomEvent<SetTarget>(SHARE_SET_EVENT, { detail: what }));
 interface ShareTarget { slug: string; name: string; storage_mode?: 'secure' | 'standard' }
 const SHARE_EVENT = 'vb-open-share';
-/** Fired after a share change is saved: { slug, state }. */
+/** Fired after a share change is saved: { slug, state }; nothing in it when the change was to a link of a folder or several files. */
 export const SHARE_CHANGED_EVENT = 'vb-share-changed';
 
 export function openShareDialog(file: ShareTarget) {
   window.dispatchEvent(new CustomEvent<ShareTarget>(SHARE_EVENT, { detail: file }));
 }
 
-export function ShareHost({ onChanged }: { onChanged?: (slug: string, state: ShareState) => void }) {
+export function ShareHost({ onChanged, onIncluded }: { onChanged?: (slug: string, state: ShareState) => void; /** These files are off Restricted now. */ onIncluded?: (slugs: string[]) => void }) {
+  const [set, setSet] = useState<SetTarget | null>(null);
   const [target, setTarget] = useState<ShareTarget | null>(null);
   useEffect(() => {
     const open = (e: Event) => setTarget((e as CustomEvent<ShareTarget>).detail);
-    window.addEventListener(SHARE_EVENT, open);
-    return () => window.removeEventListener(SHARE_EVENT, open);
+    const openSet = (e: Event) => setSet((e as CustomEvent<SetTarget>).detail);
+    window.addEventListener(SHARE_EVENT, open); window.addEventListener(SHARE_SET_EVENT, openSet);
+    return () => { window.removeEventListener(SHARE_EVENT, open); window.removeEventListener(SHARE_SET_EVENT, openSet); };
   }, []);
   // Re-rendering the whole file list for one badge is the slow part of a share change (~400 ms
   // at 4x CPU on the Library). The list is hidden behind the modal anyway, so saved changes are
@@ -339,6 +346,10 @@ export function ShareHost({ onChanged }: { onChanged?: (slug: string, state: Sha
     pending.current = null;
     if (change) publish(change);
   };
+  if (set) {
+    const done = { onClose: () => setSet(null), onChange: (included: string[]) => startTransition(() => { if (included.length) onIncluded?.(included); window.dispatchEvent(new CustomEvent(SHARE_CHANGED_EVENT)); }) };
+    return 'folder' in set ? <FolderShareDialog key={set.folder.id} folder={set.folder} {...done} /> : <FilesShareDialog files={set.files} leftOut={set.leftOut} {...done} />;
+  }
   if (!target) return null;
   return <ShareDialog key={target.slug} slug={target.slug} name={target.name} storageMode={target.storage_mode}
     onClose={close} onChange={(state) => {

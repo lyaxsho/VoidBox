@@ -18,6 +18,8 @@ export interface FolderNode {
   drops: number;
   bytes: number;
   subfolders: number;
+  /** Working share links to this folder. */
+  links?: number;
   /** Phase 6: starred folders sort first; colour/icon are preset names (FOLDER_COLORS / FOLDER_ICONS). */
   starred?: boolean;
   color?: FolderColor;
@@ -112,6 +114,12 @@ export function folderHelpers(folders: FolderNode[]) {
     return node; // null = top level
   };
   return { byId, children: (parentId: string | null) => kids.get(parentId) ?? [], pathTo, descendants, pathString, resolvePath };
+}
+
+/** The nearest folder, this one or one above it, that has a working share link. Encrypted folders are in none. */
+export function sharedAbove(folders: FolderNode[], id: string | null | undefined): FolderNode | undefined {
+  const path = folderHelpers(folders).pathTo(id);
+  return path.some((f) => f.encrypted) ? undefined : path.reverse().find((f) => (f.links ?? 0) > 0);
 }
 
 /** Subscribe to the folder tree. Loads it on first use. */
