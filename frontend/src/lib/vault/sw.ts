@@ -16,7 +16,7 @@ let epoch = 0;
 
 sw.addEventListener('install', () => sw.skipWaiting());
 sw.addEventListener('activate', (e: any) => e.waitUntil(sw.clients.claim()));
-sw.addEventListener('message', (e: any) => { if (e.data?.type === 'lock') { items.clear(); epoch++; } });
+sw.addEventListener('message', (e: any) => { if (e.data?.type === 'lock') { items.clear(); epoch++; } else if (e.data?.type === 'changed') items.delete(e.data.slug); });
 
 /** Undefined: no answer. Null: the page has no key for it. */
 const ask = (client: any, slug: string) => new Promise<Item | null | undefined>((resolve) => {

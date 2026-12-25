@@ -3,6 +3,7 @@ import { FileItem } from '../types';
 import { onLeaveAccount, sameAccount } from '../lib/account';
 import { BASE_URL, thumbUrl } from '../lib/api';
 import { refreshFolders } from '../lib/folders';
+import { baseOf } from '../lib/noteText';
 import { engine, isEncrypted, useVaultRows } from '../lib/vault';
 
 export function useUserFiles() {
@@ -108,7 +109,7 @@ export function useUserFiles() {
       throw new Error((await res.json().catch(() => ({}))).error || 'Could not update the drop');
     }
     const { file } = await res.json();
-    setFiles((prev) => prev.map((current) => ((current.slug || current.id) === slug ? { ...current, name: file.name ?? current.name, folder_id: file.folder_id ?? null, starred: file.starred, tags: file.tags } : current)));
+    setFiles((prev) => prev.map((current) => ((current.slug || current.id) === slug ? { ...current, name: file.name ?? current.name, ...(current.note && file.name && file.name !== current.name && { note: { ...current.note, title: baseOf(file.name) } }), folder_id: file.folder_id ?? null, starred: file.starred, tags: file.tags } : current)));
     // Folder counts (sidebar, cards) change when a drop moves.
     if ('folder_id' in patch || 'folder' in patch) void refreshFolders().catch(() => {});
   };

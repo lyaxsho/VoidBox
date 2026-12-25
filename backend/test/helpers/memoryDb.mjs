@@ -11,7 +11,8 @@ mongoose.set('autoIndex', false);
 mongoose.set('autoCreate', false);
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date) && !(v instanceof RegExp) && !Buffer.isBuffer(v) && v._bsontype === undefined;
-const copy = (v) => (Array.isArray(v) ? v.map(copy) : isPlain(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, copy(x)])) : v instanceof Date ? new Date(v) : v);
+// A mongoose subdocument is stored as MongoDB would get it.
+const copy = (v) => (Array.isArray(v) ? v.map(copy) : typeof v?.toBSON === 'function' && isPlain(v) ? copy(v.toBSON()) : isPlain(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, copy(x)])) : v instanceof Date ? new Date(v) : v);
 const norm = (v) => (v instanceof Date ? v.getTime() : v?._bsontype ? String(v) : v === undefined ? null : v);
 const rank = (v) => (v === null || v === undefined ? 0 : typeof v === 'number' ? 1 : typeof v === 'string' ? 2 : isPlain(v) ? 3 : Array.isArray(v) ? 4 : v._bsontype ? 5 : typeof v === 'boolean' ? 6 : 7);
 function compare(a, b) {

@@ -16,6 +16,8 @@ import { dropSize, fileKind, formatSize, relativeTime } from './DropsList';
 import { TiltCard } from './physics/TiltCard';
 import DashboardSearch from './DashboardSearch';
 import { useFolders, folderHex } from '../lib/folders';
+import { noteDay } from '../lib/dates';
+import { shownName } from '../lib/fileName';
 import { useFolderStars } from '../hooks/useFolderStars';
 import { countLabel, isLive, isLocked, subtreeTotals } from '../lib/folderCopy';
 
@@ -26,7 +28,7 @@ interface Props {
   firstName?: string;
   userId: string;
   onPageChange: (page: PageType) => void;
-  onOpenFile: (f: FileItem) => void;
+  onOpenFile: (f: FileItem, list?: FileItem[]) => void;
   /** Folder id. */
   onOpenFolder: (id: string) => void;
   onNewFolder: () => void;
@@ -232,7 +234,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                   color="#e2e2e2" trailColor="#8c8c8c" radius={22} borderColor="var(--vb-pinned-edge)"
                   backgroundColor="transparent" glow={0.25} sparkle={false} />}
                 <span className="absolute z-10 right-6 top-5 pointer-events-none" aria-hidden="true" {...{ inert: '' }}>
-                  <Folder size={0.3} badge={f.icon && <FolderBadge icon={f.icon} size={14} />} variant="matte" items={isLocked(f) ? [] : live.filter(file => file.folder_id === f.id).slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))}
+                  <Folder size={0.3} badge={f.icon && <FolderBadge icon={f.icon} size={14} />} variant="matte" items={isLocked(f) ? [] : live.filter(file => file.folder_id === f.id).slice(0, 3).map(file => ({ title: shownName(file), image: file.thumbnail }))}
                     open={hoverFolder === f.id && !reduce} tilt={0} intro={false} draggable={false} zoomOnClick={false} color={f.color && f.color !== 'default' ? folderHex(f.color) : '#aca4bd'} />
                 </span>
               <button type="button" onClick={() => onOpenFolder(f.id)} className={`${panel} group relative overflow-hidden h-full w-full p-5 flex flex-col justify-end gap-1 text-left`}>
@@ -258,7 +260,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                 const { Icon } = fileKind(f);
                 return (
                   <TiltCard key={f.slug || f.id} bare maxTilt={6} className="h-[176px]">
-                  <button type="button" onClick={() => onOpenFile(f)} className={`${panel} relative overflow-hidden h-full w-full flex flex-col text-left`}>
+                  <button type="button" onClick={() => onOpenFile(f, stats.recent)} className={`${panel} relative overflow-hidden h-full w-full flex flex-col text-left`}>
                     <CardLighting radius={22} />
                     {/* Preview area on top, caption below: text never sits on the image. */}
                     <span className="relative h-[104px] flex-none flex items-center justify-center overflow-hidden bg-black/[0.04] dark:bg-[#0c0c0f] border-b border-black/[0.06] dark:border-white/[0.06]">
@@ -267,8 +269,8 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                         : <Icon size={26} className="text-black/55 dark:text-white/60" />}
                     </span>
                     <span className="relative flex flex-col gap-0.5 px-4 py-3 min-w-0">
-                      <strong className="font-medium text-[14.5px] truncate">{f.name}</strong>
-                      <span className="text-[12.5px] text-black/55 dark:text-white/55 truncate">{dropSize(f)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
+                      <strong className="font-medium text-[14.5px] truncate">{shownName(f)}</strong>
+                      <span className="text-[12.5px] text-black/55 dark:text-white/55 truncate">{f.type === 'note' ? `Note · ${noteDay(f)}` : `${dropSize(f)} · ${relativeTime(f.created_at || f.uploadedAt)}`}</span>
                     </span>
                   </button>
                   </TiltCard>

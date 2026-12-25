@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import PulseHeart from './approved/PulseHeart/PulseHeart';
 import { IconAction } from './approved/controls';
 import { LiquidGlass } from './VaultSurfaces';
-import { ArrowLeft, Link as LinkIcon, QrCode, Copy, Pencil, Trash2 as Trash, Plus, X, Check } from './icons';
+import { ArrowLeft, Link as LinkIcon, QrCode, Copy, Pencil, Trash2 as Trash, X, Check } from './icons';
 import { ExtractIcon } from './ExtractDialog';
 import RenameNotes from './RenameNotes';
 import { nameProblem, tidyName, typeChange } from '../lib/fileName';
@@ -41,8 +41,12 @@ export function useDismiss(open: boolean, onClose: (reason: 'escape' | 'outside'
 }
 
 export function PreviewHeader(p: {
+  /** The page it was opened from, and what its name opens. The arrow goes back to the very place (`onBack`). */
   backLabel: string;
+  onRoot: () => void;
   onBack: () => void;
+  /** ‹ 3 of 9 ›, on wide screens. */
+  steps?: React.ReactNode;
   /** Folder path of the file ("muj/Sem 5", no leading slash); '' / undefined = top level. */
   folder?: string;
   /** Called with a path prefix ("muj" or "muj/Sem 5"). */
@@ -61,7 +65,7 @@ export function PreviewHeader(p: {
     <header className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
       <IconAction type="button" onClick={p.onBack} aria-label={`Back to ${p.backLabel}`} className={`${ib} !rounded-full flex-none`}><ArrowLeft size={17} /></IconAction>
       <nav aria-label="Breadcrumb" className="min-w-0 flex-1 flex items-center gap-2 sm:gap-3.5 text-[15px]">
-        <button type="button" onClick={p.onBack} className={`${muted} hover:text-black dark:hover:text-white whitespace-nowrap`}>{p.backLabel}</button>
+        <button type="button" onClick={p.onRoot} className={`${muted} hover:text-black dark:hover:text-white whitespace-nowrap`}>{p.backLabel}</button>
         {/* `folder` is the folder's path ("muj/Sem 5"): one crumb per level, each opens that level. */}
         {p.folder && p.onOpenFolder && p.folder.split('/').filter(Boolean).map((name, i, parts) => (
           <React.Fragment key={i}>
@@ -74,6 +78,7 @@ export function PreviewHeader(p: {
         <span className={`${muted} max-sm:hidden`} aria-hidden="true">/</span>
         <strong className="font-medium truncate min-w-0 max-sm:hidden" aria-current="page">{p.fileName}</strong>
       </nav>
+      {p.steps && <span className="flex-none">{p.steps}</span>}
       {p.canStar && (
         <span className="flex-none vb-header-star">
           <PulseHeart icon="star" liked={p.starred} showCount={false} size={18}
@@ -184,34 +189,9 @@ export function PreviewTitle({ name }: { name: string }) {
   }, [name, long, full]);
   return (
     <div className="min-w-0">
-      <h1 ref={ref} title={long ? name : undefined} className={`font-serif font-normal tracking-[-0.02em] [overflow-wrap:anywhere] ${long ? `text-[24px] sm:text-[26px] leading-[1.18] ${full ? '' : 'line-clamp-3'}` : 'text-[30px] sm:text-[34px] xl:text-[40px] leading-[1.08]'}`}>{name}</h1>
+      <h1 ref={ref} title={long ? name : undefined} className={`lining-nums font-serif font-normal tracking-[-0.02em] [overflow-wrap:anywhere] ${long ? `text-[24px] sm:text-[26px] leading-[1.18] ${full ? '' : 'line-clamp-3'}` : 'text-[30px] sm:text-[34px] xl:text-[40px] leading-[1.08]'}`}>{name}</h1>
       {long && (cut || full) && (
         <button type="button" aria-expanded={full} onClick={() => setFull((f) => !f)} className="mt-1.5 text-[13px] font-medium text-[#5d52c4] dark:text-[#cfc9ff] hover:underline">{full ? 'Show less' : 'Show full name'}</button>
-      )}
-    </div>
-  );
-}
-
-export function TagsEditor({ tags, saving, onTags }: { tags: string[]; saving: boolean; onTags: (tags: string[]) => void }) {
-  const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState('');
-  const add = () => {
-    const v = draft.trim();
-    if (v && !tags.includes(v)) onTags([...tags, v].slice(0, 12));
-    setDraft(''); setAdding(false);
-  };
-  return (
-    <div className="flex flex-wrap gap-2">
-      {tags.map((t) => (
-        <IconAction key={t} type="button" disabled={saving} onClick={() => onTags(tags.filter((x) => x !== t))} aria-label={`Remove tag ${t}`}
-          className="h-8 px-3.5 rounded-full border border-black/14 dark:border-white/14 text-[13.5px] inline-flex items-center gap-1.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]">{t}<X size={11} className="opacity-50" /></IconAction>
-      ))}
-      {adding ? (
-        <input autoFocus value={draft} maxLength={60} onChange={(e) => setDraft(e.target.value)} onBlur={add}
-          onKeyDown={(e) => { if (e.key === 'Enter') add(); if (e.key === 'Escape') { e.stopPropagation(); setDraft(''); setAdding(false); } }}
-          aria-label="New tag" className="h-8 w-28 px-3 rounded-full border border-dashed border-black/25 dark:border-white/25 bg-transparent text-[13.5px]" />
-      ) : tags.length < 12 && (
-        <IconAction type="button" onClick={() => setAdding(true)} aria-label="Add tag" className="vb-hit w-8 h-8 rounded-full border border-dashed border-black/25 dark:border-white/25 flex items-center justify-center"><Plus size={14} /></IconAction>
       )}
     </div>
   );

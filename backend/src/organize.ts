@@ -5,7 +5,7 @@
  * already exist (cheap), hashes only those files, then looks the hash up. An instant copy is a new
  * File + UserFile (own slug, name, folder, expiry, links) pointing at the same Telegram messages;
  * both Files carry the same storage_ref and the bytes are deleted only with the last of them
- * (see bytesSharedElsewhere in models.ts).
+ * (see bytesSharedElsewhere in noteStore.ts).
  */
 import crypto from 'crypto';
 import { Router, type Request, type Response } from 'express';
@@ -16,6 +16,7 @@ import { extractAuth } from './jwtAuth.js';
 import { PLAIN_IN_VAULT } from './vault.js';
 import { Folder, FOLDER_COLORS, FOLDER_ICONS, cleanFolderName, freeName, nameKey, newFolderId, resolveFolderTarget } from './folders.js';
 import { COPIES, IMPORT } from './limits.js';
+import { oneSave } from './noteStore.js';
 
 const router = Router();
 
@@ -91,7 +92,8 @@ const cleanDropName = shownName;
  * POST /mydrops/:slug/copy { name?, folder_id?, expiry_days? | expiry_at?, notes?, sha256? }
  * A new drop that uses the same stored bytes. sha256, when sent, must match (the upload flow sends it).
  */
-router.post('/mydrops/:slug/copy', safe(async (req, res) => {
+// Not while a note is being saved: the copy would point at bytes that save is replacing.
+router.post('/mydrops/:slug/copy', safe((req, res) => oneSave(req.params.slug, async () => {
   const auth = requireAuth(req, res); if (!auth) return;
   const src = await UserFile.findOne({ slug: req.params.slug, user_id: auth.id, trashed_at: null }).lean();
   if (!src) return res.status(404).json({ error: 'File not found' });
@@ -117,8 +119,10 @@ router.post('/mydrops/:slug/copy', safe(async (req, res) => {
   // Mark the original as shared first (one ref for every copy of these bytes).
   let ref = file.storage_ref;
   if (!ref) {
-    const fresh = await File.findOneAndUpdate({ _id: file._id, storage_ref: { $exists: false } }, { $set: { storage_ref: file.slug } }, { new: true }).lean();
-    ref = fresh?.storage_ref ?? (await File.findById(file._id).select('storage_ref').lean())?.storage_ref ?? file.slug;
+    // An edited note has other bytes than the copies made of it before.
+    const own = file.note_rev ? `${file.slug}:${file.note_rev}` : file.slug;
+    const fresh = await File.findOneAndUpdate({ _id: file._id, storage_ref: { $exists: false } }, { $set: { storage_ref: own } }, { new: true }).lean();
+    ref = fresh?.storage_ref ?? (await File.findById(file._id).select('storage_ref').lean())?.storage_ref ?? own;
   }
 
   if (await File.countDocuments({ storage_ref: ref }) > COPIES.perFile || await UserFile.countDocuments({ user_id: auth.id }) >= COPIES.dropsPerUser) {
@@ -150,7 +154,7 @@ router.post('/mydrops/:slug/copy', safe(async (req, res) => {
     await Promise.allSettled([File.deleteOne({ slug }), FileChunk.deleteMany({ file_slug: slug }), UserFile.deleteOne({ slug })]);
     throw err;
   }
-}));
+})));
 
 // ───────────────────────── saved searches ─────────────────────────
 

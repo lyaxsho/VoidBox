@@ -4,6 +4,7 @@ import { useFolders, type FolderNode } from '../lib/folders';
 import { folderCount } from '../lib/folderCopy';
 import { Search, FolderOpen, X, Lock } from './icons';
 import { requireVault, useVault, withoutLocked } from '../lib/vault';
+import { shownName } from '../lib/fileName';
 import { dropSize, fileKind } from './DropsList';
 
 interface Props {
@@ -46,7 +47,7 @@ export default function DashboardSearch({ files, onOpenFile, onOpenFolder, onSee
     if (!term) return [];
     const fh: Hit[] = tree.folders.filter((f) => f.name.toLowerCase().includes(term)).slice(0, 3).map((folder) => ({ kind: 'folder', folder }));
     const files_: Hit[] = open_
-      .filter((f) => [f.name, f.folder_id ? tree.byId.get(f.folder_id)?.name : '', ...(f.tags ?? [])].some((v) => v?.toLowerCase().includes(term)))
+      .filter((f) => [f.name, shownName(f), f.folder_id ? tree.byId.get(f.folder_id)?.name : '', ...(f.tags ?? [])].some((v) => v?.toLowerCase().includes(term)))
       .slice(0, 8 - fh.length).map((file) => ({ kind: 'file', file }));
     return [...fh, ...files_];
   }, [q, open_, tree]);
@@ -78,7 +79,7 @@ export default function DashboardSearch({ files, onOpenFile, onOpenFolder, onSee
           {hits.length === 0 ? (
             <p className="px-3 py-3 text-[13.5px] text-black/55 dark:text-white/55">No drops match “{q.trim()}”.</p>
           ) : hits.map((h, i) => {
-            const label = h.kind === 'folder' ? h.folder.name : h.file.name || 'Untitled note';
+            const label = h.kind === 'folder' ? h.folder.name : shownName(h.file);
             const inFolder = h.kind === 'file' && h.file.folder_id ? tree.byId.get(h.file.folder_id)?.name : undefined;
             const meta = h.kind === 'folder'
               ? [tree.pathTo(h.folder.parent_id).map((f) => f.name).join(' / '), folderCount(tree.folders, h.folder)].filter(Boolean).join(' · ')

@@ -1,6 +1,8 @@
 import FlipCard from './approved/FlipCard/FlipCard';
 import { getCachedNoteContent, getQuickPreviewText, getVideoPoster } from '../lib/previewCache';
 import { getDownloadUrl } from '../lib/api';
+import { shownName } from '../lib/fileName';
+import { parseNote } from '../lib/noteText';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import FadeContent from './approved/FadeContent/FadeContent';
 import { IconAction } from './approved/controls';
@@ -38,7 +40,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
   const tags = file.tags ?? [];
-  const slug = file.slug || file.id;
+  const slug = file.slug || file.id, name = shownName(file);
   const kindWord = file.mimetype?.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(file.name) ? 'image'
     : file.mimetype?.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name) ? 'video'
     : file.mimetype?.startsWith('audio/') ? 'audio' : 'file';
@@ -57,10 +59,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
     if (isText) {
       if (file.content != null || file.size === 0) update({ text: file.content ?? '' });
       else {
-        const load = getQuickPreviewText(slug, request.signal);
-        const text = file.type === 'note'
-          ? load.catch(error => { if (request.signal.aborted) throw error; return getCachedNoteContent(slug); })
-          : load;
+        const text = file.type === 'note' ? getCachedNoteContent(slug, file.note_rev, !!file.encrypted).then(all => parseNote(file.name, all).body) : getQuickPreviewText(slug, request.signal);
         void text.then(value => update({ text: value })).catch(() => update({ error: true }));
       }
     } else if (kindWord === 'video' && !thumbnail) {
@@ -68,12 +67,13 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
         .catch(() => update({ error: true }));
     }
     return () => request.abort();
-  }, [file.content, file.size, file.type, isText, kindWord, slug, thumbnail]);
+  }, [file.content, file.encrypted, file.name, file.note_rev, file.size, file.type, isText, kindWord, slug, thumbnail]);
   const folderPath = useFolders().pathTo(file.folder_id ?? null).map((f) => f.name).join(' / ');
   const rows: [string, string][] = [
     ['Type', file.type === 'note' ? 'Note' : `${label.toUpperCase()} ${kindWord}`],
     ['Size', dropSize(file)],
     ['Uploaded', relativeTime(file.created_at || file.uploadedAt)],
+    ...(file.edited_at ? [['Edited', relativeTime(file.edited_at)] as [string, string]] : []),
     ['Stored', file.storage_mode === 'secure' ? 'Secure' : 'Standard'],
     ['Deletes', exp.text],
     ['Folder', folderPath || 'My Drops'],
@@ -117,7 +117,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.96, y: 6 }}
       transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-      aria-label={`Quick Look: ${file.name}`}
+      aria-label={`Quick Look: ${name}`}
       onClick={(e) => e.stopPropagation()}
       style={{ width: panelW }}
       className="relative max-h-[88dvh] overflow-y-auto flex flex-col gap-3.5 vb-drop-surface p-5 rounded-[24px] border border-black/[0.1] dark:border-white/[0.14] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)] text-black dark:text-white"
@@ -125,7 +125,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
       <FadeContent trigger="mount" duration={0.22} initialOpacity={0.88} className="flex flex-col gap-3">
       <div className="flex items-center gap-2.5">
         <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-          <strong className="font-medium text-[15.5px] truncate">{file.name}</strong>
+          <strong className="font-medium text-[15.5px] truncate">{name}</strong>
           <span className="text-[12.5px] text-black/52 dark:text-white/52">{dropSize(file)}</span>
         </span>
         <IconAction type="button" autoFocus onClick={onClose} aria-label="Close Quick Look" className="w-10 h-10 rounded-[12px] flex items-center justify-center bg-black/[0.05] dark:bg-white/[0.06] hover:bg-black/[0.1] dark:hover:bg-white/[0.12]"><X size={14} /></IconAction>
@@ -162,7 +162,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <span className="mr-auto text-[14px] text-black/55 dark:text-white/55 tabular">{dropSize(file)} · {rows[0]?.[1] ?? label}</span>
-        {!file.shared_with_me && <IconAction type="button" onClick={() => openShareDialog({ slug: file.slug || file.id, name: file.name, storage_mode: file.storage_mode })} aria-label="Share" title="Share" className={`${action} !w-11`}><UserPlus size={17} /></IconAction>}
+        {!file.shared_with_me && <IconAction type="button" onClick={() => openShareDialog({ slug: file.slug || file.id, name, storage_mode: file.storage_mode })} aria-label="Share" title="Share" className={`${action} !w-11`}><UserPlus size={17} /></IconAction>}
         <IconAction type="button" onClick={() => onCopyLink(file)} aria-label="Copy share link" title="Copy share link" className={`${action} !w-11`}><LinkIcon size={17} /></IconAction>
         <IconAction type="button" onClick={() => onDownload(file)} aria-label="Download" title="Download" disabled={file.type === 'note'} className={`${action} !w-11 disabled:opacity-40`}><Download size={17} /></IconAction>
         <IconAction type="button" onClick={() => onStar(file)} aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred} title={file.starred ? 'Remove star' : 'Star'} className={`${action} !w-11`}>

@@ -182,6 +182,14 @@ export class EncryptedSource {
     const key = await fileKeyFor(master, prelude);
     return new EncryptedSource(file, key, prelude, await buildHeader(key, prelude, meta), meta);
   }
+  /** New text for a file that exists: the same key, so its passphrase and everything sealed with it stay good, and nonces of its own. */
+  static async again(key: Uint8Array, head: Uint8Array, file: Blob, meta: FileMeta): Promise<EncryptedSource> {
+    await ready();
+    const prelude = head.slice();
+    prelude.set(random(20), 56);
+    checkPrelude(prelude);
+    return new EncryptedSource(file, key, prelude, await buildHeader(key, prelude, meta), meta);
+  }
   async read(start: number, end: number): Promise<Blob> {
     const parts: Uint8Array[] = [];
     if (start < HEADER_BYTES) parts.push(this.header.subarray(start, Math.min(end, HEADER_BYTES)));

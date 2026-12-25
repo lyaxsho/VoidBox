@@ -50,6 +50,14 @@ test('parts that don\'t match the hash in their label don\'t come back', async (
   assert.equal(r.incomplete, 2);
   assert.deepEqual(dropsOf(me).map((d) => [d.name, d.sha256]), [['import.txt', undefined]]);
 });
+test('of an edited note only the newest version comes back, under its own address', async () => {
+  const me = await account({ telegram_session: session, channel_id: 75 }), slug = slugOf('n'), proof = proofFor?.(75, slug);
+  store(75, 1, slug, [Buffer.from('v1')], { name: 'n', proof });
+  store(75, 2, slug, [Buffer.from('version two, the newest')], { name: 'n', proof });
+  assert.equal((await rebuild(me)).restored, 1);
+  assert.deepEqual(dropsOf(me).map((d) => [d.slug, d.size]), [[slug, 23]]);
+  assert.equal((await rebuild(me)).restored, 0);
+});
 test('a large library is not all read again: what is not checked has no hash', async () => {
   const { TELEGRAM } = await import('../dist/limits.js');
   const me = await account({ telegram_session: session, channel_id: 80 });

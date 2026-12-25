@@ -10,8 +10,8 @@ const worker = (name: string) => ({ postMessage: (m: any) => told.push(`${name}:
 const serving = worker('serving');
 Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { addEventListener() {}, startMessages() {}, register: async () => {}, ready: Promise.resolve(), controller: serving, getRegistrations: async () => [{ active: serving, waiting: worker('waiting') }] } });
 localStorage.setItem('voidbox_token', 'token-a'); localStorage.setItem('voidbox_user', JSON.stringify({ id: 'a' }));
-const { vault, engine, cache, crypto: V, keys: K, strength, target, account, transfers } = await load({
-  vault: 'lib/vault', engine: 'lib/vault/engine', cache: 'lib/previewCache', crypto: 'lib/vault/crypto', keys: 'lib/vault/keys', strength: 'lib/vault/strength', target: 'lib/uploadTarget', account: 'lib/account', transfers: 'lib/transfers',
+const { vault, engine, cache, crypto: V, keys: K, strength, target, account, transfers, notes } = await load({
+  vault: 'lib/vault', engine: 'lib/vault/engine', cache: 'lib/previewCache', crypto: 'lib/vault/crypto', keys: 'lib/vault/keys', strength: 'lib/vault/strength', target: 'lib/uploadTarget', account: 'lib/account', transfers: 'lib/transfers', notes: 'lib/notes',
 });
 const old = JSON.parse(fs.readFileSync(new URL('./fixtures/vault-first-version.json', import.meta.url), 'utf8'));
 const info = { id: 'v1', slot: old.slot, rev: 1, created_at: '' };
@@ -74,6 +74,40 @@ test('nothing decrypted is kept when it arrives after locking', async () => {
   assert.equal(blobUrls.size, before); assert.equal(vault.entries.has('f'), false);
   assert.equal(vault.overlay(row()).name, vault.LOCKED_NAME);
   assert.deepEqual([...new Set(told)].sort(), ['serving:lock', 'waiting:lock']);
+});
+test('a locked note is never read scrambled, and never saved', async () => {
+  await unlocked(); await engine.openRows([row()]);
+  engine.lock();
+  answer({ '*': () => new Response('VBX1 scrambled'), 'POST /notes/f': { rev: 1, size: 1 } });
+  // What the page did on locking: it still held the details from before, and those of the file were forgotten.
+  await assert.rejects(cache.getCachedNoteContent('f', 0, true), /Unlock/);
+  assert.equal(cache.peekNoteContent('f', 0), null);
+  const parts = { title: 'a', body: 'b', named: true };
+  await assert.rejects(notes.saveNote('f', 0, 'a.txt', parts, { title: 'a', body: 'c' }, true), (e: any) => e.code === 'locked');
+  assert.deepEqual(requests.map((r: any) => r.path), []);
+  await assert.rejects(notes.readVersion('f', { rev: 0, saved_at: '', size: 1, words: null }, true), /Unlock/);
+});
+test('locking while a note is being sealed sends nothing readable', async () => {
+  await unlocked(); await engine.openRows([row()]);
+  answer({ '*': { rev: 1, size: 1 } });
+  const work = notes.saveNote('f', 0, 'a.txt', { title: 'a', body: 'b', named: true }, { title: 'a', body: 'my own words' }, true);
+  engine.lock();
+  await work.catch(() => {});
+  for (const r of requests as any[]) if (r.body instanceof FormData) assert.ok(!(await (r.body.get('file') as File).text()).includes('my own words'));
+});
+test('a draft is sealed with the real key, also when locking comes in between', async () => {
+  await unlocked();
+  const work = engine.sealDraft('typed just now');
+  engine.lock();
+  const sealed = await work;
+  await unlocked();
+  assert.equal(await engine.openDraft(sealed), 'typed just now');
+});
+test('a note over the limit is refused here, with its size as the reason', async () => {
+  answer({ '*': { rev: 1, size: 1 } });
+  const parts = { title: 'a', body: 'b', named: true };
+  await assert.rejects(notes.saveNote('p', 0, 'a.txt', parts, { title: 'a', body: 'x'.repeat(10 * 1024 * 1024) }, false), (e: any) => e.code === 'too_large' && /10 MB/.test(e.message));
+  assert.equal(requests.length, 0);
 });
 test('a vault removed or replaced on another device closes this one', async () => {
   for (const now of [null, { ...info, id: 'v2' }]) {

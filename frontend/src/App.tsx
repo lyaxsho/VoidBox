@@ -1,5 +1,5 @@
 import { Atmosphere } from './components/approved/atmosphere';
-import { useState, useCallback, useRef, useEffect, lazy, Suspense, type ComponentProps } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect, lazy, Suspense, type ComponentProps } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import Sidebar from './components/Sidebar';
 import Glass from './components/Glass';
@@ -53,6 +53,10 @@ import { syncTelegram } from './lib/telegramFiles';
 import RouteMetadata from './components/RouteMetadata';
 import { useFolders, createFolder, refreshFolders, getUploadFolder } from './lib/folders';
 import { folderErrorMessage, isLive } from './lib/folderCopy';
+import { isPhoto } from './lib/mediaList';
+import { knownTags } from './lib/tags';
+import { placeOf, rootOf, startTrail, trailFor } from './lib/trail';
+import { useVault, withoutLocked } from './lib/vault';
 import { noteAddress } from './lib/listPlace';
 import { runAt } from './lib/runAt';
 import Modal from './components/Modal';
@@ -77,7 +81,9 @@ function PublicFilePreview({ theme, user, files, updateFile, refresh }: {
 }) {
   const { slug } = useParams();
   const navigate = useNavigate();
+  const { state } = useLocation();
   const tree = useFolders();
+  const { status } = useVault();
   // FilePreviewPage still speaks folder strings: give it the folder's path ("muj/Sem 5") and map back.
   const pathOf = (id?: string | null) => tree.pathString(id ?? null).slice(1);
   const folders = tree.folders.map((f) => pathOf(f.id)).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
@@ -90,6 +96,12 @@ function PublicFilePreview({ theme, user, files, updateFile, refresh }: {
     if (hit === undefined) return Promise.reject(new Error('The selected folder no longer exists.'));
     return updateFile(s, { ...rest, folder_id: hit?.id ?? null });
   };
+  // Where it was opened from, without what has gone or been locked since.
+  const trail = user ? trailFor(state, slug!) : null;
+  const open = useMemo(() => new Map(withoutLocked(files, tree.byId, status).filter(isLive).map((f) => [f.slug || f.id, f])), [files, tree.byId, status]);
+  const slugs = trail ? (trail.theirs ? trail.slugs : trail.slugs.filter((s) => open.has(s))) : [], at = slugs.indexOf(slug!);
+  const go = (to: string) => navigate(`/file/${to}`, { replace: true, state });
+  const known = useMemo(() => (ownedFile ? knownTags(files, !ownedFile.encrypted) : []), [files, !!ownedFile, ownedFile?.encrypted]); // eslint-disable-line react-hooks/exhaustive-deps
   const openFolder = (path: string) => { const hit = tree.resolvePath(path); navigate(hit ? `/library?folder=${encodeURIComponent(hit.id)}` : '/library'); };
   return (
     <Suspense fallback={<PreviewSkeleton />}>
@@ -103,6 +115,13 @@ function PublicFilePreview({ theme, user, files, updateFile, refresh }: {
       onRefresh={refresh}
       theme={theme}
       user={user}
+      from={trail?.from}
+      onBack={trail ? () => navigate(trail.path) : undefined}
+      onRoot={trail ? () => navigate(rootOf[trail.from]) : undefined}
+      steps={trail && at >= 0 ? { slugs, at, go } : undefined}
+      photos={trail && !trail.theirs ? slugs.map((s) => open.get(s)!).filter(isPhoto) : undefined}
+      onOpenFile={(f) => go(f.slug || f.id)}
+      knownTags={known}
     />
     </Suspense>
   );
@@ -358,13 +377,14 @@ function App() {
     navigate(PAGE_PATHS[page]);
   };
 
-  const handleFileSelect = (file: FileItem) => {
+  /** `list`: what it was shown among, in that order; its page goes through them. */
+  const handleFileSelect = (file: FileItem, list: FileItem[] = [file]) => {
     if (!user) {
       triggerLoginModal();
       return;
     }
     const slug = (file as any).slug || file.id;
-    navigate(`/file/${slug}`);
+    navigate(`/file/${slug}`, { state: startTrail(slug, list.map((f) => f.slug || f.id), { from: placeOf(location.pathname), path: location.pathname + location.search, theirs: file.shared_with_me }) });
   };
 
   const handleFileAdd = async () => {

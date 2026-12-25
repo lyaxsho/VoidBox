@@ -39,6 +39,7 @@ import os from 'os';
 import app from './app.js';
 import { UPLOAD_TEMP_DIR_PATH } from './uploadBody.js';
 import { recoverInterruptedUploads } from './resumableUpload.js';
+import { finishSaves, purgeVersions } from './noteStore.js';
 import { startTrashClock, sweepTrash } from './trash.js';
 import { migrateLegacyFolders } from './folders.js';
 import { expireOldLinks } from './auth.js';
@@ -97,6 +98,7 @@ connectDB()
     process.on('SIGTERM', () => handleShutdown('SIGTERM'));
 
     // Run expired-file cleanup every minute (disabled in dev to prevent session conflicts)
+    void finishSaves().catch((err) => console.error('[notes] saves:', err));
     await startTrashClock().catch((err) => console.error('[trash] clock:', err));
     if (!LOCAL_DEV) {
       void sweepTrash();
@@ -105,6 +107,9 @@ connectDB()
       setInterval(() => {
         cleanupExpiredFiles().catch(err => console.error('[cron] cleanup error:', err));
       }, 60 * 1000);
+      const oldVersions = () => purgeVersions().catch((err) => console.error('[notes] versions:', err));
+      void oldVersions();
+      setInterval(oldVersions, 60 * 60 * 1000);
       let syncing = false;
       setInterval(() => {
         if (syncing) return;

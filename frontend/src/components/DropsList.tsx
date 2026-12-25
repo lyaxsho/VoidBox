@@ -6,6 +6,8 @@ import SpringCheck from './approved/SpringCheck/SpringCheck';
 import { AccessBadge, openShareDialog } from './ShareDialog';
 import React, { memo, useState } from 'react';
 import { useStableActions } from '../lib/useStableActions';
+import { Marked } from './NoteSnippet';
+import { shownName } from '../lib/fileName';
 import type { FileItem } from '../types';
 import { useFolders } from '../lib/folders';
 import { File as FileIcon, FileText, Film, Music, Archive, Code, Lock, Globe, Star, MoreHorizontal, Link as LinkIcon, Download, Trash2, FolderOpen, Image, Eye, ArrowRight, UserPlus, Pencil, AlertTriangle } from './icons';
@@ -27,6 +29,9 @@ interface Props {
   onDownload: (f: FileItem) => void;
   onDelete: (f: FileItem) => void;
   onRename?: (f: FileItem) => void;
+  /** What is searched for, and the words around it in the notes that hold it (by slug). */
+  find?: string;
+  matches?: Map<string, string>;
 }
 
 
@@ -94,7 +99,7 @@ const RowMenu: React.FC<{ file: FileItem; onClose: () => void; anchor: HTMLButto
           {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => onStar(file))}><Star size={16} />{file.starred ? 'Remove star' : 'Star'}</button>}
           {!file.shared_with_me && onRename && <button role="menuitem" className={item} onClick={run(() => onRename(file))}><Pencil size={16} />Rename</button>}
           {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => onMove(file))}><FolderOpen size={16} />Move to…</button>}
-          {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => openShareDialog({ slug: file.slug || file.id, name: file.name, storage_mode: file.storage_mode }))}><UserPlus size={16} />Share…</button>}
+          {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => openShareDialog({ slug: file.slug || file.id, name: shownName(file), storage_mode: file.storage_mode }))}><UserPlus size={16} />Share…</button>}
           <button role="menuitem" className={item} onClick={run(() => onCopyLink(file))}><LinkIcon size={16} />Copy link</button>
           <button role="menuitem" className={item} onClick={run(() => onDownload(file))}><Download size={16} />Download</button>
           {!file.shared_with_me && <div className="h-px my-1 bg-black/[0.07] dark:bg-white/[0.08]" />}
@@ -119,8 +124,8 @@ type RowActions = {
 };
 
 /** One row. Memoized: selecting or starring a file re-renders only that row, not the whole list. */
-const DropRow = memo(function DropRow({ f, isSel, selectMode, menuAnchor, folderName, folderPath, canRename, actions }: {
-  f: FileItem; isSel: boolean; selectMode: boolean; menuAnchor: HTMLButtonElement | null; folderName?: string; folderPath?: string; canRename: boolean; actions: RowActions;
+const DropRow = memo(function DropRow({ find, match, f, isSel, selectMode, menuAnchor, folderName, folderPath, canRename, actions }: {
+  find?: string; match?: string; f: FileItem; isSel: boolean; selectMode: boolean; menuAnchor: HTMLButtonElement | null; folderName?: string; folderPath?: string; canRename: boolean; actions: RowActions;
 }) {
   const slug = f.slug || f.id;
   const { label, Icon } = fileKind(f);
@@ -131,7 +136,7 @@ const DropRow = memo(function DropRow({ f, isSel, selectMode, menuAnchor, folder
   };
   return (
     <div
-      data-drop-slug={slug} data-drop-name={f.name}
+      data-drop-slug={slug} data-drop-name={shownName(f)}
       onClick={openOrSelect}
       className={`group relative flex md:grid md:grid-cols-[28px_minmax(0,2.6fr)_80px_110px_110px_110px_90px_110px_36px] items-center gap-4 px-4 py-3 rounded-2xl cursor-pointer text-[14px] border ${
         isSel ? 'bg-black/[0.05] dark:bg-white/[0.07] border-black/10 dark:border-white/15' : 'border-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.045] hover:border-black/[0.06] dark:hover:border-white/[0.08]'
@@ -148,7 +153,7 @@ const DropRow = memo(function DropRow({ f, isSel, selectMode, menuAnchor, folder
         <span className="flex flex-col min-w-0">
           <span className="flex items-center gap-2 min-w-0">
             <button type="button" data-drop-handle="" aria-keyshortcuts="Space" className="min-w-0 truncate text-left font-medium text-black dark:text-white hover:underline underline-offset-4"
-              onClick={(e) => { e.stopPropagation(); openOrSelect(e); }}>{f.name}</button>
+              onClick={(e) => { e.stopPropagation(); openOrSelect(e); }}>{shownName(f)}</button>
             {f.starred && <Star size={13} className="flex-none fill-current text-black dark:text-white" aria-label="Starred" />}
           </span>
           <span className="text-xs text-neutral-600 dark:text-neutral-400 truncate" title={folderPath}>
@@ -156,6 +161,7 @@ const DropRow = memo(function DropRow({ f, isSel, selectMode, menuAnchor, folder
             {f.tg_missing && <span className="text-black dark:text-white" title="Its message was deleted in Telegram, so the file can't be opened"> · <AlertTriangle size={11} className="inline -mt-0.5" /> Deleted in Telegram</span>}
             <span className="md:hidden"> · {dropSize(f)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
           </span>
+          {match && <span className="vv-sub"><Marked text={match} find={find} /></span>}
           <WatchMeter file={f} />
         </span>
       </span>
@@ -211,7 +217,7 @@ const DropsList: React.FC<Props> = (p) => {
         <VaultRows items={p.files} rowKey={f => f.slug || f.id} render={f => {
           const slug = f.slug || f.id;
           return <DropRow key={slug} f={f} isSel={p.selected.has(slug)} selectMode={p.selectMode}
-            menuAnchor={menu?.slug === slug ? menu.anchor : null}
+            menuAnchor={menu?.slug === slug ? menu.anchor : null} find={p.matches?.has(slug) ? p.find : undefined} match={p.matches?.get(slug)}
             folderName={f.folder_id ? tree.byId.get(f.folder_id)?.name : undefined}
             folderPath={f.folder_id ? ['My Drops', ...tree.pathTo(f.folder_id).map((x) => x.name)].join(' / ') : undefined} canRename={!!p.onRename} actions={actions} />;
         }} />

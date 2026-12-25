@@ -14,6 +14,7 @@ import SelectionBar from './SelectionBar';
 import Tick from './Tick';
 import { pickedAfter } from '../lib/picks';
 import { useRenderBatches } from './VaultSurfaces';
+import { shownName } from '../lib/fileName';
 import { folderHex, refreshFolders } from '../lib/folders';
 import { daysLeft, getTrash, purgeTrash, restoreTrash, type TrashList, type TrashPick, type TrashedFile, type TrashedFolder } from '../lib/trash';
 import { requireVault, useVault, useVaultRows } from '../lib/vault';
@@ -63,7 +64,8 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
   useEffect(() => { void load(); }, [load]);
 
   const vault = useVault();
-  const files = useVaultRows(data?.files ?? NONE) as TrashedFile[];
+  const rows = useVaultRows(data?.files ?? NONE) as TrashedFile[];
+  const files = useMemo(() => rows.map(f => (f.type === 'note' ? { ...f, name: shownName(f) } : f)), [rows]);
   const { shownFiles, shownFolders } = useMemo(() => {
     const q = query.trim().toLowerCase(), by = compare(sort);
     const pick = <T extends TrashedFile | TrashedFolder>(rows: T[]) => rows.filter(x => !q || x.name.toLowerCase().includes(q)).sort((a, b) => by(key(a), key(b)));
@@ -232,13 +234,13 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
           <div className="mb-3 flex items-center justify-between gap-3"><h2 id="trash-drops" className="font-serif text-2xl">Drops</h2>{!shownFolders.length && sorter}</div>
           <div className="vb-cards vb-size-lg">
             {visible.map(f => {
-              const slug = slugOf(f), on = picked.has(slug), name = f.name || 'Untitled note';
+              const slug = slugOf(f), on = picked.has(slug), name = f.name;
               return (
                 <button key={slug} type="button" aria-pressed={on} aria-label={`${name}, ${many(daysLeft(f), 'day')} left`} onClick={e => toggle(slug, e.shiftKey)}
                   className={`vb-card vb-pick relative flex w-full flex-col rounded-[20px] border bg-black/[0.02] text-left transition-colors dark:bg-white/[0.03] ${edge(on)}`}>
                   <span className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] bg-black/[0.03] dark:border-white/[0.06] dark:bg-[#0c0c0f]">
                     {/* Encrypted files show their name while unlocked, to tell them apart, but never their picture here. */}
-                    {f.encrypted ? <Lock size={24} className="text-black/45 dark:text-white/50" /> : <TileArt file={f} kind={tileKind(f)} />}
+                    {f.encrypted ? <Lock size={24} className="text-black/45 dark:text-white/50" /> : <TileArt trashed file={f} kind={tileKind(f)} />}
                     <Tick over on={on} />
                     <Left days={daysLeft(f)} className="absolute right-2.5 top-2.5 z-[4] bg-black/[0.62] text-white" />
                   </span>

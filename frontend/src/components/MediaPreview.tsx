@@ -7,10 +7,12 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { FileItem } from '../types';
 import { Download, X, FileText } from './icons';
+import TagsEditor from './TagsEditor';
+import type { KnownTag } from '../lib/tags';
 import { PlayerMenu, SubtitleOverlay, codecLabel, usePlayerEngine } from './PlayerTracks';
-import { InfoList, NotesPanel, SectionTabs, SharingPanel, TagsEditor, panel, primaryBtn, secondaryBtn, useDismiss, type PreviewTab } from './PreviewChrome';
+import { InfoList, NotesPanel, SectionTabs, SharingPanel, panel, primaryBtn, useDismiss, type PreviewTab } from './PreviewChrome';
 
-/** V2-PreviewMedia board: big player, details column, tabs, media info and jump-to frames.
+/** V2-PreviewMedia board: big player, details column, tabs and media info.
  *  The page header (back, star, share) comes from FilePreviewPage, shared with every file type. */
 
 interface Props {
@@ -33,7 +35,8 @@ interface Props {
   saving: boolean;
   downloading: boolean;
   downloadProgress: number;
-  onTags: (tags: string[]) => void;
+  knownTags: KnownTag[];
+  onTags: (tags: string[]) => Promise<boolean>;
   onCopyLink: () => void;
   onShowQR: () => void;
   onDownload: () => void;
@@ -47,55 +50,12 @@ interface Props {
   sizeText: string;
 }
 
-const fmt = (s: number) => {
-  if (!isFinite(s) || s < 0) s = 0;
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
-  const mm = String(m).padStart(2, '0'), ss = String(sec).padStart(2, '0');
-  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-};
+/** "1:34"; a length that isn't known yet counts as nothing. */
+const fmt = (s: number) => fmtTime(Number.isFinite(s) ? s : 0);
 
 const RATES = [1, 1.25, 1.5, 2];
 /** Controls hide this long after the last tap / mouse move while playing. */
 const HIDE_MS = 2500;
-
-/** Grabs a still at each time with a hidden video. Cross-origin frames need CORS; on failure tiles stay as gradients. */
-function useFrames(src: string, times: number[]) {
-  const [frames, setFrames] = useState<(string | null)[]>([]);
-  const key = times.map((t) => t.toFixed(1)).join(',');
-  useEffect(() => {
-    if (!times.length) return;
-    let dead = false;
-    const v = document.createElement('video');
-    v.crossOrigin = 'anonymous';
-    v.muted = true;
-    v.playsInline = true;
-    v.setAttribute('playsinline', '');
-    v.preload = 'auto';
-    v.src = src;
-    const canvas = document.createElement('canvas');
-    const out: (string | null)[] = [];
-    const grab = (i: number) => {
-      if (dead || i >= times.length) { v.removeAttribute('src'); v.load(); return; }
-      const onSeek = () => {
-        v.removeEventListener('seeked', onSeek);
-        try {
-          canvas.width = 320; canvas.height = Math.round(320 * (v.videoHeight || 9) / (v.videoWidth || 16));
-          canvas.getContext('2d')!.drawImage(v, 0, 0, canvas.width, canvas.height);
-          out[i] = canvas.toDataURL('image/jpeg', 0.7);
-        } catch { out[i] = null; }
-        if (!dead) setFrames([...out]);
-        grab(i + 1);
-      };
-      v.addEventListener('seeked', onSeek);
-      v.currentTime = Math.min(times[i] + 0.05, Math.max(0, (v.duration || 0) - 0.1));
-    };
-    v.addEventListener('loadeddata', () => grab(0), { once: true });
-    v.addEventListener('error', () => { if (!dead) setFrames([]); }, { once: true });
-    return () => { dead = true; v.removeAttribute('src'); v.load(); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, key]);
-  return frames;
-}
 
 const MediaPreview: React.FC<Props> = (p) => {
   const { file } = p;
@@ -148,14 +108,11 @@ const MediaPreview: React.FC<Props> = (p) => {
   // time a click listener runs and closest() used to report an outside click.
   useDismiss(menuOpen, (reason) => { setMenuOpen(false); if (reason === 'escape') gearRef.current?.focus(); }, '[data-player-menu],[data-player-gear]');
   useEffect(() => { if (!menuOpen) setMenuFocus(null); }, [menuOpen]);
-  const totalDur = engine.tracks?.duration || dur;
+  const totalDur = engine.tracks?.duration || dur || file.media?.dur || 0;
   const unplayable = failed;
   const [tab, setTab] = useState<PreviewTab>('details');
   const ext = (p.fileName.split('.').pop() || 'video').toUpperCase();
   const tags = file.tags ?? [];
-  const jumpTimes = totalDur > 0 ? [0, 0.25, 0.5, 0.75].map((f) => f * totalDur) : [];
-  // Jump-to stills need the original file (seekable); skip them while a converted stream plays.
-  const frames = useFrames(p.src, engine.converted ? [] : jumpTimes);
 
   const toggle = () => { const v = vRef.current; if (!v) return; if (v.paused) void v.play().catch(() => {}); else v.pause(); };
   const seek = (t: number, play = false) => {
@@ -283,8 +240,9 @@ const MediaPreview: React.FC<Props> = (p) => {
     }
   };
   const pct = totalDur ? Math.min(100, (cur / totalDur) * 100) : 0;
-  const activeJump = jumpTimes.reduce((best, t, i) => (cur + 0.01 >= t ? i : best), 0);
-  const quality = dims ? (dims.h >= 2100 ? '4K' : `${dims.h}p`) : null;
+  /** What the list knows of it, until the video itself has loaded. */
+  const size = dims ?? (file.media?.w && file.media?.h ? { w: file.media.w, h: file.media.h } : null);
+  const quality = size ? (size.h >= 2100 ? '4K' : `${size.h}p`) : null;
 
   const seekBar = (
     <div className="relative flex-1 h-4 flex items-center">
@@ -421,11 +379,10 @@ const MediaPreview: React.FC<Props> = (p) => {
             <span className="hidden sm:contents"><LiquidGlass radius={14} /></span>
             <div className="sm:hidden h-5 flex items-center">{seekBar}</div>
             <div className="flex items-center gap-2 sm:gap-4">
-            <button type="button" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'} className="vb-hit-y w-7 h-7 flex items-center justify-center">
-              {playing
-                ? <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
-                : <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>}
-            </button>
+            {/* One play button at a time: the big one while it stands still, Pause here while it plays. */}
+            {playing && <button type="button" onClick={() => { boxRef.current?.focus({ preventScroll: true }); toggle(); }} aria-label="Pause" className="vb-hit-y w-7 h-7 flex items-center justify-center">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
+            </button>}
             <span className="tabular whitespace-nowrap">{fmt(cur)} / {fmt(totalDur)}</span>
             <span className="hidden sm:flex flex-1 items-center">{seekBar}</span>
             <span className="flex-1 sm:hidden" />
@@ -470,15 +427,9 @@ const MediaPreview: React.FC<Props> = (p) => {
             {ext}<span aria-hidden="true">·</span>{p.sizeText}<span aria-hidden="true">·</span>{p.addedText}
           </span>
           {file.notes && <p className="text-[15px] leading-[1.55] text-black/75 dark:text-white/75 whitespace-pre-wrap break-words">Your note: {file.notes}</p>}
-          {p.canEdit && <TagsEditor tags={tags} saving={p.saving} onTags={p.onTags} />}
+          {p.canEdit && <TagsEditor tags={tags} known={p.knownTags} saving={p.saving} onTags={p.onTags} />}
           <div className="flex gap-2.5 mt-1.5 min-w-0">
-            <button type="button" onClick={() => { boxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); togglePlayer(); }}
-              className={`${primaryBtn} max-sm:flex-1`}>
-              {playing
-                ? <><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>Pause</>
-                : <><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>Play</>}
-            </button>
-            <button type="button" onClick={p.onDownload} disabled={p.downloading} className={`${secondaryBtn} max-sm:flex-1`}>
+            <button type="button" onClick={p.onDownload} disabled={p.downloading} className={`${primaryBtn} max-sm:flex-1`}>
               <Download size={17} className="flex-none" /> <span className="truncate">{p.downloading ? (p.downloadProgress > 0 ? `${p.downloadProgress}%` : 'Starting…') : 'Download'}</span>
             </button>
             {p.moreMenu}
@@ -495,8 +446,8 @@ const MediaPreview: React.FC<Props> = (p) => {
             <InfoList rows={[
               { label: 'Type', value: `Video (${ext})` },
               { label: 'Size', value: p.sizeText },
-              { label: 'Resolution', value: dims ? `${dims.w} × ${dims.h}` : '—' },
-              { label: 'Duration', value: dur ? fmt(dur) : '—' },
+              { label: 'Resolution', value: size ? `${size.w} × ${size.h}` : '—' },
+              { label: 'Duration', value: totalDur ? fmt(totalDur) : '—' },
               ...(file.media?.vc ? [{ label: 'Video', value: [mediaCodec(file.media.vc), file.media.hdr ? 'HDR' : 'SDR', file.media.fps ? `${file.media.fps} fps` : ''].filter(Boolean).join(' · ') }] : []),
               ...(file.media?.ac || engine.tracks?.audio[0] ? [{ label: 'Audio', value: [mediaCodec(file.media?.ac || engine.tracks?.audio[0]?.codec), channelsLabel(file.media?.ch || engine.tracks?.audio[0]?.channels)].filter(Boolean).join(' · ') }] : []),
               { label: 'Stored', value: p.isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel' },
@@ -505,17 +456,7 @@ const MediaPreview: React.FC<Props> = (p) => {
             ]} />
             {p.expiryEditor}
           </div>
-          <div className="flex flex-col gap-3.5">
-            <strong className="font-medium text-[16px]">Jump to</strong>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {(jumpTimes.length ? jumpTimes : [0, 0, 0, 0]).map((t, i) => (
-                <button key={i} type="button" disabled={!dur} onClick={() => seek(t, true)} aria-label={`Play from ${fmt(t)}`}
-                  className={`relative h-[112px] rounded-[14px] overflow-hidden border transition-colors ${i === activeJump && dur ? 'border-[1.5px] border-black dark:border-white' : 'border-black/10 dark:border-white/10 hover:border-black/30 dark:hover:border-white/30'} bg-[radial-gradient(70%_90%_at_70%_30%,rgba(234,231,255,.55),#15131e_45%,#060609)]`}>
-                  {frames[i] && <img src={frames[i]!} alt="" className="absolute inset-0 w-full h-full object-cover" />}
-                  <span className="absolute right-2 bottom-2 text-[11.5px] px-[7px] py-0.5 rounded-md bg-black/60 text-white tabular">{dur ? fmt(t) : '--:--'}</span>
-                </button>
-              ))}
-            </div>
+          <div>
             {file.notes && (
               <div className={`${panel} px-4 py-3.5 flex items-center gap-3.5`}>
                 <FileText size={18} />

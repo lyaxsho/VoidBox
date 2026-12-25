@@ -13,7 +13,7 @@ import { downloadFile, shareFiles, slugOf } from '../lib/fileActions';
 
 const INTERVALS = [2, 3, 5, 10, 20];
 
-export default function Lightbox({ items, start, onClose, onOpenFile }: { items: FileItem[]; start: number; onClose: () => void; onOpenFile: (f: FileItem) => void }) {
+export default function Lightbox({ items, start, zoomed = false, onClose, onOpenFile }: { items: FileItem[]; start: number; /** Opened to look closely: 200 % at once. */ zoomed?: boolean; onClose: () => void; onOpenFile: (f: FileItem) => void }) {
   const [i, setI] = useState(start);
   const [playing, setPlaying] = useState(false);
   const [secs, setSecs] = useState(() => Number(localStorage.getItem('vb-slide-secs')) || 5);
@@ -21,7 +21,7 @@ export default function Lightbox({ items, start, onClose, onOpenFile }: { items:
   const [loop, setLoop] = useState(true);
   const [menu, setMenu] = useState(false);
   const [info, setInfo] = useState(false);
-  const [zoom, setZoom] = useState(false);
+  const [zoom, setZoom] = useState(zoomed);
   const [pan, setPan] = useState({ x: 0.5, y: 0.5 });
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   /** The photo that has painted, and the one that failed; `tries` asks for it again. */
@@ -43,7 +43,8 @@ export default function Lightbox({ items, start, onClose, onOpenFile }: { items:
     if (pos >= order.length || pos < 0) { if (!loop) { setPlaying(false); return; } }
     setI(order[(pos + order.length) % order.length]);
   };
-  useEffect(() => { setZoom(false); setPan({ x: 0.5, y: 0.5 }); setDims(null); setBroken(undefined); }, [i]);
+  const first = useRef(true);
+  useEffect(() => { if (first.current) first.current = false; else setZoom(false); setPan({ x: 0.5, y: 0.5 }); setDims(null); setBroken(undefined); }, [i]);
   useEffect(() => {
     if (!playing) return;
     const t = window.setTimeout(() => go(1), secs * 1000);
@@ -149,8 +150,8 @@ export default function Lightbox({ items, start, onClose, onOpenFile }: { items:
             </div>
           )}
           {zoom && <span className="pointer-events-none absolute left-4 top-4 rounded-md bg-black/60 px-2 py-1 text-[12px]">200 %</span>}
-          <button type="button" aria-label="Previous photo" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onClick={() => go(-1)} className="absolute left-3 top-1/2 -translate-y-1/2 grid size-11 place-items-center rounded-full bg-black/50 hover:bg-black/70"><ChevronLeft size={20} /></button>
-          <button type="button" aria-label="Next photo" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onClick={() => go(1)} className="absolute right-3 top-1/2 -translate-y-1/2 grid size-11 place-items-center rounded-full bg-black/50 hover:bg-black/70"><ChevronRight size={20} /></button>
+          {items.length > 1 && <><button type="button" aria-label="Previous photo" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onClick={() => go(-1)} className="absolute left-3 top-1/2 -translate-y-1/2 grid size-11 place-items-center rounded-full bg-black/50 hover:bg-black/70"><ChevronLeft size={20} /></button>
+          <button type="button" aria-label="Next photo" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onClick={() => go(1)} className="absolute right-3 top-1/2 -translate-y-1/2 grid size-11 place-items-center rounded-full bg-black/50 hover:bg-black/70"><ChevronRight size={20} /></button></>}
         </div>
         {info && (
           <aside aria-label="Details" className="vb-glass-strong absolute inset-y-0 right-0 z-10 w-[300px] max-w-[85vw] overflow-y-auto p-5 text-[13.5px] sm:static">

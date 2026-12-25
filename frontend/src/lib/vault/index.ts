@@ -18,7 +18,7 @@ export const ownSize = (stored: number) => { const body = stored - 2048; return 
 
 export interface VaultInfo { id: string; slot: Slot; rev: number; created_at: string }
 /** An encrypted drop we hold the key of. */
-export interface Entry { slug: string; key: Uint8Array; head: string; box: string; stored: number; meta: FileMeta; tags?: string[]; guest?: boolean; blobUrl?: string }
+export interface Entry { slug: string; key: Uint8Array; head: string; box: string; stored: number; meta: FileMeta; tags?: string[]; guest?: boolean; blobUrl?: string; /** Which save of a note this is. */ rev?: number }
 interface State { status: 'unknown' | 'none' | 'locked' | 'open'; info: VaultInfo | null; version: number; sw: boolean }
 
 let state: State = { status: 'unknown', info: null, version: 0, sw: false };

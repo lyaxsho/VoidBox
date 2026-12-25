@@ -14,11 +14,13 @@ import { acquireClient, releaseClient, invalidateClient, TELEGRAM_FILE_MAX } fro
 import { shownName, shownText } from './shownText.js';
 import { deleteStored } from './telegramDelete.js';
 import { ShareLink } from './shareLinkModel.js';
-import { INVITES, MAX_UPLOAD_BYTES, STREAMS } from './limits.js';
+import { INVITES, MAX_UPLOAD_BYTES, NOTES, STREAMS } from './limits.js';
 import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto.js';
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
 import { ENC_MIME, PLAIN_IN_VAULT, cleanEnc, cleanEncThumb } from './vault.js';
+import { baseOf } from './noteText.js';
+import { NoteText, bytesSharedElsewhere, noteCards, oneSave, queueNoteTexts, removeNoteData, saveNoteText } from './noteStore.js';
 import { resolveFolderTarget, Folder } from './folders.js';
 import { isInternalRead } from './internalRead.js';
 import { begin, goOn, isDownload, isReading } from './openings.js';
@@ -43,7 +45,7 @@ import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MA
 import { sendShareInvite } from './email.js';
 import { queueProbes } from './mediaLibrary.js';
 import { getTracks, subtitleFile, subtitleStatus, streamConverted, dropMedia } from './media.js';
-import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, bytesSharedElsewhere, liveDropStages, type IUser } from './models.js';
+import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, liveDropStages, type IUser } from './models.js';
 import { claimUploadId, initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
 import { registerBgUpload, failBgUpload } from './bgUploadStore.js';
 import crypto from 'crypto';
@@ -57,7 +59,7 @@ import { provenEmail } from './emailProof.js';
 
 const router = Router();
 
-const localUploadDir = isLocalDevelopmentStorage();
+export const localUploadDir = isLocalDevelopmentStorage();
 function isLocalDevelopmentStorage() {
   return LOCAL_DEV && process.env.VOIDBOX_LOCAL_UPLOAD_DIR
     ? path.resolve(process.env.VOIDBOX_LOCAL_UPLOAD_DIR) : null;
@@ -229,6 +231,13 @@ export function uploadMaxBytes(secure: boolean): number {
 /** Express works out the address behind the proxy; only our own hand-made requests (extracting, link uploads) have none and name it themselves. */
 const callerIp = (req: Request): string => String(req.ip ?? req.headers['x-forwarded-for'] ?? '').slice(0, 64);
 
+/** A new note's title and text for My Drops and its search. Without them the note is saved all the same, and read later (queueNoteTexts). */
+async function keepNoteText(slug: string, userId: string, name: string, source: string | Buffer) {
+  try {
+    await saveNoteText(slug, userId, name, typeof source === 'string' ? await fs.readFile(source) : source, 0);
+  } catch (err: any) { console.warn(`[notes] ${slug}: search text:`, err?.message || err); }
+}
+
 export async function handleUpload(req: Request, res: Response) {
   const resolved = await resolveSecureMode(req);
   if (!resolved) {
@@ -324,6 +333,7 @@ export async function handleUpload(req: Request, res: Response) {
     const storedPath = path.join(localUploadDir, slug);
     try {
       await fs.mkdir(localUploadDir, { recursive: true });
+      if (isNote) await keepNoteText(slug, auth.id, name, tempPath || data);
       if (tempPath) {
         await fs.copyFile(tempPath, storedPath, fsSync.constants.COPYFILE_EXCL);
         await fs.unlink(tempPath).catch(() => {});
@@ -470,6 +480,7 @@ export async function handleUpload(req: Request, res: Response) {
         thumbnail: cleanThumbnail(req.body.thumbnail),
         ...(expiry_at && { expiry_at }),
       });
+      await keepNoteText(slug, auth.id, name, uploadSource);
       if (tempPath) fs.unlink(tempPath).catch(() => {});
       return res.status(201).json({
         slug, storage_mode,
@@ -580,6 +591,8 @@ router.get('/file/:slug', async (req, res) => {
     if (!role) return denyAccess(res, auth, req.params.slug);
     // What the browser needs to decrypt it, once it has the vault or the file's passphrase.
     const sealed = file.mimetype === ENC_MIME ? await UserFile.findOne({ slug }, { enc: 1, enc_slot: 1, enc_thumb: 1 }).lean() : null;
+    // A receiver's page shows a note as a note too, not as a text file.
+    const isNote = file.mimetype === 'text/plain' && !!await UserFile.exists({ slug, type: 'note' });
 
     res.json({
       role,
@@ -591,6 +604,8 @@ router.get('/file/:slug', async (req, res) => {
       mimetype: file.mimetype,
       storage_mode: file.storage_mode,
       created_at: file.created_at,
+      ...(isNote && { type: 'note' }),
+      ...(file.note_rev && { edited_at: file.edited_at, note_rev: file.note_rev }),
       download_count: file.download_count,
       expiry_at: file.expiry_at,
       download_url: `/api/download/${slug}`,
@@ -606,16 +621,30 @@ router.get('/file/:slug', async (req, res) => {
   }
 });
 
+/** Notes can be edited, and nobody but the browser knows whether an encrypted file is one. Other bytes never change for their slug. */
+const mayChange = (file: { mimetype?: string; size?: number; note_rev?: number }) =>
+  !!file.note_rev || file.mimetype === 'text/plain' || (file.mimetype === ENC_MIME && (file.size ?? 0) <= NOTES.bytes);
 /**
- * A drop's bytes never change for its slug, so in-app previews may stay in the browser's cache:
- * reopening a video, image or PDF then plays from disk instead of Telegram. Private (per browser),
- * and error answers (always JSON) are never cached.
+ * In-app previews may stay in the browser's cache: reopening a video, image or PDF then plays from disk
+ * instead of Telegram. A note is kept like that only under the address of its version (`v`), else the
+ * browser asks each time whether it changed. True: it didn't, and the answer (304) is out.
  */
-function cachePreview(req: Request, res: Response) {
-  if (req.query.preview !== '1') return;
-  res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
+function cacheOrAsk(req: Request, res: Response, file: any): boolean {
+  if (!mayChange(file) || req.query.v === String(file.note_rev ?? 0)) { res.setHeader('Cache-Control', 'private, max-age=604800, immutable'); return false; }
+  const tag = `"${file.slug}-${file.note_rev ?? 0}"`;
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.setHeader('ETag', tag);
+  if (req.headers['if-none-match'] !== tag || req.headers.range) return false;
+  res.status(304).end();
+  return true;
+}
+/** Private (per browser), and error answers (always JSON) are never cached. True: already answered. */
+function cachePreview(req: Request, res: Response, file: any): boolean {
+  if (req.query.preview !== '1') return false;
+  if (cacheOrAsk(req, res, file)) return true;
   const json = res.json.bind(res);
-  res.json = (body: any) => { res.removeHeader('Cache-Control'); return json(body); };
+  res.json = (body: any) => { res.removeHeader('Cache-Control'); res.removeHeader('ETag'); return json(body); };
+  return false;
 }
 
 /** The link in the address, and for a link to several files the one asked for (`?file=`; an id it didn't give out is ignored). */
@@ -705,7 +734,7 @@ function dropIdle(res: Response): () => void {
 
 async function sendDrop(req: Request, res: Response, file: any, role: Role, auth: ReturnType<typeof extractAuth>) {
     const slug: string = file.slug;
-    cachePreview(req, res);
+    if (cachePreview(req, res, file)) return;
 
     const safeName = safeFilename(file.name);
     // In-app previews are shown inline, so phones that open the URL view it instead of saving it.
@@ -919,6 +948,39 @@ async function readTempCopy(file: any): Promise<Buffer | null> {
   try { return await fs.readFile(file.temp_file_path); } catch { return null; }
 }
 
+/** Why a drop's bytes can't be read now, as the answer to send. */
+export class Unreadable extends Error { constructor(readonly status: number, message: string) { super(message); } }
+
+/** A whole drop in memory, wherever it is stored. The caller has checked its size and who asks. */
+export async function readDrop(file: any, role: Role, auth: ReturnType<typeof extractAuth>): Promise<Buffer> {
+  const tempCopy = await readTempCopy(file);
+  if (tempCopy) return tempCopy;
+  if ((file.tg_upload_status ?? 'done') !== 'done') throw new Unreadable(503, 'File is still being processed. Please try again in a moment.');
+  if (file.storage_mode === 'secure') {
+    const { session, channels } = await secureSource(file, role, auth);
+    if (!session || channels.length === 0) throw new Unreadable(401, 'Telegram session / channel required');
+    const client = await acquireClient(session);
+    try {
+      let lastErr: any = null;
+      for (const channelId of channels) {
+        try {
+          return await downloadFile(client, channelId, parseInt(file.telegram_message_id, 10));
+        } catch (err: any) {
+          lastErr = err;
+          console.warn(`[read] ${file.slug} failed attempting channel ${channelId}:`, err?.message || err);
+        }
+      }
+      throw lastErr || new Error('All download channel attempts failed');
+    } finally {
+      releaseClient(session);
+    }
+  }
+  if (!file.is_chunked) return downloadBotFileBuffer(file.telegram_file_id);
+  const chunks = await FileChunk.find({ file_slug: file.slug }).sort({ chunk_index: 1 });
+  if (file.part_transport !== 'mtproto') return downloadChunkedBotFileBuffer(chunks);
+  return downloadParts(await getBotClient(), botChannelId(), chunks.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })));
+}
+
 // ── Playable copies of videos the browser can't decode (HEVC from phones) ──────────────────
 // Same access as the drop itself (see sharing.ts).
 async function videoPreviewAccess(req: Request): Promise<{ ok: true; file: any; auth: any } | { ok: false; status: number; error: string }> {
@@ -1030,62 +1092,18 @@ router.get('/note-content/:slug', readWhole, async (req, res) => {
     if (file.expiry_at && new Date(file.expiry_at) < new Date()) return res.status(410).json({ error: 'File expired.' });
     const role = await roleFor(file, auth);
     if (!role) return denyAccess(res, auth, req.params.slug);
+    // Sealed bytes are no text: only the app can open them, from /download.
+    if (file.mimetype === ENC_MIME) return res.status(409).json({ error: 'This file is encrypted. Open it in the VoidBox app.', code: 'encrypted' });
     if ((file.size || 0) > MAX_TEXT_READ_BYTES) return res.status(413).json({ error: 'File too large to show as text. Download it instead.' });
 
-    let buffer = Buffer.alloc(0);
-    const tempCopy = await readTempCopy(file);
-
-    if (tempCopy) {
-      buffer = tempCopy;
-    } else if ((file.tg_upload_status ?? 'done') !== 'done') {
-      return res.status(503).json({ error: 'File is still being processed. Please try again in a moment.' });
-    } else if (file.storage_mode === 'secure') {
-      const { session: noteSession, channels: candidateChannels } = await secureSource(file, role, auth);
-
-      if (!noteSession || candidateChannels.length === 0) {
-        return res.status(401).json({ error: 'Telegram session / channel required' });
-      }
-
-      const client = await acquireClient(noteSession);
-      try {
-        let bufferSuccess = false;
-        let lastErr: any = null;
-        for (const channelId of candidateChannels) {
-          try {
-            buffer = await downloadFile(
-              client,
-              channelId,
-              parseInt(file.telegram_message_id, 10)
-            );
-            bufferSuccess = true;
-            break;
-          } catch (err: any) {
-            lastErr = err;
-            console.warn(`[note-content] failed attempting channel ${channelId}:`, err?.message || err);
-          }
-        }
-        if (!bufferSuccess) {
-          throw lastErr || new Error('All download channel attempts failed');
-        }
-      } finally {
-        releaseClient(noteSession);
-      }
-    } else if (file.is_chunked && (file as any).part_transport === 'mtproto') {
-      const parts = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
-      buffer = await downloadParts(await getBotClient(), botChannelId(),
-        parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })));
-    } else if (file.is_chunked) {
-      const chunks = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
-      buffer = await downloadChunkedBotFileBuffer(chunks);
-    } else {
-      buffer = await downloadBotFileBuffer(file.telegram_file_id);
-    }
-
+    if (req.headers['if-none-match'] === `"${slug}-${file.note_rev ?? 0}"` && cacheOrAsk(req, res, file)) return;
+    const buffer = await readDrop(file, role, auth);
     res.set('Content-Type', 'text/plain; charset=utf-8');
     protectBytes(res, 'text/plain');
-    res.set('Cache-Control', 'private, max-age=604800, immutable'); // a drop's text never changes
+    cacheOrAsk(req, res, file);
     res.send(buffer.toString('utf-8'));
   } catch (err) {
+    if (err instanceof Unreadable) return res.status(err.status).json({ error: err.message });
     console.error('Note content error:', err);
     res.status(500).json({ error: 'Failed to fetch note content.' });
   }
@@ -1108,59 +1126,12 @@ router.get('/zip-list/:slug', readWhole, async (req, res) => {
       return res.status(400).json({ error: 'ZIP file too large for preview.' });
     }
 
-    let buffer = Buffer.alloc(0);
-    const tempCopy = await readTempCopy(file);
-
-    if (tempCopy) {
-      buffer = tempCopy;
-    } else if ((file.tg_upload_status ?? 'done') !== 'done') {
-      return res.status(503).json({ error: 'File is still being processed. Please try again in a moment.' });
-    } else if (file.storage_mode === 'secure') {
-      const { session: zipSession, channels: candidateChannels } = await secureSource(file, role, auth);
-
-      if (!zipSession || candidateChannels.length === 0) {
-        return res.status(401).json({ error: 'Telegram session / channel required' });
-      }
-
-      const client = await acquireClient(zipSession);
-      try {
-        let bufferSuccess = false;
-        let lastErr: any = null;
-        for (const channelId of candidateChannels) {
-          try {
-            buffer = await downloadFile(
-              client,
-              channelId,
-              parseInt(file.telegram_message_id, 10)
-            );
-            bufferSuccess = true;
-            break;
-          } catch (err: any) {
-            lastErr = err;
-            console.warn(`[zip-list] failed attempting channel ${channelId}:`, err?.message || err);
-          }
-        }
-        if (!bufferSuccess) {
-          throw lastErr || new Error('All download channel attempts failed');
-        }
-      } finally {
-        releaseClient(zipSession);
-      }
-    } else if (file.is_chunked && (file as any).part_transport === 'mtproto') {
-      const parts = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
-      buffer = await downloadParts(await getBotClient(), botChannelId(),
-        parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })));
-    } else if (file.is_chunked) {
-      const chunks = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
-      buffer = await downloadChunkedBotFileBuffer(chunks);
-    } else {
-      buffer = await downloadBotFileBuffer(file.telegram_file_id);
-    }
-
+    const buffer = await readDrop(file, role, auth);
     const zip = new AdmZip(buffer);
     const files = zip.getEntries().map((e: AdmZip.IZipEntry) => e.entryName);
     res.json({ files });
   } catch (err) {
+    if (err instanceof Unreadable) return res.status(err.status).json({ error: err.message });
     console.error('ZIP list error:', err);
     res.status(500).json({ error: 'Failed to extract ZIP file list.' });
   }
@@ -1186,6 +1157,24 @@ router.get('/thumb/:slug', mydropsLimiter, async (req, res) => {
   }
 });
 
+/** Notes show their title and first lines in My Drops. Encrypted ones have nothing readable here, so nothing is added to them. */
+async function addNoteCards(userId: string, files: any[]) {
+  const cards = await noteCards(userId);
+  const have = new Set<string>();
+  for (const f of files) {
+    const c = f.type === 'note' && f.mimetype !== ENC_MIME && cards.get(f.slug);
+    if (!c) continue;
+    f.note = { title: c.title, snippet: c.snippet, words: c.words };
+    if (c.rev === (f.note_rev ?? 0)) have.add(f.slug);
+  }
+  queueNoteTexts(files, have, async (slug) => {
+    const file = await File.findOne({ slug }).lean();
+    if (!file || (file.expiry_at && new Date(file.expiry_at) < new Date())) return null;
+    const bytes = file.size > MAX_TEXT_READ_BYTES ? null : await readDrop(file, 'owner', { id: userId } as any);
+    return { bytes, rev: file.note_rev ?? 0 };
+  });
+}
+
 router.get('/mydrops', mydropsLimiter, async (req, res) => {
   try {
     const auth = extractAuth(req);
@@ -1206,6 +1195,7 @@ router.get('/mydrops', mydropsLimiter, async (req, res) => {
       { $sort: { created_at: -1 } },
     ]);
     queueProbes(files);
+    if (files.some((f) => f.type === 'note')) await addNoteCards(auth.id, files);
     res.json({ files });
   } catch (err) {
     console.error('mydrops fetch error:', err);
@@ -1218,6 +1208,10 @@ router.get('/mydrops', mydropsLimiter, async (req, res) => {
 const PURGE_GIVE_UP_MS = 24 * 60 * 60 * 1000;
 
 export async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promise<{ ok: boolean; reason?: string }> {
+  // A note being saved right now finishes first, or its new bytes would stay behind.
+  return oneSave(slug, () => removeDropNow(slug, auth, fromTrash));
+}
+async function removeDropNow(slug: string, auth: any, fromTrash: boolean): Promise<{ ok: boolean; reason?: string }> {
   dropPreview(slug); void dropMedia(slug);
   const userFile = await UserFile.findOne({ slug, user_id: auth.id, ...(fromTrash ? { trash_purging: true } : { trash_purging: { $ne: true } }) });
   if (!userFile) return { ok: false, reason: 'not_found' };
@@ -1227,6 +1221,7 @@ export async function deleteUserDrop(slug: string, auth: any, fromTrash = false)
   const shared = fileMeta ? await bytesSharedElsewhere(fileMeta) : false;
   if (fileMeta?.push_paused_at) await forgetParkedPush(fileMeta);
   if (fileMeta && shared) await FileChunk.deleteMany({ file_slug: slug });
+  if (!fileMeta) await removeNoteData(slug, true);
   let telegramLeft = false; // Telegram still holds the bytes
   if (fileMeta && !shared) {
     try {
@@ -1259,9 +1254,13 @@ export async function deleteUserDrop(slug: string, auth: any, fromTrash = false)
       telegramLeft = true;
       console.error('Telegram delete error (non-fatal):', tgErr?.message);
     }
+  }
+  if (fileMeta) {
     // From Trash the rows stay until Telegram is clean too; trash.ts tries again.
-    if (fromTrash && telegramLeft && Date.now() - new Date(userFile.trash_purge_at ?? Date.now()).getTime() < PURGE_GIVE_UP_MS) return { ok: false, reason: 'telegram' };
-    if (localUploadDir && fileMeta.temp_file_path && path.dirname(path.resolve(fileMeta.temp_file_path)) === localUploadDir) {
+    const again = fromTrash && Date.now() - new Date(userFile.trash_purge_at ?? Date.now()).getTime() < PURGE_GIVE_UP_MS;
+    if (!await removeNoteData(slug, !again)) telegramLeft = true;
+    if (again && telegramLeft) return { ok: false, reason: 'telegram' };
+    if (!shared && localUploadDir && fileMeta.temp_file_path && path.dirname(path.resolve(fileMeta.temp_file_path)) === localUploadDir) {
       await fs.unlink(fileMeta.temp_file_path).catch(error => { if (error.code !== 'ENOENT') throw error; });
     }
   }
@@ -1436,7 +1435,7 @@ router.get('/shared-with-me', mydropsLimiter, async (req, res) => {
     const files = await File.find({
       shared_with: email,
       $or: [{ expiry_at: null }, { expiry_at: { $exists: false } }, { expiry_at: { $gt: new Date() } }],
-    }, { slug: 1, name: 1, size: 1, mimetype: 1, storage_mode: 1, created_at: 1, expiry_at: 1, access: 1, shared_with: 1, shared_until: 1 }).sort({ created_at: -1 }).limit(500).lean();
+    }, { slug: 1, name: 1, size: 1, mimetype: 1, storage_mode: 1, created_at: 1, expiry_at: 1, access: 1, shared_with: 1, shared_until: 1, edited_at: 1, note_rev: 1 }).sort({ created_at: -1 }).limit(500).lean();
     const rows = await UserFile.find({ slug: { $in: files.map((f) => f.slug) } }, { slug: 1, user_id: 1, type: 1, thumbnail: 1, trashed_at: 1 }).lean();
     const rowBySlug = new Map(rows.map((r: any) => [r.slug, r]));
     const owners = await User.find({ _id: { $in: [...new Set(rows.map((r: any) => r.user_id))] } }, { first_name: 1, last_name: 1, email: 1 }).lean();
@@ -1447,7 +1446,7 @@ router.get('/shared-with-me', mydropsLimiter, async (req, res) => {
       const owner: any = row && ownerById.get(String(row.user_id));
       return {
         id: f.slug, slug: f.slug, name: shownText(f.name), size: f.size, mimetype: f.mimetype, storage_mode: f.storage_mode,
-        created_at: f.created_at, expiry_at: f.expiry_at ?? null, type: row?.type || 'file',
+        created_at: f.created_at, expiry_at: f.expiry_at ?? null, type: row?.type || 'file', ...(f.note_rev && { edited_at: f.edited_at, note_rev: f.note_rev }),
         has_thumbnail: Boolean(row?.thumbnail), access: effectiveAccess(f), shared_with_me: true,
         owner_name: owner ? `${owner.first_name || ''} ${owner.last_name || ''}`.trim() || owner.email : null,
       };
@@ -1533,7 +1532,10 @@ router.patch('/mydrops/:slug', async (req, res) => {
     const file = await UserFile.findOneAndUpdate({ slug: req.params.slug, user_id: auth.id }, { $set: set }, { new: true });
     if (!file) return res.status(404).json({ error: 'File not found' });
     // Preview pages and downloads read the name from the File record: keep it in step.
-    if (typeof set.name === 'string') await File.updateOne({ slug: req.params.slug }, { $set: { name: set.name } });
+    if (typeof set.name === 'string') {
+      await File.updateOne({ slug: req.params.slug }, { $set: { name: set.name } });
+      if (file.type === 'note') await NoteText.updateOne({ _id: req.params.slug }, { $set: { title: baseOf(set.name) } });
+    }
     res.json({ file });
   } catch (err) {
     console.error('mydrops patch error:', err);

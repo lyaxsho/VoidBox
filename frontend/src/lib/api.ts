@@ -1,3 +1,4 @@
+import { formatNote, nameForTitle } from './noteText';
 import { engine, entries, getVault, isEncrypted, overlay, vaultUrl } from './vault';
 import { brightness, DARK, frameTimes } from './videoFrame';
 
@@ -411,16 +412,8 @@ export async function flagFile({ slug, file_id, reason }: { slug?: string; file_
 /** `encrypted`: the folder is an encrypted one, so the note is sealed here first. If that can't be done this throws; it never sends the text. */
 export async function uploadNote(title: string, content: string, options?: { expiry_at?: string; expiry_days?: number; user_id?: string; folder_id?: string; encrypted?: boolean }) {
   const formData = new FormData();
-  // Format note: bold title if present, then content
-  let noteText = '';
-  let filename = 'note.txt';
-  if (title) {
-    noteText = `${title.toUpperCase()}\n${'='.repeat(Math.max(4, title.length))}\n\n${content}`;
-    filename = `${title.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32)}.txt`;
-  } else {
-    noteText = content;
-  }
-  const file = new File([noteText], filename, { type: 'text/plain' });
+  const filename = nameForTitle(title);
+  const file = new File([formatNote(title, content)], filename, { type: 'text/plain' });
   if (options?.encrypted) {
     const source = await (await engine()).encryptFile(file, undefined, true);
     formData.append('file', await source.read(0, source.size), source.name);

@@ -4,6 +4,7 @@ import { formatSize } from '../components/DropsList';
 import { openSetShare, openShareDialog } from '../components/ShareDialog';
 import type { FileItem } from '../types';
 import { shareOrCopy } from './api';
+import { shownName } from './fileName';
 import { startDownload, startZip } from './transfers';
 import { isEncrypted } from './vault';
 
@@ -14,13 +15,13 @@ export const slugOf = (f: FileItem) => f.slug || f.id;
  *  link. Undefined when there is nothing to share. */
 export function shareFiles(files: FileItem[]): (() => void) | undefined {
   const own = files.filter((f) => !f.shared_with_me);
-  if (files.length === 1) return own.length ? () => openShareDialog({ slug: slugOf(files[0]), name: files[0].name, storage_mode: files[0].storage_mode }) : undefined;
+  if (files.length === 1) return own.length ? () => openShareDialog({ slug: slugOf(files[0]), name: shownName(files[0]), storage_mode: files[0].storage_mode }) : undefined;
   const open = own.filter((f) => !isEncrypted(f));
-  return open.length ? () => openSetShare({ files: open.map((f) => ({ slug: slugOf(f), name: f.name, size: f.size, mimetype: f.mimetype })), leftOut: files.length - open.length }) : undefined;
+  return open.length ? () => openSetShare({ files: open.map((f) => ({ slug: slugOf(f), name: shownName(f), size: f.size, mimetype: f.mimetype })), leftOut: files.length - open.length }) : undefined;
 }
 
 export async function copyFileLink(f: FileItem, toast: Toast) {
-  const r = await shareOrCopy({ title: f.name || 'VoidBox file', text: 'Shared via VoidBox', url: `${window.location.origin}/file/${slugOf(f)}` });
+  const r = await shareOrCopy({ title: shownName(f) || 'VoidBox file', text: 'Shared via VoidBox', url: `${window.location.origin}/file/${slugOf(f)}` });
   if (r === 'copied') toast.success('Link copied'); else if (r === 'failed') toast.error('Could not copy the link');
 }
 
