@@ -24,7 +24,7 @@ import { sharedAbove, useFolders, getFoldersSnapshot, refreshFolders, getUploadF
 import { collectFromEntries, collectFromRelativePaths, cleanDir, cleanSegment, numberedName, folderItemCount, MAX_FOLDER_ITEMS, type CollectedFolder } from '../lib/folderUpload';
 import UploadFolder from './UploadFolder';
 import UploadGate from './UploadGate';
-import type { Waiting } from './WaitingFiles';
+import WaitingFiles, { type Waiting } from './WaitingFiles';
 import { TiltCard } from './physics/TiltCard';
 import { PageType } from '../types';
 import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL, authHeader, type UploadResponse } from '../lib/api';
@@ -372,12 +372,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
   };
   const waiting = user ? null : waitingOf(queue, waitingFolders);
   const forgetWaiting = () => { setQueue([]); setWaitingFolders([]); };
-  // Signed in: the folders go on as if they were dropped now.
-  useEffect(() => {
-    if (!user || !waitingFolders.length) return;
-    setWaitingFolders([]);
-    void startFoldersRef.current(waitingFolders);
-  }, [user, waitingFolders]);
+  // Signed in: a folder still waits for "Upload", as loose files do. Signing in is not a yes to sending it.
+  const foldersToSend = user ? waitingOf([], waitingFolders) : null;
 
   const enqueueFiles = (picked: File[]) => {
     const files = resumeSaved(picked);
@@ -1896,6 +1892,13 @@ const UploadPage: React.FC<UploadPageProps> = ({
           <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">{user ? 'Upload to your vault.' : 'Upload to VoidBox.'}</h1>
           <p className="text-[16px] text-black/55 dark:text-white/55">{!user ? 'Keep a file, or send it to someone with a link.' : phase === 'before' ? 'Drop your files. You choose where they live before anything is sent.' : phase === 'picked' ? 'Check where they go, then upload.' : isUploading ? 'Keep this page open until it’s done.' : 'Add more files whenever you like.'}</p>
         </header>
+
+        {foldersToSend && <WaitingFiles waiting={foldersToSend} signedIn className="flex-wrap">
+          <span className="flex flex-none items-center gap-2">
+            <button type="button" onClick={() => setWaitingFolders([])} className="h-10 rounded-[10px] px-2.5 text-[13px] font-medium hover:bg-black/[0.06] dark:hover:bg-white/[0.1]">Remove</button>
+            <button type="button" onClick={() => { setWaitingFolders([]); void startFolders(waitingFolders); }} className="h-10 rounded-[10px] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] px-4 text-[13.5px] font-semibold text-[#0b0a14] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] hover:brightness-105">Upload {foldersToSend.more ? 'folders' : 'folder'}</button>
+          </span>
+        </WaitingFiles>}
 
         {(isPaused || expiredCount > 0) && <div ref={pauseRef}><SecurePauseNotice state={securePushes.state} full={noRoom} expired={expiredCount} className={panel} formatBytes={formatBytes}
           onReconnect={() => onRequestLinkTelegram?.(securePushes.state?.count ?? 0)}
