@@ -275,7 +275,7 @@ async function vaultNote(as, channel, id) {
 }
 send.toChannel = async (o) => { if (broken) throw new Error('TIMEOUT'); const id = nextId++; const m = post(o.channelId, id, { bytes: fs.readFileSync(o.filePath), caption: o.parts[0].caption }); return [{ message_id: String(id), file_id: m.doc, size: o.fileSize }]; };
 
-const sealedRow = (slug) => { const { enc } = raw('userfiles').find((u) => u.slug === slug); return enc._doc ?? enc; };
+const sealedRow = (slug) => raw('userfiles').find((u) => u.slug === slug).enc;
 
 test('an encrypted note is saved sealed, in its owner\'s channel, and nothing of it is readable here', async () => {
   const me = await account({ telegram_session: session, channel_id: 90 }), { slug, one } = await vaultNote(me, 90, 3);
