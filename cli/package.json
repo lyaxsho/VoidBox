@@ -2,10 +2,13 @@
   "name": "voidbox-cli",
   "version": "0.1.0",
   "description": "Command-line client for VoidBox: upload, download and manage files with a personal access token.",
+  "license": "MIT",
   "type": "module",
   "bin": { "voidbox": "bin/voidbox.mjs" },
   "engines": { "node": ">=20" },
   "files": ["bin", "src", "README.md"],
-  "scripts": { "test": "node --test" },
-  "private": true
+  "keywords": ["voidbox", "cli", "upload", "file-sharing", "telegram"],
+  "homepage": "https://voidbox.lyaxsh.com/docs",
+  "repository": { "type": "git", "url": "git+https://github.com/lyaxsho/voidbox.git", "directory": "cli" },
+  "scripts": { "test": "node --test", "prepublishOnly": "node --test" }
 }

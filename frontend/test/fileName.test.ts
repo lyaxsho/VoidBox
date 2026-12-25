@@ -1,7 +1,7 @@
 // Run: node --test frontend/test/fileName.test.ts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extensionOf, nameParts, nameProblem, tidyName, typeChange } from '../src/lib/fileName.ts';
+import { extensionOf, matchAcross, nameParts, nameProblem, tidyName, typeChange } from '../src/lib/fileName.ts';
 
 test('names that would break a path are refused', () => {
   assert.match(nameProblem('Report 1/2.pdf')!, /\/ or \\/);
@@ -31,4 +31,11 @@ test('long names keep their end and their type', () => {
   assert.deepEqual(nameParts('Fort.jpg'), ['Fort.jpg', '']);
   assert.equal(nameParts('IMG_20261222_001.JPG')[1], '22_001.JPG');
   assert.ok(!nameParts('👨‍👩‍👧'.repeat(11) + '.png')[1].startsWith('\u200d'), 'never cut inside a letter');
+});
+test('a match across the cut of a shortened name is marked on both sides', () => {
+  const name = 'Goa hotel booking final version (1).pdf', cut = nameParts(name)[0].length;
+  const [from, to] = matchAcross(name, cut, 'version')!;
+  assert.deepEqual([name.slice(from, cut), name.slice(cut, to)], ['versi', 'on']);
+  assert.equal(matchAcross(name, cut, 'hotel'), null);
+  assert.equal(matchAcross(name, cut, '.pdf'), null);
 });

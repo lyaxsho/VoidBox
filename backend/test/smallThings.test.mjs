@@ -86,10 +86,11 @@ test('a kept secret is not read from or written through what others put there', 
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   fs.chmodSync(file, 0o644); assert.equal(readPrivate(file), '');
 });
-test('the API page runs one known script and can\'t be framed', async () => {
-  const r = await fetch(`${base}/docs`), html = await r.text();
-  assert.match(html, /<script src="https:[^"]+" integrity="sha384-[\w+/=]{64}" crossorigin="anonymous">/);
-  assert.equal(html.match(/<script/g).length, 1);
-  const csp = r.headers.get('content-security-policy');
-  assert.match(csp, /default-src 'none'/); assert.match(csp, /frame-ancestors 'none'/); assert.doesNotMatch(csp, /script-src[^;]*unsafe/);
+test('the old address of the API page goes to the one on the website', async () => {
+  const r = await fetch(`${base}/docs`, { redirect: 'manual' });
+  assert.equal(r.status, 302); assert.equal(r.headers.get('location'), 'https://app.test/docs');
+  const spec = await (await fetch(`${base}/openapi.json`)).json();
+  const link = spec.paths['/mydrops/{slug}/links'].post.requestBody.content['application/json'].schema.properties;
+  assert.deepEqual(link.expires_in_days, { type: 'number', description: '0 means it never ends. 7 if you leave it out' });
+  assert.deepEqual(spec.paths['/upload/resumable'].post.requestBody.content['application/json'].schema.properties.size, { type: 'integer' });
 });

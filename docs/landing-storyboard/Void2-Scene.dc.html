@@ -13,7 +13,7 @@
 body{margin:0;background:#050506}
 </style>
 </helmet>
-<div style="position: relative; width: 1440px; height: 900px; overflow: hidden; background: #050506; color: #f4f4f5; font-family: Inter, system-ui, sans-serif;">
+<div style="position: relative; width: 1440px; height: 900px; background: #050506; color: #f4f4f5; font-family: Inter, system-ui, sans-serif;">
 
   <!-- Light from above: one soft pool on the floor under the folder (arrival and finish only) -->
   <div style="{{ floorStyle }}" aria-hidden="true"></div>
@@ -322,12 +322,17 @@ body{margin:0;background:#050506}
 
   <!-- Chapter copy -->
   <div style="{{ t1Style }}">
-    <h1 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 76px; line-height: 1.02; letter-spacing: -0.03em; text-align: center;">Everything you keep.<br><span style="font-style: italic;">One place.</span></h1>
+    <h1 style="margin: 0 0 14px; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 76px; line-height: 1.02; letter-spacing: -0.03em; text-align: center;">Everything you keep.<br><span style="font-style: italic;">One place.</span></h1>
     <p style="margin: 0; font-size: 17px; color: rgba(255,255,255,.6); text-align: center;">Files, notes and links in a vault of your own, stored on Telegram.</p>
   </div>
   <div style="{{ ctaStyle }}">
-    <a href="#" style="height: 50px; padding: 0 26px; border-radius: 16px; display: flex; align-items: center; background: #fff; color: #000; font-weight: 600; font-size: 15px; text-decoration: none;">Get started</a>
-    <a href="#" style="height: 50px; padding: 0 22px; border-radius: 16px; display: flex; align-items: center; border: 1px solid rgba(255,255,255,.16); color: #fff; font-size: 15px; text-decoration: none;">Sign in</a>
+    <a href="#" style="height: 52px; padding: 0 28px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: #fff; color: #000; border: 1px solid #fff; font-weight: 600; font-size: 16px; text-decoration: none; white-space: nowrap;">Get started</a>
+    <a href="#" style="height: 52px; padding: 0 28px; border-radius: 16px; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.34); color: #fff; font-weight: 500; font-size: 16px; text-decoration: none; white-space: nowrap;">Sign in</a>
+  </div>
+  <div style="{{ factsStyle }}">
+    <span style="display: inline-flex; align-items: center; gap: 8px;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#cfc9ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>Free</span>
+    <span style="display: inline-flex; align-items: center; gap: 8px;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#cfc9ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>Needs an account</span>
+    <span style="display: inline-flex; align-items: center; gap: 8px;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#cfc9ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m17 8-5-5-5 5"></path><path d="M12 3v12"></path></svg>Up to 8 GB per file</span>
   </div>
   <div style="{{ t2Style }}">
     <h2 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 58px; line-height: 1.04; letter-spacing: -0.025em;">Whatever matters.<br><span style="font-style: italic;">Drop it here.</span></h2>
@@ -346,8 +351,8 @@ body{margin:0;background:#050506}
     <h2 style="margin: 0; font-family: 'Playfair Display', serif; font-weight: 400; font-size: 68px; line-height: 1; letter-spacing: -0.03em; text-align: center;">Make the void <span style="font-style: italic;">yours.</span></h2>
     <p style="margin: 0; font-size: 16px; color: rgba(255,255,255,.6); text-align: center;">Start free with Standard. Link Telegram any time for Secure.</p>
     <div style="display: flex; gap: 12px; justify-content: center; margin-top: 8px;">
-      <a href="#" style="height: 50px; padding: 0 28px; border-radius: 16px; display: flex; align-items: center; background: #fff; color: #000; font-weight: 600; font-size: 15px; text-decoration: none;">Get started</a>
-      <a href="#" style="height: 50px; padding: 0 24px; border-radius: 16px; display: flex; align-items: center; border: 1px solid rgba(255,255,255,.16); color: #fff; font-size: 15px; text-decoration: none;">Sign in</a>
+      <a href="#" style="height: 52px; padding: 0 28px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: #fff; color: #000; border: 1px solid #fff; font-weight: 600; font-size: 16px; text-decoration: none; white-space: nowrap;">Get started</a>
+      <a href="#" style="height: 52px; padding: 0 28px; border-radius: 16px; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.34); color: #fff; font-weight: 500; font-size: 16px; text-decoration: none; white-space: nowrap;">Sign in</a>
     </div>
   </div>
 
@@ -356,14 +361,16 @@ body{margin:0;background:#050506}
     <div style="{{ navLogoStyle }}"><dc-import name="Void2-Logo" width="92" hint-size="92px,68px"></dc-import></div>
     <span style="flex: 1;"></span>
     <a href="#" style="{{ skipStyle }}">Skip intro</a>
-    <a href="#" style="font-size: 14px; color: rgba(255,255,255,.8); text-decoration: none;">Sign in</a>
-    <a href="#" style="height: 40px; padding: 0 18px; border-radius: 13px; display: flex; align-items: center; background: #fff; color: #000; font-weight: 600; font-size: 14px; text-decoration: none;">Get started</a>
+    <div style="{{ navPairStyle }}">
+      <a href="#" style="height: 46px; padding: 0 20px; border-radius: 14px; display: flex; align-items: center; justify-content: center; background: #fff; color: #000; border: 1px solid #fff; font-weight: 600; font-size: 15px; text-decoration: none; white-space: nowrap;">Get started</a>
+      <a href="#" style="height: 46px; padding: 0 20px; border-radius: 14px; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.34); color: #fff; font-weight: 500; font-size: 15px; text-decoration: none; white-space: nowrap;">Sign in</a>
+    </div>
   </nav>
   <div style="{{ hudStyle }}">
-    <span style="font-size: 12.5px; color: rgba(255,255,255,.55);">{{ chapterLabel }}</span>
-    <span style="position: relative; width: 120px; height: 2px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden;"><span style="{{ hudFill }}"></span></span>
+    <span style="font-size: 16px; color: rgba(255,255,255,.86);">{{ chapterLabel }}</span>
+    <span style="position: relative; width: 120px; height: 2px; border-radius: 2px; background: rgba(255,255,255,.28); overflow: hidden;"><span style="{{ hudFill }}"></span></span>
   </div>
-  <div style="{{ cueStyle }}">Scroll</div>
+  <div style="{{ cueStyle }}">Scroll to see how it works <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></div>
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"p":{"editor":"range","min":0,"max":100,"step":0.5,"default":0},"hud":{"editor":"boolean","default":true},"nav":{"editor":"boolean","default":true},"$preview":{"width":1440,"height":900}}'>
@@ -406,13 +413,14 @@ class Component extends DCLogic {
     const k = 0.848, W0 = [110, 96, 110 + 1440 * k, 96 + 920 * k];
     const sbW = (18 + 248) * k;
 
-    // Files
+    // Files start outside the window: side and top are how far it reaches past this 1440 x 900 frame
+    const side = this.props.side || 0, above = this.props.top || 0;
     const files = [
-      { key: 'fPdf', w: 88, h: 116, slot: [150, 118, -8], from: [-200, 380, -26], win: [15, 24], card: 0, name: 'COA_Pipeline.pdf', meta: '12.4 MB · 2 h ago' },
-      { key: 'fCode', w: 116, h: 90, slot: [244, 104, 5], from: [-200, 840, 18], win: [24, 32], card: 4, name: 'main.tsx', meta: '167 B · 1 day ago' },
-      { key: 'fNote', w: 96, h: 96, slot: [192, 102, -3], from: [900, -220, -12], win: [27, 35], card: 2, name: 'Exam quick notes', meta: 'Note · 6 h ago' },
-      { key: 'fImg', w: 120, h: 92, slot: [214, 132, -2], from: [1660, 340, 20], win: [18, 27], card: 1, name: 'voidbox_landing.png', meta: '3.1 MB · 5 h ago' },
-      { key: 'fVid', w: 136, h: 80, slot: [282, 132, 6], from: [1660, 820, -16], win: [21, 30], card: 3, name: 'lecture-31.mp4', meta: '482.6 MB · 12 h ago' },
+      { key: 'fPdf', w: 88, h: 116, slot: [150, 118, -8], from: [-200 - side, 380, -26], win: [15, 24], card: 0, name: 'COA_Pipeline.pdf', meta: '12.4 MB · 2 h ago' },
+      { key: 'fCode', w: 116, h: 90, slot: [244, 104, 5], from: [-200 - side, 840, 18], win: [24, 32], card: 4, name: 'main.tsx', meta: '167 B · 1 day ago' },
+      { key: 'fNote', w: 96, h: 96, slot: [192, 102, -3], from: [900, -220 - above, -12], win: [27, 35], card: 2, name: 'Exam quick notes', meta: 'Note · 6 h ago' },
+      { key: 'fImg', w: 120, h: 92, slot: [214, 132, -2], from: [1660 + side, 340, 20], win: [18, 27], card: 1, name: 'voidbox_landing.png', meta: '3.1 MB · 5 h ago' },
+      { key: 'fVid', w: 136, h: 80, slot: [282, 132, 6], from: [1660 + side, 820, -16], win: [21, 30], card: 3, name: 'lecture-31.mp4', meta: '482.6 MB · 12 h ago' },
     ];
     const rise = seg(57, 64) * -36;
     const recede = seg(80, 85.5);
@@ -554,7 +562,8 @@ class Component extends DCLogic {
       faceLogoStyle: { position: 'absolute', left: Lc.cx - 75, top: Lc.cy + (235 - 165) * Lc.s - 55, width: 150, height: 111, zIndex: 8, opacity: (0.85 * seg(96.5, 100)).toFixed(3), mixBlendMode: 'screen' },
       cmpInfoStyle: { position: 'absolute', left: 0, top: 616, width: 1440, height: 200, zIndex: 9, opacity: cmpOp, transform: 'translateY(' + (16 * (1 - cmpOp)).toFixed(1) + 'px)' },
       t1Style: txt(t1, -90 * seg(3, 11), { left: 0, right: 0, top: 118, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }),
-      ctaStyle: txt(t1, 30 * seg(3, 11), { left: 0, right: 0, top: 806, display: 'flex', justifyContent: 'center', gap: 12 }),
+      ctaStyle: txt(t1, 30 * seg(3, 11), { left: 0, right: 0, top: 770, display: 'flex', justifyContent: 'center', gap: 12 }),
+      factsStyle: txt(t1, 30 * seg(3, 11), { left: 0, right: 0, top: 838, display: 'flex', justifyContent: 'center', gap: 26, whiteSpace: 'nowrap', fontSize: 16, color: 'rgba(255,255,255,.86)' }),
       t2Style: txt(t2, P < 17 ? 24 * (1 - t2) : -28 * seg(33, 37), { left: 96, top: 140, width: 520, display: 'flex', flexDirection: 'column', gap: 18 }),
       t3Style: txt(t3, P < 40 ? 24 * (1 - t3) : -28 * seg(53, 57), { left: 96, top: 132, width: 560 }),
       t4Style: txt(t4, 0, { left: 0, right: 0, top: 26, display: 'flex', justifyContent: 'center', zIndex: 21, pointerEvents: 'none' }),
@@ -562,11 +571,13 @@ class Component extends DCLogic {
       t6Style: txt(t6, 18 * (1 - t6), { left: 0, right: 0, top: 606, display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'center' }),
       navStyle: { position: 'absolute', left: 0, right: 0, top: 0, height: 84, display: showNav ? 'flex' : 'none', alignItems: 'center', padding: '0 40px', gap: 26, zIndex: 20 },
       navLogoStyle: { opacity: 1 - seg(63, 66) * (1 - seg(93, 96)) },
-      skipStyle: { fontSize: 14, color: 'rgba(255,255,255,.5)', textDecoration: 'none', opacity: P > 94 || !showHud ? 0 : 1 },
-      hudStyle: { position: 'absolute', left: 40, bottom: 30, display: showHud ? 'flex' : 'none', alignItems: 'center', gap: 14, zIndex: 20, opacity: P > 95 ? 0 : 1 - seg(62, 64) * (1 - seg(81, 83)) },
+      // The buttons sit under the headline at the start and under the last line at the end; in between they are up here.
+      navPairStyle: { display: 'flex', gap: 12, opacity: seg(8, 12) * (1 - seg(94, 97)) },
+      skipStyle: { fontSize: 16, color: 'rgba(255,255,255,.86)', textDecoration: 'none', opacity: P > 94 || !showHud ? 0 : 1 },
+      hudStyle: { position: 'absolute', left: 40, bottom: 30, display: showHud ? 'flex' : 'none', alignItems: 'center', gap: 14, whiteSpace: 'nowrap', zIndex: 20, opacity: P > 95 ? 0 : 1 - seg(62, 64) * (1 - seg(81, 83)) },
       hudFill: { position: 'absolute', left: 0, top: 0, bottom: 0, width: P + '%', background: '#fff' },
       chapterLabel: '0' + (ch + 1) + ' / 05  ·  ' + names[ch],
-      cueStyle: { position: 'absolute', right: 40, bottom: 30, fontSize: 12.5, color: 'rgba(255,255,255,.5)', zIndex: 20, opacity: showHud ? 1 - seg(0.5, 4) : 0 },
+      cueStyle: { position: 'absolute', right: 40, bottom: 26, display: 'flex', alignItems: 'center', gap: 9, whiteSpace: 'nowrap', fontSize: 16, fontWeight: 500, color: 'rgba(255,255,255,.9)', zIndex: 20, opacity: showHud ? 1 - seg(0.5, 4) : 0 },
     });
   }
 }

@@ -40,13 +40,14 @@ export function computeScene(p, opts) {
     const k = 0.848, W0 = [110, 96, 110 + 1440 * k, 96 + 920 * k];
     const sbW = (18 + 248) * k;
 
-    // Files
+    // Files start outside the window: side and top are how far it reaches past this 1440 x 900 frame
+    const side = props.side || 0, above = props.top || 0;
     const files = [
-      { key: 'fPdf', w: 88, h: 116, slot: [150, 118, -8], from: [-200, 380, -26], win: [15, 24], card: 0, name: 'COA_Pipeline.pdf', meta: '12.4 MB · 2 h ago' },
-      { key: 'fCode', w: 116, h: 90, slot: [244, 104, 5], from: [-200, 840, 18], win: [24, 32], card: 4, name: 'main.tsx', meta: '167 B · 1 day ago' },
-      { key: 'fNote', w: 96, h: 96, slot: [192, 102, -3], from: [900, -220, -12], win: [27, 35], card: 2, name: 'Exam quick notes', meta: 'Note · 6 h ago' },
-      { key: 'fImg', w: 120, h: 92, slot: [214, 132, -2], from: [1660, 340, 20], win: [18, 27], card: 1, name: 'voidbox_landing.png', meta: '3.1 MB · 5 h ago' },
-      { key: 'fVid', w: 136, h: 80, slot: [282, 132, 6], from: [1660, 820, -16], win: [21, 30], card: 3, name: 'lecture-31.mp4', meta: '482.6 MB · 12 h ago' },
+      { key: 'fPdf', w: 88, h: 116, slot: [150, 118, -8], from: [-200 - side, 380, -26], win: [15, 24], card: 0, name: 'COA_Pipeline.pdf', meta: '12.4 MB · 2 h ago' },
+      { key: 'fCode', w: 116, h: 90, slot: [244, 104, 5], from: [-200 - side, 840, 18], win: [24, 32], card: 4, name: 'main.tsx', meta: '167 B · 1 day ago' },
+      { key: 'fNote', w: 96, h: 96, slot: [192, 102, -3], from: [900, -220 - above, -12], win: [27, 35], card: 2, name: 'Exam quick notes', meta: 'Note · 6 h ago' },
+      { key: 'fImg', w: 120, h: 92, slot: [214, 132, -2], from: [1660 + side, 340, 20], win: [18, 27], card: 1, name: 'voidbox_landing.png', meta: '3.1 MB · 5 h ago' },
+      { key: 'fVid', w: 136, h: 80, slot: [282, 132, 6], from: [1660 + side, 820, -16], win: [21, 30], card: 3, name: 'lecture-31.mp4', meta: '482.6 MB · 12 h ago' },
     ];
     const rise = seg(57, 64) * -36;
     const recede = seg(80, 85.5);
@@ -188,7 +189,8 @@ export function computeScene(p, opts) {
       faceLogoStyle: { position: 'absolute', left: Lc.cx - 75, top: Lc.cy + (235 - 165) * Lc.s - 55, width: 150, height: 111, zIndex: 8, opacity: (0.85 * seg(96.5, 100)).toFixed(3), mixBlendMode: 'screen' },
       cmpInfoStyle: { position: 'absolute', left: 0, top: 616, width: 1440, height: 200, zIndex: 9, opacity: cmpOp, transform: 'translateY(' + (16 * (1 - cmpOp)).toFixed(1) + 'px)' },
       t1Style: txt(t1, -90 * seg(3, 11), { left: 0, right: 0, top: 118, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }),
-      ctaStyle: txt(t1, 30 * seg(3, 11), { left: 0, right: 0, top: 806, display: 'flex', justifyContent: 'center', gap: 12 }),
+      ctaStyle: txt(t1, 30 * seg(3, 11), { left: 0, right: 0, top: 770, display: 'flex', justifyContent: 'center', gap: 12 }),
+      factsStyle: txt(t1, 30 * seg(3, 11), { left: 0, right: 0, top: 838, display: 'flex', justifyContent: 'center', gap: 26, whiteSpace: 'nowrap', fontSize: 16, color: 'rgba(255,255,255,.86)' }),
       t2Style: txt(t2, P < 17 ? 24 * (1 - t2) : -28 * seg(33, 37), { left: 96, top: 140, width: 520, display: 'flex', flexDirection: 'column', gap: 18 }),
       t3Style: txt(t3, P < 40 ? 24 * (1 - t3) : -28 * seg(53, 57), { left: 96, top: 132, width: 560 }),
       t4Style: txt(t4, 0, { left: 0, right: 0, top: 26, display: 'flex', justifyContent: 'center', zIndex: 21, pointerEvents: 'none' }),
@@ -196,11 +198,13 @@ export function computeScene(p, opts) {
       t6Style: txt(t6, 18 * (1 - t6), { left: 0, right: 0, top: 606, display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'center' }),
       navStyle: { position: 'absolute', left: 0, right: 0, top: 0, height: 84, display: showNav ? 'flex' : 'none', alignItems: 'center', padding: '0 40px', gap: 26, zIndex: 20 },
       navLogoStyle: { opacity: 1 - seg(63, 66) * (1 - seg(93, 96)) },
-      skipStyle: { fontSize: 14, color: 'rgba(255,255,255,.5)', textDecoration: 'none', opacity: P > 94 || !showHud ? 0 : 1 },
-      hudStyle: { position: 'absolute', left: 40, bottom: 30, display: showHud ? 'flex' : 'none', alignItems: 'center', gap: 14, zIndex: 20, opacity: P > 95 ? 0 : 1 - seg(62, 64) * (1 - seg(81, 83)) },
+      // The buttons sit under the headline at the start and under the last line at the end; in between they are up here.
+      navPairStyle: { display: 'flex', gap: 12, opacity: seg(8, 12) * (1 - seg(94, 97)) },
+      skipStyle: { fontSize: 16, color: 'rgba(255,255,255,.86)', textDecoration: 'none', opacity: P > 94 || !showHud ? 0 : 1 },
+      hudStyle: { position: 'absolute', left: 40, bottom: 30, display: showHud ? 'flex' : 'none', alignItems: 'center', gap: 14, whiteSpace: 'nowrap', zIndex: 20, opacity: P > 95 ? 0 : 1 - seg(62, 64) * (1 - seg(81, 83)) },
       hudFill: { position: 'absolute', left: 0, top: 0, bottom: 0, width: P + '%', background: '#fff' },
       chapterLabel: '0' + (ch + 1) + ' / 05  ·  ' + names[ch],
-      cueStyle: { position: 'absolute', right: 40, bottom: 30, fontSize: 12.5, color: 'rgba(255,255,255,.5)', zIndex: 20, opacity: showHud ? 1 - seg(0.5, 4) : 0 },
+      cueStyle: { position: 'absolute', right: 40, bottom: 26, display: 'flex', alignItems: 'center', gap: 9, whiteSpace: 'nowrap', fontSize: 16, fontWeight: 500, color: 'rgba(255,255,255,.9)', zIndex: 20, opacity: showHud ? 1 - seg(0.5, 4) : 0 },
     });
   
 }

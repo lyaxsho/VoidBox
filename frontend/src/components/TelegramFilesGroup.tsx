@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Database, Download, RefreshCw } from './icons';
 import { relativeTime } from './DropsList';
+import { AccountCard, AccountRow } from './AccountParts';
 import { FieldError } from './ModalKit';
 import { useToast } from './Toast';
 import TelegramImportDialog from './TelegramImportDialog';
@@ -39,36 +40,18 @@ export default function TelegramFilesGroup() {
   const rebuilding = rebuild?.state === 'running';
 
   return (
-    <section className="vbm-group" aria-labelledby="vbm-g-tg">
-      <h3 id="vbm-g-tg" className="vbm-group-label">Telegram files</h3>
-      <div className="vbm-list">
-        <div className="vbm-row">
-          <span className="vbm-ic"><RefreshCw size={16} className={syncing ? 'animate-spin' : ''} /></span>
-          <span className="vbm-row-t">
-            <span className="vbm-row-t1">Sync your channel</span>
-            <span className="vbm-row-t2">Files you post in VoidBox Drive show up here.{syncedAt ? ` Synced ${relativeTime(syncedAt).toLowerCase()}.` : ''}</span>
-          </span>
-          <button type="button" className="vbm-btn sm shrink-0" disabled={syncing || rebuilding} onClick={() => void sync()}>{syncing ? 'Syncing…' : 'Sync'}</button>
-        </div>
-        <div className="vbm-row">
-          <span className="vbm-ic"><Download size={16} /></span>
-          <span className="vbm-row-t">
-            <span className="vbm-row-t1">Import from a chat</span>
-            <span className="vbm-row-t2">Saved Messages, channels and groups</span>
-          </span>
-          <button type="button" className="vbm-btn sm shrink-0" onClick={() => setImporting(true)}>Choose</button>
-        </div>
-        <div className="vbm-row">
-          <span className="vbm-ic"><Database size={16} /></span>
-          <span className="vbm-row-t">
-            <span className="vbm-row-t1">Rebuild from Telegram</span>
-            <span className="vbm-row-t2" role="status">{rebuildText(rebuild)}</span>
-          </span>
-          <button type="button" className="vbm-btn sm shrink-0" disabled={rebuilding || starting || syncing} onClick={() => void runRebuild()}>{rebuilding || starting ? 'Working…' : 'Rebuild'}</button>
-        </div>
-      </div>
+    <AccountCard title="Telegram files">
+      <AccountRow icon={RefreshCw} title="Sync your channel" text={`Files you post in VoidBox Drive show up here.${syncedAt ? ` Synced ${relativeTime(syncedAt).toLowerCase()}.` : ''}`}>
+        <button type="button" className="vbm-btn sm" disabled={syncing || rebuilding} onClick={() => void sync()}>{syncing ? 'Syncing…' : 'Sync'}</button>
+      </AccountRow>
+      <AccountRow icon={Download} title="Import from a chat" text="Saved Messages, channels and groups">
+        <button type="button" className="vbm-btn sm" aria-label="Choose a chat to import from" onClick={() => setImporting(true)}>Choose</button>
+      </AccountRow>
+      <AccountRow icon={Database} title="Rebuild from Telegram" text={<span role="status">{rebuildText(rebuild)}</span>}>
+        <button type="button" className="vbm-btn sm" disabled={rebuilding || starting || syncing} onClick={() => void runRebuild()}>{rebuilding || starting ? 'Working…' : 'Rebuild'}</button>
+      </AccountRow>
       {(error || rebuild?.state === 'failed') && <FieldError>{error || rebuild?.error || "Telegram didn't answer. Try again in a moment."}</FieldError>}
       {importing && <TelegramImportDialog folder={null} onClose={() => setImporting(false)} />}
-    </section>
+    </AccountCard>
   );
 }

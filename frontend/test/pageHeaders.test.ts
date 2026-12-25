@@ -10,8 +10,8 @@ const headersFor = (path: string) => Object.fromEntries(config.headers
   .flatMap((h) => h.headers.map((x) => [x.key, x.value])));
 
 test('only the public pages are offered to search engines', () => {
-  for (const p of ['/', '/policies']) assert.equal(headersFor(p)['X-Robots-Tag'], undefined, p);
-  for (const p of ['/s/abc', '/file/abc', '/media', '/links', '/shared', '/settings/developer', '/library', '/verify-email', '/magic-link', '/change-password', '/admin', '/policies/x'])
+  for (const p of ['/', '/policies', '/docs']) assert.equal(headersFor(p)['X-Robots-Tag'], undefined, p);
+  for (const p of ['/s/abc', '/file/abc', '/media', '/links', '/shared', '/settings/developer', '/library', '/verify-email', '/magic-link', '/change-password', '/admin', '/policies/x', '/docs/x'])
     assert.equal(headersFor(p)['X-Robots-Tag'], 'noindex, nofollow', p);
 });
 test('no other site can put a page of this one in a frame', () => {

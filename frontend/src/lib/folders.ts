@@ -124,11 +124,18 @@ export function sharedAbove(folders: FolderNode[], id: string | null | undefined
   return path.some((f) => f.encrypted) ? undefined : path.reverse().find((f) => (f.links ?? 0) > 0);
 }
 
+let kept: { folders: FolderNode[]; helpers: ReturnType<typeof folderHelpers> } | undefined;
+/** The same helpers for the same list. A new `byId` on every render re-ran whatever depends on it, also searches on the server. */
+export function sameHelpers(folders: FolderNode[]) {
+  if (kept?.folders !== folders) kept = { folders, helpers: folderHelpers(folders) };
+  return kept.helpers;
+}
+
 /** Subscribe to the folder tree. Loads it on first use. */
 export function useFolders() {
   const snap = useSyncExternalStore(subscribe, () => state, () => state);
   if (!snap.loaded && !snap.loading && !inflight && authHeader().Authorization) queueMicrotask(() => { if (!state.loaded) void refreshFolders().catch(() => {}); });
-  return { ...snap, ...folderHelpers(snap.folders), refresh: refreshFolders };
+  return { ...snap, ...sameHelpers(snap.folders), refresh: refreshFolders };
 }
 
 // ── Calls ──────────────────────────────────────────────────────────────────────────────────────

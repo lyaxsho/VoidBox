@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import CodeForm from './CodeForm';
 import { CloseButton, FieldError, ModalPanel, focusSoon, useIsDark } from './ModalKit';
 import { PrimaryAction } from './approved/controls';
+import WaitingFiles, { type Waiting } from './WaitingFiles';
 import { Eye, EyeOff, Lock, Mail } from './icons';
 
 interface LoginPageProps {
@@ -10,6 +11,8 @@ interface LoginPageProps {
   onVerifyCode: (email: string, code: string) => Promise<{ error: { message: string } | null; isNew?: boolean }>;
   onFinish: (firstName: string, lastName: string, password: string) => Promise<{ error: { message: string } | null }>;
   onClose?: () => void;
+  /** Files dropped on the Upload page before signing in. */
+  waiting?: Waiting;
 }
 
 /** Every address goes the same way: a code by email, or the password on request. A name is asked only once the code was right. */
@@ -39,7 +42,7 @@ function scorePassword(pw: string): { score: 0 | 1 | 2 | 3 | 4; label: string; h
   return { score: s, ...presets[s] };
 }
 
-const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onRequestCode, onVerifyCode, onFinish, onClose }) => {
+const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onRequestCode, onVerifyCode, onFinish, onClose, waiting }) => {
   const dark = useIsDark();
   const [step, setStep] = useState<Step>('email');
   const [email, setEmail] = useState('');
@@ -167,6 +170,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onRequestCode, onVerify
       {step === 'email' && (
         <form onSubmit={handleEmailSubmit} noValidate>
           {head('Welcome to VoidBox', 'Sign in or create an account with your email.')}
+          {waiting && <WaitingFiles waiting={waiting} className="mb-[18px]" />}
           <div className="vbm-stack">
             <div>
               <label className="vbm-label" htmlFor="vbm-email">Email</label>

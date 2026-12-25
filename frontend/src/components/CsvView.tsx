@@ -80,7 +80,7 @@ export default function CsvTableView({ text, name, part }: { text: string; name:
                   {table.head.map((_, i) => {
                     const on = cell?.no === r.no && cell.column === i, v = r.cells[i] ?? '';
                     return <td key={i} role="gridcell" tabIndex={on || (at < 0 && !first && !n && !i) ? 0 : -1} aria-selected={on} title={v.length > 40 ? v.slice(0, 500) : undefined} onClick={() => pick(first + n, i)}
-                      className={`${table.number[i] ? 'num ' : ''}${on ? 'sel' : ''}`}><Marked text={v.slice(0, 200)} find={q} /></td>;
+                      className={`${table.number[i] ? 'num ' : ''}${on ? 'sel' : ''}`}><Marked text={v.slice(0, 200)} find={q} mark="vv-hit" /></td>;
                   })}</tr>
               ))}
               {last < rows.length && <tr aria-hidden="true"><td colSpan={table.head.length + 1} style={{ height: (rows.length - last) * view.row, padding: 0, border: 0 }} /></tr>}

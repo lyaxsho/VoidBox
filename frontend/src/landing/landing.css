@@ -32,6 +32,11 @@
   -webkit-backdrop-filter: blur(16px) saturate(150%); backdrop-filter: blur(16px) saturate(150%);
   box-shadow: 0 1px 0 rgba(255, 255, 255, .07);
 }
+/* The bar's buttons wait until the big pair has scrolled away. */
+.vb-landing-phone [data-nav-pair] { transition: opacity .2s ease, translate .2s ease; }
+.vb-landing-phone [data-nav-pair][inert] { opacity: 0; translate: 0 -6px; }
+@media (max-width: 359px) { .vb-landing-phone [data-nav-pair] > button { padding: 0 13px !important; } }
+@media (prefers-reduced-motion: reduce) { .vb-landing-phone [data-nav-pair] { transition: none; } }
 /* Long values in the comparison rows wrap; their labels never do. */
 .vb-landing-phone section[aria-label="Your rules"] span > span:first-child { white-space: nowrap; flex-shrink: 0; }
 .vb-landing-phone h1, .vb-landing-phone h2 { overflow-wrap: break-word; text-wrap: balance; }
@@ -51,6 +56,7 @@
   .vb-landing-phone section[aria-label="Arrival"] > :nth-child(2) { animation-delay: .08s; }
   .vb-landing-phone section[aria-label="Arrival"] > :nth-child(3) { animation-delay: .16s; }
   .vb-landing-phone section[aria-label="Arrival"] > :nth-child(4) { animation-delay: .24s; }
+  .vb-landing-phone section[aria-label="Arrival"] > :nth-child(5) { animation-delay: .32s; }
   .vb-landing-phone section[aria-label="Arrival"] svg ellipse:nth-of-type(2) { animation: vb-phone-glow 4.5s ease-in-out 1s infinite; }
 }
 .vb-landing-phone section[aria-label="Arrival"] > :first-child { scale: calc(1 + var(--x, 0) * .22); translate: 0 calc(var(--x, 0) * -30px); }

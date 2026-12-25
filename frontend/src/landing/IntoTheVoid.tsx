@@ -81,11 +81,15 @@ function Film() {
   const metalRef = useRef<HTMLDivElement>(null);
   const [metal, setMetal] = useState(false);
   const metalOn = useRef(false);
+  // How far the window reaches past the composition, in its own units: files fly in from beyond that.
+  const past = useRef({ side: 0, top: 0 });
 
   // Fit the 1440×900 composition into any desktop viewport without distortion.
   useLayoutEffect(() => {
     const fit = () => {
       const s = Math.min(window.innerWidth / SCENE_W, window.innerHeight / SCENE_H);
+      past.current.side = (window.innerWidth / s - SCENE_W) / 2;
+      past.current.top = (window.innerHeight / s - SCENE_H) / 2;
       if (boxRef.current) boxRef.current.style.transform = `translate(-50%, -50%) scale(${s})`;
     };
     fit();
@@ -96,7 +100,7 @@ function Film() {
   useEffect(() => {
     const pin = pinRef.current, scene = sceneRef.current;
     if (!pin || !scene) return;
-    const apply = bindScene(scene);
+    const apply = bindScene(scene, past.current);
     const draw = (p: number) => {
       const vals = apply(p);
       const face = vals.faceLogoStyle as Record<string, number | string> | undefined;
@@ -187,6 +191,9 @@ function Phone() {
     if (!root) return;
     const main = root.querySelector<HTMLElement>('main');
     const sections = Array.from(root.querySelectorAll<HTMLElement>('main > section'));
+    // One pair of buttons at a time: the bar's shows only while neither big pair is on screen.
+    const navPair = root.querySelector<HTMLElement>('[data-nav-pair]');
+    const bigPairs = Array.from(root.querySelectorAll<HTMLElement>('[data-pair]'));
     const nav = root.querySelector<HTMLElement>('main > nav');
     if (nav) nav.classList.add('vb-phone-nav');
     const bar = document.createElement('span');
@@ -212,6 +219,10 @@ function Phone() {
       frame = 0;
       const vh = window.innerHeight;
       nav?.classList.toggle('is-scrolled', window.scrollY > 8);
+      if (navPair) navPair.inert = bigPairs.some((pair) => {
+        const r = pair.getBoundingClientRect();
+        return r.bottom > (nav?.offsetHeight ?? 0) && r.top < vh;
+      });
       if (main) {
         const total = clamp(window.scrollY / Math.max(1, main.offsetHeight - vh));
         bar.style.transform = `scaleX(${total})`;

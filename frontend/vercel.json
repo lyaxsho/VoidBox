@@ -28,7 +28,7 @@
       ]
     },
     {
-      "source": "/((?!policies$|assets/|[^/]*\\.[^/]*$).+)",
+      "source": "/((?!policies$|docs$|assets/|[^/]*\\.[^/]*$).+)",
       "headers": [
         {
           "key": "X-Robots-Tag",

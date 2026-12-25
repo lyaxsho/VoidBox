@@ -14,6 +14,7 @@ const pages: Record<string, { title: string; description: string; publicPath?: s
     description: 'Learn how VoidBox handles file storage, Telegram linking, shared links, and expiry.',
     publicPath: '/policies',
   },
+  '/docs': { title: 'API and command line | VoidBox', description: 'Upload, find and share your VoidBox files from a terminal or your own scripts.', publicPath: '/docs' },
   '/library': { title: 'My Drops | VoidBox', description: 'Find and organise files and notes in your vault.' },
   '/media': { title: 'Media | VoidBox', description: 'Every photo and video in your vault, by upload month.' },
   '/links': { title: 'Links | VoidBox', description: 'Every share link you made, across your drops.' },

@@ -25,9 +25,10 @@ export function openMenuOnRightClick(event: MouseEvent) {
   requestAnimationFrame(() => { pointer = null; });
 }
 
-export default function DropActionsPopup({ anchor, close, children }: {
+export default function DropActionsPopup({ anchor, close, label, children }: {
   anchor: HTMLButtonElement;
   close: () => void;
+  label?: string;
   children: ReactNode;
 }) {
   const popup = useRef<HTMLDivElement>(null);
@@ -74,7 +75,7 @@ export default function DropActionsPopup({ anchor, close, children }: {
   }, [anchor]);
 
   return createPortal(
-    <div ref={popup} role="menu" tabIndex={-1} className="vb-drop-surface fixed z-[1000] w-max min-w-48 max-w-[260px] overflow-y-auto rounded-xl p-1.5 outline-none"
+    <div ref={popup} role="menu" aria-label={label} tabIndex={-1} className="vb-drop-surface fixed z-[1000] w-max min-w-48 max-w-[260px] overflow-y-auto rounded-xl p-1.5 outline-none"
       onClick={event => event.stopPropagation()}
       onKeyDown={event => {
         if (event.key === 'Escape') {
@@ -85,7 +86,7 @@ export default function DropActionsPopup({ anchor, close, children }: {
           return;
         }
         if (event.key === 'Tab') { close(); anchor.focus(); return; }
-        const actions = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled'));
+        const actions = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:enabled'));
         if (!actions.length) return;
         const index = actions.indexOf(document.activeElement as HTMLButtonElement);
         const next = event.key === 'ArrowDown' ? (index + 1) % actions.length

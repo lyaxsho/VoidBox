@@ -1,9 +1,29 @@
 # voidbox-cli
 
-Command-line client for VoidBox. Node >= 20, no dependencies.
+Upload, download and share your [VoidBox](https://voidbox.lyaxsh.com) files from a terminal.
+
+## Install
+
+You need [Node](https://nodejs.org) 20 or newer. There is nothing else to install.
 
 ```
-npm link            # in this folder, then use `voidbox`; or: node bin/voidbox.mjs
+npm install -g voidbox-cli
+voidbox login
+```
+
+`login` asks for a token. Make one on VoidBox in Settings → Developer: "files:read" to list and download, "files:write"
+to upload, "share" to make links. Then send a file and get a link back:
+
+```
+voidbox put "holiday video.mp4" --link
+```
+
+To update, run the install line again. To remove it: `npm uninstall -g voidbox-cli`.
+From a copy of the code: `npm link` in this folder, or `node bin/voidbox.mjs`.
+
+## Commands
+
+```
 voidbox login [--api URL]     # asks for the token; or: voidbox login < token.txt
 voidbox whoami | limits
 voidbox ls [--limit N] [--type file|note] [--search text]
@@ -31,3 +51,5 @@ voidbox commands --json      # manifest of commands and flags
 - Exit codes: 0 ok, 1 other, 2 usage, 3 auth, 4 not found, 5 conflict/needs `--yes`/exists, 6 timeout/unavailable.
 
 Tests: `npm test` (fake in-memory API, CLI run as a child process).
+
+Licence: MIT, see `LICENSE`.

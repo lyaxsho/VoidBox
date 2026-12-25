@@ -10,6 +10,7 @@ import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, motion } from 'framer-motion';
 import Glass from './Glass';
+import Switch from './Switch';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, X } from './icons';
 import { FolderGlyph, FolderTreePicker } from './MoveDialog';
 import { formatSize } from './DropsList';
@@ -149,10 +150,7 @@ export function ExtractDialog({ open, onClose, slug, name, size, folderId, summa
                     Put files in a new folder “<span className="break-all">{base}</span>”
                     {isZip && summary?.strips && <small className={`hidden text-[12.5px] sm:block ${muted}`}>The archive’s own top folder is dropped, so there’s no folder inside a folder.</small>}
                   </span>
-                  <button type="button" role="switch" aria-checked={newFolder} onClick={() => setNewFolder((v) => !v)}
-                    className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${newFolder ? 'bg-[#a89de9]' : 'bg-black/20 dark:bg-white/20'}`}>
-                    <span className={`absolute top-[3px] size-4 rounded-full bg-white transition-[left] ${newFolder ? 'left-[19px]' : 'left-[3px]'}`} />
-                  </button>
+                  <Switch on={newFolder} onChange={setNewFolder} />
                 </label>
 
                 {isZip && summary ? (

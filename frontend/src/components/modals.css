@@ -118,39 +118,60 @@ html:not(.dark) .vb-modal.vbm-dialog::backdrop { background: rgba(10,10,12,.32);
 .vbm-code { display: flex; justify-content: center; }
 .vbm-dashed { border: 1px dashed var(--vbm-field-edge); border-radius: 22px; padding: 30px 18px; display: flex; flex-direction: column; align-items: center; text-align: center; color: var(--vbm-ink); }
 
-/* Account */
-.vbm-avatar { width: 56px; height: 56px; flex: none; border-radius: 50%; display: grid; place-items: center; overflow: hidden; font-size: 18px; font-weight: 500; color: #fff; background: linear-gradient(180deg,#2c2c33,#141418); border: 1px solid rgba(255,255,255,.1); box-shadow: 0 0 0 3px var(--vbm-surface), 0 0 0 4px var(--vbm-line); }
-.vbm-name { font-family: 'Playfair Display', serif; font-size: 22px; line-height: 1.15; letter-spacing: -.01em; }
-.vbm-store { margin-top: 20px; border: 1px solid var(--vbm-line); border-radius: 16px; padding: 16px; }
-.vbm-store-big { font-family: 'Playfair Display', serif; font-size: 26px; line-height: 1; letter-spacing: -.01em; }
+/* Account (AccountDialog): the title and Sign out stay, the cards between them scroll. The app root is zoomed to .9,
+   so window heights are divided by it. */
+.vbm-avatar { width: 60px; height: 60px; flex: none; border-radius: 50%; display: grid; place-items: center; overflow: hidden; font-size: 18px; font-weight: 500; color: #fff; background: linear-gradient(180deg,#2c2c33,#141418); border: 1px solid rgba(255,255,255,.1); }
+.vb-modal.vbm-dialog.vba-dialog { max-width: min(100% - 2rem, 580px); max-height: none; }
+.vb-modal.vbm-dialog.vbm-keys-dialog { max-width: min(100% - 2rem, 760px); }
+@media (max-width: 639.98px) { .vb-modal.vbm-dialog.vbm-keys-dialog { max-width: 100%; } }
+.vba-dialog .vbm-panel { height: min(100dvh / .9 - 60px, 860px); max-height: none; padding: 0; overflow: hidden; }
+.vba-dialog .vbm-panel > .vbm-fade-in { display: flex; flex-direction: column; height: 100%; }
+.vba-head { position: relative; flex: none; display: flex; align-items: center; min-height: 69px; padding: 0 24px; border-bottom: 1px solid var(--vbm-line); }
+.vba-head .vbm-x { width: 45px; height: 45px; }
+.vba-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 18px 24px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--vbm-faint) transparent; }
+.vba-body > * { flex: none; }
+.vba-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 24px; border-top: 1px solid var(--vbm-line); }
+.vba-foot .vbm-btn { height: 45px; white-space: nowrap; }
+.vba-card { padding: 20px; }
+.vba-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 68px; padding: 11px 0; color: inherit; text-align: left; text-decoration: none; }
+.vba-row + .vba-row, .vba-you + .vba-row, .vba-confirm + .vba-row { border-top: 1px solid var(--vbm-line); }
+.vba-row:last-child { min-height: 57px; padding-bottom: 0; }
+.vba-row > svg { flex: none; opacity: .6; }
+:is(a, button).vba-row:hover > svg { opacity: 1; }
+.vba-you { padding-bottom: 18px; }
+.vba-ic { width: 44px; height: 44px; flex: none; border-radius: 13px; display: grid; place-items: center; background: rgba(0,0,0,.05); border: 1px solid rgba(0,0,0,.06); }
+.dark .vba-ic { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.08); }
+.vba-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; overflow-wrap: anywhere; }
+.vba-t :is(b, label) { font-size: 15px; font-weight: 500; }
+.vba-t small { font-size: 13px; line-height: 1.4; color: var(--vbm-muted); }
+.vba-card .vbm-btn { flex: none; height: 45px; padding: 0 15px; border-radius: 12px; font-size: 13.5px; white-space: nowrap; }
+.vba-confirm { display: flex; flex-direction: column; gap: 10px; padding-bottom: 14px; font-size: 13px; color: var(--vbm-muted); }
+.vba-select { position: relative; flex: none; display: flex; align-items: center; }
+.vba-select select { appearance: none; height: 45px; padding: 0 35px 0 15px; border: 1px solid var(--vbm-field-edge); border-radius: 12px; background: transparent; color: var(--vbm-ink); font-size: 13.5px; font-weight: 500; }
+.vba-select option { background: var(--vbm-surface); }
+.vba-select select:focus-visible { outline: 2px solid var(--vbm-ink); outline-offset: 2px; }
+.vba-select svg { position: absolute; right: 14px; pointer-events: none; }
+@media (max-width: 639.98px) {
+  .vb-modal.vbm-dialog.vba-dialog { max-width: 100%; max-height: none; }
+  .vba-dialog .vbm-panel { height: calc(92dvh / .9 - var(--vb-kb-local, 0px)); max-height: none; padding: 0; }
+  .vba-head { padding: 0 20px; }
+  .vba-foot { padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); }
+  .vba-body { padding: 14px 14px 20px; }
+  .vba-card { padding: 16px; }
+  .vba-row { gap: 12px; }
+}
+
+/* Parts several dialogs share */
 .vbm-bar { display: flex; gap: 3px; height: 8px; margin: 14px 0 10px; }
 .vbm-bar i { display: block; border-radius: 99px; min-width: 6px; transition: flex-grow 600ms var(--vb-ease); }
 .vbm-bar .s { background: linear-gradient(90deg,#a89de9,#d4cdf8); }
 .vbm-bar .d { background: var(--vbm-seg); }
 .vbm-bar .e { flex: 1; background: var(--vbm-line); }
-.vbm-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--vbm-muted); }
-.vbm-legend span { display: inline-flex; align-items: center; gap: 7px; }
-.vbm-legend b { font-weight: 500; color: var(--vbm-ink); }
-.vbm-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
 .vbm-group { margin-top: 20px; }
 .vbm-group-label { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--vbm-faint); margin: 0 2px 6px; }
-.vbm-list { border: 1px solid var(--vbm-line); border-radius: 16px; }
-.vbm-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 14px; }
-.vbm-row + .vbm-row, .vbm-list > * + * { border-top: 1px solid var(--vbm-line); }
-.vbm-ic { width: 32px; height: 32px; flex: none; border-radius: 10px; background: var(--vbm-chip); display: grid; place-items: center; color: var(--vbm-muted); }
 .vbm-row-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .vbm-row-t1 { font-size: 14px; }
 .vbm-row-t2 { font-size: 12.5px; color: var(--vbm-muted); }
-.vbm-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
-.vbm-status.on { color: var(--vbm-accent-ink); }
-.vbm-status.on .vbm-dot { background: currentColor; box-shadow: 0 0 0 3px var(--vbm-accent-tint); }
-.vbm-status.off { color: var(--vbm-muted); }
-.vbm-status.off .vbm-dot { border: 1.5px solid currentColor; }
-.vbm-confirm { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; color: var(--vbm-muted); }
-.vbm-signout { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--vbm-line); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.vbm-theme.jelly-radio { --jr-chip: transparent; --jr-active: var(--vbm-surface); --jr-text: var(--vbm-muted); --jr-active-text: var(--vbm-ink); --jr-h: 28px; --jr-font: 12.5px; --jr-px: 12px; --jr-radius: 9px; --jr-gap: 2px; padding: 3px; border-radius: 12px; background: var(--vbm-chip); }
-.vbm-theme .jelly-radio__chip[data-on='true'] .jelly-radio__skin { box-shadow: 0 1px 0 var(--vbm-line), 0 0 0 1px var(--vbm-accent-edge); }
-.vbm-theme .jelly-radio__chip:focus-visible { outline: 2px solid var(--vbm-ink); outline-offset: 2px; border-radius: 10px; }
 
 /* Telegram */
 .vbm-tg { width: 48px; height: 48px; border-radius: 15px; display: grid; place-items: center; border: 1px solid var(--vbm-line); background: var(--vbm-chip); color: var(--vbm-ink); }
@@ -328,4 +349,3 @@ html:not(.dark) .vbl-card { background: rgba(0,0,0,.02); }
 .vbm-strength-bars i.on { background: #a89de9; }
 .vbm-strength[data-level="0"] i.on { background: var(--vbm-danger); }
 .vbm-area:focus { outline: none; border-color: #a89de9; box-shadow: 0 0 0 3px rgba(168,157,233,.28); }
-.vbm-select { height: 32px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--vbm-line, rgba(128,128,128,.3)); background: var(--vbm-surface); color: var(--vbm-ink); font-size: 12.5px; }
