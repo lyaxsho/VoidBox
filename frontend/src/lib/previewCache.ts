@@ -45,9 +45,13 @@ export function peekFileInfo(slug: string): any | null {
   return getEntry(fileInfoCache, slug);
 }
 
-export function peekNoteContent(slug: string): string | null {
-  return getEntry(noteContentCache, slug);
+/** A note's text belongs to one save of it (`rev`); other files have only 0. */
+const textKey = (slug: string, rev = 0) => `${slug}@${rev}`;
+export function peekNoteContent(slug: string, rev?: number): string | null {
+  return getEntry(noteContentCache, textKey(slug, rev));
 }
+/** The text that was just saved is what a reload would give. */
+export const keepNoteContent = (slug: string, rev: number, text: string) => setEntry(noteContentCache, textKey(slug, rev), text);
 
 export function peekZipList(slug: string): string[] | null {
   return getEntry(zipListCache, slug);
@@ -69,7 +73,7 @@ export async function refreshFileInfo(slug: string): Promise<any> {
   try {
     const info = await getFileInfo(slug);
     // Its real name may be in there, opened on the way.
-    if (wanted() && (!info?.encrypted || info.locked || entries.has(slug)) && then === forgotten) setEntry(fileInfoCache, slug, info);
+    if (wanted() && (!info?.encrypted || info.locked || entries.has(slug)) && then === forgotten && (peekFileInfo(slug)?.note_rev ?? 0) <= (info?.note_rev ?? 0)) setEntry(fileInfoCache, slug, info);
     return info;
   } catch (err) {
     // The server answered and said no (or that it is gone): nothing kept of it may show again.
@@ -85,21 +89,27 @@ function authHeaders(): HeadersInit {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export async function getCachedNoteContent(slug: string): Promise<string> {
-  const hit = getEntry(noteContentCache, slug);
+export async function getCachedNoteContent(slug: string, rev?: number): Promise<string> {
+  const key = textKey(slug, rev);
+  const hit = getEntry(noteContentCache, key);
   if (hit !== null) return hit;
   const wanted = stillWanted(slug);
+  if (entries.get(slug)?.meta.note) { // all of it: somebody may edit it
+    const text = await (await engine()).readNote(slug);
+    if (entries.has(slug) && wanted()) setEntry(noteContentCache, key, text);
+    return text;
+  }
   if (entries.has(slug)) { // encrypted: the server can't read it, so the text comes decrypted, first 2 MB
     const res = await fetch(getDownloadUrl(slug, { preview: true }), entries.get(slug)!.meta.size ? { headers: { Range: `bytes=0-${2 * 1024 * 1024 - 1}` } } : undefined);
     if (!res.ok) throw new Error('Could not load the text');
     const text = await res.text();
-    if (entries.has(slug) && wanted()) setEntry(noteContentCache, slug, text);
+    if (entries.has(slug) && wanted()) setEntry(noteContentCache, key, text);
     return text;
   }
-  const res = await fetch(`${BASE_URL}/note-content/${encodeURIComponent(slug)}`, { headers: authHeaders() });
+  const res = await fetch(`${BASE_URL}/note-content/${encodeURIComponent(slug)}?v=${rev ?? 0}`, { headers: authHeaders() });
   if (!res.ok) throw new Error('Could not load note');
   const text = await res.text();
-  if (wanted()) setEntry(noteContentCache, slug, text);
+  if (wanted()) setEntry(noteContentCache, key, text);
   return text;
 }
 
@@ -157,13 +167,19 @@ export async function getQuickPreviewText(slug: string, signal: AbortSignal): Pr
   }
 }
 
+/** What was just saved, without asking for it again. */
+export function patchFileInfo(slug: string, now: object): void {
+  const info = peekFileInfo(slug);
+  if (info) setEntry(fileInfoCache, slug, { ...info, ...now });
+}
+
 export function invalidateFileInfo(slug: string): void {
   fileInfoCache.delete(slug);
 }
 
 export function invalidatePreviewCache(slug: string): void {
   invalidateFileInfo(slug);
-  noteContentCache.delete(slug);
+  for (const key of noteContentCache.keys()) if (key.startsWith(`${slug}@`)) noteContentCache.delete(key);
   zipListCache.delete(slug);
   
   const previewEntry = previewUrlCache.get(slug);
