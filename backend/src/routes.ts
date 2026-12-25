@@ -19,6 +19,7 @@ import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
 import { ENC_MIME, PLAIN_IN_VAULT, cleanEnc, cleanEncThumb } from './vault.js';
+import { oneSave, removeNoteData } from './noteStore.js';
 import { resolveFolderTarget, Folder } from './folders.js';
 import { isInternalRead } from './internalRead.js';
 import { begin, goOn, isDownload, isReading } from './openings.js';
@@ -57,7 +58,7 @@ import { provenEmail } from './emailProof.js';
 
 const router = Router();
 
-const localUploadDir = isLocalDevelopmentStorage();
+export const localUploadDir = isLocalDevelopmentStorage();
 function isLocalDevelopmentStorage() {
   return LOCAL_DEV && process.env.VOIDBOX_LOCAL_UPLOAD_DIR
     ? path.resolve(process.env.VOIDBOX_LOCAL_UPLOAD_DIR) : null;
@@ -1157,6 +1158,10 @@ router.get('/mydrops', mydropsLimiter, async (req, res) => {
 const PURGE_GIVE_UP_MS = 24 * 60 * 60 * 1000;
 
 export async function deleteUserDrop(slug: string, auth: any, fromTrash = false): Promise<{ ok: boolean; reason?: string }> {
+  // A note being saved right now finishes first, or its new bytes would stay behind.
+  return oneSave(slug, () => removeDropNow(slug, auth, fromTrash));
+}
+async function removeDropNow(slug: string, auth: any, fromTrash: boolean): Promise<{ ok: boolean; reason?: string }> {
   dropPreview(slug); void dropMedia(slug);
   const userFile = await UserFile.findOne({ slug, user_id: auth.id, ...(fromTrash ? { trash_purging: true } : { trash_purging: { $ne: true } }) });
   if (!userFile) return { ok: false, reason: 'not_found' };
@@ -1166,6 +1171,7 @@ export async function deleteUserDrop(slug: string, auth: any, fromTrash = false)
   const shared = fileMeta ? await bytesSharedElsewhere(fileMeta) : false;
   if (fileMeta?.push_paused_at) await forgetParkedPush(fileMeta);
   if (fileMeta && shared) await FileChunk.deleteMany({ file_slug: slug });
+  if (!fileMeta) await removeNoteData(slug, true);
   let telegramLeft = false; // Telegram still holds the bytes
   if (fileMeta && !shared) {
     try {
@@ -1199,7 +1205,9 @@ export async function deleteUserDrop(slug: string, auth: any, fromTrash = false)
       console.error('Telegram delete error (non-fatal):', tgErr?.message);
     }
     // From Trash the rows stay until Telegram is clean too; trash.ts tries again.
-    if (fromTrash && telegramLeft && Date.now() - new Date(userFile.trash_purge_at ?? Date.now()).getTime() < PURGE_GIVE_UP_MS) return { ok: false, reason: 'telegram' };
+    const again = fromTrash && Date.now() - new Date(userFile.trash_purge_at ?? Date.now()).getTime() < PURGE_GIVE_UP_MS;
+    if (!await removeNoteData(slug, !again)) telegramLeft = true;
+    if (again && telegramLeft) return { ok: false, reason: 'telegram' };
     if (localUploadDir && fileMeta.temp_file_path && path.dirname(path.resolve(fileMeta.temp_file_path)) === localUploadDir) {
       await fs.unlink(fileMeta.temp_file_path).catch(error => { if (error.code !== 'ENOENT') throw error; });
     }

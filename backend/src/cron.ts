@@ -2,6 +2,7 @@ import { File, UserFile, User, FileChunk, bytesSharedElsewhere } from './models.
 import { deleteBotMessage } from './telegramBot.js';
 import { acquireClient, releaseClient } from './telegramPool.js';
 import { deleteStored } from './telegramDelete.js';
+import { removeNoteData } from './noteStore.js';
 import { ShareLink } from './shareLinkModel.js';
 import fs from 'fs/promises';
 import path from 'path';
@@ -132,7 +133,9 @@ export async function cleanupExpiredFiles() {
       }
 
       // 2. Telegram still holds it: keep the rows and retry next run, for a day at most.
-      if (telegramLeft && Date.now() - new Date(file.expiry_at!).getTime() < DELETE_RETRY_MS) {
+      const again = Date.now() - new Date(file.expiry_at!).getTime() < DELETE_RETRY_MS;
+      if (!await removeNoteData(file.slug, !again)) telegramLeft = true;
+      if (telegramLeft && again) {
         console.warn(`[cron] Telegram delete failed for ${file.slug}; retrying next run`);
         continue;
       }

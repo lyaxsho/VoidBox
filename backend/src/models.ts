@@ -54,6 +54,10 @@ export interface IFile extends Document {
     storage_ref?: string;
     /** Imported from another chat: <user>:<chat>:<message>, so the picker can say it is already here. */
     tg_source?: string;
+    /** Notes only (notes.ts): when it was last edited, how many times, and the owner's row still to be written after a save. */
+    edited_at?: Date;
+    note_rev?: number;
+    saving?: { size: number; name?: string; enc?: EncRecord; sha256?: string };
 }
 
 const fileSchema = new Schema<IFile>({
@@ -88,6 +92,9 @@ const fileSchema = new Schema<IFile>({
     push_paused_at: { type: Date, index: true, sparse: true },
     storage_ref: { type: String, index: true, sparse: true },
     tg_source: { type: String, index: true, sparse: true },
+    edited_at: { type: Date },
+    note_rev: { type: Number },
+    saving: { type: Schema.Types.Mixed },
 });
 // Channel sync: which messages already belong to a drop (telegramSync.ts).
 fileSchema.index({ telegram_message_id: 1, channel_id: 1 });
@@ -237,6 +244,9 @@ export interface IUserFile extends Document {
     enc?: EncRecord;
     enc_thumb?: string;
     enc_slot?: KeySlot;
+    /** Copies of File.edited_at and File.note_rev for lists. */
+    edited_at?: Date;
+    note_rev?: number;
 }
 
 const userFileSchema = new Schema<IUserFile>({
@@ -266,6 +276,8 @@ const userFileSchema = new Schema<IUserFile>({
     enc: { type: { _id: false, head: String, box: String }, default: undefined },
     enc_thumb: { type: String },
     enc_slot: { type: Schema.Types.Mixed },
+    edited_at: { type: Date },
+    note_rev: { type: Number },
 });
 
 userFileSchema.index({ user_id: 1, created_at: -1 });

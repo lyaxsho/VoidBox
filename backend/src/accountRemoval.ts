@@ -11,6 +11,7 @@ import mongoose from 'mongoose';
 import { User, UserFile } from './models.js';
 import { forgetLogins } from './sessions.js';
 import { ApiToken } from './apiTokens.js';
+import { NoteText } from './noteStore.js';
 import { Folder } from './folders.js';
 import { IdempotencyRecord } from './idempotency.js';
 import { PlaybackPosition } from './mediaLibrary.js';
@@ -55,6 +56,7 @@ async function clearAccount(userId: string) {
     mongoose.model('TgSync').deleteMany({ user_id: userId }),
     IdempotencyRecord.deleteMany({ who: userId }),
     Vault.deleteOne({ _id: userId }),
+    NoteText.deleteMany({ user_id: userId }), // older versions go with their notes
   ]);
 }
 

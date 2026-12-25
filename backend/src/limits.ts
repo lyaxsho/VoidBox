@@ -93,6 +93,9 @@ export const COPIES = { perFile: 500, dropsPerUser: 200_000 };
 /** The newest this many are listed. */
 export const TRASH = { listed: 5000 };
 
+/** Notes: the largest that can be edited, how much of one is searched, hits per search, versions kept, and reading old ones for search. */
+export const NOTES = { bytes: 10 * MB, searched: 1_000_000, found: 200, versions: 100, reading: { running: 2, perUser: 1, waiting: 5000 }, readAgainMs: 10 * 60_000 };
+
 export const IMPORT = { folders: 5000, drops: 50_000, depth: 32 };
 
 /** The live connection every open tab keeps for announcements. */
