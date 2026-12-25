@@ -2,7 +2,7 @@
  * Asks before the app goes to another page while something on this one would be lost: links, buttons and
  * the browser's Back. Only for that rare case; closing the tab is the browser's own question (beforeunload).
  */
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { UNSAFE_NavigationContext } from 'react-router-dom';
 
 /** `leaving`: somebody tried to go. `go` takes them there, `stay` forgets about it. */
@@ -10,7 +10,8 @@ export function useLeaveGuard(active: boolean) {
   const { navigator } = useContext(UNSAFE_NavigationContext);
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   const off = useRef(false);
-  useEffect(() => {
+  // Before the screen is drawn: whoever can read that nothing is kept is already asked.
+  useLayoutEffect(() => {
     if (!active) return;
     off.current = false;
     const nav = navigator as unknown as Record<'push' | 'replace', (...a: unknown[]) => void>;
