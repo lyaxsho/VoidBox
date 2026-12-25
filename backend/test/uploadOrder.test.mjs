@@ -6,7 +6,7 @@ after(stop);
 
 test('nothing is written for a request without an account', async () => {
   for (const headers of [{}, { authorization: 'Bearer nonsense' }]) {
-    const up = await halfUpload('/upload', { headers });
+    const up = await halfUpload('/upload', { headers, refused: true });
     assert.deepEqual(tempFiles(), []);
     assert.equal(up.answer?.statusCode, 401);
     await up.end();
@@ -23,7 +23,7 @@ test('nor for a file sent to a route that takes none', async () => {
 });
 
 test('a deleted account cannot upload with its old login', async () => {
-  const up = await halfUpload('/upload', { as: { token: (await import('./helpers/app.mjs')).jwtAuth.signToken({ id: 'gone', secure_upload_enabled: false, telegram_linked: false }) } });
+  const up = await halfUpload('/upload', { as: { token: (await import('./helpers/app.mjs')).jwtAuth.signToken({ id: 'gone', secure_upload_enabled: false, telegram_linked: false }) }, refused: true });
   assert.deepEqual(tempFiles(), []);
   assert.equal(up.answer?.statusCode, 401);
   await up.end();

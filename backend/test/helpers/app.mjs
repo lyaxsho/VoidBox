@@ -77,14 +77,17 @@ export const multipart = (fields, file) => {
   return form;
 };
 /** Starts a multipart upload, sends `sent` bytes of the file and pauses there. `answer` is the response, or null while it waits. */
-export async function halfUpload(pathname, { as, headers = {}, sent = 512 * 1024 } = {}) {
+export async function halfUpload(pathname, { as, headers = {}, sent = 512 * 1024, refused = false } = {}) {
   const b = 'test-boundary';
   const req = http.request(`${base}${pathname}`, { method: 'POST', headers: { 'content-type': `multipart/form-data; boundary=${b}`, 'content-length': 50 * 1024 * 1024, ...(as && { authorization: `Bearer ${as.token}` }), ...headers } });
-  let answer = null;
+  let answer = null, reset = false;
   req.on('response', (r) => { answer = r; r.resume(); });
-  req.on('error', () => {});
+  req.on('error', () => { reset = true; });
   req.write(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`);
   req.write(Buffer.alloc(sent, 1));
   await new Promise((r) => setTimeout(r, 200));
+  // The server hangs up on a refused upload that is still sending. The system then sometimes drops the answer: ask again.
+  for (let i = 0; refused && !answer && !reset && i < 300; i++) await new Promise((r) => setTimeout(r, 10));
+  if (refused && !answer && reset) return halfUpload(pathname, { as, headers, sent, refused });
   return { get answer() { return answer; }, end: async () => { req.destroy(); await new Promise((r) => setTimeout(r, 100)); } };
 }
