@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { find, lockedCount, matches, namedFolders, nameRank, newest, pieces } from '../src/lib/search.ts';
+import { find, lockedCount, matches, namedFolders, nameRank, newest } from '../src/lib/search.ts';
 import type { FileItem } from '../src/types/index.ts';
 import { isApple, modKey } from '../src/lib/keys.ts';
 
@@ -29,12 +29,6 @@ test('while locked, nothing inside an encrypted folder is named, and the folder 
   assert.deepEqual(find('goa', [], folders, byId, true).folders.map((f) => f.id), ['x', 'g', 's']);
   assert.equal(lockedCount(folders, byId, false), 1);
   assert.equal(lockedCount(folders, byId, true), 0);
-});
-
-test('matches are cut out as typed, whatever signs they hold', () => {
-  assert.deepEqual(pieces('Old Goa, goa', 'goa'), ['Old ', 'Goa', ', ', 'goa', '']);
-  assert.deepEqual(pieces('a (1).png', '(1)'), ['a ', '(1)', '.png']);
-  assert.deepEqual(pieces('a.png', ' '), ['a.png']);
 });
 
 test('the key reads as the computer names it', () => {

@@ -3,10 +3,11 @@ import { memo, type ReactNode } from 'react';
 import { noteLines } from '../lib/noteLines';
 import './viewer.css';
 
-export function Marked({ text, find }: { text: string; find?: string }): ReactNode {
+/** Text with every match marked, in search results. */
+export function Marked({ text, find, mark = 'vb-match' }: { text: string; find?: string; mark?: string }): ReactNode {
   const q = find?.replace(/\s+/g, ' ').trim();
   if (!q) return text;
-  return text.split(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi')).map((part, i) => (i % 2 ? <mark key={i} className="vv-hit">{part}</mark> : part));
+  return text.split(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi')).map((part, i) => (i % 2 ? <mark key={i} className={mark}>{part}</mark> : part));
 }
 
 /** `match`: the words around what was found, shown when the first lines don't hold it. */

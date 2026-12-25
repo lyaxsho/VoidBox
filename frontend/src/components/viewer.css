@@ -52,6 +52,9 @@ mark.vv-hit { background: var(--vv-hit); color: inherit; border-radius: 3px; pad
 mark.vv-hit.now { background: var(--vv-now); color: #141002 }
 .vv-sub { display: block; font-size: 13px; color: var(--vv-mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .vv-lnums, .vv-lnums h1 { font-variant-numeric: lining-nums }
+/* what a search matched, in names, folders and notes */
+.vb-match { background: rgba(111, 100, 214, .12); color: inherit; border-radius: 4px; box-shadow: 0 0 0 1.5px rgba(111, 100, 214, .12); font-weight: 600; }
+.dark .vb-match { background: rgba(207, 201, 255, .13); box-shadow: 0 0 0 1.5px rgba(207, 201, 255, .13); }
 /* previous and next */
 .vv-pn { display: inline-flex; align-items: center; flex: none; border: 1px solid var(--vv-line); border-radius: 14px; font-size: 14px; font-variant-numeric: tabular-nums }
 .vv-pn button { width: 45px; height: 44px; display: grid; place-items: center; border-radius: 13px }

@@ -4,7 +4,7 @@ import DropMenu, { type DropMenuActions } from './DropMenu';
 import { dropSize, fileKind } from './DropsList';
 import MediaArt from './MediaArt';
 import { WatchMeter } from './MediaBits';
-import Matches, { FoundIn, FoundName } from './Matches';
+import { FoundIn, FoundName } from './FoundIn';
 import { Marked } from './NoteSnippet';
 import Tick from './Tick';
 import { FolderOpen, Globe, Lock, MoreHorizontal, Star } from './icons';
@@ -61,7 +61,7 @@ const Row = memo(function Row({ file, selected, menuAnchor, pictures, note, quer
         {note && <span className="block truncate text-[12.5px]" title={note}>{note}</span>}
         <WatchMeter file={file} />
       </span>
-      {query && <><span className="vb-row-c"><span className="flex min-w-0 items-center gap-[7px]" title={path ?? 'My Drops'}><FolderOpen size={14} aria-hidden="true" className="flex-none" /><span className="min-w-0 truncate">{folder ? <Matches text={folder} query={query} /> : 'My Drops'}</span></span></span>
+      {query && <><span className="vb-row-c"><span className="flex min-w-0 items-center gap-[7px]" title={path ?? 'My Drops'}><FolderOpen size={14} aria-hidden="true" className="flex-none" /><span className="min-w-0 truncate">{folder ? <Marked text={folder} find={query} /> : 'My Drops'}</span></span></span>
         <span className="vb-row-c"><span className="flex items-center gap-[7px]">{file.storage_mode === 'secure' ? <><Lock size={14} aria-hidden="true" />Secure</> : <><Globe size={14} aria-hidden="true" />Standard</>}</span></span></>}
       <span className="vb-row-c">{type}</span><span className="vb-row-c">{size}</span><span className="vb-row-c">{when}</span>
       <span className="relative justify-self-end" data-tile-menu>

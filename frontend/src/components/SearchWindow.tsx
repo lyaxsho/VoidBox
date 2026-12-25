@@ -6,7 +6,8 @@ import { shownName } from '../lib/fileName';
 import { find, lockedCount, newest, tidyQuery } from '../lib/search';
 import { requireVault, useVault, withoutLocked } from '../lib/vault';
 import { dropSize, fileKind } from './DropsList';
-import Matches, { FoundIn, FoundName } from './Matches';
+import { FoundIn, FoundName } from './FoundIn';
+import { Marked } from './NoteSnippet';
 import Modal from './Modal';
 import { focusSoon } from './ModalKit';
 import { ArrowRight, Bell, Code, FileText, FolderOpen, FolderPlus, Home, Image, Info, LinkIcon, Lock, LogOut, Moon, Search, Sun, Transfers, Trash2, Upload, User, type IconProps } from './icons';
@@ -86,7 +87,7 @@ export default function SearchWindow({ files, loaded, theme, onClose, onOpenFile
     return {
       id: f.id, className: 'vbs-row', run: leave(() => onOpenFolder(f.id)),
       content: <><span className="vbs-pic">{f.encrypted ? <Lock size={18} aria-hidden="true" /> : <FolderOpen size={18} aria-hidden="true" />}</span>
-        <span className="vbs-text"><span className="vbs-name"><Matches text={f.name} query={query} /></span><small><span className="cut">{where}</span><i>·</i>{folderCount(tree.folders, f)}</small></span></>,
+        <span className="vbs-text"><span className="vbs-name"><Marked text={f.name} find={query} /></span><small><span className="cut">{where}</span><i>·</i>{folderCount(tree.folders, f)}</small></span></>,
     };
   };
   const fileRow = (f: FileItem): Row => {

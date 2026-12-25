@@ -44,9 +44,3 @@ export function find<T extends Node>(typed: string, files: FileItem[], folders: 
     notes: hits.filter((f) => f.type === 'note'),
   };
 }
-
-/** A text cut at every match, for showing the matches: odd pieces are the matches. */
-export function pieces(text: string, typed: string): string[] {
-  const q = typed.trim();
-  return q ? text.split(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'iu')) : [text];
-}

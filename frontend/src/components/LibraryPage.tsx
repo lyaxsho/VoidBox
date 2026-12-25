@@ -10,7 +10,7 @@ import Folder from './approved/Folder/Folder';
 import PixelCard from './approved/PixelCard/PixelCard';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
-import Matches, { FoundIn, FoundName } from './Matches';
+import { FoundIn, FoundName } from './FoundIn';
 import { find, matches } from '../lib/search';
 import { useLibraryDrag, type DragItems } from '../hooks/useLibraryDrag';
 import { useReducedMotion } from 'framer-motion';
@@ -29,7 +29,7 @@ import React, { lazy, Suspense, useState, useEffect, useRef, useCallback, useMem
 import { motion, AnimatePresence } from 'framer-motion';
 import DropsList, { fileKind, formatSize } from './DropsList';
 import FileRows from './FileRows';
-import NoteSnippet from './NoteSnippet';
+import NoteSnippet, { Marked } from './NoteSnippet';
 import ArtPlaceholder from './ArtPlaceholder';
 import SortMenu from './SortMenu';
 import { useLongPress } from '../lib/useLongPress';
@@ -1376,7 +1376,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                   className="flex min-h-[74px] items-center gap-3.5 rounded-[18px] border border-black/10 bg-black/[0.045] px-4 py-3 text-left text-[15px] hover:border-[#5d52c4] dark:border-white/[0.11] dark:bg-white/[0.055] dark:hover:border-[#cfc9ff]">
                   {node.encrypted ? <Lock size={24} className="flex-none" aria-hidden="true" /> : <FolderOpen size={24} className="flex-none" aria-hidden="true" />}
                   <span className="min-w-0 flex-1">
-                    <span dir="auto" title={node.name} className="block truncate"><Matches text={node.name} query={search} /></span>
+                    <span dir="auto" title={node.name} className="block truncate"><Marked text={node.name} find={search} /></span>
                     <span className="block truncate text-[13px] text-black/60 dark:text-white/60">{tree.pathTo(node.parent_id).map(x => x.name).join(' / ') || 'My Drops'} · {folderCount(tree.folders, node)}</span>
                   </span>
                 </button>

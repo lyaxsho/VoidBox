@@ -1,7 +1,4 @@
 /* The search window (Ctrl K). It opens near the top on a computer and fills the screen on a phone or tablet. */
-.vb-match { background: rgba(111, 100, 214, .12); color: inherit; border-radius: 4px; box-shadow: 0 0 0 1.5px rgba(111, 100, 214, .12); font-weight: 600; }
-.dark .vb-match { background: rgba(207, 201, 255, .13); box-shadow: 0 0 0 1.5px rgba(207, 201, 255, .13); }
-
 .vb-modal.vbs-dialog { --vbs-zoom: 1; margin: calc(80px / var(--vbs-zoom)) auto 0; max-width: min(100% - 2rem, 680px); max-height: none; padding: 0; border: 0; overflow: visible; }
 .vb-app-zoom .vb-modal.vbs-dialog { --vbs-zoom: .9; }
 .vb-modal.vbs-dialog::backdrop { background: rgba(0, 0, 0, .6); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
