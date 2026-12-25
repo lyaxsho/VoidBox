@@ -2,16 +2,16 @@
 // filmstrip, click-to-zoom 200 % with drag + minimap, details panel. Photos only.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { getDownloadUrl, thumbUrl } from '../lib/api';
+import { getDownloadUrl } from '../lib/api';
 import { formatSize } from './DropsList';
 import { ChevronLeft, ChevronRight, X, Play, Pause, Shuffle, Repeat, Info, ArrowRight } from './icons';
 import type { FileItem } from '../types';
 import { dateTime } from '../lib/dates';
 
-type Item = FileItem & { slug: string; has_thumbnail?: boolean };
+const slugOf = (f: FileItem) => f.slug || f.id;
 const INTERVALS = [2, 3, 5, 10, 20];
 
-export default function Lightbox({ items, start, onClose, onOpenFile }: { items: Item[]; start: number; onClose: () => void; onOpenFile: (f: FileItem) => void }) {
+export default function Lightbox({ items, start, onClose, onOpenFile }: { items: FileItem[]; start: number; onClose: () => void; onOpenFile: (f: FileItem) => void }) {
   const [i, setI] = useState(start);
   const [playing, setPlaying] = useState(false);
   const [secs, setSecs] = useState(() => Number(localStorage.getItem('vb-slide-secs')) || 5);
@@ -60,11 +60,11 @@ export default function Lightbox({ items, start, onClose, onOpenFile }: { items:
   useEffect(() => { strip.current?.querySelector<HTMLElement>(`[data-i="${i}"]`)?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); }, [i]);
   useEffect(() => { // preload next
     const n = items[order[(order.indexOf(i) + 1) % order.length]];
-    if (n) { const img = new Image(); img.src = getDownloadUrl(n.slug, { preview: true }); }
+    if (n) { const img = new Image(); img.src = getDownloadUrl(slugOf(n), { preview: true }); }
   }, [i, order, items]);
   if (!f) return null;
 
-  const thumb = (x: Item) => (x.has_thumbnail ? thumbUrl(x.slug) : getDownloadUrl(x.slug, { preview: true }));
+  const thumb = (x: FileItem) => x.thumbnail ?? getDownloadUrl(slugOf(x), { preview: true });
   const btn = 'grid size-10 place-items-center rounded-full text-white/80 hover:text-white hover:bg-white/10 aria-pressed:bg-white aria-pressed:text-black';
   const onPointerDown = (e: React.PointerEvent) => { if (!zoom) return; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y }; };
   const onPointerMove = (e: React.PointerEvent) => {
@@ -107,7 +107,7 @@ export default function Lightbox({ items, start, onClose, onOpenFile }: { items:
       <div className="relative flex min-h-0 flex-1">
         <div className={`relative min-w-0 flex-1 overflow-hidden ${zoom ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'}`}
           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}>
-          <img key={f.slug} src={getDownloadUrl(f.slug, { preview: true })} alt={f.name} draggable={false}
+          <img key={slugOf(f)} src={getDownloadUrl(slugOf(f), { preview: true })} alt={f.name} draggable={false}
             onLoad={(e) => setDims({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
             style={zoom ? { transform: 'scale(2)', transformOrigin: `${pan.x * 100}% ${pan.y * 100}%` } : undefined}
             className="absolute inset-0 m-auto max-h-full max-w-full select-none object-contain transition-transform duration-200" />
@@ -137,7 +137,7 @@ export default function Lightbox({ items, start, onClose, onOpenFile }: { items:
 
       <div ref={strip} className="flex gap-1.5 overflow-x-auto px-3 py-3 [scrollbar-width:none]" aria-label="Filmstrip">
         {items.map((x, n) => (
-          <button key={x.slug} data-i={n} type="button" aria-label={x.name} aria-current={n === i} onClick={() => setI(n)}
+          <button key={slugOf(x)} data-i={n} type="button" aria-label={x.name} aria-current={n === i} onClick={() => setI(n)}
             className={`relative h-14 w-14 flex-none overflow-hidden rounded-md transition-opacity ${n === i ? 'ring-2 ring-white opacity-100' : 'opacity-50 hover:opacity-90'}`}>
             {Math.abs(n - i) < 40 && <img src={thumb(x)} alt="" loading="lazy" className="size-full object-cover" />}
           </button>

@@ -1,7 +1,7 @@
 // Media gallery (docs/media-mockups section 1): every photo and video, newest upload first,
-// grouped by upload month, 128 per page (backend GET /gallery), month scrubber on the right.
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BASE_URL, authHeader, thumbUrl } from '../lib/api';
+// grouped by upload month, month scrubber on the right. It shows the list the app already has, so coming
+// back needs no loading, and mounts it in batches.
+import React, { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { getCachedPreviewUrl, getVideoPoster } from '../lib/previewCache';
 import { useViewMode, isGridMode } from '../lib/viewMode';
 import { MediaBadges, DropWatchBar } from './MediaBits';
@@ -11,20 +11,16 @@ import { formatSize, relativeTime } from './DropsList';
 import { WatchMeter, qualityLabel } from './MediaBits';
 import { fmtTime } from '../lib/playback';
 import { Image as ImageIcon, Play } from './icons';
+import { byMonth, isPhoto, isVideo as isVideoFile, mediaFiles, type MediaKind as Kind } from '../lib/mediaList';
+import { useListPlace } from '../lib/listPlace';
+import { useStableActions } from '../lib/useStableActions';
+import { useRenderBatches } from './VaultSurfaces';
 import type { FileItem } from '../types';
 
 const Lightbox = lazy(() => import('./Lightbox'));
 
-type Kind = 'all' | 'photos' | 'videos';
-type Row = FileItem & { slug: string; has_thumbnail?: boolean };
 const KINDS: { id: Kind; label: string }[] = [{ id: 'all', label: 'All' }, { id: 'photos', label: 'Photos' }, { id: 'videos', label: 'Videos' }];
 
-function tzOffset() {
-  const m = -new Date().getTimezoneOffset();
-  const a = Math.abs(m);
-  return `${m < 0 ? '-' : '+'}${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}`;
-}
-const monthKey = (d: string | Date) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`; };
 const monthName = (k: string, long = true) => {
   const [y, m] = k.split('-').map(Number);
   return new Date(y, m - 1, 1).toLocaleDateString(undefined, long ? { month: 'long', year: 'numeric' } : { month: 'short', year: '2-digit' });
@@ -38,11 +34,11 @@ const COLS: Record<string, string> = {
   sm: 'grid-cols-4 sm:grid-cols-8 lg:grid-cols-12',
 };
 
-function Tile({ f, onOpen, extra, still }: { f: Row; onOpen: () => void; extra: boolean; still?: boolean }) {
+/** One photo or video. Memoized: showing more of the list doesn't draw the earlier ones again. */
+const Tile = memo(function Tile({ f, onOpen, extra, still }: { f: FileItem; onOpen?: (f: FileItem) => void; extra: boolean; still?: boolean }) {
   const ref = useRef<HTMLElement>(null);
   const Root = (still ? 'span' : 'button') as 'button';
-  const isVideo = !!f.mimetype?.startsWith('video/');
-  const stored = f.has_thumbnail ? thumbUrl(f.slug) : undefined;
+  const isVideo = isVideoFile(f), slug = f.slug || f.id, stored = f.thumbnail;
   const [src, setSrc] = useState<string | undefined>(stored);
   // Shimmer until the poster/image is known (or known to be missing) and until it has painted.
   const willFetch = !stored && (isVideo || (f.size || 0) <= 8 * 1024 * 1024);
@@ -54,90 +50,61 @@ function Tile({ f, onOpen, extra, still }: { f: Row; onOpen: () => void; extra: 
     const io = new IntersectionObserver(([e]) => {
       if (!e.isIntersecting) return;
       io.disconnect();
-      const job = isVideo ? getVideoPoster(f.slug) : (f.size || 0) <= 8 * 1024 * 1024 ? getCachedPreviewUrl(f.slug) : Promise.resolve(undefined);
+      const job = isVideo ? getVideoPoster(slug) : (f.size || 0) <= 8 * 1024 * 1024 ? getCachedPreviewUrl(slug) : Promise.resolve(undefined);
       void job.then((u) => { if (live && u) setSrc(u); }).catch(() => {}).finally(() => { if (live) setSettled(true); });
     }, { rootMargin: '300px' });
     io.observe(ref.current);
     return () => { live = false; io.disconnect(); };
-  }, [f.slug, f.size, isVideo, stored]);
+  }, [slug, f.size, isVideo, stored]);
   return (
-    <Root ref={ref as React.RefObject<HTMLButtonElement>} {...(still ? { 'aria-hidden': true } : { type: 'button' as const, onClick: onOpen, 'aria-label': f.name, title: f.name })}
-      className="group relative block aspect-square overflow-hidden rounded-[10px] bg-black/[0.05] dark:bg-white/[0.05] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black dark:focus-visible:outline-white">
+    <Root ref={ref as React.RefObject<HTMLButtonElement>} {...(still ? { 'aria-hidden': true } : { type: 'button' as const, onClick: () => onOpen?.(f), 'aria-label': f.name, title: f.name })}
+      className="vb-media-tile group relative block aspect-square overflow-hidden rounded-[10px] bg-black/[0.05] dark:bg-white/[0.05] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black dark:focus-visible:outline-white">
       {((src && painted !== src) || (!src && !settled)) && <span aria-hidden="true" className="vb-skel absolute inset-0" />}
       {src ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onLoad={() => setPainted(src)} onError={() => setPainted(src)} className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
         : !settled ? null : <span className="absolute inset-0 grid place-items-center text-black/30 dark:text-white/30">{isVideo ? <Play size={22} /> : <ImageIcon size={22} />}</span>}
       {!still && isVideo && <><MediaBadges file={f} extra={extra} /><DropWatchBar file={f} /></>}
     </Root>
   );
+});
+
+interface Props {
+  /** Every drop of this account (App's list). */
+  files: FileItem[];
+  loading: boolean;
+  error: string | null;
+  /** Opening the page refreshes a list that is a while old, behind what is shown. */
+  onVisit: () => void;
+  onRetry: () => void;
+  onOpenFile: (f: FileItem) => void;
 }
 
-interface Props { onOpenFile: (f: FileItem) => void }
-
-export default function MediaPage({ onOpenFile }: Props) {
-  const [kind, setKind] = useState<Kind>('all');
-  const [items, setItems] = useState<Row[]>([]);
-  const [months, setMonths] = useState<{ month: string; count: number }[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+export default function MediaPage({ files, loading, error, onVisit, onRetry, onOpenFile }: Props) {
+  useEffect(onVisit, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const place = useListPlace<Kind>('media', !loading);
+  const [kind, setKind] = useState<Kind>(place.back?.state ?? 'all');
   const [view, setView] = useViewMode();
-  const [lightbox, setLightbox] = useState<number | null>(null);
-  const reqId = useRef(0);
-  const sentinel = useRef<HTMLDivElement>(null);
-
-  const load = useCallback(async (reset: boolean) => {
-    const id = ++reqId.current;
-    setLoading(true); setError(null);
-    try {
-      const q = new URLSearchParams({ kind, limit: '128', tz: tzOffset() });
-      if (!reset && cursor) q.set('cursor', cursor);
-      const r = await fetch(`${BASE_URL}/gallery?${q}`, { headers: authHeader() });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not load media.');
-      const j = await r.json();
-      if (id !== reqId.current) return;
-      const rows: Row[] = (j.items || []).map((x: any) => ({ ...x, id: x.slug, uploadedAt: new Date(x.created_at) }));
-      setItems((old) => (reset ? rows : [...old, ...rows]));
-      if (j.months) setMonths(j.months);
-      setCursor(j.next_cursor); setDone(!j.next_cursor);
-    } catch (e: any) {
-      if (id === reqId.current) setError(e?.message || 'Could not load media.');
-    } finally {
-      if (id === reqId.current) setLoading(false);
-    }
-  }, [kind, cursor]);
-
-  useEffect(() => { setItems([]); setCursor(null); setDone(false); void load(true); }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The photos as they were when the viewer opened: a refresh meanwhile doesn't change the one on screen. */
+  const [lightbox, setLightbox] = useState<{ photos: FileItem[]; start: number } | null>(null);
+  const items = useMemo(() => mediaFiles(files, kind), [files, kind]);
+  const photos = useMemo(() => items.filter(isPhoto), [items]);
+  const months = useMemo(() => byMonth(items), [items]);
+  const total = items.length;
+  const batches = useRenderBatches(total, `${kind}|${view}`, 60, 60, Math.max(60, place.back?.shown ?? 0));
+  const { open } = useStableActions({
+    open: (f: FileItem) => {
+      if (isPhoto(f)) return setLightbox({ photos, start: photos.indexOf(f) });
+      place.leave(batches.count, kind);
+      onOpenFile(f);
+    },
+  });
+  /** A month further down than what is mounted: mount up to it first. */
+  const [jump, setJump] = useState<string | null>(null);
+  const jumpTo = (m: (typeof months)[number]) => { batches.reach(m.at + m.files.length + 60); setJump(m.key); };
   useEffect(() => {
-    const el = sentinel.current;
-    if (!el || done || loading || error) return;
-    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) void load(false); }, { rootMargin: '800px' });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [done, loading, error, load]);
-
-  const groups = useMemo(() => {
-    const out: { key: string; rows: { f: Row; i: number }[] }[] = [];
-    items.forEach((f, i) => {
-      const k = monthKey(f.created_at || f.uploadedAt);
-      if (out[out.length - 1]?.key !== k) out.push({ key: k, rows: [] });
-      out[out.length - 1].rows.push({ f, i });
-    });
-    return out;
-  }, [items]);
-  const countOf = useMemo(() => new Map(months.map((m) => [m.month, m.count])), [months]);
-  const total = months.reduce((a, m) => a + m.count, 0);
-  const photos = useMemo(() => items.filter((f) => f.mimetype?.startsWith('image/')), [items]);
-
-  const open = (f: Row) => {
-    if (f.mimetype?.startsWith('image/')) setLightbox(photos.indexOf(f));
-    else onOpenFile(f);
-  };
-  const jumpTo = (k: string) => {
-    const el = document.getElementById(`vb-month-${k}`);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    else if (!done) void load(false); // not loaded yet: fetch the next page, user can tap again
-  };
+    if (!jump) return;
+    const el = document.getElementById(`vb-month-${jump}`);
+    if (el) { el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); setJump(null); }
+  }, [jump, batches.count]);
 
   const chip = (on: boolean) => `h-10 px-4 rounded-full text-[13.5px] font-medium transition-colors ${on ? 'bg-black text-white dark:bg-white dark:text-black' : 'text-black/65 dark:text-white/65 hover:text-black dark:hover:text-white'}`;
 
@@ -159,11 +126,11 @@ export default function MediaPage({ onOpenFile }: Props) {
 
         {error && (
           <div role="alert" className="flex items-center gap-3 text-[14px] text-black/70 dark:text-white/70">
-            {error}<button type="button" className="vb-glass-pill h-9 px-4 font-semibold" onClick={() => void load(items.length === 0)}>Retry</button>
+            {error}<button type="button" className="vb-glass-pill h-9 px-4 font-semibold" onClick={onRetry}>Retry</button>
           </div>
         )}
 
-        {loading && items.length === 0 && !error && <MediaSkeleton view={view} cols={COLS[view] ?? COLS.lg} />}
+        {loading && !error && <MediaSkeleton view={view} cols={COLS[view] ?? COLS.lg} />}
 
         {!loading && !error && items.length === 0 && (
           <div className="flex flex-col items-center gap-3 py-24 text-center">
@@ -173,11 +140,11 @@ export default function MediaPage({ onOpenFile }: Props) {
           </div>
         )}
 
-        {isGridMode(view) ? groups.map((g) => (
+        {isGridMode(view) ? months.filter((g) => g.at < batches.count).map((g) => (
           <section key={g.key} id={`vb-month-${g.key}`} className="scroll-mt-6 flex flex-col gap-3">
-            <h2 className="flex items-baseline gap-2.5 text-[17px] font-medium">{monthName(g.key)}<span className="text-[13px] font-normal text-black/45 dark:text-white/45 tabular-nums">{countOf.get(g.key) ?? g.rows.length}</span></h2>
+            <h2 className="flex items-baseline gap-2.5 text-[17px] font-medium">{monthName(g.key)}<span className="text-[13px] font-normal text-black/45 dark:text-white/45 tabular-nums">{g.files.length}</span></h2>
             <div className={`grid gap-1.5 sm:gap-2 ${COLS[view]}`}>
-              {g.rows.map(({ f }) => <Tile key={f.slug} f={f} extra={view === 'xl'} onOpen={() => open(f)} />)}
+              {g.files.slice(0, batches.count - g.at).map((f) => <Tile key={f.slug || f.id} f={f} extra={view === 'xl'} onOpen={open} />)}
             </div>
           </section>
         )) : items.length > 0 && (
@@ -187,11 +154,11 @@ export default function MediaPage({ onOpenFile }: Props) {
                 <span>Name</span><span>Quality</span><span>Length</span><span>Size</span><span>Added</span>
               </div>
             )}
-            {items.map((f) => (
-              <button key={f.slug} role="listitem" type="button" onClick={() => open(f)}
+            {items.slice(0, batches.count).map((f) => (
+              <button key={f.slug || f.id} role="listitem" type="button" onClick={() => open(f)}
                 className={`flex items-center gap-3 rounded-xl px-3 text-left hover:bg-black/[0.04] dark:hover:bg-white/[0.06] ${view === 'details' ? 'py-2 md:grid md:grid-cols-[minmax(0,1fr)_90px_90px_90px_120px] md:gap-4 border-b border-black/[0.05] dark:border-white/[0.06]' : 'py-1.5'}`}>
                 <span className="flex min-w-0 items-center gap-3">
-                  <span className="relative size-9 flex-none overflow-hidden rounded-lg [&>span]:size-full [&>span]:rounded-lg"><Tile f={f} extra={false} still onOpen={() => {}} /></span>
+                  <span className="relative size-9 flex-none overflow-hidden rounded-lg [&>span]:size-full [&>span]:rounded-lg"><Tile f={f} extra={false} still /></span>
                   <span className="flex min-w-0 flex-col">
                     <span className="truncate text-[14px]">{f.name}</span>
                     {view === 'details' && <WatchMeter file={f} />}
@@ -208,26 +175,23 @@ export default function MediaPage({ onOpenFile }: Props) {
           </div>
         )}
 
-        <div ref={sentinel} aria-hidden="true" className="h-8" />
-        {loading && items.length > 0 && (isGridMode(view)
-          ? <div role="status" aria-label="Loading more" className={`grid gap-1.5 sm:gap-2 ${COLS[view]}`}>{Array.from({ length: 12 }, (_, i) => <span key={i} className="vb-skel block aspect-square rounded-[10px]" />)}</div>
-          : <p className="text-center text-[13px] text-black/45 dark:text-white/45">Loading the next 128…</p>)}
+        {batches.sentinel}
       </div>
 
       {months.length > 1 && isGridMode(view) && (
         <nav aria-label="Jump to month" className="hidden lg:flex fixed right-5 top-1/2 -translate-y-1/2 z-20 max-h-[70vh] flex-col gap-0.5 overflow-y-auto vb-glass-pill rounded-[18px] p-1.5 [scrollbar-width:none]">
           {months.map((m) => (
-            <button key={m.month} type="button" onClick={() => jumpTo(m.month)} title={`${monthName(m.month)} · ${m.count}`}
+            <button key={m.key} type="button" onClick={() => jumpTo(m)} title={`${monthName(m.key)} · ${m.files.length}`}
               className="rounded-lg px-2 py-1 text-[11.5px] text-black/55 dark:text-white/55 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] tabular-nums whitespace-nowrap">
-              {monthName(m.month, false)}
+              {monthName(m.key, false)}
             </button>
           ))}
         </nav>
       )}
 
-      {lightbox != null && lightbox >= 0 && (
+      {lightbox && (
         <Suspense fallback={null}>
-          <Lightbox items={photos} start={lightbox} onClose={() => setLightbox(null)} onOpenFile={onOpenFile} />
+          <Lightbox items={lightbox.photos} start={lightbox.start} onClose={() => setLightbox(null)} onOpenFile={onOpenFile} />
         </Suspense>
       )}
     </section>

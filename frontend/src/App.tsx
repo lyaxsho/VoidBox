@@ -53,6 +53,7 @@ import { syncTelegram } from './lib/telegramFiles';
 import RouteMetadata from './components/RouteMetadata';
 import { useFolders, createFolder, refreshFolders, getUploadFolder } from './lib/folders';
 import { folderErrorMessage, isLive } from './lib/folderCopy';
+import { noteAddress } from './lib/listPlace';
 import { runAt } from './lib/runAt';
 import Modal from './components/Modal';
 import { unsavedNote, type UnsavedNote } from './lib/signOutGuard';
@@ -440,6 +441,7 @@ function App() {
     hadUser.current = !!user;
   }, [user, loading, location.pathname, navigate]);
 
+  useEffect(() => noteAddress(location.pathname), [location.pathname]);
   // Keyed on the id, not the user object: /auth/me replacing the saved user used to refetch the list.
   useEffect(() => {
     if (user?.id) void fetchIfStale(user.id).catch(() => {});
@@ -612,7 +614,7 @@ function App() {
         );
       case 'media':
         if (!user) return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
-        return <MediaPage onOpenFile={handleFileSelect} />;
+        return <MediaPage files={files} loading={!filesFetched} error={files.length ? null : filesError} onVisit={() => void fetchIfStale(user.id).catch(() => {})} onRetry={() => void fetchUserFiles(user.id).catch(() => {})} onOpenFile={handleFileSelect} />;
       case 'links':
         if (!user) return <HomePage onPageChange={handlePageChange} theme={theme} isMenuOpen={profileOpen} />;
         return <LinksPage />;

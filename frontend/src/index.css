@@ -772,6 +772,7 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 }
 /* Cards off the screen cost nothing to draw. The height is a first guess; the browser remembers the real one. */
 .vb-card { content-visibility: auto; contain-intrinsic-height: auto 240px; }
+.vb-media-tile { content-visibility: auto; }
 @media (prefers-reduced-motion: no-preference) {
   .vb-cards-in > :nth-child(-n+12) { animation: vb-card-in .32s cubic-bezier(.22, 1, .36, 1) backwards; }
   .vb-cards-in > :nth-child(3n+2) { animation-delay: .06s; }

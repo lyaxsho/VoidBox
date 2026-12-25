@@ -60,10 +60,11 @@ export function VaultRows<T>({ items, rowKey, render, grid, animate = true }: {
 /**
  * Renders a long list in batches: the first `first` rows at once, then `step` more each time the
  * returned sentinel comes within ~a screen of the viewport. Starts over when `resetKey` changes
- * (another filter, view or sort), so switching never mounts the whole list in one go.
+ * (another filter, view or sort), so switching never mounts the whole list in one go. `start`: how many
+ * to begin with when coming back to a list that was scrolled.
  */
-export function useRenderBatches(total: number, resetKey: string, first = 12, step = 12) {
-  const [state, setState] = useState({ key: resetKey, n: first });
+export function useRenderBatches(total: number, resetKey: string, first = 12, step = 12, start = first) {
+  const [state, setState] = useState({ key: resetKey, n: start });
   let n = state.n;
   if (state.key !== resetKey) { n = first; setState({ key: resetKey, n: first }); }
   const sentinel = useRef<HTMLDivElement>(null);
@@ -77,7 +78,9 @@ export function useRenderBatches(total: number, resetKey: string, first = 12, st
     observer.observe(element);
     return () => observer.disconnect();
   }, [more, n, step]);
-  return { count: Math.min(n, total), sentinel: more ? <div ref={sentinel} aria-hidden="true" className="h-px w-full" /> : null };
+  /** Shows at least this many, for a jump far down the list. */
+  const reach = (count: number) => setState(current => (current.n >= count ? current : { ...current, n: count }));
+  return { count: Math.min(n, total), reach, sentinel: more ? <div ref={sentinel} aria-hidden="true" className="h-px w-full" /> : null };
 }
 
 export function LiquidGlass({ radius = 24, strong = false }: { radius?: number; strong?: boolean }) {
