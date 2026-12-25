@@ -14,7 +14,7 @@ import { acquireClient, releaseClient, invalidateClient, TELEGRAM_FILE_MAX } fro
 import { shownName, shownText } from './shownText.js';
 import { deleteStored } from './telegramDelete.js';
 import { ShareLink } from './shareLinkModel.js';
-import { INVITES, MAX_UPLOAD_BYTES, STREAMS } from './limits.js';
+import { INVITES, MAX_UPLOAD_BYTES, NOTES, STREAMS } from './limits.js';
 import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto.js';
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
@@ -620,16 +620,30 @@ router.get('/file/:slug', async (req, res) => {
   }
 });
 
+/** Notes can be edited, and nobody but the browser knows whether an encrypted file is one. Other bytes never change for their slug. */
+const mayChange = (file: { mimetype?: string; size?: number; note_rev?: number }) =>
+  !!file.note_rev || file.mimetype === 'text/plain' || (file.mimetype === ENC_MIME && (file.size ?? 0) <= NOTES.bytes);
 /**
- * A drop's bytes never change for its slug, so in-app previews may stay in the browser's cache:
- * reopening a video, image or PDF then plays from disk instead of Telegram. Private (per browser),
- * and error answers (always JSON) are never cached.
+ * In-app previews may stay in the browser's cache: reopening a video, image or PDF then plays from disk
+ * instead of Telegram. A note is kept like that only under the address of its version (`v`), else the
+ * browser asks each time whether it changed. True: it didn't, and the answer (304) is out.
  */
-function cachePreview(req: Request, res: Response) {
-  if (req.query.preview !== '1') return;
-  res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
+function cacheOrAsk(req: Request, res: Response, file: any): boolean {
+  if (!mayChange(file) || req.query.v === String(file.note_rev ?? 0)) { res.setHeader('Cache-Control', 'private, max-age=604800, immutable'); return false; }
+  const tag = `"${file.slug}-${file.note_rev ?? 0}"`;
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.setHeader('ETag', tag);
+  if (req.headers['if-none-match'] !== tag || req.headers.range) return false;
+  res.status(304).end();
+  return true;
+}
+/** Private (per browser), and error answers (always JSON) are never cached. True: already answered. */
+function cachePreview(req: Request, res: Response, file: any): boolean {
+  if (req.query.preview !== '1') return false;
+  if (cacheOrAsk(req, res, file)) return true;
   const json = res.json.bind(res);
-  res.json = (body: any) => { res.removeHeader('Cache-Control'); return json(body); };
+  res.json = (body: any) => { res.removeHeader('Cache-Control'); res.removeHeader('ETag'); return json(body); };
+  return false;
 }
 
 /** The link in the address, and for a link to several files the one asked for (`?file=`; an id it didn't give out is ignored). */
@@ -719,7 +733,7 @@ function dropIdle(res: Response): () => void {
 
 async function sendDrop(req: Request, res: Response, file: any, role: Role, auth: ReturnType<typeof extractAuth>) {
     const slug: string = file.slug;
-    cachePreview(req, res);
+    if (cachePreview(req, res, file)) return;
 
     const safeName = safeFilename(file.name);
     // In-app previews are shown inline, so phones that open the URL view it instead of saving it.
@@ -1079,10 +1093,11 @@ router.get('/note-content/:slug', readWhole, async (req, res) => {
     if (!role) return denyAccess(res, auth, req.params.slug);
     if ((file.size || 0) > MAX_TEXT_READ_BYTES) return res.status(413).json({ error: 'File too large to show as text. Download it instead.' });
 
+    if (req.headers['if-none-match'] === `"${slug}-${file.note_rev ?? 0}"` && cacheOrAsk(req, res, file)) return;
     const buffer = await readDrop(file, role, auth);
     res.set('Content-Type', 'text/plain; charset=utf-8');
     protectBytes(res, 'text/plain');
-    res.set('Cache-Control', 'private, max-age=604800, immutable'); // a drop's text never changes
+    cacheOrAsk(req, res, file);
     res.send(buffer.toString('utf-8'));
   } catch (err) {
     if (err instanceof Unreadable) return res.status(err.status).json({ error: err.message });
