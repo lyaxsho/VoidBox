@@ -1525,6 +1525,34 @@ router.patch('/mydrops/:slug', async (req, res) => {
   }
 });
 
+/** Files one request may star or move; the same as one ZIP or one link takes. */
+const MAX_UPDATE = 2000;
+// POST /mydrops/update { slugs, folder_id?, starred? }: the same change for many files at once.
+router.post('/mydrops/update', async (req, res) => {
+  try {
+    const auth = extractAuth(req);
+    if (!auth) return res.status(401).json({ error: 'Authentication required' });
+    const body = req.body ?? {}, slugs: unknown = body.slugs;
+    if (!Array.isArray(slugs) || !slugs.length || slugs.length > MAX_UPDATE || slugs.some((s) => typeof s !== 'string' || !s || s.length > 128)) return res.status(400).json({ error: `Pick 1 to ${MAX_UPDATE} files.` });
+    if (!('folder_id' in body) && typeof body.starred !== 'boolean') return res.status(400).json({ error: 'Nothing to update' });
+    const mine = { user_id: auth.id, slug: { $in: slugs as string[] }, trashed_at: null };
+    if ('folder_id' in body) {
+      if (body.folder_id !== null && typeof body.folder_id !== 'string') return res.status(400).json({ error: 'The selected folder no longer exists.', code: 'folder_gone' });
+      const t = await resolveFolderTarget(auth.id, { folder_id: body.folder_id });
+      if (!t.ok) return res.status(400).json({ error: 'The selected folder no longer exists.', code: 'folder_gone' });
+      if (t.encrypted && await UserFile.exists({ ...mine, mimetype: { $ne: ENC_MIME } })) {
+        return res.status(400).json({ error: "Some of these files aren't encrypted, so they can't move into an encrypted folder. Upload them there instead.", code: 'vault_folder' });
+      }
+      await UserFile.updateMany({ ...mine, folder_id: { $ne: t.id } }, { $set: { folder_id: t.id, folder_at: new Date() } });
+    }
+    if (typeof body.starred === 'boolean') await UserFile.updateMany(mine, { $set: { starred: body.starred } });
+    res.json({ updated: (await UserFile.find(mine).select('slug -_id').lean()).map((f) => f.slug) });
+  } catch (err) {
+    console.error('mydrops update error:', err);
+    res.status(500).json({ error: 'Failed to update these files.' });
+  }
+});
+
 // Folder routes (nested tree, upload trees, ZIP): folders.ts.
 
 // (upload-progress route is registered at the top of this file, before the global limiter)
