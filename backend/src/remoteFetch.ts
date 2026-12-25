@@ -22,9 +22,10 @@ const IDLE_TIMEOUT_MS = 45_000;
 const PORTS = new Set(['', '80', '443', '8080', '8443']);
 
 export class RemoteFetchError extends Error {
-  constructor(public code: string, message: string) { super(message); }
+  /** `detail` is for the log: what went wrong underneath, never the link or the file's name. */
+  constructor(public code: string, message: string, public detail = '') { super(message); }
 }
-const fail = (code: string, message: string) => new RemoteFetchError(code, message);
+const fail = (code: string, message: string, detail?: string) => new RemoteFetchError(code, message, detail);
 const BLOCKED = () => fail('blocked', 'That link points to a private address, so VoidBox can’t open it.');
 
 const v4Blocked = new net.BlockList();
@@ -61,7 +62,8 @@ export interface RemoteOptions {
   signal?: AbortSignal;
   /** After the headers: refuse here (throw) if there is no room for `total` bytes. */
   onStart?: (info: { name: string; mimetype: string; total: number | null }) => void | Promise<void>;
-  onBytes?: (received: number) => void;
+  /** The file goes on when this is done. Throw to stop it. */
+  onBytes?: (received: number) => void | Promise<void>;
   /** Slower than this on average, once `graceMs` has passed, is given up: a trickle would hold a place for days. */
   minBytesPerSecond?: number;
   graceMs?: number;
@@ -138,14 +140,14 @@ export async function fetchRemote(raw: string, dest: string, opts: RemoteOptions
     }
     const abandon = (err: RemoteFetchError) => { res.destroy(); return err; };
     const status = res.statusCode ?? 0;
-    if (status === 401 || status === 403) throw abandon(fail('sign_in', 'That site won’t share this file without a sign-in.'));
-    if (status === 404 || status === 410) throw abandon(fail('not_found', 'There’s no file at that link anymore.'));
-    if (status !== 200) throw abandon(fail('http', `That site answered with an error (${status}). Try again later.`));
+    if (status === 401 || status === 403) throw abandon(fail('sign_in', 'That site won’t share this file without a sign-in.', `HTTP ${status}`));
+    if (status === 404 || status === 410) throw abandon(fail('not_found', 'There’s no file at that link anymore.', `HTTP ${status}`));
+    if (status !== 200) throw abandon(fail('http', `That site answered with an error (${status}). Try again later.`, `HTTP ${status}`));
 
     const mimetype = (res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase().slice(0, 255) || 'application/octet-stream';
     const attachment = /^\s*attachment/i.test(res.headers['content-disposition'] ?? '');
     if (/^(text\/html|application\/xhtml\+xml)$/.test(mimetype) && !attachment && !/\.x?html?$/i.test(url.pathname)) {
-      throw abandon(fail('web_page', 'That link opens a web page, not a file. Copy the download button’s link instead.'));
+      throw abandon(fail('web_page', 'That link opens a web page, not a file. Copy the download button’s link instead.', `HTTP ${status}`));
     }
     const encoding = (res.headers['content-encoding'] ?? 'identity').toLowerCase();
     const unzip = encoding === 'gzip' || encoding === 'x-gzip' ? zlib.createGunzip()
@@ -169,8 +171,7 @@ export async function fetchRemote(raw: string, dest: string, opts: RemoteOptions
       transform(chunk: Buffer, _enc, cb) {
         size += chunk.length;
         if (size > opts.maxBytes) return cb(tooLarge());
-        opts.onBytes?.(size);
-        cb(null, chunk);
+        Promise.resolve(opts.onBytes?.(size)).then(() => cb(null, chunk), cb);
       },
     });
     const steps: Array<Readable | Transform | fsSync.WriteStream> = [res, ...(unzip ? [unzip] : []), counter, fsSync.createWriteStream(dest)];
@@ -181,9 +182,9 @@ export async function fetchRemote(raw: string, dest: string, opts: RemoteOptions
     if (err instanceof RemoteFetchError) throw err;
     if (opts.signal?.aborted) throw fail('cancelled', 'Cancelled');
     const code = String(err?.code ?? '');
-    if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') throw fail('not_found', 'VoidBox couldn’t find that site. Check the link.');
-    if (code === 'ENOSPC') throw fail('no_space', 'The server is out of temporary space. Try again later.');
-    if (/CERT|SSL|TLS|SELF_SIGNED|UNABLE_TO/.test(code)) throw fail('http', 'That site’s security certificate isn’t valid, so VoidBox didn’t open it.');
-    throw fail('cut_off', 'The connection to that site failed. Try again.');
+    if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') throw fail('not_found', 'VoidBox couldn’t find that site. Check the link.', code);
+    if (code === 'ENOSPC') throw fail('no_space', 'The server is out of temporary space. Try again later.', code);
+    if (/CERT|SSL|TLS|SELF_SIGNED|UNABLE_TO/.test(code)) throw fail('http', 'That site’s security certificate isn’t valid, so VoidBox didn’t open it.', code);
+    throw fail('cut_off', 'The connection to that site failed. Try again.', code || err?.name);
   }
 }

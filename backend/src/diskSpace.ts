@@ -52,21 +52,22 @@ export interface ClaimOptions {
   share?: number;
 }
 
-/** Claim `bytes` for `user`. null when it worked, else whose limit is in the way. */
+/** Claim `bytes` for `user`, or change the claim `id` to that much. null when it worked, else whose limit is in the way. */
 export async function claimSpace(id: string, user: string, bytes: number, opts: ClaimOptions = {}): Promise<NoRoom | null> {
   await fs.mkdir(TEMP_DIR, { recursive: true });
   const look = async (): Promise<NoRoom | null> => {
     const disk = await fs.statfs(TEMP_DIR).catch(() => null);
     // From here to the claim nothing waits, so two requests can't both see the same room.
     let mine = 0, myFiles = 0, all = 0, promised = 0;
+    const toCome = bytes - (opts.file ? sizeNow(opts.file) : 0); // a growing file: what it has is in the disk's numbers already
     for (const [other, c] of claims) {
       if (other === id) continue;
       all += c.bytes; promised += missing(c);
       if (c.user === user) { mine += c.bytes; myFiles++; }
     }
     if (user !== SERVER && (mine + bytes > (opts.share ?? DISK.perUser) || myFiles >= DISK.filesPerUser)) return 'user';
-    if (all + bytes > DISK.total || claims.size >= DISK.filesTotal) return 'server';
-    if (disk && disk.bavail * disk.bsize - promised - bytes < DISK.reserve) return 'server';
+    if (all + bytes > DISK.total || (!claims.has(id) && claims.size >= DISK.filesTotal)) return 'server';
+    if (disk && disk.bavail * disk.bsize - promised - toCome < DISK.reserve) return 'server';
     claims.set(id, { user, bytes, file: opts.file, open: true });
     return null;
   };

@@ -49,6 +49,10 @@ export const REQUESTS = { windowMs: 15 * 60_000, perAccount: num('REQUESTS_PER_A
 /** Uploads from a link. */
 export const REMOTE = {
   running: 4, perUser: 2, waitingPerUser: 20, waiting: 100,
+  /** A file whose site doesn't say its size claims this much disk, and twice as much each time it grows past it. */
+  firstClaim: num('REMOTE_FIRST_CLAIM_MB', 64, 0.001) * MB,
+  /** No room: looked at again this often, and given up after `spaceWaitMs`. */
+  spaceRetryMs: num('SPACE_RETRY_SECONDS', 15, 0.01) * 1000, spaceWaitMs: 24 * 60 * 60_000,
   /** Slower than this on average after the first minutes: stopped, so it can't hold a place for hours. */
   minBytesPerSecond: 50 * 1024, graceMs: 2 * 60_000,
   finishedPerUser: 50, keepFinishedMs: 24 * 60 * 60_000,

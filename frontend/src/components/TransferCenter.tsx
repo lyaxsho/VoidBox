@@ -7,6 +7,7 @@ import { useToast } from './Toast';
 import { formatSize } from './DropsList';
 import { when } from './SecurePause';
 import { shareOrCopy } from '../lib/api';
+import { WAITING_FOR_SPACE } from '../lib/resumableUpload';
 import {
   clearFinished, closeTransfers, openTransfers, removeDownload, removeLink, removeSaved, retryDownload, retryLink, setInOrder,
   uploadActions, useTransfers, useTransferSummary, type DownloadRow, type LinkRow, type UploadRow,
@@ -105,7 +106,7 @@ function Drawer() {
     const cancel: Act = ['Cancel', X, () => act?.remove(u.id)];
     const pct = share(u.bytes, u.size);
     switch (u.state) {
-      case 'sending': return <Row key={u.id} Icon={Upload} name={u.name} pct={pct} meta={[`${pct}% of ${formatSize(u.size)}`, u.note].filter(Boolean).join(', ')}
+      case 'sending': return <Row key={u.id} Icon={Upload} name={u.name} pct={pct} meta={u.note === WAITING_FOR_SPACE ? `${WAITING_FOR_SPACE}, starts by itself` : [`${pct}% of ${formatSize(u.size)}`, u.note].filter(Boolean).join(', ')}
         acts={[...(u.canPause ? [['Pause', Pause, () => act?.pause(u.id)] as Act] : []), cancel]} />;
       case 'saving': return <Row key={u.id} Icon={Upload} name={u.name} pct={100} meta={`Sent, saving to Telegram, ${formatSize(u.size)}`} />;
       case 'paused': return <Row key={u.id} Icon={Upload} name={u.name} pct={pct} tone="still" meta={`Paused at ${pct}% of ${formatSize(u.size)}`} acts={[['Resume', Play, () => act?.retry(u.id)], cancel]} />;
@@ -122,7 +123,7 @@ function Drawer() {
       case 'done': return <Row key={l.id} Icon={Check} name={l.name} meta={`Uploaded from ${l.host}, ${formatSize(l.received)}`} acts={[['Copy link', LinkIcon, () => void copy(l.name, l.slug!)]]} />;
       case 'failed': return <Row key={l.id} Icon={LinkIcon} name={l.name} tone="bad" meta={l.error ?? 'Could not get that file'} acts={[['Retry', RefreshCw, () => again(l.id)], ['Remove', X, () => void removeLink(l.id)]]} />;
       case 'saving': return <Row key={l.id} Icon={LinkIcon} name={l.name} pct={100} meta={`Fetched, saving to Telegram, ${formatSize(l.received)}`} />;
-      case 'waiting': return <Row key={l.id} Icon={LinkIcon} name={l.name} meta={`From ${l.host}, waiting`} acts={[['Cancel', X, () => void removeLink(l.id)]]} />;
+      case 'waiting': return <Row key={l.id} Icon={LinkIcon} name={l.name} meta={l.forSpace ? `${WAITING_FOR_SPACE}, starts by itself` : `From ${l.host}, waiting`} acts={[['Cancel', X, () => void removeLink(l.id)]]} />;
       default: return <Row key={l.id} Icon={LinkIcon} name={l.name} pct={pct} meta={`From ${l.host}, ${pct === null ? formatSize(l.received) : `${pct}% of ${formatSize(l.total!)}`}`} acts={[['Cancel', X, () => void removeLink(l.id)]]} />;
     }
   };

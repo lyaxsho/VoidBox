@@ -29,7 +29,7 @@ import { TiltCard } from './physics/TiltCard';
 import { PageType } from '../types';
 import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL, authHeader, type UploadResponse } from '../lib/api';
 import { getTransfers, openTransfers, publishUploads, setUploadActions, takeSaved, useTransferSummary, type UploadRow } from '../lib/transfers';
-import { uploadResumable, ResumableUnsupported, forgetResumable, discardResumable, markReceived, unfinishedUploads } from '../lib/resumableUpload';
+import { uploadResumable, ResumableUnsupported, forgetResumable, discardResumable, markReceived, unfinishedUploads, WAITING_FOR_SPACE } from '../lib/resumableUpload';
 import { EXPIRY_PRESETS, EXPIRY_WORDS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import type { User } from '../hooks/useAuth';
 import { useMaxUpload } from '../hooks/useMaxUpload';
@@ -988,8 +988,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
             ...(source ? { enc: JSON.stringify(await source.record()), enc_thumb: options.thumbnail && await source.thumb(options.thumbnail) }
               : { notes: options.notes, thumbnail: options.thumbnail }),
           },
-          onStart: (offset) => updateItem(item.id, { resumable: true, startBytes: offset, uploadedBytes: offset, totalBytes: size,
-            progress: size ? Math.min(99, (offset / size) * 100) : 0 }),
+          onStart: (offset) => {
+            setUploadStartTime(Date.now()); // the speed doesn't count a wait for space
+            updateItem(item.id, { resumable: true, startBytes: offset, uploadedBytes: offset, totalBytes: size, progress: size ? Math.min(99, (offset / size) * 100) : 0 });
+          },
           onProgress: (loaded) => updateItem(item.id, { status: 'uploading', uploadedBytes: Math.min(size, loaded), totalBytes: size,
             progress: size ? Math.min(99, (loaded / size) * 100) : 99 }),
           onWaiting: (reason) => updateItem(item.id, { waiting: reason ?? undefined }),
@@ -1815,6 +1817,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                       ) : item.status === 'cancelled' ? 'Cancelled'
                         : item.status === 'processing' ? <CallChip name={item.backendTrace?.at(-1) || 'Waiting for server'} icon="file" status="running" progressOpacity={0} showTimer size={26} />
                         : item.status === 'uploading' && item.checking !== undefined ? <>Checking for a copy · <span className="text-black dark:text-white">{Math.round(item.checking * 100)}%</span></>
+                        : item.waiting === WAITING_FOR_SPACE ? <span className="inline-flex items-start gap-2 text-black dark:text-white"><Clock size={16} className="mt-0.5 flex-none" aria-hidden="true" /><span>{WAITING_FOR_SPACE}<span className="block text-[12px] text-black/55 dark:text-white/55">Starts by itself. Keep this page open.</span></span></span>
                         : finishing ? <><span className="text-black dark:text-white">Finishing…</span> · {formatBytes(item.file.size)} sent</>
                         : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{(item.waiting ? [`${item.waiting}…`] : isThis ? [getUploadSpeedString(item), getUploadEtaString(item)] : []).filter(Boolean).map((x) => ` · ${x}`).join('')}</>
                         : item.status === 'paused' ? <>Paused at <span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}</>

@@ -42,6 +42,8 @@ export interface SavedUpload {
 export interface LinkRow {
   id: string; url: string; host: string; name: string; received: number; total: number | null;
   state: 'waiting' | 'fetching' | 'saving' | 'held' | 'done' | 'failed'; slug?: string; error?: string;
+  /** Waiting because the server has no room for it. */
+  forSpace?: boolean;
 }
 export interface DownloadRow {
   id: string; name: string; size: number; slug?: string; folderId?: string;
@@ -245,7 +247,7 @@ async function pollLinks() {
   const before = new Map(state.links.map((l) => [l.id, l]));
   const links: LinkRow[] = await Promise.all(jobs.map(async (j: any): Promise<LinkRow> => {
     const row = { id: j.id, url: j.url, host: j.host, name: j.name, received: j.received, total: j.total, slug: j.slug, error: j.error };
-    if (j.state !== 'stored') return { ...row, state: j.state };
+    if (j.state !== 'stored') return { ...row, state: j.state, forSpace: j.waiting_for === 'space' };
     if (!settledLinks.has(j.id)) {
       const s = await storageState(j.slug, j.upload_id);
       if (s === 'saving' || s === 'held') return { ...row, state: s };

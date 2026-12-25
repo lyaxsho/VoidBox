@@ -189,6 +189,15 @@ export interface ResumableOptions {
   onWaiting?: (reason: string | null) => void;
 }
 
+/** What a row says while the server has no room for its file. */
+export const WAITING_FOR_SPACE = 'Waiting for space';
+/** Refusals that end by themselves: no room on the server, too much of this account's own on its way, too many requests. */
+const waitsFor = (err?: { code?: string }): string | null => (err?.code === 'no_space' || err?.code === 'too_much_waiting' ? WAITING_FOR_SPACE : err?.code === 'slow_down' ? 'Reconnecting' : null);
+/** Between two looks. Not all at the same moment. */
+const SPACE_RETRY_MS = 15_000;
+/** After this long the row says why it could not go, and Retry starts over. The same as for links. */
+const SPACE_WAIT_MS = 24 * 60 * 60_000;
+
 /** Thrown when the server has no resumable endpoint (older backend): use the single-request upload. */
 export class ResumableUnsupported extends Error {}
 
@@ -200,17 +209,26 @@ export class ResumableUnsupported extends Error {}
 export async function uploadResumable(file: File | EncryptedSource, opts: ResumableOptions): Promise<UploadResponse> {
   const { signal } = opts;
   const saved = savedFor(file);
-  let init: any;
-  try {
-    init = await jsonFetch(`${BASE_URL}/upload/resumable`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ name: file.name, size: file.size, mimetype: file.type || 'application/octet-stream', lastModified: file.lastModified, session_id: saved?.id }),
-    }, signal);
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 405) throw new ResumableUnsupported('resumable upload not available');
-    throw err;
+  const from = Date.now();
+  let init: any, waited = false;
+  while (!init) {
+    try {
+      init = await jsonFetch(`${BASE_URL}/upload/resumable`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ name: file.name, size: file.size, mimetype: file.type || 'application/octet-stream', lastModified: file.lastModified, session_id: saved?.id }),
+      }, signal);
+    } catch (err: any) {
+      if (err?.status === 404 || err?.status === 405) throw new ResumableUnsupported('resumable upload not available');
+      // Once it waits, a lost connection must not end the wait.
+      const reason = waitsFor(err) ?? (waited && isTransient(err) ? 'Reconnecting' : null);
+      if (!reason || Date.now() - from >= SPACE_WAIT_MS) throw err;
+      waited = true;
+      opts.onWaiting?.(reason);
+      await sleep(SPACE_RETRY_MS + Math.random() * 5000, signal);
+    }
   }
+  if (waited) opts.onWaiting?.(null);
   const id: string = init.id;
   remember(file, id, opts.userId);
   if (init.state === 'stored' && init.result) return init.result as UploadResponse;
