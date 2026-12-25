@@ -49,7 +49,7 @@ const origins = allowedOrigins(process.env.FRONTEND_URL);
 app.use(cors({
   origin: (origin, cb) => {
     if (!origin || origins.has(origin)) return cb(null, true);
-    cb(new Error(`CORS: origin ${origin} not allowed`));
+    cb(null, false); // no CORS headers, so the browser keeps the answer from that page
   },
   credentials: true,
 }));
