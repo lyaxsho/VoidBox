@@ -6,14 +6,15 @@ import { PageType } from '../types';
 import { usePendingPage } from '../hooks/usePendingPage';
 import WarmTooltip from './approved/WarmTooltip/WarmTooltip';
 import { useTransferSummary, openTransfers } from '../lib/transfers';
-import { Transfers, Bell, ChevronLeft, ChevronRight, FileText, FolderOpen, Home, Image as ImageIcon, Info, LinkIcon, LogIn, Moon, Sun, Trash2, Upload } from './icons';
+import { modKey } from '../lib/keys';
+import { Transfers, Bell, ChevronLeft, ChevronRight, FileText, FolderOpen, Home, Image as ImageIcon, Info, LinkIcon, LogIn, Moon, Search, Sun, Trash2, Upload } from './icons';
 
 /**
  * Desktop sidebar: a glass "spine" over the page.
  * Collapsed, an icon rail sits in a shape whose top and bottom flare out over the page content
  * (the page runs underneath; only the 72 px rail is reserved). Icons magnify like a dock and a
  * label chip types itself out beside the hovered one. Expanding ('[' or the toggle) retracts the
- * curves over 380 ms into a labelled panel; the page margin (inline on #main-content) follows each frame.
+ * curves over 380 ms into a labelled panel, which is how it starts; the page margin (inline on #main-content) follows each frame.
  * Shadow: idle, the page sits above the spine (inset shadow on the spine); hovered, keyboard
  * focused or expanded, the spine lifts and casts its shadow onto the page.
  */
@@ -33,9 +34,10 @@ const SOLID: Record<string, string> = {
 const Solid = ({ id }: { id: string }) => (
   <svg viewBox="0 0 24 24" width={20} height={20} aria-hidden="true" className="vb-spine-ic"><path d={SOLID[id]} fill="currentColor" fillRule="evenodd" /></svg>
 );
-interface NavItem { id: PageType; href?: string; label: string; desc: string; icon: Icon; hint?: string }
+interface NavItem { id: PageType | 'search'; href?: string; onClick?: () => void; label: string; desc: string; icon: Icon; hint?: string }
 
-const STEP = 52;        // nav pitch
+const PITCH = 52;       // nav pitch; tighter in a short window
+const FOOT = 176;       // three rows under the nav (the Shortcuts row only shows where there is room)
 const CENTER = 22;      // icon centre inside a 44 px item
 const NAV_TOP = 140;
 const RANGE = 150;      // rail 72 -> panel 222
@@ -67,17 +69,19 @@ interface SidebarProps {
   accountOpen?: boolean;
   unreadNotificationsCount?: number;
   onNotificationClick?: () => void;
+  onSearch?: () => void;
+  onShortcuts?: () => void;
   /** Folder id being viewed in My Drops (My Drops stays lit inside folders). */
   activeFolder?: string | null;
 }
 
 const Sidebar: React.FC<SidebarProps> = ({
   currentPage, theme, user, triggerLoginModal, toggleTheme, onAccount, accountOpen = false,
-  unreadNotificationsCount = 0, onNotificationClick,
+  unreadNotificationsCount = 0, onNotificationClick, onSearch, onShortcuts,
 }) => {
   // Expanded state lives here, not in App: toggling re-rendered the whole app on the tween's first
-  // frame. Remembered; '[' toggles.
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('voidbox-sidebar-collapsed') !== '0');
+  // frame. Open with names until it is closed; remembered; '[' toggles.
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('voidbox-sidebar-collapsed') === '1');
   const onToggleCollapse = useCallback(() => setCollapsed((c) => { localStorage.setItem('voidbox-sidebar-collapsed', c ? '0' : '1'); return !c; }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -86,7 +90,8 @@ const Sidebar: React.FC<SidebarProps> = ({
       onToggleCollapse();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('vb-toggle-sidebar', onToggleCollapse); // from the search window
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('vb-toggle-sidebar', onToggleCollapse); };
   }, [onToggleCollapse]);
   const [shownPage, setPending] = usePendingPage(currentPage);
   const transfers = useTransferSummary();
@@ -94,6 +99,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   const expanded = !collapsed;
 
   const items: NavItem[] = user ? [
+    { id: 'search', onClick: onSearch, label: 'Search', desc: 'Files, folders, notes and actions', icon: Search, hint: modKey('K') },
     { id: 'home', href: '/dashboard', label: 'Dashboard', desc: 'Your vault at a glance', icon: Home },
     { id: 'upload', href: '/upload', label: 'Upload', desc: 'Add files to your vault', icon: Upload, hint: 'U' },
     { id: 'library', href: '/library', label: 'My Drops', desc: 'Browse your collection', icon: FolderOpen },
@@ -172,6 +178,14 @@ const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [paint]);
 
+  const [step, setStep] = useState(PITCH);
+  useLayoutEffect(() => {
+    const fit = () => setStep(Math.max(44, Math.min(PITCH, Math.floor(((rootRef.current?.clientHeight || window.innerHeight) - NAV_TOP - FOOT) / items.length))));
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [items.length]);
+
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
@@ -209,9 +223,9 @@ const Sidebar: React.FC<SidebarProps> = ({
     if (wide || expanded || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     itemRefs.current.forEach((el, j) => {
       if (!el) return;
-      const dist = j * STEP + CENTER - y;
-      const w = Math.exp(-Math.pow(dist / STEP, 2));
-      const shift = Math.sign(dist) * Math.min(Math.abs(dist) / STEP, 1) * w * 22;
+      const dist = j * step + CENTER - y;
+      const w = Math.exp(-Math.pow(dist / step, 2));
+      const shift = Math.sign(dist) * Math.min(Math.abs(dist) / step, 1) * w * 22;
       el.style.transform = `translate(0,${shift}px) scale(${1 + 0.5 * w})`;
     });
   };
@@ -230,7 +244,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     const rect = nav.getBoundingClientRect();
     const scale = nav.offsetHeight ? rect.height / nav.offsetHeight : 1;
     const y = (e.clientY - rect.top) / scale;
-    show(Math.max(0, Math.min(items.length - 1, Math.round((y - CENTER) / STEP))), y);
+    show(Math.max(0, Math.min(items.length - 1, Math.round((y - CENTER) / step))), y);
   };
 
   // ---- shadow: who is on top (keyboard focus counts; a mouse click leaving focus behind does not) ----
@@ -244,12 +258,13 @@ const Sidebar: React.FC<SidebarProps> = ({
   const svgRef = (i: number) => (el: SVGSVGElement | null) => { svgRefs.current[i] = el; };
   const shapeRef = (i: number) => (el: SVGPathElement | null) => { shapeRefs.current[i] = el; };
 
-  const footRow = (Icon: Icon, label: string, onClick: (() => void) | undefined, extra?: React.ReactNode) => (
-    <button type="button" className={`vb-spine-item vb-spine-static ${footHot === label ? 'is-hot' : ''}`} onClick={onClick} aria-label={label} title={wide ? undefined : label}
+  const footRow = (Icon: Icon, label: string, onClick: (() => void) | undefined, extra?: React.ReactNode, hint?: string) => (
+    <button type="button" className={`vb-spine-item vb-spine-static ${hint ? 'vb-spine-roomy' : ''} ${footHot === label ? 'is-hot' : ''}`} onClick={onClick} aria-label={label} title={wide ? undefined : label}
       onPointerEnter={() => setFootHot(label)} onPointerLeave={() => setFootHot(null)}>
       <Lens radius={wide ? 14 : 16} />
       <Icon size={20} className="vb-spine-ic" />{extra}
       <span className="vb-spine-perm" aria-hidden="true">{label.replace(/,.*/, '')}</span>
+      {hint && <kbd className="vb-spine-kbd" aria-hidden="true">{hint}</kbd>}
     </button>
   );
 
@@ -315,20 +330,20 @@ const Sidebar: React.FC<SidebarProps> = ({
         </span>
       )}
 
-      <nav ref={navRef} aria-label="Main" className="vb-spine-nav" style={{ height: items.length * STEP }}
+      <nav ref={navRef} aria-label="Main" className="vb-spine-nav" style={{ height: items.length * step }}
         onPointerMove={onNavMove} onPointerLeave={reset}>
         {items.map((it, i) => {
           const active = shownPage === it.id;
           const Icon = it.icon;
             const common = {
               className: `vb-spine-item ${hot === i ? 'is-hot' : ''}`,
-              style: { top: i * STEP },
+              style: { top: i * step },
               'aria-label': wide ? undefined : it.label,
               // Keyboard focus only, and not the focus a browser gives back when you return to the window.
               onFocus: (e: React.FocusEvent<HTMLElement>) => {
                 const returned = leftFrom.current === e.currentTarget;
                 leftFrom.current = null;
-                if (!returned && e.currentTarget.matches(':focus-visible')) show(i, i * STEP + CENTER);
+                if (!returned && e.currentTarget.matches(':focus-visible')) show(i, i * step + CENTER);
               },
               onBlur: (e: React.FocusEvent<HTMLElement>) => {
                 leftFrom.current = document.activeElement === e.currentTarget ? e.currentTarget : null;
@@ -343,6 +358,10 @@ const Sidebar: React.FC<SidebarProps> = ({
                 {it.hint && <kbd className="vb-spine-kbd" aria-hidden="true">{it.hint}</kbd>}
               </>
             );
+            if (it.onClick) return (
+              <button key={it.id} type="button" ref={(el) => { itemRefs.current[i] = el; }} {...common} aria-haspopup="dialog"
+                onClick={(e) => { if (e.detail) e.currentTarget.blur(); it.onClick?.(); }}>{inner}</button>
+            );
             return (
               <Link key={it.id} to={it.href!} ref={(el) => { itemRefs.current[i] = el; }} {...common}
                 aria-current={active ? 'page' : undefined}
@@ -351,7 +370,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      <div className={`vb-spine-label ${hotItem ? 'show' : ''}`} aria-hidden="true" style={{ top: NAV_TOP + Math.max(0, hot) * STEP + CENTER }}>
+      <div className={`vb-spine-label ${hotItem ? 'show' : ''}`} aria-hidden="true" style={{ top: NAV_TOP + Math.max(0, hot) * step + CENTER }}>
         {hotItem && (
           <React.Fragment key={hot}>
             <strong>{[...hotItem.label].map((c, j) => <span key={j} style={{ animationDelay: `${j * 19}ms` }}>{c === ' ' ? ' ' : c}</span>)}</strong>
@@ -363,6 +382,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       <div className="vb-spine-foot">
         {user ? (
           <>
+            {onShortcuts && footRow(Info, 'Shortcuts', onShortcuts, null, '?')}
             {footRow(Transfers, transfers.active ? `Transfers, ${transfers.active} active` : needsUser ? `Transfers, ${needsUser} need you` : 'Transfers', openTransfers,
               transfers.active || needsUser ? <i className="vb-spine-dot" /> : null)}
             {onNotificationClick && footRow(Bell, unreadNotificationsCount ? `Notifications, ${unreadNotificationsCount} unread` : 'Notifications', onNotificationClick,

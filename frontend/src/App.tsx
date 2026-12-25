@@ -812,6 +812,8 @@ function App() {
                 accountOpen={!!accountAnchor}
                 unreadNotificationsCount={unreadNotificationsCount}
                 onNotificationClick={() => setShowNotifications(true)}
+                onSearch={openSearch}
+                onShortcuts={() => setShortcutsOpen(true)}
                 activeFolder={currentPage === 'library' ? activeFolder : null}
               />
             </div>

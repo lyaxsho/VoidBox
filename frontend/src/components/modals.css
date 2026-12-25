@@ -122,6 +122,8 @@ html:not(.dark) .vb-modal.vbm-dialog::backdrop { background: rgba(10,10,12,.32);
    so window heights are divided by it. */
 .vbm-avatar { width: 60px; height: 60px; flex: none; border-radius: 50%; display: grid; place-items: center; overflow: hidden; font-size: 18px; font-weight: 500; color: #fff; background: linear-gradient(180deg,#2c2c33,#141418); border: 1px solid rgba(255,255,255,.1); }
 .vb-modal.vbm-dialog.vba-dialog { max-width: min(100% - 2rem, 580px); max-height: none; }
+.vb-modal.vbm-dialog.vbm-keys-dialog { max-width: min(100% - 2rem, 760px); }
+@media (max-width: 639.98px) { .vb-modal.vbm-dialog.vbm-keys-dialog { max-width: 100%; } }
 .vba-dialog .vbm-panel { height: min(100dvh / .9 - 60px, 860px); max-height: none; padding: 0; overflow: hidden; }
 .vba-dialog .vbm-panel > .vbm-fade-in { display: flex; flex-direction: column; height: 100%; }
 .vba-head { position: relative; flex: none; display: flex; align-items: center; min-height: 69px; padding: 0 24px; border-bottom: 1px solid var(--vbm-line); }
