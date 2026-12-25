@@ -29,3 +29,8 @@ export function writeDraft(userId: string | undefined, draft: unknown) {
     if (userId) sessionStorage.removeItem(OLD_KEY); // it went along when its writer signed in
   } catch { /* full or blocked */ }
 }
+
+let pasted = '';
+/** Text pasted on the Upload page: the note editor adds it once its own draft is on screen. */
+export const pasteIntoNote = (text: string) => { pasted = text; };
+export function takePasted(): string { const text = pasted; pasted = ''; return text; }

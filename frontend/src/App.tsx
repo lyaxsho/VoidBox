@@ -763,7 +763,6 @@ function App() {
                 {(uploadWanted || !!user || currentPage === 'upload') && <Suspense fallback={currentPage === 'upload' ? <BootSplash /> : null}><UploadPage
                   key={visit}
                   pageDragging={pageDragging}
-                  onNewFolder={() => navigate('/library?new=1')}
                   onCreateFolder={user ? createFolderInline : undefined}
                   dragLabel={dragLabel}
                   onPageChange={handlePageChange}

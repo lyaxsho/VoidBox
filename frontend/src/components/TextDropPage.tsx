@@ -4,7 +4,7 @@ import { motion } from 'framer-motion';
 import { Clock, FolderOpen, Lock } from './icons';
 import { onLeaveAccount, sameAccount } from '../lib/account';
 import { uploadNote } from '../lib/api';
-import { readDraft, sealedKey, writeDraft } from '../lib/noteDraft';
+import { readDraft, sealedKey, takePasted, writeDraft } from '../lib/noteDraft';
 import { useFolders } from '../lib/folders';
 import { engine, requireVault, useVault } from '../lib/vault';
 import { guardSignOut, type UnsavedNote } from '../lib/signOutGuard';
@@ -70,6 +70,13 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
     })().catch(() => { /* locked again, or not readable: left as it is */ });
     return () => { live = false; };
   }, [encrypted, vaultStatus, user?.id]);
+  // Pasted on the Upload page. It waits for the draft, so neither replaces the other.
+  useEffect(() => {
+    if (!draftRead.current || (folderId && !folder)) return;
+    const text = takePasted();
+    if (text) setContent((c) => [c, text].filter((x) => x.trim()).join('\n\n'));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folderId, folder?.id, vaultStatus, title, content]);
   // Locked while it was open: the text leaves the screen, unless its last words aren't in the sealed draft yet.
   const sealedText = useRef('');
   const wasOpen = useRef(false);
@@ -296,14 +303,14 @@ const TextDropPage: React.FC<TextDropPageProps> = ({ folderId, onSaved, onFileAd
               </div>
               {!showExpiryInput ? (
                 <button type="button" onClick={() => { setShowExpiryInput(true); handlePresetClick('7d'); }}
-                  className="self-start h-9 px-3.5 rounded-full border border-black/12 dark:border-white/12 text-[13.5px] text-black/75 dark:text-white/80 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]">
+                  className="self-start h-10 px-3.5 rounded-full border border-black/12 dark:border-white/12 text-[13.5px] text-black/75 dark:text-white/80 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]">
                   Never · choose a time
                 </button>
               ) : (
                 <div className="flex flex-wrap gap-2">
                   {presets.map((preset) => (
                     <button key={preset.value} type="button" aria-pressed={selectedPreset === preset.value} onClick={() => handlePresetClick(preset.value)}
-                      className={`h-9 px-3.5 rounded-full border text-[13.5px] transition-colors ${selectedPreset === preset.value
+                      className={`h-10 px-3.5 rounded-full border text-[13.5px] transition-colors ${selectedPreset === preset.value
                         ? 'border-[#cfc9ff]/50 bg-gradient-to-b from-[#cfc9ff]/[0.22] to-[#cfc9ff]/[0.06] text-black dark:text-white'
                         : 'border-black/10 dark:border-white/10 text-black/70 dark:text-white/70 hover:text-black dark:hover:text-white'}`}>
                       {EXPIRY_WORDS[preset.value]}

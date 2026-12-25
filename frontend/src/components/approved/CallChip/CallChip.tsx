@@ -63,7 +63,7 @@ const CallChip: React.FC<CallChipProps> = ({
   size = 34,
   radius = 10,
   color = 'currentColor',
-  surfaceColor = '#27272a',
+  surfaceColor,
   progressColor = 'currentColor',
   progressOpacity = 0.08,
   doneColor = '#22c55e',

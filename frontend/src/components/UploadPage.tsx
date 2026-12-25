@@ -10,15 +10,17 @@ import JellyRadio from './approved/JellyRadio/JellyRadio';
 import StatusMark from './approved/StatusMark/StatusMark';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
+import { useNavigate } from 'react-router-dom';
+import { pasteIntoNote } from '../lib/noteDraft';
 import LinkUploadDialog from './LinkUploadDialog';
-import { File as FileIcon, LinkIcon, X, AlertTriangle, RefreshCw, Shield, Plus, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock, Lock, Home } from './icons';
+import { File as FileIcon, LinkIcon, X, AlertTriangle, RefreshCw, Shield, Film, FileText, Archive, Image as ImageIcon, Calendar, FolderOpen, Tag, Users, ChevronDown, ChevronRight, Check, Duplicate, Zap, Clock, Lock, Home } from './icons';
 import FolderClashDialog, { type ClashChoice } from './FolderClashDialog';
 import { onLeaveAccount } from '../lib/account';
 import { destination, lostItsVault, staysBehind } from '../lib/uploadTarget';
 import { LOCKED_NAME, engine, requireVault, useVault } from '../lib/vault';
-import { openShareDialog } from './ShareDialog';
+import { openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
 import type { EncryptedSource } from '../lib/vault/crypto';
-import { useFolders, getFoldersSnapshot, refreshFolders, getUploadFolder, UPLOAD_FOLDER_KEY, onUploadFolder as onFolderOpened, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
+import { useFolders, getFoldersSnapshot, refreshFolders, getUploadFolder, setUploadFolder, UPLOAD_FOLDER_KEY, onUploadFolder as onFolderOpened, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
 import { collectFromEntries, collectFromRelativePaths, cleanDir, cleanSegment, numberedName, folderItemCount, MAX_FOLDER_ITEMS, type CollectedFolder } from '../lib/folderUpload';
 import UploadFolder from './UploadFolder';
 import { TiltCard } from './physics/TiltCard';
@@ -37,6 +39,9 @@ const expiryChoices: ExpiryPreset[] = [
   ...EXPIRY_PRESETS.map((choice) => ({ ...choice, label: EXPIRY_WORDS[choice.value] })),
 ];
 
+/** The last row of "Store in". */
+const NEW_FOLDER = 'new-folder';
+
 interface UploadPageProps {
   /** A file is being dragged anywhere over the window. */
   pageDragging?: boolean;
@@ -53,7 +58,6 @@ interface UploadPageProps {
   pendingDropFiles?: File[] | null;
   folders?: string[];
   onConsumePendingDrop?: () => void;
-  onNewFolder?: () => void;
   onCreateFolder?: (name: string) => Promise<unknown>;
 }
 
@@ -112,9 +116,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
   onConsumePendingDrop,
   pageDragging = false,
   dragLabel = 'Drop to upload',
-  onNewFolder,
 }) => {
   const toast = useToast();
+  const navigate = useNavigate();
   const secureEnabled = Boolean(user?.secure_upload_enabled);
 
   type QueueStatus = 'pending' | 'uploading' | 'processing' | 'done' | 'error' | 'cancelled' | 'paused' | 'asking';
@@ -233,7 +237,17 @@ const UploadPage: React.FC<UploadPageProps> = ({
   }, []);
   const [tagDraft, setTagDraft] = useState('');
   const taggedSlugs = useRef<Set<string>>(new Set());
-  const [showNoteInput, setShowNoteInput] = useState(false);
+  const [tagsOpen, setTagsOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
+  /** Who can open an uploaded file, once that was changed in its Share dialog. */
+  const [sharedNow, setSharedNow] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const on = (e: Event) => { const d = (e as CustomEvent<{ slug: string; state: { access: string } }>).detail; if (d?.slug) setSharedNow((m) => ({ ...m, [d.slug]: d.state.access })); };
+    window.addEventListener(SHARE_CHANGED_EVENT, on);
+    return () => window.removeEventListener(SHARE_CHANGED_EVENT, on);
+  }, []);
+  /** The one line of settings, opened with Change (before files are picked and after an upload). */
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<ExpiryPreset['value']>(() => (kept('vb-upload-expiry') as ExpiryPreset['value']) || 'none');
   // "Store in": a folder id from the tree (null = My Drops). Folder uploads land inside it too.
   const [targetId, setTargetId] = useState<string | null>(() => getUploadFolder() ?? (kept(UPLOAD_FOLDER_KEY) || null));
@@ -630,6 +644,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingDropFiles]);
 
+  const noteHereRef = useRef(() => {});
+  noteHereRef.current = () => { if (!target) setUploadFolder(null); navigate(target ? `/text?folder=${encodeURIComponent(target)}` : '/text'); };
+
   // Paste-from-clipboard — allow during upload (adds to queue)
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -655,7 +672,14 @@ const UploadPage: React.FC<UploadPageProps> = ({
         e.preventDefault();
         enqueueRef.current(pastedFiles);
         toast.success(`Pasted ${pastedFiles.length} file${pastedFiles.length === 1 ? '' : 's'}`);
+        return;
       }
+      // Text becomes a note in the "Store in" folder. Only here: this page stays mounted behind the others.
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      if (!text.trim() || !window.location.pathname.startsWith('/upload') || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      pasteIntoNote(text);
+      noteHereRef.current();
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
@@ -1046,9 +1070,10 @@ const UploadPage: React.FC<UploadPageProps> = ({
     setIsUploading(false);
     cancelRemainingRef.current = false;
     setCurrentUploadId('');
-    if (successCount > 0) {
+    // Files still waiting keep the note and the end date chosen for them.
+    if (successCount > 0 && !queueRef.current.some((it) => it.status === 'pending')) {
       setNotes('');
-      setShowNoteInput(false);
+      setNoteOpen(false);
       setSelectedPreset('none');
       setCustomExpiryDate('');
     }
@@ -1498,29 +1523,48 @@ const UploadPage: React.FC<UploadPageProps> = ({
     );
   };
 
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.4 }}
-      className="min-h-screen px-5 md:px-12 py-8 xl:py-10 text-black dark:text-white"
-    >
-      <div className="max-w-[1180px] mx-auto flex flex-col gap-6">
-        <header className="flex flex-col gap-2">
-          <span className="text-[16px] text-black/70 dark:text-white/75">{greet}{user?.first_name ? `, ${user.first_name}` : ''}</span>
-          <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Upload to your vault.</h1>
-          <p className="text-[16px] text-black/55 dark:text-white/55">Pick where it lives and how long it stays. Then drop your files.</p>
-        </header>
+  const openToAll = (it: QueueItem) => (sharedNow[it.slug ?? ''] ?? it.settings?.access ?? shareAccess) === 'link' && !isEncryptedFolder(it.folderId);
 
-        {(isPaused || expiredCount > 0) && <div ref={pauseRef}><SecurePauseNotice state={securePushes.state} full={noRoom} expired={expiredCount} className={panel} formatBytes={formatBytes}
-          onReconnect={() => onRequestLinkTelegram?.(securePushes.state?.count ?? 0)}
-          onRetry={async () => { if ((await securePushes.retry())?.paused) toast.error('Telegram still isn’t ready. Your files keep waiting.'); }}
-          onChooseFiles={() => pickWithAccept('')} /></div>}
-
-        <section className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:gap-y-3.5">
-          <TiltCard bare maxTilt={4} className="min-w-0 self-start lg:self-center !h-auto [--tc-radius:28px]">
+  // ── What shows when (docs/phase4-mockups §2): before files are picked, with files waiting, and while they go out ──
+  const phase = queueEmpty ? 'before' : pendingCount > 0 && !isUploading ? 'picked' : 'sending';
+  const compact = phase !== 'before';
+  /** Clicking anywhere on the drop card opens the file picker; its own buttons and links keep doing their thing. */
+  const browse = (e: React.MouseEvent) => { if (!(e.target as HTMLElement).closest('button, a, input')) pickWithAccept(''); };
+  const pickerMenu = (
+              <div className={`relative flex flex-wrap gap-2 ${compact ? '' : 'justify-center mt-4'}`}>
+                <button type="button" onClick={pickFolder} disabled={!user}
+                  className={`h-10 px-3.5 rounded-full border text-[13.5px] inline-flex items-center gap-2 disabled:opacity-50 ${pickFolderHint
+                    ? 'border-[#cfc9ff] bg-[#cfc9ff]/20 text-[#5d52c4] dark:text-[#e2deff] shadow-[0_0_0_4px_rgba(207,201,255,0.18)]' + (reduce ? '' : ' animate-pulse')
+                    : 'border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-black/80 dark:text-white/80 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'}`}>
+                  <FolderOpen size={15} /> {pickFolderHint ? 'Choose folder' : 'Upload folder'}
+                </button>
+                <button type="button" onClick={() => setLinkOpen(true)} disabled={!user || invalidExpiry}
+                  className="h-10 px-3.5 rounded-full border border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] text-black/80 dark:text-white/80 inline-flex items-center gap-2 disabled:opacity-50 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]">
+                  <LinkIcon size={15} /> From a link
+                </button>
+                {typeChips.map(({ label, accept, Icon }) => (
+                  <button key={label} type="button" onClick={() => pickWithAccept(accept)} className="h-10 px-3.5 rounded-full border border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] text-black/80 dark:text-white/80 inline-flex items-center gap-2 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]">
+                    <Icon size={15} /> {label}
+                  </button>
+                ))}
+              </div>
+  );
+  const left = (
+              <>{toPick > 0 ? (
+                <p className="relative mt-1 w-full min-w-0 text-[13px] text-black/55 dark:text-white/55">
+                  <button type="button" onClick={openTransfers} className="underline underline-offset-4 text-black dark:text-white">{toPick === 1 ? '1 unfinished upload' : `${toPick.toLocaleString()} unfinished uploads`}</button>. Add the same {toPick === 1 ? 'file' : 'files'} again to continue.
+                </p>
+              ) : unfinished.length > 0 && (
+                <p className="relative mt-1 w-full min-w-0 text-[13px] text-black/55 dark:text-white/55 [overflow-wrap:anywhere]">
+                  {unfinished.length === 1 ? <>Unfinished: <span className="text-black dark:text-white">{unfinished[0].name}</span>.</> : `${unfinished.length} unfinished uploads.`} Add the same file again to continue where it stopped.
+                </p>
+              )}</>
+  );
+  const dropCard = (
+          <TiltCard bare maxTilt={compact ? 1 : 4} className={`min-w-0 !h-auto ${compact ? '[--tc-radius:22px]' : '[--tc-radius:28px]'}`}>
             <div
-              className={`${panel} rounded-[28px] relative overflow-hidden flex flex-col items-center gap-1 px-4 sm:px-6 pt-6 pb-7 text-center min-w-0`}
+              className={`${panel} ${compact ? 'flex flex-col gap-3 px-4 lg:px-5 py-3.5' : 'rounded-[28px] flex flex-col items-center gap-1 px-4 sm:px-6 pt-6 pb-7 text-center'} relative overflow-hidden min-w-0 cursor-pointer`}
+              onClick={browse}
               onPointerEnter={() => setFolderOpen(true)}
               onPointerLeave={() => setFolderOpen(false)}
               onDragEnter={() => setFolderDrag(true)}
@@ -1528,8 +1572,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
               onDrop={() => setFolderDrag(false)}
             >
               <div aria-hidden="true" className="absolute inset-0 pointer-events-none bg-[radial-gradient(60%_55%_at_50%_30%,rgba(207,201,255,0.08),transparent_70%)]" />
+              <div className={compact ? 'relative flex items-center gap-3 lg:gap-4' : 'contents'}>
               <UploadFolder
-                className="relative w-full max-w-[320px] xl:max-w-[400px] h-auto"
+                className={compact ? 'w-[70px] lg:w-[118px] h-auto flex-none lg:-mt-1.5 lg:-mb-3.5' : 'relative w-full max-w-[320px] xl:max-w-[400px] h-auto'}
                 mode={folderDrag || pageDragging ? 'carry' : folderOpen ? 'open' : 'rest'}
                 dropKey={dropKey}
                 fileName={pageDragging || folderDrag ? dragLabel : dropName}
@@ -1540,54 +1585,29 @@ const UploadPage: React.FC<UploadPageProps> = ({
                     return ext && ext.length <= 5 ? ext : it.file.type.startsWith('image/') ? 'IMG' : 'FILE';
                   })}
               />
-              <h2 className="relative font-serif font-normal text-[26px] sm:text-[30px] leading-tight tracking-[-0.015em]"><span className="[@media(pointer:coarse)]:hidden">Drag and drop files here</span><span className="hidden [@media(pointer:coarse)]:inline">Add files to your vault</span></h2>
-              <p className="relative text-[15px] text-black/55 dark:text-white/55">
-                <span className="[@media(pointer:coarse)]:hidden">or </span><button type="button" className="underline underline-offset-4 text-black dark:text-white" onClick={() => pickWithAccept('')}>choose files</button><span className="[@media(pointer:coarse)]:hidden">, or paste with <kbd className="font-sans text-[12px] px-1.5 rounded-md border border-black/15 dark:border-white/20">Ctrl V</kbd></span>
-              </p>
-              {toPick > 0 ? (
-                <p className="relative mt-1 w-full min-w-0 text-[13px] text-black/55 dark:text-white/55">
-                  <button type="button" onClick={openTransfers} className="underline underline-offset-4 text-black dark:text-white">{toPick === 1 ? '1 unfinished upload' : `${toPick.toLocaleString()} unfinished uploads`}</button>. Add the same {toPick === 1 ? 'file' : 'files'} again to continue.
+              {compact ? (<>
+                <div className="flex-1 min-w-0">
+                  <h2 className="font-sans font-medium text-[16px]">Add more files</h2>
+                  <p className="text-[13px] text-black/55 dark:text-white/55">{isUploading ? 'They join the end of the queue' : <><span className="[@media(pointer:coarse)]:hidden">Drop them here, or paste with Ctrl V</span><span className="hidden [@media(pointer:coarse)]:inline">Pick as many as you like</span></>}</p>
+                </div>
+                <button type="button" onClick={() => pickWithAccept('')} className="flex-none h-10 px-4 rounded-full border border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] text-black/80 dark:text-white/80 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]">Choose files</button>
+              </>) : (<>
+                <h2 className="relative font-sans font-medium text-[22px] sm:text-[26px] leading-tight tracking-[-0.015em]"><span className="[@media(pointer:coarse)]:hidden">Drag and drop files here</span><span className="hidden [@media(pointer:coarse)]:inline">Add files to your vault</span></h2>
+                <p className="relative text-[15px] text-black/55 dark:text-white/55">
+                  <span className="[@media(pointer:coarse)]:hidden">or </span><button type="button" className="underline underline-offset-4 text-black dark:text-white" onClick={() => pickWithAccept('')}>choose files</button><span className="[@media(pointer:coarse)]:hidden">, or paste files or text with <kbd className="font-sans text-[12px] px-1.5 rounded-md border border-black/15 dark:border-white/20">Ctrl V</kbd></span>
                 </p>
-              ) : unfinished.length > 0 && (
-                <p className="relative mt-1 w-full min-w-0 text-[13px] text-black/55 dark:text-white/55 [overflow-wrap:anywhere]">
-                  {unfinished.length === 1 ? <>Unfinished: <span className="text-black dark:text-white">{unfinished[0].name}</span>.</> : `${unfinished.length} unfinished uploads.`} Add the same file again to continue where it stopped.
-                </p>
-              )}
-              {(() => {
-                const active = queue.find((it) => it.uploadId === currentUploadId && (it.status === 'uploading' || it.status === 'processing'));
-                const waiting = queue.filter((it) => it.status === 'pending').length;
-                const next = queue.find((it) => it.status === 'pending');
-                if (!active && !next) return null;
-                return (
-                  <p className="relative mt-1 w-full min-w-0 text-[13.5px] text-black/60 dark:text-white/60 tabular truncate" aria-live="polite">
-                    {active ? (active.status === 'processing' ? 'Sending ' : 'Uploading ') : 'Ready: '}
-                    <span className="text-black dark:text-white font-medium">{nameOf((active || next)!)}</span>
-                    {active?.status === 'uploading' && ` · ${Math.round(active.progress)}%`}
-                    {active ? (waiting > 0 && ` · ${waiting} waiting`) : (waiting > 1 && ` and ${waiting - 1} more`)}
-                  </p>
-                );
-              })()}
-              <div className="relative flex flex-wrap justify-center gap-2 mt-4">
-                <button type="button" onClick={pickFolder} disabled={!user}
-                  className={`h-9 px-3.5 rounded-full border text-[13.5px] inline-flex items-center gap-2 disabled:opacity-50 ${pickFolderHint
-                    ? 'border-[#cfc9ff] bg-[#cfc9ff]/20 text-[#5d52c4] dark:text-[#e2deff] shadow-[0_0_0_4px_rgba(207,201,255,0.18)]' + (reduce ? '' : ' animate-pulse')
-                    : 'border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-black/80 dark:text-white/80 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'}`}>
-                  <FolderOpen size={15} /> {pickFolderHint ? 'Choose folder' : 'Upload folder'}
-                </button>
-                <button type="button" onClick={() => setLinkOpen(true)} disabled={!user || invalidExpiry}
-                  className="h-9 px-3.5 rounded-full border border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] text-black/80 dark:text-white/80 inline-flex items-center gap-2 disabled:opacity-50 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]">
-                  <LinkIcon size={15} /> From a link
-                </button>
-                {typeChips.map(({ label, accept, Icon }) => (
-                  <button key={label} type="button" onClick={() => pickWithAccept(accept)} className="h-9 px-3.5 rounded-full border border-black/12 dark:border-white/12 bg-black/[0.02] dark:bg-white/[0.02] text-[13.5px] text-black/80 dark:text-white/80 inline-flex items-center gap-2 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]">
-                    <Icon size={15} /> {label}
-                  </button>
-                ))}
+              </>)}
               </div>
+              {left}
+              {pickerMenu}
             </div>
           </TiltCard>
-
-          <div className="flex flex-col gap-3.5">
+  );
+  const rowCls = 'flex flex-col justify-center gap-2 min-h-14 py-2 border-t border-black/[0.06] dark:border-white/[0.06] first:border-t-0';
+  const addBtn = 'ml-auto flex-none h-10 px-3.5 rounded-[10px] bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.1] dark:hover:bg-white/[0.14] text-[13px] font-medium';
+  const rowInput = 'h-11 w-full rounded-[12px] border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] px-3 text-[14px] placeholder-black/40 dark:placeholder-white/40';
+  const saveTags = () => setUploadTags(tagDraft.split(',').map((t) => t.trim()).filter(Boolean).slice(0, 12));
+  const modeCards = (<>
             <fieldset className={`${panel} p-[18px] flex flex-col gap-3`} disabled={isUploading || changingStorage}>
               <legend className="contents"><span className="flex items-center gap-2.5 font-medium text-[15.5px]"><Shield size={18} /> Upload mode</span></legend>
               <JellyRadio ariaLabel="Upload mode" className="vb-upload-modes" swell={0.012} shrink={0.008} barge={0} jelly={0.45} bounce={0.12} value={secureEnabled ? 'secure' : 'standard'}
@@ -1598,7 +1618,6 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 ]} />
               {intoEncrypted && <p className="flex gap-2 text-[12.5px] leading-[1.5] text-black/55 dark:text-white/55"><Lock size={14} className="mt-[2px] shrink-0" />With either choice, files are encrypted on this device first. This only picks where the scrambled copy is kept.</p>}
             </fieldset>
-
             <fieldset className={`${panel} p-[18px] flex flex-col gap-3`} disabled={isUploading}>
               <legend className="contents"><span className="flex items-center gap-2.5 font-medium text-[15.5px]"><Users size={18} /> Who can open</span></legend>
               <JellyRadio ariaLabel="Who can open" className="vb-upload-modes" swell={0.012} shrink={0.008} barge={0} jelly={0.45} bounce={0.12} value={shareAccess}
@@ -1607,99 +1626,87 @@ const UploadPage: React.FC<UploadPageProps> = ({
                   { value: 'restricted', label: <><strong>Only me</strong><span>Add people later from Share</span></> },
                   { value: 'link', label: <><strong>Anyone with the link</strong><span>{intoEncrypted ? 'They also need a file passphrase' : 'No sign-in needed'}</span></> },
                 ]} />
-              <p className="text-[12.5px] leading-[1.5] text-black/50 dark:text-white/45">{intoEncrypted && shareAccess === 'link' ? 'The link won’t open anything until you set a file passphrase in Share. Never give out the passphrase of your encrypted folders: it opens all of them.' : 'You can change this for each drop later from Share.'}</p>
+              {intoEncrypted && shareAccess === 'link' && <p className="text-[12.5px] leading-[1.5] text-black/50 dark:text-white/45">{'The link won’t open anything until you set a file passphrase in Share. Never give out the passphrase of your encrypted folders: it opens all of them.'}</p>}
             </fieldset>
-
-            {/* Takes up the height left over, so this column ends where the drop area does. */}
-            <label className={`${panel} p-[18px] flex flex-col gap-3 lg:grow`}>
-              <span className="font-medium text-[15.5px]">Add a note</span>
-              <input value={notes} onChange={(e) => setNotes(e.target.value)} disabled={isUploading} placeholder="What are these files for?"
-                className="h-11 lg:h-auto lg:min-h-11 lg:grow rounded-[13px] border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] px-3.5 text-[14px] placeholder-black/40 dark:placeholder-white/40" />
-            </label>
-
+  </>);
+  const settingRows = (
+    <div className={`vb-upload-rows ${panel} px-[18px] py-1.5 self-start w-full`}>
+      <div className={rowCls}>
+        <div className="flex items-center gap-3 min-w-0"><FolderOpen size={18} className="flex-none" /><span className="font-medium text-[15px] whitespace-nowrap">Store in</span>
+          <div className="ml-auto relative min-w-0">
+                  <GlideSelect ariaLabel="Store in" value={target ?? ''} options={[...folderOptions, { value: NEW_FOLDER, label: 'New folder…' }]} disabled={!user || isUploading}
+                    onChange={(value) => { if (value === NEW_FOLDER) return setNamingFolder(true); setTargetId(value || null); const sealedNow = isEncryptedFolder(value || null) || undefined;
+                      setQueue((q) => q.map((it) => ((it.pinned || it.vaultOnly) && (it.status === 'pending' || it.status === 'error') && !it.groupId ? { ...it, pinned: false, vaultOnly: sealedNow, ...(it.vaultOnly && !sealedNow && { settings: undefined }) } : it))); }} align="right"
+                    surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
           </div>
-
-          {/* Second row on desktop, level with the cards under the drop area; the two cards share its height. */}
-          <div className="flex flex-col gap-3.5 -mt-1.5 lg:mt-0 lg:col-start-2 lg:row-start-2">
-            <div className={`${panel} px-[18px] py-3.5 flex flex-col justify-center gap-3 lg:grow`}>
-              <div className="flex items-center gap-3">
-                <Calendar size={18} />
-                <span className="font-medium text-[15.5px]">Delete files after</span>
-                <div className="ml-auto relative">
+        </div>
+        {/* Made inside the "Store in" folder, then picked. */}
+        {namingFolder && user && <InlineFolderName existing={tree.children(target).map((f) => f.name)}
+          onCreate={async (name) => { const f = await createTreeFolder(name, target); setTargetId(f.id); }}
+          onDone={() => setNamingFolder(false)} />}
+              {intoEncrypted && <p className="flex gap-2 text-[12.5px] leading-[1.5] text-black/55 dark:text-white/55"><Lock size={14} className="mt-[2px] shrink-0" />Encrypted folder: files are locked on this device before they’re sent. Keep this page open until they finish.</p>}
+      </div>
+      <div className={rowCls}>
+        <div className="flex items-center gap-3 min-w-0"><Calendar size={18} className="flex-none" /><span className="font-medium text-[15px]">Delete files after</span>
+          <div className="ml-auto relative">
                   <GlideSelect ariaLabel="Delete files after" value={selectedPreset} options={expiryChoices}
                     onChange={(value) => setSelectedPreset(value as typeof selectedPreset)} disabled={isUploading}
                     align="right" surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
-                </div>
-              </div>
-              {selectedPreset === 'custom' && (
-                <input aria-label="Delete on" type="datetime-local" value={customExpiryDate} min={getMinDateTimeString()}
-                  onChange={(e) => setCustomExpiryDate(e.target.value)} className="vb-field" />
-              )}
-            </div>
-
-            <div className={`${panel} px-[18px] py-3.5 flex flex-col justify-center gap-3 lg:grow`}>
-              <div className="flex items-center gap-3 min-w-0">
-                <FolderOpen size={18} />
-                <span className="font-medium text-[15.5px] whitespace-nowrap">Store in</span>
-                <div className="ml-auto relative min-w-0">
-                  <GlideSelect ariaLabel="Store in" value={target ?? ''} options={folderOptions} disabled={!user || isUploading}
-                    onChange={(value) => { setTargetId(value || null); const sealedNow = isEncryptedFolder(value || null) || undefined;
-                      setQueue((q) => q.map((it) => ((it.pinned || it.vaultOnly) && (it.status === 'pending' || it.status === 'error') && !it.groupId ? { ...it, pinned: false, vaultOnly: sealedNow, ...(it.vaultOnly && !sealedNow && { settings: undefined }) } : it))); }} align="right"
-                    surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
-                </div>
-              </div>
-              {intoEncrypted && <p className="flex gap-2 text-[12.5px] leading-[1.5] text-black/55 dark:text-white/55"><Lock size={14} className="mt-[2px] shrink-0" />Encrypted folder: files are locked on this device before they’re sent. Keep this page open until they finish.</p>}
-            </div>
-
           </div>
-
-          {/* Under the drop area on desktop; after the settings on a phone. */}
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-3.5 -mt-1.5 lg:mt-0 lg:grid-cols-2 lg:col-start-1 lg:row-start-2">
-            <div className={`${panel} px-[18px] py-3.5 lg:py-[18px] flex flex-col gap-1.5`}>
-              <div className="flex items-center gap-3 min-w-0 lg:contents">
-                <span className="contents lg:flex lg:items-center lg:gap-2.5"><Duplicate size={18} className="shrink-0" />
-                <span className="font-medium text-[15.5px] min-w-0">If it’s already in your vault</span></span>
-                <div className="ml-auto relative shrink-0 lg:order-last lg:mt-auto lg:self-end">
+        </div>
+        {selectedPreset === 'custom' && (
+          <input aria-label="Delete on" type="datetime-local" value={customExpiryDate} min={getMinDateTimeString()}
+            onChange={(e) => setCustomExpiryDate(e.target.value)} className="vb-field" />
+        )}
+      </div>
+      <div className={rowCls}>
+        <div className="flex items-center gap-3 min-w-0"><Duplicate size={18} className="flex-none" /><span className="font-medium text-[15px] min-w-0">If already in your vault</span>
+          <div className="ml-auto relative flex-none">
                   <GlideSelect ariaLabel="If it’s already in your vault" value={dupMode} disabled={!user || isUploading}
                     options={[{ value: 'ask', label: 'Ask' }, { value: 'skip', label: 'Skip' }, { value: 'instant', label: 'Add instantly' }]}
                     onChange={(value) => { setDupModeState(value as DupMode); setDupMode(value as DupMode); dupForRest.current = null; }} align="right"
                     surfaceColor="var(--vb-select-surface)" accentColor="var(--vb-select-ink)" textColor="var(--vb-select-ink)" highlightColor="var(--vb-select-highlight)" />
-                </div>
-              </div>
-              <span className="text-[12.5px] text-black/50 dark:text-white/50">{dupMode === 'ask' ? 'Pause and let you choose for each file.' : dupMode === 'skip' ? 'Don’t upload a file you already have.' : 'Add a new drop that uses the stored copy. Nothing is uploaded.'}</span>
-            </div>
-
-            <div className={`${panel} p-[18px] flex flex-col gap-3`}>
-              <span className="font-medium text-[15.5px]">Organize</span>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button type="button" onClick={() => setShowNoteInput((v) => !v)} aria-expanded={showNoteInput} className="flex flex-col items-center gap-2 px-2 py-3.5 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-black/[0.02] dark:bg-white/[0.025] text-[13px] text-black/80 dark:text-white/80 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]">
-                  <Tag size={20} /> {uploadTags.length ? `${uploadTags.length} tag${uploadTags.length > 1 ? 's' : ''}` : 'Add tags'}
-                </button>
-                {namingFolder && user ? (
-                  <div className="flex flex-col items-center justify-center gap-2 px-2 py-2 rounded-2xl border border-[#cfc9ff]/50 bg-black/[0.02] dark:bg-white/[0.025]">
-                    {/* Made inside the "Store in" folder, then picked. */}
-                    <InlineFolderName existing={tree.children(target).map((f) => f.name)}
-                      onCreate={async (name) => { const f = await createTreeFolder(name, target); setTargetId(f.id); }}
-                      onDone={() => setNamingFolder(false)} />
-                  </div>
-                ) : (
-                  <button type="button" onClick={() => (user ? setNamingFolder(true) : onNewFolder?.())} disabled={!user || isUploading} className="flex flex-col items-center gap-2 px-2 py-3.5 rounded-2xl border border-black/[0.07] dark:border-white/[0.07] bg-black/[0.02] dark:bg-white/[0.025] text-[13px] text-black/80 dark:text-white/80 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] disabled:opacity-50">
-                    <Plus size={20} /> New folder
-                  </button>
-                )}
-              </div>
-              {showNoteInput && (
-                <input autoFocus value={tagDraft} onChange={(e) => setTagDraft(e.target.value)} placeholder="Tags, separated by commas"
-                  onBlur={() => setUploadTags(tagDraft.split(',').map((t) => t.trim()).filter(Boolean).slice(0, 12))}
-                  onKeyDown={(e) => { if (e.key === 'Enter') { setUploadTags(tagDraft.split(',').map((t) => t.trim()).filter(Boolean).slice(0, 12)); setShowNoteInput(false); } }}
-                  className="h-10 rounded-[12px] border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] px-3 text-[13.5px]" />
-              )}
-            </div>
           </div>
-        </section>
-
-        {!queueEmpty && (
-          <section ref={queueSectionRef} aria-label="Upload queue" className={`vb-upload-queue ${panel} rounded-[24px] px-2 pt-2 pb-1`}>
+        </div>
+        {dupMode !== 'ask' && <span className="text-[12.5px] text-black/50 dark:text-white/50">{dupMode === 'skip' ? 'Don’t upload a file you already have.' : 'Add a new drop that uses the stored copy. Nothing is uploaded.'}</span>}
+      </div>
+      <div className={rowCls}>
+        <div className="flex items-center gap-3 min-w-0"><Tag size={18} className="flex-none" /><span className="font-medium text-[15px]">Tags</span>
+          {!tagsOpen && uploadTags.length > 0 && <span className="min-w-0 truncate text-[13px] text-black/55 dark:text-white/55">{uploadTags.join(', ')}</span>}
+          <button type="button" className={addBtn} aria-expanded={tagsOpen} aria-label={tagsOpen ? 'Save tags' : uploadTags.length ? 'Edit tags' : 'Add tags'} onClick={() => { if (tagsOpen) saveTags(); setTagsOpen((v) => !v); }}>{tagsOpen ? 'Done' : uploadTags.length ? 'Edit' : 'Add'}</button>
+        </div>
+        {tagsOpen && <input autoFocus aria-label="Tags" value={tagDraft} onChange={(e) => setTagDraft(e.target.value)} placeholder="Tags, separated by commas" className={rowInput}
+          onBlur={saveTags} onKeyDown={(e) => { if (e.key === 'Enter') { saveTags(); setTagsOpen(false); } }} />}
+      </div>
+      <div className={rowCls}>
+        <div className="flex items-center gap-3 min-w-0"><FileText size={18} className="flex-none" /><span className="font-medium text-[15px]">Note</span>
+          {!noteOpen && notes.trim() && <span className="min-w-0 truncate text-[13px] text-black/55 dark:text-white/55">{notes}</span>}
+          <button type="button" className={addBtn} aria-expanded={noteOpen} aria-label={noteOpen ? 'Save note' : notes.trim() ? 'Edit note' : 'Add a note'} onClick={() => setNoteOpen((v) => !v)}>{noteOpen ? 'Done' : notes.trim() ? 'Edit' : 'Add'}</button>
+        </div>
+        {noteOpen && <input autoFocus aria-label="Note" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="What are these files for?" className={rowInput}
+          onKeyDown={(e) => { if (e.key === 'Enter') setNoteOpen(false); }} />}
+      </div>
+    </div>
+  );
+  /** A custom delete date that isn't valid stops uploads, so it is never hidden behind the line. */
+  const settingsShown = !isUploading && (settingsOpen || invalidExpiry);
+  const expiryText = selectedPreset === 'none' ? 'Never deleted' : selectedPreset === 'custom' ? (invalidExpiry ? 'Pick a delete date' : `Deleted ${fullDate(new Date(customExpiryDate).toISOString())}`)
+    : `Deleted after ${EXPIRY_WORDS[selectedPreset]}`;
+  const settings = phase === 'picked' ? (
+    <div className="flex flex-col gap-3.5">{modeCards}{settingRows}</div>
+  ) : (<>
+    <div className={`${panel} flex flex-wrap items-center gap-x-6 gap-y-1.5 px-5 py-2.5 min-h-16 text-[14.5px]`}>
+      {([[Shield, 'Upload mode', secureEnabled ? 'Secure' : 'Standard'], [Users, 'Who can open', shareAccess === 'link' ? 'Anyone with the link' : 'Only me'], [FolderOpen, 'Store in', targetName(target)], [Calendar, 'Delete files after', expiryText]] as const).map(([Icon, label, value]) => (
+        <span key={label} className="inline-flex min-w-0 max-w-full items-center gap-2"><Icon size={17} className="flex-none opacity-75" aria-hidden="true" /><span className="sr-only">{label}: </span><span className="truncate">{value}</span></span>
+      ))}
+      {isUploading ? <span className="ml-auto text-[13px] text-black/55 dark:text-white/55">Fixed until this upload ends</span>
+        : <button type="button" aria-expanded={settingsShown} aria-label={settingsShown ? 'Hide upload settings' : 'Change upload settings'} disabled={invalidExpiry} onClick={() => setSettingsOpen((v) => !v)}
+          className="ml-auto min-h-10 px-1.5 text-[14px] font-medium text-[#6d61d8] dark:text-[#cfc9ff] hover:underline disabled:opacity-50">{settingsShown ? 'Hide' : 'Change'}</button>}
+    </div>
+    {settingsShown && <div className="mt-3.5 grid grid-cols-[minmax(0,1fr)] gap-3.5 lg:grid-cols-2"><div className="flex flex-col gap-3.5">{modeCards}</div>{settingRows}</div>}
+  </>);
+  const queueCard = !queueEmpty && (
+          <section ref={queueSectionRef} aria-label="Upload queue" className={`${panel} rounded-[24px] px-2 pt-2 pb-1`}>
             <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
               <strong className="font-medium text-[16px] tabular" aria-live="polite">{queueTitle}</strong>
               {isUploading && totalSpeed > 0 && <span className="text-[13px] text-black/50 dark:text-white/50 tabular">{formatBytes(totalSpeed)}/s</span>}
@@ -1723,37 +1730,30 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 const finishing = item.status === 'uploading' && item.uploadedBytes > 0 && item.uploadedBytes >= item.file.size;
                 const pct = item.status === 'done' || finishing ? 100 : item.progress;
                 const failed = item.status === 'error';
+                /** Next to the settings there is room for the short row; a file not sent yet has nothing to show but its name. */
+                const narrow = phase === 'picked', fresh = narrow && item.status === 'pending' && !item.uploadedBytes;
                 const RowIcon = t.startsWith('video/') ? Film : t.startsWith('image/') ? ImageIcon : t.startsWith('text/') ? FileText : FileIcon;
                 return (
                   <div data-queue-item={item.id}
-                    className="grid grid-cols-[56px_minmax(0,1fr)_auto] lg:grid-cols-[72px_minmax(0,1.2fr)_minmax(0,1.3fr)_auto_86px] items-center gap-x-3 gap-y-1.5 lg:gap-4 px-3 lg:px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.06]">
+                    className={`grid grid-cols-[56px_minmax(0,1fr)_auto] ${narrow ? 'lg:px-4' : 'lg:grid-cols-[72px_minmax(0,1.2fr)_minmax(0,1.3fr)_auto_92px] lg:gap-4 lg:px-4'} items-center gap-x-3 gap-y-1.5 px-3 py-3 border-t border-black/[0.06] dark:border-white/[0.06]`}>
                     {/* Real preview at a readable size; a quiet shimmer while it is generated. */}
-                    <div className={`row-span-3 self-start lg:row-span-1 lg:self-auto w-[56px] h-[44px] lg:w-[72px] lg:h-[54px] overflow-hidden rounded-[12px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] border ${failed ? 'border-danger' : 'border-black/[0.06] dark:border-white/[0.08]'} ${item.thumbnailPending && !reduce ? 'animate-pulse' : ''}`}>
+                    <div className={`${narrow ? (fresh ? '' : 'row-span-3 self-start') : 'row-span-3 self-start lg:row-span-1 lg:self-auto lg:w-[72px] lg:h-[54px]'} w-[56px] h-[44px] overflow-hidden rounded-[12px] flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.05] border ${failed ? 'border-danger' : 'border-black/[0.06] dark:border-white/[0.08]'} ${item.thumbnailPending && !reduce ? 'animate-pulse' : ''}`}>
                       {item.thumbnail ? <img src={item.thumbnail} alt="" className="size-full object-cover" /> : <RowIcon size={20} className="opacity-70" />}
                     </div>
                     <span className="flex flex-col gap-0.5 min-w-0">
                       <span className="text-[14px] lg:text-[14.5px] leading-snug line-clamp-2 [overflow-wrap:anywhere] lg:line-clamp-none lg:truncate" title={nameOf(item)}>{nameOf(item)}</span>
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-[12.5px] text-black/50 dark:text-white/50"><span className="whitespace-nowrap">{formatBytes(item.file.size)} · {item.secure ?? secureEnabled ? 'Secure' : 'Standard'}</span>{goesTo(destOf(item))}</span>
                     </span>
-                    <div className="col-start-2 col-end-4 lg:col-auto h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${nameOf(item)} progress`}>
+                    {!fresh && <div className={`col-start-2 col-end-4 ${narrow ? '' : 'lg:col-auto'} h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`${nameOf(item)} progress`}>
                       <motion.div className={`h-full rounded-full ${item.status === 'error' ? 'bg-danger' : item.held ? 'bg-black/30 dark:bg-white/30' : 'bg-gradient-to-r from-[#9f96ea] to-[#e2deff] shadow-[0_0_12px_rgba(207,201,255,0.5)]'}`}
                         initial={false} animate={{ width: `${item.status === 'pending' ? 0 : pct}%` }} transition={{ duration: 0.2 }} />
-                    </div>
-                    <span className="col-start-2 col-end-4 lg:col-auto min-w-0 text-[12.5px] lg:text-[13px] text-black/55 dark:text-white/55 tabular lg:whitespace-nowrap lg:min-w-[220px]">
+                    </div>}
+                    {!fresh && <span className={`col-start-2 col-end-4 ${narrow ? '' : 'lg:col-auto lg:text-[13px] lg:whitespace-nowrap lg:min-w-[220px]'} min-w-0 text-[12.5px] text-black/55 dark:text-white/55 tabular`}>
                       {item.status === 'done' ? (
                         <span className="inline-flex flex-wrap items-center gap-2 text-black dark:text-white">
                           <StatusMark size={18} status="done"
-                      color="#a095cc" doneColor="#82b495" /> {item.dup?.outcome === 'instant' ? <span className="inline-flex items-center gap-1.5"><Zap size={14} aria-hidden="true" />Added instantly</span> : <span className="inline-flex min-w-0" title={item.uploadDurationMs ? `Took ${formatDuration(item.uploadDurationMs)}` : undefined}>Uploaded{user && <>&nbsp;to <span className="truncate max-w-[7rem] lg:max-w-[9rem] ml-1">{targetName(destOf(item))}</span></>}</span>}
-                          {item.slug && <>
-                            <span className="text-black/40 dark:text-white/40">·</span>
-                            {/* A bare link to an encrypted file opens nothing: Share explains and sets its passphrase. */}
-                            <button type="button" className="underline underline-offset-2 text-[#8f86e6] dark:text-[#cfc9ff]" onClick={async () => {
-                              if (isEncryptedFolder(item.folderId)) return openShareDialog({ slug: item.slug!, name: item.file.name });
-                              const result = await shareOrCopy({ url: new URL('/file/' + item.slug, location.origin).href });
-                              if (result === 'copied') toast.success('Link copied');
-                              if (result === 'failed') toast.error('Could not copy the link');
-                            }}>{isEncryptedFolder(item.folderId) ? 'Share' : 'Copy link'}</button>
-                          </>}
+                      color="#a095cc" doneColor="#82b495" /> {item.dup?.outcome === 'instant' ? <span className="inline-flex items-center gap-1.5"><Zap size={14} aria-hidden="true" />Added instantly</span> : <span className="inline-flex min-w-0" title={item.uploadDurationMs ? `Took ${formatDuration(item.uploadDurationMs)}` : undefined}>Uploaded</span>}
+                          {item.slug && <span className="text-black/55 dark:text-white/55">· {openToAll(item) ? 'anyone with the link' : 'only you can open it'}</span>}
                         </span>
                       ) : item.expired ? (
                         <span className="inline-flex items-center gap-1.5 text-danger font-medium"><AlertTriangle size={16} aria-hidden="true" /> Not saved</span>
@@ -1787,8 +1787,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
                         : item.status === 'paused' ? <>Paused at <span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}</>
                         : 'Waiting'}
                       {warning && <span className="block text-[11.5px] text-black/45 dark:text-white/45 whitespace-normal">{warning.msg}</span>}
-                    </span>
-                    <div className="col-start-3 row-start-1 lg:col-start-auto lg:row-start-auto flex items-center justify-end gap-1.5">
+                    </span>}
+                    <div className={`col-start-3 row-start-1 ${narrow ? '' : 'lg:col-start-auto lg:row-start-auto'} flex items-center justify-end gap-1.5`}>
                       {/* Pause / Resume sit next to Cancel as buttons (they were links inside the status text). */}
                       {item.status === 'uploading' && item.resumable && (
                         <IconAction type="button" onClick={() => pauseItem(item.id)} aria-label={`Pause ${nameOf(item)}`} title="Pause"
@@ -1801,6 +1801,15 @@ const UploadPage: React.FC<UploadPageProps> = ({
                           className="w-10 h-10 rounded-[11px] flex items-center justify-center bg-[#cfc9ff]/20 text-[#6d61d8] dark:text-[#e2deff] hover:bg-[#cfc9ff]/30 disabled:opacity-50">
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
                         </IconAction>
+                      )}
+                      {/* A link to an Only me file opens for nobody else, and one to an encrypted file opens nothing: those get Share. */}
+                      {item.status === 'done' && item.slug && user && (
+                        <button type="button" className={`${addBtn} !ml-0`} aria-label={`${openToAll(item) ? 'Copy link to' : 'Share'} ${nameOf(item)}`} onClick={async () => {
+                          if (!openToAll(item)) return openShareDialog({ slug: item.slug!, name: item.file.name, storage_mode: item.secure ? 'secure' : 'standard' });
+                          const result = await shareOrCopy({ url: new URL('/file/' + item.slug, location.origin).href });
+                          if (result === 'copied') toast.success('Link copied');
+                          if (result === 'failed') toast.error('Could not copy the link');
+                        }}>{openToAll(item) ? 'Copy link' : 'Share'}</button>
                       )}
                       {item.status !== 'done' && (!failed || item.expired) && (
                       <IconAction type="button" onClick={() => removeItem(item.id)} aria-label={item.status === 'uploading' || item.status === 'processing' ? `Cancel ${nameOf(item)}` : `Remove ${nameOf(item)}`}
@@ -1826,7 +1835,35 @@ const UploadPage: React.FC<UploadPageProps> = ({
               </div>
             )}
           </section>
-        )}
+  );
+  // Keyed, so the queue and its rows stay alive while they change places.
+  const slots: [string, React.ReactNode, string][] = [['drop', dropCard, 'lg:col-start-1'], ['queue', queueCard, 'lg:col-start-1'], ['settings', settings, phase === 'picked' ? 'lg:col-start-2 lg:row-start-1 lg:row-span-2' : '']];
+  if (phase === 'sending') slots.unshift(...slots.splice(1, 1));
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.4 }}
+      className="min-h-screen px-5 md:px-12 py-8 xl:py-10 text-black dark:text-white"
+    >
+      <div className="max-w-[1180px] mx-auto flex flex-col gap-6">
+        <header className="flex flex-col gap-2">
+          <span className="text-[16px] text-black/70 dark:text-white/75">{greet}{user?.first_name ? `, ${user.first_name}` : ''}</span>
+          <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Upload to your vault.</h1>
+          <p className="text-[16px] text-black/55 dark:text-white/55">{phase === 'before' ? 'Drop your files. You choose where they live before anything is sent.' : phase === 'picked' ? 'Check where they go, then upload.' : isUploading ? 'Keep this page open until it’s done.' : 'Add more files whenever you like.'}</p>
+        </header>
+
+        {(isPaused || expiredCount > 0) && <div ref={pauseRef}><SecurePauseNotice state={securePushes.state} full={noRoom} expired={expiredCount} className={panel} formatBytes={formatBytes}
+          onReconnect={() => onRequestLinkTelegram?.(securePushes.state?.count ?? 0)}
+          onRetry={async () => { if ((await securePushes.retry())?.paused) toast.error('Telegram still isn’t ready. Your files keep waiting.'); }}
+          onChooseFiles={() => pickWithAccept('')} /></div>}
+
+        <div className={`vb-upload-slots grid grid-cols-[minmax(0,1fr)] items-start gap-x-5 gap-y-3.5 ${phase === 'picked' ? 'lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:grid-rows-[auto_1fr]' : ''}`}>
+          {slots.map(([key, part, place]) => part && (
+            <motion.div key={key} layout={reduce ? false : 'position'} layoutDependency={phase} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className={`min-w-0 ${place}`}>{part}</motion.div>
+          ))}
+        </div>
 
         <input ref={fileInputRef} type="file" onChange={handleFileSelect} className="hidden" multiple />
         <input ref={folderInputRef} type="file" onChange={handleFolderSelect} className="hidden" multiple {...{ webkitdirectory: '', directory: '' }} />
