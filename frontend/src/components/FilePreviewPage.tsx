@@ -14,11 +14,15 @@ import { AccessLine, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog'
 import { startDownload, useTransfers } from '../lib/transfers';
 import { htmlPreview } from '../lib/htmlPreview';
 import { getDownloadUrl, shareOrCopy, BASE_URL, authHeader, NoAccessError, type ShareAccess } from '../lib/api';
-import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl, fileInfoIsNew, refreshFileInfo } from '../lib/previewCache';
+import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, patchFileInfo, peekPreviewUrl, getCachedPreviewUrl, fileInfoIsNew, refreshFileInfo } from '../lib/previewCache';
 import { useToast } from './Toast';
 import EncryptedGate from './EncryptedGate';
 import SharedBy from './SharedBy';
-import { fullDate } from '../lib/dates';
+import { dateTime, dayTimeIn, fullDate } from '../lib/dates';
+import NoteCard from './NoteCard';
+import NoteVersions from './NoteVersions';
+import { nameForTitle, parseNote, titleOf, type NoteParts } from '../lib/noteText';
+import type { Saved } from '../lib/notes';
 import { useVault, useVaultEntry } from '../lib/vault';
 import type { User } from '../hooks/useAuth';
 import { EXPIRY_PRESETS, EXPIRY_WORDS, computeExpiryAt, getMinDateTimeString, toDateTimeField, type ExpiryPreset } from '../lib/expiryUtils';
@@ -29,7 +33,6 @@ import { ArchiveView, CsvView, DocxView, FontView, HeicView, Note, SheetView, Sn
 import { ExtractDialog, isExtractable, type ArchiveSummary } from './ExtractDialog';
 import { useNavigate } from 'react-router-dom';
 import { ZIP_LIKE } from '../lib/zipList';
-import { dateTime } from '../lib/dates';
 import { runAt } from '../lib/runAt';
 import { opensInTab } from '../lib/safeType';
 const CodeBlock = lazy(() => import('./CodeBlock'));
@@ -109,13 +112,8 @@ function withMime<T extends { name?: string; mimetype?: string } | null | undefi
   return guess ? { ...info, mimetype: guess } : info;
 }
 
-/** Notes made in VoidBox (and small extension-less text) get the note layout; other text files
- *  use the text card, which reads only the first 2 MB. */
-function isNoteLike(info: any, file: any): boolean {
-  if (info?.mimetype !== 'text/plain') return false;
-  if (file?.type === 'note' || info.type === 'note') return true;
-  return !/\.[a-z0-9]{1,8}$/i.test(info.name || "") && (info.size || 0) <= 2 * 1024 * 1024;
-}
+/** Written in VoidBox. Other text files use the text card, which reads only the first 2 MB. */
+const isNote = (info: any, file: any): boolean => info?.mimetype === 'text/plain' && (file?.type === 'note' || info.type === 'note');
 
 /** Files up to this size are fetched whole into a blob (cached, instant re-open). */
 const BLOB_PREVIEW_MAX = 20 * 1024 * 1024;
@@ -177,10 +175,11 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const [trashing, setTrashing] = useState(false);
   const [tab, setTab] = useState<PreviewTab>('details');
   const audioRef = useRef<HTMLAudioElement>(null);
+  const viewerRef = useRef<HTMLElement>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const initialSlug = (file as any).slug || file.id;
   const cachedInfo = peekFileInfo(initialSlug);
-  const cachedNote = peekNoteContent(initialSlug);
+  const cachedNote = peekNoteContent(initialSlug, cachedInfo?.note_rev);
 
   const [fileInfo, setFileInfoRaw] = useState<any>(() => withMime(cachedInfo));
   const setFileInfo = useCallback((next: any) => {
@@ -193,8 +192,11 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const [retryKey, setRetryKey] = useState(0);
   /** Restricted drop this visitor can't open: 'out' = signed out, 'in' = signed in without access. */
   const [noAccess, setNoAccess] = useState<'out' | 'in' | null>(null);
-  const [noteContent, setNoteContent] = useState<string | null>(cachedNote);
+  /** A note's text with the save it belongs to, so an edit always knows what it was made on. */
+  const [noteContent, setNoteContent] = useState<{ text: string; rev: number } | null>(cachedNote === null ? null : { text: cachedNote, rev: cachedInfo?.note_rev ?? 0 });
   const [noteLoading, setNoteLoading] = useState(false);
+  /** An older version of a note on screen instead of the note as it is now. */
+  const [oldNote, setOldNote] = useState<{ rev: number; at: string; parts: NoteParts } | null>(null);
   const [downloading, setDownloading] = useState(false);
   /** A preview that went to another page is put back: it only ever shows the file. */
   const [frameKey, setFrameKey] = useState(0);
@@ -392,7 +394,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     } else setLoading(true);
     setOffline(false);
     refreshFileInfo(slug)
-      .then((info) => { if (!cancelled) { if (JSON.stringify(info) !== JSON.stringify(cached)) setFileInfo(info); setError(null); } })
+      .then((info) => { if (!cancelled) { if (JSON.stringify(info) !== JSON.stringify(cached)) setFileInfo((now: any) => ((now?.note_rev ?? 0) > (info.note_rev ?? 0) ? now : info)); /* asked before a save, answered after it */ setError(null); } })
       .catch((err) => {
         if (cancelled) return;
         const refused = err instanceof NoAccessError || err?.gone;
@@ -530,17 +532,17 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       setNoteContent(null);
       return;
     }
-    if (isNoteLike(fileInfo, file) && fileInfo.download_url) {
+    if (isNote(fileInfo, file) && fileInfo.download_url) {
       const slug = (file as any).slug || file.id;
-      const cached = peekNoteContent(slug);
+      const rev = fileInfo.note_rev ?? 0, cached = peekNoteContent(slug, rev);
       if (cached !== null) {
-        setNoteContent(cached);
+        setNoteContent({ text: cached, rev });
         return;
       }
       let cancelled = false;
       setNoteLoading(true);
-      getCachedNoteContent(slug)
-        .then((text) => { if (!cancelled) setNoteContent(text); })
+      getCachedNoteContent(slug, rev)
+        .then((text) => { if (!cancelled) setNoteContent({ text, rev }); })
         .catch(() => { if (!cancelled) setPreviewFailed(true); })
         .finally(() => { if (!cancelled) setNoteLoading(false); });
       return () => { cancelled = true; };
@@ -685,6 +687,16 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const streamUrl = getDownloadUrl((file as any).slug || file.id, { preview: true });
   let preview: React.ReactNode = null;
   const slug = (file as any).slug || file.id;
+  const note = isNote(fileInfo, file);
+  const canEdit = Boolean(onUpdateFile);
+  const noteSaved = (saved: Saved) => {
+    setOldNote(null); setNameOverride(null);
+    setNoteContent({ text: saved.text, rev: saved.rev });
+    const now = { name: saved.name, size: saved.size, edited_at: saved.edited_at, note_rev: saved.rev };
+    setFileInfo((info: any) => ({ ...info, ...now }));
+    patchFileInfo(slug, now);
+    onRefresh?.();
+  };
   if (isChannelMismatch) {
     preview = (
       <div className="mx-auto max-w-lg rounded-2xl border border-neutral-400/20 bg-neutral-500/10 p-5 text-center text-neutral-600 dark:text-neutral-400 mb-6 flex flex-col items-center gap-2">
@@ -734,29 +746,13 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   } else if (fileInfo?.mimetype === 'application/pdf') {
     const status = <p className="py-12 text-center text-sm" role="status">Loading PDF…</p>;
     preview = previewUrl ? <Suspense fallback={status}><PdfPreview key={previewUrl} url={previewUrl} /></Suspense> : status;
-  } else if (fileInfo?.mimetype === 'text/plain' && !isNoteLike(fileInfo, file) && !isCodeFile(fileInfo)) {
+  } else if (fileInfo?.mimetype === 'text/plain' && !note && !isCodeFile(fileInfo)) {
     preview = <SniffView url={streamUrl} size={fileInfo.size} />;
-  } else if (isNoteLike(fileInfo, file)) {
-    preview = noteLoading ? (
-      <div className="mx-auto text-center text-neutral-400 mb-6">Loading note...</div>
-    ) : (
-      (() => {
-        if (!noteContent) return null;
-        const lines = noteContent.split('\n');
-        // Notes saved with a title start with "Title" then a ===== line; anything else is all body.
-        const titled = lines.length > 1 && /^[=\-]{3,}$/.test(lines[1].trim());
-        const title = titled ? lines[0] : '';
-        const rest = titled ? lines.slice(2).join('\n') : noteContent;
-        return (
-          <article
-            className="mx-auto w-full min-w-0 max-w-2xl rounded-2xl mb-0 sm:mb-6 p-4 sm:p-6 text-left border border-black/10 dark:border-white/10 bg-white text-black dark:bg-[#0b0b0d] dark:text-white"
-          >
-            {title.trim() && <h2 className="font-semibold text-[17px] sm:text-lg leading-snug mb-3 [overflow-wrap:anywhere]">{title}</h2>}
-            {/* Notes keep their line breaks but wrap long words and links on phones, never scroll sideways. */}
-            <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-[15px] sm:text-base leading-relaxed">{rest.replace(/^\n+/, '')}</div>
-          </article>
-        );
-      })()
+  } else if (note) {
+    preview = noteContent === null ? <div className="vv-card" aria-busy={noteLoading} role="status"><div className="vv-bar"><span className="what"><b>Note</b></span></div><div className="vv-pad animate-pulse space-y-3"><span className="sr-only">Loading note…</span>{['w-1/2 h-7', 'w-full h-4', 'w-11/12 h-4', 'w-2/3 h-4'].map((c) => <span key={c} className={`block rounded bg-black/[0.07] dark:bg-white/[0.08] ${c}`} />)}</div></div> : (
+      <NoteCard slug={slug} name={nameOverride ?? fileInfo.name} text={noteContent.text} rev={noteContent.rev}
+        owner={canEdit && isOwner && fileInfo.type === 'note'} userId={user?.id} folderId={file.folder_id ?? null} encrypted={!!fileInfo.encrypted}
+        old={oldNote} onBack={() => setOldNote(null)} onSaved={noteSaved} onStale={() => onRefresh?.()} />
     );
   } else if (isCodeFile(fileInfo) && (fileInfo?.size || 0) > BLOB_PREVIEW_MAX) {
     preview = <SniffView url={streamUrl} size={fileInfo.size} />;
@@ -839,7 +835,8 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
 
   const fileName: string = nameOverride ?? (fileInfo?.name || file.name);
   const shareUrl = new URL('/file/' + slug, window.location.origin).href;
-  const canEdit = Boolean(onUpdateFile);
+  /** A note goes by its title, every other file by its name. */
+  const shownName = !note ? fileName : noteContent !== null ? parseNote(fileName, noteContent.text).title : titleOf({ name: fileName, note: file.note });
   const isVideoLayout = Boolean(fileInfo?.mimetype?.startsWith('video/')) && !isChannelMismatch;
   const tags = file.tags ?? [];
   async function saveDetails(update: () => Promise<void>) {
@@ -898,7 +895,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       const operation = crypto.randomUUID();
       const result = await trashRequest<{ moved: string[] }>('', { slugs: [slug], operation });
       if (!result.moved.length) throw new Error('File could not be moved to Trash');
-      sessionStorage.setItem('voidbox-trash-undo', JSON.stringify({ operation, count: 1, detail: fileName, expiresAt: Date.now() + 10000 }));
+      sessionStorage.setItem('voidbox-trash-undo', JSON.stringify({ operation, count: 1, detail: shownName, expiresAt: Date.now() + 10000 }));
       invalidatePreviewCache(slug);
       onRefresh?.();
       onPageChange('library');
@@ -908,10 +905,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     }
   }
 
-  const openShare = () => openShareDialog({ slug, name: fileName, storage_mode: fileInfo?.storage_mode });
+  const openShare = () => openShareDialog({ slug, name: shownName, storage_mode: fileInfo?.storage_mode });
   const header = (
     <PreviewHeader backLabel={user ? 'My Drops' : 'Home'} onBack={() => onPageChange('library')}
-      folder={file.folder} onOpenFolder={onOpenFolder} fileName={fileName}
+      folder={file.folder} onOpenFolder={onOpenFolder} fileName={shownName}
       canStar={canEdit} starred={!!file.starred} saving={saving}
       onStar={() => void saveDetails(() => onUpdateFile!(slug, { starred: !file.starred }))}
       onShare={isOwner ? openShare : copyLink} shareLabel={isOwner ? 'Share' : 'Copy link'} />
@@ -926,8 +923,8 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       saving={saving} trashing={trashing} />
   );
   const titleNode = renaming && canEdit
-    ? <RenameField name={fileName} onSave={(next) => void rename(next)} onCancel={() => setRenaming(false)} />
-    : <PreviewTitle name={fileName} />;
+    ? <RenameField name={note ? shownName : fileName} onSave={(next) => void rename(note ? nameForTitle(next) : next)} onCancel={() => setRenaming(false)} />
+    : <PreviewTitle name={shownName} />;
   const expiryEditor = editor === 'expiry' ? (
     <form className="vb-glass rounded-2xl p-3.5 mt-2 space-y-2 max-w-[420px]" onSubmit={(e) => { e.preventDefault(); if (!invalidCustomExpiry) void saveDetails(saveExpiry); }}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setEditor(null); } }}>
@@ -950,6 +947,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     setEditor(editor === 'expiry' ? null : 'expiry');
   } : undefined;
   const sizeText = formatSize(fileInfo?.size ?? file.size);
+  const editedAt: string | null = (note && fileInfo?.edited_at) || null;
   const addedText = fileInfo?.created_at ? dateTime(fileInfo.created_at) : '—';
   const expiresText = fileInfo?.expiry_at ? dateTime(fileInfo.expiry_at) : 'Never';
   const extraRows = [
@@ -1001,7 +999,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       {!user && <Atmosphere kind="share" />}
       <div className="max-w-[1180px] mx-auto">
         {user && <div className="mb-6">{header}</div>}
-        {fileInfo?.role === 'viewer' && <div className="mb-6"><SharedBy name={fileInfo.shared_by} line={fileInfo.expiry_at ? `Deletes ${fullDate(fileInfo.expiry_at)}` : undefined} /></div>}
+        {fileInfo?.role === 'viewer' && <div className="mb-6"><SharedBy name={fileInfo.shared_by} line={[editedAt && `Edited ${dayTimeIn(editedAt)}`, fileInfo.expiry_at && `Deletes ${fullDate(fileInfo.expiry_at)}`].filter(Boolean).join(' · ') || undefined} /></div>}
 
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -1180,8 +1178,8 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
         ) : (
         <div className="flex flex-col gap-6">
           <div className="grid items-start gap-6 lg:gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
-            <section aria-label="File viewer" className="rounded-[26px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] min-w-0 overflow-hidden">
-              <div className="p-2.5 sm:p-5 min-h-[240px] sm:min-h-[520px] flex flex-col justify-center">
+            <section ref={viewerRef} aria-label="File viewer" className="scroll-mt-6 rounded-[26px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] min-w-0 overflow-hidden">
+              <div className={`p-2.5 sm:p-5${note ? '' : ' min-h-[240px] sm:min-h-[520px] flex flex-col justify-center'}`}>
                 {preview ?? <div className="flex flex-col items-center gap-3 py-12 text-black/55 dark:text-white/55"><FileIcon size={34} /><p>Preview unavailable for this file.</p></div>}
               </div>
             </section>
@@ -1189,7 +1187,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
             <div className="min-w-0 flex flex-col gap-[18px] lg:pt-2.5">
               {titleNode}
               <span className="text-[14.5px] text-black/52 dark:text-white/52 flex flex-wrap gap-x-3.5 gap-y-1 tabular">
-                {(fileName.split('.').pop() || 'file').toUpperCase()}<span aria-hidden="true">·</span>{sizeText}<span aria-hidden="true">·</span>{addedText}
+                {note ? 'Note' : (fileName.split('.').pop() || 'file').toUpperCase()}<span aria-hidden="true">·</span>{sizeText}<span aria-hidden="true">·</span>{editedAt ? `Edited ${dayTimeIn(editedAt)}` : addedText}
               </span>
               {file.notes && <p className="text-[15px] leading-[1.55] text-black/75 dark:text-white/75 whitespace-pre-wrap break-words">Your note: {file.notes}</p>}
               {canEdit && <TagsEditor tags={tags} saving={saving} onTags={(next) => void saveDetails(() => onUpdateFile!(slug, { tags: next }))} />}
@@ -1222,9 +1220,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
               <div className="min-w-0">
                 <strong className="font-medium text-[16px]">File info</strong>
                 <InfoList rows={[
-                  { label: 'Type', value: fileInfo?.mimetype || file.mimetype || 'Unknown' },
+                  { label: 'Type', value: note ? 'Note' : fileInfo?.mimetype || file.mimetype || 'Unknown' },
                   { label: 'Size', value: sizeText },
                   { label: 'Added', value: addedText },
+                  ...(editedAt ? [{ label: 'Edited', value: dateTime(editedAt) }] : []),
                   ...(fileInfo?.encrypted ? [{ label: 'Encrypted', value: <span className="inline-flex items-center gap-1.5"><Lock size={14} className="text-[#5d52c4] dark:text-[#cfc9ff]" />Yes, VoidBox can’t read it</span> }] : []),
                   { label: 'Stored', value: isSecure ? 'Secure, your Telegram' : 'Standard, VoidBox’s channel' },
                   { label: 'Deletes', value: expiresText, action: changeExpiry && <button type="button" onClick={changeExpiry} className="text-[13.5px] text-[#8f86e6] dark:text-[#cfc9ff] hover:underline">Change</button> },
@@ -1232,6 +1231,12 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
                 ]} />
                 {expiryEditor}
               </div>
+              {note && isOwner && canEdit && (
+                <NoteVersions slug={slug} rev={fileInfo.note_rev ?? 0} shown={oldNote?.rev ?? null} onView={(v) => {
+                  setOldNote(v);
+                  requestAnimationFrame(() => viewerRef.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
+                }} />
+              )}
               {file.notes && (
                 <div className={`${panel} self-start px-4 py-3.5 flex items-center gap-3.5`}>
                   <span className="flex-1 min-w-0 flex flex-col gap-0.5">
