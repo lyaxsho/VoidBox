@@ -8,7 +8,6 @@ import ViewsMenu, { type ViewsPick } from './ViewsMenu';
 import { SMART_VIEWS, duplicateKeys, smartMatch, useSavedSearches, type SavedQuery, type SmartView } from '../lib/organize';
 import ViewMenu from './ViewMenu';
 import Folder from './approved/Folder/Folder';
-import TiltedCard from './approved/TiltedCard/TiltedCard';
 import PixelCard from './approved/PixelCard/PixelCard';
 import { createPortal } from 'react-dom';
 import { useLibraryDrag, type DragItems } from '../hooks/useLibraryDrag';
@@ -18,6 +17,7 @@ import { CardLighting, VaultRows, WhileHovered, useRenderBatches } from './Vault
 import { useStableActions } from '../lib/useStableActions';
 import StarBorder from './approved/StarBorder/StarBorder';
 import { useMasonry } from '../lib/useMasonry';
+import { useCardTilt } from '../lib/useCardTilt';
 import Shredder from './approved/Shredder/Shredder';
 import FuseButton from './approved/FuseButton/FuseButton';
 import { trashRequest } from '../lib/trash';
@@ -140,7 +140,7 @@ function useImageSrcState(file: FileItem, kind: string, enabled = true): { src?:
   return state;
 }
 
-export const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean; onAspect?: (ratio: number) => void }> = ({ file, kind, tilt, onAspect }) => {
+export const TileArt: React.FC<{ file: FileItem; kind: TileKind; onAspect?: (ratio: number) => void }> = ({ file, kind, onAspect }) => {
   const posterAnchor = useRef<HTMLDivElement>(null);
   // One visibility check per tile: image bytes, video posters and PDF/text thumbnails are fetched only
   // once the tile is within 200px of the screen (stored /thumb images are <img loading="lazy">).
@@ -197,14 +197,7 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind; tilt: boolean; 
     return (
       <>
         {painted !== visibleImage && <span aria-hidden="true" className="vb-skel absolute inset-0 z-0" />}
-        <div className="absolute inset-0 z-0">
-          {tilt ? (
-            <TiltedCard containerWidth="100%" containerHeight="100%" imageWidth="100%" imageHeight="100%" radius={0}
-              rotateAmplitude={3} scaleOnHover={1} shadow={0} glare={0} parallax={0} showTooltip={false} intro={false}>
-              {thumbnail}
-            </TiltedCard>
-          ) : thumbnail}
-        </div>
+        <div className="vb-lean absolute inset-0 z-0">{thumbnail}</div>
         {kind === 'video' && <PlayBadge />}
         {kind === 'video' && <><MediaBadges file={file} extra={tileExtra} /><DropWatchBar file={file} /></>}
         {!(kind === 'video' && file.media?.w) && <span className="pointer-events-none absolute bottom-2 left-2 z-[3]">{paper}</span>}
@@ -299,7 +292,6 @@ interface DropTileProps {
   selectMode: boolean;
   /** Set only on the tile whose ⋯ menu is open. */
   menuAnchor: HTMLButtonElement | null;
-  tilt: boolean;
   lift: boolean;
   aspect?: number;
   canUpdate: boolean;
@@ -309,7 +301,7 @@ interface DropTileProps {
 }
 
 /** One grid tile. Memoized: starring, selecting or opening a menu re-renders only the tiles involved. */
-const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, menuAnchor, tilt, lift, aspect, canUpdate, actions }: DropTileProps) {
+const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, menuAnchor, lift, aspect, canUpdate, actions }: DropTileProps) {
   const slug = file.slug || file.id;
   const expiry = getExpiryInfo(file.expiry_at);
   const kind = tileKind(file);
@@ -329,10 +321,10 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
       onContextMenu={actions.contextMenu}
       onClick={event => actions.click(file, event)}
     >
-      <div style={aspect ? { aspectRatio: String(aspect) } : undefined}
+      <div data-art="" style={aspect ? { aspectRatio: String(aspect) } : undefined}
         className={`relative ${aspect ? '' : 'h-[112px] sm:h-[132px]'} flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]`}>
         <CardPixels />
-        <TileArt file={file} kind={kind} tilt={tilt} onAspect={onAspect} />
+        <TileArt file={file} kind={kind} onAspect={onAspect} />
         {file.tg_missing ? (
           <span title="Its message was deleted in Telegram, so the file can't be opened" className="absolute left-2.5 top-2.5 z-[3] flex items-center gap-1 text-[11.5px] px-2 py-0.5 rounded-full bg-black/70 text-white border border-white/15"><AlertTriangle size={11} />Deleted in Telegram</span>
         ) : expiry && (
@@ -627,6 +619,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     return next;
   });
   const reducedMotion = useReducedMotion();
+  const tiltRef = useCardTilt(!isTouch && !reducedMotion);
   /** Folder whose name is being edited in place (Rename / F2). */
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [pathEditing, setPathEditing] = useState(false);
@@ -1190,12 +1183,11 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const batches = useRenderBatches(filteredFiles.length, `${filter}|${view}|${activeFolder}|${sortKey}|${sortDir}`);
   const shownFiles = useMemo(() => filteredFiles.slice(0, batches.count), [filteredFiles, batches.count]);
   const peekSlug = peek ? peek.slug || peek.id : undefined;
-  const tilt = !isTouch && !reducedMotion;
   const renderTile = (file: FileItem) => {
     const slug = file.slug || file.id;
     const aspect = tileAspects[slug];
     return <DropTile key={slug} file={file} isSelected={selectedSlugs.has(slug)} isPeek={peekSlug === slug} selectMode={selectMode}
-      menuAnchor={actionMenu?.key === slug ? actionMenu.anchor : null} tilt={tilt} lift={!reducedMotion}
+      menuAnchor={actionMenu?.key === slug ? actionMenu.anchor : null} lift={!reducedMotion}
       aspect={aspect ? clampAspect(aspect) : undefined} canUpdate={!!onUpdateFile} minute={minute} actions={tileActions} />;
   };
 
@@ -1689,7 +1681,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               /></div>
             </motion.div>
           ) : (
-            <div key="files" className="flex gap-5 items-start">
+            <div key="files" ref={tiltRef} className="flex gap-5 items-start">
             <div ref={masonryHostRef} className="flex-1 min-w-0">
               <VaultRows animate={animateGrid} items={shownFiles} rowKey={file => file.slug || file.id}
                 grid={`vb-masonry vb-size-${view}`} render={renderTile} />

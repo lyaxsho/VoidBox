@@ -251,7 +251,7 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
                   <span style={ratio ? { aspectRatio: String(ratio) } : undefined}
                     className={`relative flex w-full items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] bg-black/[0.03] dark:border-white/[0.06] dark:bg-[#0c0c0f] ${ratio ? '' : 'h-[112px] sm:h-[132px]'}`}>
                     {/* Encrypted files show their name while unlocked, to tell them apart, but never their picture here. */}
-                    {f.encrypted ? <Lock size={24} className="text-black/45 dark:text-white/50" /> : <TileArt file={f} kind={tileKind(f)} tilt={false} onAspect={r => setAspects(a => a[slug] ? a : { ...a, [slug]: Math.min(1.9, Math.max(0.7, r)) })} />}
+                    {f.encrypted ? <Lock size={24} className="text-black/45 dark:text-white/50" /> : <TileArt file={f} kind={tileKind(f)} onAspect={r => setAspects(a => a[slug] ? a : { ...a, [slug]: Math.min(1.9, Math.max(0.7, r)) })} />}
                     {picking && <Tick on={on} className="absolute left-2.5 top-2.5 z-[4]" />}
                     <Left days={daysLeft(f)} className="absolute right-2.5 top-2.5 z-[4] bg-black/[0.62] text-white" />
                   </span>

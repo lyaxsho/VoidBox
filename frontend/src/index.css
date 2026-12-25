@@ -753,6 +753,9 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .vb-list-compact [data-drop-slug] { display: flex !important; padding-top: .45rem; padding-bottom: .45rem; }
 .vb-list-compact [data-drop-slug] > span:last-child { margin-left: auto; }
 
+/* The picture under the pointer leans toward it (lib/useCardTilt.ts). */
+.vb-lean { transition: transform .25s cubic-bezier(.22, 1, .36, 1); }
+
 /* Skeletons (My Drops, Media): a soft light sweep over a quiet block; still under reduced motion. */
 .vb-skel { position: relative; overflow: hidden; background: rgba(0, 0, 0, .06); }
 .dark .vb-skel { background: rgba(255, 255, 255, .06); }
