@@ -3,15 +3,14 @@
  *
  *   node dist/scripts/backup.js --key backup-public.pem --out voidbox.vbk
  *
- * The keys are made once, on the owner's own computer; only the public one goes to the server:
- *   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -aes-256-cbc -out backup-private.pem
- *   openssl pkey -in backup-private.pem -pubout -out backup-public.pem
+ * backupKey.ts makes the keys, once, on the owner's own computer; only the public one goes to the server.
+ * Runs daily: ops/backup.
  */
 import '../env.js';
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import mongoose from 'mongoose';
-import { backUp } from '../backup.js';
+import { backUp, reason } from '../backup.js';
 
 const { key, out } = parseArgs({ options: { key: { type: 'string' }, out: { type: 'string' } } }).values;
 try {
@@ -21,7 +20,7 @@ try {
   const counts = await backUp(mongoose.connection.db!, fs.readFileSync(key, 'utf8'), out);
   console.log(`Backup done: ${Object.values(counts).reduce((a, b) => a + b, 0)} documents in ${Object.keys(counts).length} collections, ${fs.statSync(out).size} bytes.`);
 } catch (err: any) {
-  console.error('BACKUP FAILED:', err?.message);
+  console.error('BACKUP FAILED:', reason(err));
   process.exitCode = 1;
 } finally {
   await mongoose.disconnect();

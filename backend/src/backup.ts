@@ -8,10 +8,10 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import readline from 'node:readline';
 import { once } from 'node:events';
-import { Writable, type Readable } from 'node:stream';
+import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { StringDecoder } from 'node:string_decoder';
 import zlib from 'node:zlib';
 import mongoose from 'mongoose';
 
@@ -23,6 +23,8 @@ export type Counts = Record<string, number>;
 
 /** Writes the backup to `file`, which exists only once it is complete. */
 export async function backUp(db: Db, publicKey: string, file: string): Promise<Counts> {
+  // It would work, and leave the key that opens every backup on the server.
+  if (publicKey.includes('PRIVATE KEY')) throw new Error('This is the private key. The server gets only the public one.');
   const key = crypto.randomBytes(32), iv = crypto.randomBytes(IV);
   const wrapped = crypto.publicEncrypt({ key: publicKey, ...padding }, key);
   const size = Buffer.alloc(2); size.writeUInt16BE(wrapped.length);
@@ -60,6 +62,8 @@ export async function backUp(db: Db, publicKey: string, file: string): Promise<C
 
 /** The data of a backup, decrypted. An error at its end means that not a byte of it can be trusted. */
 async function open(file: string, privateKey: string, passphrase?: string): Promise<{ from: Readable; decipher: crypto.DecipherGCM }> {
+  let opener: crypto.KeyObject;
+  try { opener = crypto.createPrivateKey({ key: privateKey, passphrase }); } catch { throw new Error('The key file could not be opened. Check the passphrase, and that it is the private key.'); }
   const handle = await fs.promises.open(file);
   try {
     const { size } = await handle.stat();
@@ -68,42 +72,80 @@ async function open(file: string, privateKey: string, passphrase?: string): Prom
     const wrappedSize = (await read(MAGIC.length, 2)).readUInt16BE();
     const start = MAGIC.length + 2 + wrappedSize + IV;
     if (size <= start + TAG) throw new Error('This backup is cut off.');
-    const key = crypto.privateDecrypt({ key: privateKey, passphrase, ...padding }, await read(MAGIC.length + 2, wrappedSize));
+    const wrapped = await read(MAGIC.length + 2, wrappedSize);
+    let key: Buffer;
+    try { key = crypto.privateDecrypt({ key: opener, ...padding }, wrapped); } catch { throw new Error('This key does not open this backup.'); }
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, await read(start - IV, IV));
     decipher.setAuthTag(await read(size - TAG, TAG));
     return { from: fs.createReadStream(file, { start, end: size - TAG - 1 }), decipher };
   } finally { await handle.close(); }
 }
 
-/** Puts a backup into an empty database. Nothing is written before the whole file was checked. */
-export async function restore(db: Db, file: string, privateKey: string, passphrase?: string): Promise<Counts> {
-  if ((await db.listCollections().toArray()).some((c) => !c.name.startsWith('system.'))) throw new Error('The database to restore into is not empty. Nothing was changed.');
-  const check = await open(file, privateKey, passphrase);
-  await pipeline(check.from, check.decipher, new Writable({ write(_chunk, _enc, done) { done(); } }));
+async function* lines(from: AsyncIterable<Buffer>): AsyncGenerator<string> {
+  const utf8 = new StringDecoder('utf8');
+  let parts: string[] = [];
+  for await (const chunk of from) {
+    const pieces = utf8.write(chunk).split('\n');
+    parts.push(pieces[0]);
+    for (const next of pieces.slice(1)) { yield parts.join(''); parts = [next]; }
+  }
+  if (parts.join('') + utf8.end()) throw new Error('The backup ends in the middle of a line.');
+}
 
+interface Reader { start(name: string, indexes: any[]): Promise<void>; doc(line: string): Promise<void> | void; end(name: string, count: number): Promise<void> }
+async function readThrough(file: string, privateKey: string, passphrase: string | undefined, to?: Reader): Promise<Counts> {
   const { from, decipher } = await open(file, privateKey, passphrase);
   const counts: Counts = {};
-  let name = '', indexes: any[] = [], batch: any[] = [], bytes = 0, count = 0;
-  const flush = async () => { if (batch.length) await db.collection(name).insertMany(batch); batch = []; bytes = 0; };
-  await pipeline(from, decipher, zlib.createGunzip(), async (text) => {
-    for await (const line of readline.createInterface({ input: text as unknown as Readable, crlfDelay: Infinity })) {
+  let name = '', count = 0;
+  await pipeline(from, decipher, zlib.createGunzip(), async (text: AsyncIterable<Buffer>) => {
+    for await (const line of lines(text)) {
       if (line.startsWith('{"$collection":')) {
-        ({ $collection: name, indexes } = JSON.parse(line)); count = 0;
-        await db.createCollection(name);
+        const head = JSON.parse(line);
+        name = head.$collection; count = 0;
+        await to?.start(name, head.indexes);
       } else if (line.startsWith('{"$end":')) {
-        await flush();
-        const there = await db.collection(name).countDocuments();
-        if (JSON.parse(line).count !== count || there !== count) throw new Error(`${name}: ${there} of ${JSON.parse(line).count} documents arrived.`);
-        // After the count: an index that ends old documents starts deleting at once.
-        const made = indexes.filter((i) => i.name !== '_id_').map(({ v: _v, ns: _ns, ...i }) => i);
-        if (made.length) await db.collection(name).createIndexes(made);
+        const told = JSON.parse(line).count;
+        if (told !== count) throw new Error(`${name}: ${count} of ${told} documents are in the backup.`);
+        await to?.end(name, count);
         counts[name] = count; name = '';
       } else {
-        batch.push(EJSON.parse(line, { relaxed: false })); count++; bytes += line.length;
-        if (bytes > 4 * 1024 ** 2 || batch.length >= 500) await flush();
+        count++;
+        if (to) await to.doc(line); else JSON.parse(line);
       }
     }
   });
   if (name) throw new Error(`The backup ends in the middle of ${name}.`);
   return counts;
 }
+
+/** Reads a whole backup and says what is in it. Needs no database. */
+export async function checkBackup(file: string, privateKey: string, passphrase?: string): Promise<Counts> {
+  (await open(file, privateKey, passphrase)).from.destroy(); // a wrong key says so itself
+  try { return await readThrough(file, privateKey, passphrase); } catch { throw new Error('This backup is damaged. Use the one of another day.'); }
+}
+
+/** Puts a backup into an empty database. Nothing is written before the whole file was checked. */
+export async function restore(db: Db, file: string, privateKey: string, passphrase?: string): Promise<Counts> {
+  if ((await db.listCollections().toArray()).some((c) => !c.name.startsWith('system.'))) throw new Error('The database to restore into is not empty. Nothing was changed.');
+  await checkBackup(file, privateKey, passphrase);
+  let into = '', indexes: any[] = [], batch: any[] = [], bytes = 0;
+  const flush = async () => { if (batch.length) await db.collection(into).insertMany(batch); batch = []; bytes = 0; };
+  return readThrough(file, privateKey, passphrase, {
+    async start(name, list) { into = name; indexes = list; await db.createCollection(name); },
+    async doc(line) {
+      batch.push(EJSON.parse(line, { relaxed: false })); bytes += line.length;
+      if (bytes > 4 * 1024 ** 2 || batch.length >= 500) await flush();
+    },
+    async end(name, count) {
+      await flush();
+      const there = await db.collection(name).countDocuments();
+      if (there !== count) throw new Error(`${name}: ${there} of ${count} documents arrived.`);
+      // After the count: an index that ends old documents starts deleting at once.
+      const made = indexes.filter((i) => i.name !== '_id_').map(({ v: _v, ns: _ns, ...i }) => i);
+      if (made.length) await db.collection(name).createIndexes(made);
+    },
+  });
+}
+
+/** What went wrong, without any address in it: a database address holds its password. */
+export const reason = (err: any) => String(err?.message ?? err).replace(/\S*(:\/\/|@)\S*/g, '[address hidden]');

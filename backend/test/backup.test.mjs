@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import mongoose from 'mongoose';
-import { backUp, restore } from '../dist/backup.js';
+import { backUp, checkBackup, reason, restore } from '../dist/backup.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vb-backup-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -58,4 +58,17 @@ test('a backup that fails leaves no file behind', async () => {
   db.collection = () => ({ indexes: async () => { throw new Error('gone'); } });
   await assert.rejects(backUp(db, pair().publicKey, file), /gone/);
   assert.ok(!fs.existsSync(file) && !fs.existsSync(`${file}.part`));
+});
+test('a copy can be checked without a database, and says what is wrong', async () => {
+  const { publicKey, privateKey } = pair(), file = path.join(dir, 'd.vbk');
+  await backUp(fakeDb(made()), publicKey, file);
+  assert.deepEqual(await checkBackup(file, privateKey, 'open sesame'), { users: 2, files: 1200, empty: 0 });
+  await assert.rejects(checkBackup(file, privateKey, 'wrong'), /passphrase/);
+  await assert.rejects(checkBackup(file, pair().privateKey, 'open sesame'), /This key does not open/);
+  const bad = fs.readFileSync(file); bad[bad.length >> 1] ^= 1; fs.writeFileSync(file, bad);
+  await assert.rejects(checkBackup(file, privateKey, 'open sesame'), /damaged/);
+});
+test('the server never works with the private key, and no address is said out loud', async () => {
+  await assert.rejects(backUp(fakeDb(made()), pair().privateKey, path.join(dir, 'e.vbk')), /private key/);
+  assert.equal(reason(new Error('no way to mongodb://me:pw@h1:1,h2:2/db?x=1 or me:pw@h1 today')), 'no way to [address hidden] or [address hidden] today');
 });
