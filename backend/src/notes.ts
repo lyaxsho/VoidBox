@@ -117,7 +117,7 @@ async function keepVersion(file: any, row: { name: string }, userId: string, rev
   for (const p of parts) await FileChunk.updateOne({ file_slug: key, chunk_index: p.chunk_index }, { $set: p }, { upsert: true });
   await NoteVersion.updateOne({ slug: file.slug, rev }, { $set: {
     user_id: userId, saved_at: file.edited_at ?? file.created_at, replaced_at: now, purge_at: versionPurgeDate(now.getTime()),
-    name: row.name, size: file.size, words, storage_mode: file.storage_mode, part_transport: file.part_transport, channel_id: file.channel_id, path: file.temp_file_path,
+    name: row.name, size: file.size, words, storage_mode: file.storage_mode, part_transport: file.part_transport, channel_id: file.channel_id, path: file.temp_file_path, storage_ref: file.storage_ref,
   } }, { upsert: true });
 }
 
@@ -155,7 +155,8 @@ router.post('/notes/:slug', heavyLimiter, signedIn('Your changes weren’t saved
       const saving: PendingRow = { size: bytes.length, ...(name && { name }), ...(enc && { enc }), ...(file.sha256 && { sha256 }) };
       const done = await File.updateOne({ slug, note_rev: rev ? rev : { $in: [null, 0] } }, {
         $set: { ...stored.set, size: bytes.length, note_rev: rev + 1, edited_at, saving, ...(name && { name }), ...(file.sha256 && { sha256 }) },
-        $unset: { part_transport: 1, total_chunks: 1, tg_filename: 1 },
+        // The new bytes are this note's alone; the old ones may still be a copy's, which their version says.
+        $unset: { part_transport: 1, total_chunks: 1, tg_filename: 1, storage_ref: 1 },
       }).catch(async (err) => {
         // The database may have done it and only the answer got lost.
         if (await pointsAt(slug, stored.set)) return { modifiedCount: 1 };

@@ -101,12 +101,6 @@ fileSchema.index({ telegram_message_id: 1, channel_id: 1 });
 
 export const File = mongoose.model<IFile>('File', fileSchema);
 
-/** True when another File still points at the same stored bytes, so they must stay. */
-export async function bytesSharedElsewhere(file: { slug: string; storage_ref?: string | null }): Promise<boolean> {
-    if (!file.storage_ref) return false;
-    return (await File.countDocuments({ storage_ref: file.storage_ref, slug: { $ne: file.slug } })) > 0;
-}
-
 export interface IUser {
     _id: string;
     email?: string;

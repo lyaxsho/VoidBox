@@ -38,6 +38,8 @@ export interface INoteVersion {
   name: string; size: number; words?: number; storage_mode: 'secure' | 'standard'; part_transport?: 'bot_api' | 'mtproto'; channel_id?: number;
   /** Local development only: the file on disk. */
   path?: string;
+  /** The bytes are also those of a copy of the note (File.storage_ref). */
+  storage_ref?: string;
 }
 const noteVersionSchema = new Schema<INoteVersion>({
   slug: { type: String, required: true },
@@ -53,9 +55,17 @@ const noteVersionSchema = new Schema<INoteVersion>({
   part_transport: { type: String },
   channel_id: { type: Number },
   path: { type: String },
+  storage_ref: { type: String, index: true, sparse: true },
 }, { versionKey: false });
 noteVersionSchema.index({ slug: 1, rev: 1 }, { unique: true });
 export const NoteVersion = (mongoose.models.NoteVersion as mongoose.Model<INoteVersion>) ?? mongoose.model<INoteVersion>('NoteVersion', noteVersionSchema);
+
+/** True when another drop, or an older version of another note, still uses the same stored bytes, so they must stay. */
+export async function bytesSharedElsewhere(file: { slug: string; storage_ref?: string | null }): Promise<boolean> {
+  if (!file.storage_ref) return false;
+  const others = { storage_ref: file.storage_ref, slug: { $ne: file.slug } };
+  return await File.countDocuments(others) > 0 || await NoteVersion.countDocuments(others) > 0;
+}
 
 export const versionKey = (slug: string, rev: number) => `note:${slug}:${rev}`;
 export const versionPurgeDate = (from = Date.now()) => new Date(from + VERSION_DAYS * DAY);
@@ -143,10 +153,10 @@ export interface PendingRow { size: number; name?: string; enc?: EncRecord; sha2
 
 // ── Removing ──
 
-/** Delete one stored version, bytes first. False when Telegram couldn't do it now. */
+/** Delete one stored version, bytes first unless a copy still uses them. False when Telegram couldn't do it now. */
 async function removeVersion(v: INoteVersion): Promise<boolean> {
   const key = versionKey(v.slug, v.rev);
-  try {
+  if (!await bytesSharedElsewhere(v)) try {
     if (v.path) await fs.unlink(v.path).catch((err) => { if (err.code !== 'ENOENT') throw err; });
     const parts = await FileChunk.find({ file_slug: key }).select('telegram_message_id').lean();
     if (parts.length && v.storage_mode === 'secure') {

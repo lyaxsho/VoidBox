@@ -1,8 +1,8 @@
-import { File, UserFile, User, FileChunk, bytesSharedElsewhere } from './models.js';
+import { File, UserFile, User, FileChunk } from './models.js';
 import { deleteBotMessage } from './telegramBot.js';
 import { acquireClient, releaseClient } from './telegramPool.js';
 import { deleteStored } from './telegramDelete.js';
-import { removeNoteData } from './noteStore.js';
+import { bytesSharedElsewhere, removeNoteData } from './noteStore.js';
 import { ShareLink } from './shareLinkModel.js';
 import fs from 'fs/promises';
 import path from 'path';

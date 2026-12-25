@@ -297,6 +297,40 @@ test('an encrypted note is saved sealed, in its owner\'s channel, and nothing of
   await deleteUserDrop(slug, { id: me.id });
   assert.equal(channels.get(90).size, 0);
 });
+const DAYS = 86_400_000;
+/** An encrypted note in the bot's channel or in its owner's, and what its bytes are. */
+async function sealedNote(as, mode, channel, id) {
+  if (mode === 'secure') return vaultNote(as, channel, id);
+  const one = sealed(prelude(id), 5), at = nextId++; bot.set(at, one.bytes);
+  return { one, slug: await drop(as, { name: 'encrypted-0123456789ab.vbx', bytes: one.bytes, mimetype: ENC_MIME, file: { temp_file_path: undefined, telegram_file_id: `f${at}`, telegram_message_id: String(at) }, row: { enc: one.enc } }) };
+}
+for (const [mode, channel] of [['secure', 93], ['standard', 94]]) test(`a copy and the note it was made of keep their own text (${mode})`, async () => {
+  const me = await account({ telegram_session: session, channel_id: channel }), { slug } = await sealedNote(me, mode, channel, 5);
+  const kept = mode === 'secure' ? channels.get(channel) : bot, before = kept.size - 1;
+  const copyOf = async (s) => { const r = await api(`/mydrops/${s}/copy`, { as: me, method: 'POST', json: {} }); assert.equal(r.status, 201); return (await r.json()).slug; };
+  const holds = (s) => kept.has(Number(raw('files').find((f) => f.slug === s).telegram_message_id));
+  const edit = async (s, n, base) => { const t = sealed(prelude(5), n); assert.equal((await save(me, s, t.bytes, base, { enc: JSON.stringify(t.enc) })).status, 200); };
+  const first = await copyOf(slug);
+  await edit(slug, 9, 0);
+  const second = await copyOf(slug); // of the new text
+  await edit(slug, 7, 1);
+  await store.purgeVersions(Date.now() + 40 * DAYS);
+  assert.ok(holds(slug)); assert.ok(holds(first), 'the first copy lost its text'); assert.ok(holds(second), 'the second copy lost its text');
+  // The copy goes for good while an older version still needs the same bytes.
+  await edit(first, 6, 0); await copyOf(slug);
+  assert.equal(kept.size, before + 4);
+  for (const f of raw('files').filter((x) => raw('userfiles').some((u) => u.slug === x.slug && u.user_id === me.id)).map((x) => x.slug)) assert.equal((await deleteUserDrop(f, { id: me.id })).ok, true);
+  assert.equal(kept.size, before, 'something was left behind');
+});
+test('an older version keeps its text when the last copy of it goes', async () => {
+  const me = await account(), { slug } = await sealedNote(me, 'standard', 0, 6), two = sealed(prelude(6), 9), at = Number(raw('files').find((f) => f.slug === slug).telegram_message_id);
+  const copy = (await (await api(`/mydrops/${slug}/copy`, { as: me, method: 'POST', json: {} })).json()).slug;
+  await save(me, slug, two.bytes, 0, { enc: JSON.stringify(two.enc) });
+  await deleteUserDrop(copy, { id: me.id });
+  assert.ok(bot.has(at)); assert.equal((await api(`/notes/${slug}/versions/0`, { as: me })).status, 200);
+  await store.purgeVersions(Date.now() + 40 * DAYS);
+  assert.ok(!bot.has(at));
+});
 test('a plain note can not be turned into sealed bytes', async () => {
   const me = await account(), slug = await newNote(me, 'Plan', 'one'), two = sealed(prelude(5), 9);
   assert.equal((await save(me, slug, two.bytes, 0, { enc: JSON.stringify(two.enc) })).status, 400);

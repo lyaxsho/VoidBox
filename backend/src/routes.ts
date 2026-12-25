@@ -20,7 +20,7 @@ import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
 import { ENC_MIME, PLAIN_IN_VAULT, cleanEnc, cleanEncThumb } from './vault.js';
 import { baseOf } from './noteText.js';
-import { NoteText, noteCards, oneSave, queueNoteTexts, removeNoteData, saveNoteText } from './noteStore.js';
+import { NoteText, bytesSharedElsewhere, noteCards, oneSave, queueNoteTexts, removeNoteData, saveNoteText } from './noteStore.js';
 import { resolveFolderTarget, Folder } from './folders.js';
 import { isInternalRead } from './internalRead.js';
 import { begin, goOn, isDownload, isReading } from './openings.js';
@@ -45,7 +45,7 @@ import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MA
 import { sendShareInvite } from './email.js';
 import { queueProbes } from './mediaLibrary.js';
 import { getTracks, subtitleFile, subtitleStatus, streamConverted, dropMedia } from './media.js';
-import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, bytesSharedElsewhere, liveDropStages, type IUser } from './models.js';
+import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, liveDropStages, type IUser } from './models.js';
 import { claimUploadId, initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
 import { registerBgUpload, failBgUpload } from './bgUploadStore.js';
 import crypto from 'crypto';
@@ -1252,11 +1252,13 @@ async function removeDropNow(slug: string, auth: any, fromTrash: boolean): Promi
       telegramLeft = true;
       console.error('Telegram delete error (non-fatal):', tgErr?.message);
     }
+  }
+  if (fileMeta) {
     // From Trash the rows stay until Telegram is clean too; trash.ts tries again.
     const again = fromTrash && Date.now() - new Date(userFile.trash_purge_at ?? Date.now()).getTime() < PURGE_GIVE_UP_MS;
     if (!await removeNoteData(slug, !again)) telegramLeft = true;
     if (again && telegramLeft) return { ok: false, reason: 'telegram' };
-    if (localUploadDir && fileMeta.temp_file_path && path.dirname(path.resolve(fileMeta.temp_file_path)) === localUploadDir) {
+    if (!shared && localUploadDir && fileMeta.temp_file_path && path.dirname(path.resolve(fileMeta.temp_file_path)) === localUploadDir) {
       await fs.unlink(fileMeta.temp_file_path).catch(error => { if (error.code !== 'ENOENT') throw error; });
     }
   }
