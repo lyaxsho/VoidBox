@@ -4,7 +4,7 @@ import { PrimaryAction } from './approved/controls';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, Clock, Code, Eye, X, AlertTriangle, File as FileIcon, Lock, ExternalLink, RefreshCw } from './icons';
+import { Download, Clock, X, AlertTriangle, File as FileIcon, Lock, ExternalLink, RefreshCw } from './icons';
 import { InfoList, MoreMenu, NotesPanel, PreviewHeader, PreviewTitle, RenameField, SectionTabs, SharingPanel, panel, primaryBtn, secondaryBtn, type PreviewTab } from './PreviewChrome';
 import { QRCodeSVG } from 'qrcode.react';
 import MediaPreview from './MediaPreview';
@@ -16,7 +16,6 @@ import { FileItem, PageType } from '../types';
 import PreviewSkeleton from './PreviewSkeleton';
 import { AccessLine, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
 import { startDownload, useTransfers } from '../lib/transfers';
-import { htmlPreview } from '../lib/htmlPreview';
 import { getDownloadUrl, shareOrCopy, BASE_URL, authHeader, NoAccessError, type ShareAccess } from '../lib/api';
 import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, patchFileInfo, peekPreviewUrl, getCachedPreviewUrl, fileInfoIsNew, refreshFileInfo } from '../lib/previewCache';
 import { useToast } from './Toast';
@@ -36,114 +35,14 @@ const PdfPreview = lazy(() => import('./PdfPreview'));
 import { ArchiveView, CsvView, DocxView, FontView, HeicView, JsonView, Note, SheetView, SniffView, TarView } from './FileViewers';
 import { ExtractDialog, isExtractable, type ArchiveSummary } from './ExtractDialog';
 import { useNavigate } from 'react-router-dom';
-import { ZIP_LIKE } from '../lib/zipList';
 import { runAt } from '../lib/runAt';
 import { opensInTab } from '../lib/safeType';
-const CodeBlock = lazy(() => import('./CodeBlock'));
-const MarkdownView = lazy(() => import('./MarkdownView'));
-
-const CODE_EXTS = new Set([
-  'md','markdown','html','htm','css','scss','less','sass',
-  'js','jsx','ts','tsx','mjs','cjs',
-  'py','rb','go','rs','java','kt','swift',
-  'c','h','cpp','cc','cxx','hpp','cs','m','mm',
-  'php','sh','bash','zsh','fish','sql',
-  'json','xml','yaml','yml','toml','ini','env','conf','log',
-  'r','lua','pl','vim','dockerfile','makefile',
-]);
-
-function getFileExt(name: string | undefined): string {
-  if (!name) return '';
-  return name.split('.').pop()?.toLowerCase() || '';
-}
-
-function isCodeMimetype(mime: string | undefined): boolean {
-  if (!mime) return false;
-  const m = mime.toLowerCase();
-  if (m === 'text/plain') return false; // notes handled separately
-  if (m.startsWith('text/')) return true;
-  if (m === 'application/json' || m === 'application/xml' || m === 'application/javascript') return true;
-  return false;
-}
-
-function isCodeFile(fileInfo: any): boolean {
-  if (!fileInfo) return false;
-  if (CODE_EXTS.has(getFileExt(fileInfo.name))) return true;
-  return isCodeMimetype(fileInfo.mimetype);
-}
-
-const isJson = (info?: { name?: string; mimetype?: string } | null): boolean => getFileExt(info?.name) === 'json' || info?.mimetype === 'application/json';
-
-const EXT_TO_PRISM_LANG: Record<string, string> = {
-  md: 'markdown', markdown: 'markdown',
-  html: 'markup', htm: 'markup', xml: 'markup',
-  css: 'css', scss: 'scss', less: 'less', sass: 'sass',
-  js: 'javascript', jsx: 'jsx', mjs: 'javascript', cjs: 'javascript',
-  ts: 'typescript', tsx: 'tsx',
-  py: 'python', rb: 'ruby', go: 'go', rs: 'rust',
-  java: 'java', kt: 'kotlin', swift: 'swift',
-  c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp',
-  cs: 'csharp', m: 'objectivec', mm: 'objectivec',
-  php: 'php', sh: 'bash', bash: 'bash', zsh: 'bash', fish: 'bash',
-  sql: 'sql', json: 'json',
-  yaml: 'yaml', yml: 'yaml', toml: 'toml',
-  ini: 'ini', env: 'ini', conf: 'ini',
-  log: 'text', r: 'r', lua: 'lua', pl: 'perl', vim: 'text',
-  dockerfile: 'docker', makefile: 'makefile',
-};
-
-function getPrismLang(ext: string): string {
-  const lang = EXT_TO_PRISM_LANG[ext.toLowerCase()] || 'text';
-  // Prism's markdown grammar breaks table rendering (pipes display block). Use plain text in source view —
-  // the Preview toggle still renders markdown properly.
-  if (lang === 'markdown') return 'text';
-  return lang;
-}
-
-/** Phones often upload with an empty or generic type (HEIC, MKV, files from other apps). Guess from the name so they still preview. */
-const MIME_BY_EXT: Record<string, string> = {
-  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
-  bmp: 'image/bmp', svg: 'image/svg+xml', heic: 'image/heic', heif: 'image/heif', ico: 'image/x-icon',
-  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', '3gp': 'video/3gpp', ogv: 'video/ogg',
-  avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', flv: 'video/x-flv', mpg: 'video/mpeg', mpeg: 'video/mpeg', mts: 'video/mp2t', m2ts: 'video/mp2t',
-  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
-  pdf: 'application/pdf', zip: 'application/zip', txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown',
-};
-function withMime<T extends { name?: string; mimetype?: string } | null | undefined>(info: T): T {
-  if (!info) return info;
-  const guess = MIME_BY_EXT[getFileExt(info.name)];
-  // Browsers often send Markdown as plain text.
-  const vague = !info.mimetype || info.mimetype === 'application/octet-stream' || (info.mimetype === 'text/plain' && guess === 'text/markdown');
-  if (!vague) return info;
-  return guess ? { ...info, mimetype: guess } : info;
-}
+import { SourceView } from './FileView';
+import { BLOB_PREVIEW_MAX, isCodeFile, isJson, previewKind, previewLimit, withMime } from '../lib/fileKind';
 
 /** Written in VoidBox. Other text files use the text card, which reads only the first 2 MB. */
 const isNote = (info: { type?: string; mimetype?: string } | null | undefined, file: FileItem): boolean => info?.mimetype === 'text/plain' && (file.type === 'note' || info.type === 'note');
 
-/** Files up to this size are fetched whole into a blob (cached, instant re-open). */
-const BLOB_PREVIEW_MAX = 20 * 1024 * 1024;
-
-/** Largest file previewed inline, by type. Video, audio, images and PDFs stream from the server
- *  (PDF.js reads ranges), archives read only their index, text shows its first 2 MB: no cap.
- *  Only formats parsed whole in the browser have one. */
-const WHOLE_FILE_MAX: Record<string, number> = { docx: 30 * 1024 * 1024, xlsx: 30 * 1024 * 1024, font: 20 * 1024 * 1024, heic: 60 * 1024 * 1024 };
-function previewKind(info: { name?: string; mimetype?: string } | null | undefined): string {
-  if (!info) return 'none';
-  const ext = getFileExt(info.name);
-  const mime = info.mimetype || '';
-  if (/^(heic|heif)$/.test(ext) || /image\/hei[cf]/.test(mime)) return 'heic';
-  if (ext === 'docx') return 'docx';
-  if (ext === 'xlsx' || ext === 'xlsm') return 'xlsx';
-  if (/^(csv|tsv)$/.test(ext) || mime === 'text/csv') return 'csv';
-  if (/^(ttf|otf|woff2?)$/.test(ext) || mime.startsWith('font/')) return 'font';
-  if (/\.(tar|tar\.gz|tgz)$/i.test(info.name || '')) return 'tar';
-  if (mime === 'application/zip' || mime === 'application/x-zip-compressed' || ZIP_LIKE.test(info.name || '')) return 'archive';
-  return 'other';
-}
-function previewLimit(mimetype?: string, name?: string): number {
-  return WHOLE_FILE_MAX[previewKind({ mimetype, name })] ?? Infinity;
-}
 function normalizeChannelId(id: number | string | null | undefined): number | null {
   if (id == null) return null;
   let s = id.toString().trim();
@@ -215,9 +114,6 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   /** An older version of a note on screen instead of the note as it is now. */
   const [oldNote, setOldNote] = useState<{ rev: number; at: string; parts: NoteParts } | null>(null);
   const [downloading, setDownloading] = useState(false);
-  /** A preview that went to another page is put back: it only ever shows the file. */
-  const [frameKey, setFrameKey] = useState(0);
-  const frameSeen = useRef(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const cachedPreviewUrl = peekPreviewUrl(initialSlug);
   const [previewUrl, setPreviewUrl] = useState<string | null>(cachedPreviewUrl);
@@ -228,7 +124,6 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   const [showQR, setShowQR] = useState(false);
   const [codeContent, setCodeContent] = useState<string | null>(cachedNote);
   const [codeLoading, setCodeLoading] = useState(false);
-  const [viewMode, setViewMode] = useState<'source' | 'rendered' | null>(null);
   // Phones wrap long code lines instead of scrolling sideways.
   const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
   useEffect(() => {
@@ -421,7 +316,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
         // fetch() rejects (TypeError) only when the request never got an answer: that is a
         // network problem, not a missing drop, so don't claim "not found".
         else if (err instanceof TypeError || !navigator.onLine) setOffline(true);
-        else setError('File not found');
+        else setError('The owner removed it, or it expired. Ask the person who shared it.');
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
@@ -692,6 +587,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     // to drive a % bar used to download every file twice and halve the speed.)
     setDownloading(true);
     setDownloadProgress(0);
+    // It may have ended while this page was open: then the page says so, instead of a download that never comes.
+    try { const info = await refreshFileInfo(slug); setFileInfo((now: { note_rev?: number } | null) => ((now?.note_rev ?? 0) > (info.note_rev ?? 0) ? now : info)); } catch (err) {
+      if (err instanceof NoAccessError || (err as { gone?: boolean } | null)?.gone) { invalidateFileInfo(slug); setDownloading(false); setRetryKey((k) => k + 1); return; }
+    }
     startDownload({ name: file.name || fileInfo.name || 'File', size: fileInfo.size, slug });
     toast.success('Download started');
     // Signed out, downloads aren't followed: ask for the new count a moment later.
@@ -779,75 +678,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   } else if (isCodeFile(fileInfo) && (fileInfo?.size || 0) > BLOB_PREVIEW_MAX) {
     preview = <SniffView url={streamUrl} size={fileInfo.size} name={fileInfo.name} />;
   } else if (isCodeFile(fileInfo)) {
-    const ext = getFileExt(fileInfo?.name);
-    const lang = ext.toUpperCase();
-    const canRender = ext === 'md' || ext === 'markdown' || ext === 'html' || ext === 'htm';
     if (codeLoading && !codeContent) {
       preview = <div className="mx-auto text-center text-neutral-400 mb-6">Loading source…</div>;
     } else if (codeContent !== null) {
-      // A line break at the very end closes the last line; it doesn't start another one.
-      const lineCount = codeContent ? codeContent.replace(/\r?\n$/, '').split('\n').length : 0;
-      const isMd = ext === 'md' || ext === 'markdown';
-      const mode = viewMode ?? (isMd ? 'rendered' : 'source');
-      const showRendered = canRender && mode === 'rendered';
-      preview = (
-        <div className="mx-auto w-full max-w-3xl mb-6 rounded-2xl border border-neutral-200 dark:border-white/10 overflow-hidden bg-white dark:bg-[#000000]">
-          <div className="flex items-center justify-between px-4 py-2 border-b border-neutral-200 dark:border-white/10 text-xs">
-            <div className="flex items-center gap-2 text-neutral-600 dark:text-neutral-400">
-              <Code size={13} />
-              <span className="uppercase tracking-wider font-semibold">{lang || 'TEXT'}</span>
-              <span className="text-neutral-400 dark:text-neutral-600">·</span>
-              <span>{lineCount} {lineCount === 1 ? 'line' : 'lines'}</span>
-            </div>
-            {canRender && (
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() => setViewMode('source')}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs transition-colors ${
-                    mode === 'source'
-                      ? 'bg-neutral-900 dark:bg-white text-white dark:text-black'
-                      : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-white/5'
-                  }`}
-                >
-                  <Code size={12} /> Source
-                </button>
-                <button
-                  onClick={() => setViewMode('rendered')}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs transition-colors ${
-                    mode === 'rendered'
-                      ? 'bg-neutral-900 dark:bg-white text-white dark:text-black'
-                      : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-white/5'
-                  }`}
-                >
-                  <Eye size={12} /> Preview
-                </button>
-              </div>
-            )}
-          </div>
-          {showRendered ? (
-            ext === 'html' || ext === 'htm' ? (
-              <iframe
-                key={frameKey}
-                srcDoc={htmlPreview(codeContent)}
-                onLoad={() => { if (frameSeen.current) { frameSeen.current = false; setFrameKey((k) => k + 1); } else frameSeen.current = true; }}
-                sandbox=""
-                className="w-full h-[60vh] bg-white"
-                title="HTML preview"
-              />
-            ) : (
-              <Suspense fallback={<p role="status" className="p-6 text-center text-sm text-neutral-500">Opening document…</p>}>
-                <MarkdownView source={codeContent} className="p-6 max-w-none text-neutral-900 dark:text-neutral-100" />
-              </Suspense>
-            )
-          ) : (
-            <div className="max-h-[60vh] overflow-auto">
-              <Suspense fallback={<pre className="m-0 px-4 py-3 text-[13px] leading-[1.55] font-mono whitespace-pre-wrap [overflow-wrap:anywhere] sm:whitespace-pre">{codeContent}</pre>}>
-                <CodeBlock code={codeContent} language={getPrismLang(ext)} theme={theme} wrap={narrow} />
-              </Suspense>
-            </div>
-          )}
-        </div>
-      );
+      preview = <SourceView key={slug} name={fileInfo?.name} text={codeContent} theme={theme} />;
     } else {
       preview = <div className="mx-auto text-center text-neutral-400 mb-6">Failed to load source.</div>;
     }
@@ -940,7 +774,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       onShare={isOwner ? openShare : copyLink} shareLabel={isOwner ? 'Share' : 'Copy link'} />
   );
   const moreMenu = (
-    <MoreMenu onCopyLink={copyLink} onShowQR={() => setShowQR(true)}
+    <MoreMenu onCopyLink={isOwner && shareAccess !== 'link' ? undefined : copyLink} onShowQR={() => setShowQR(true)}
       onRename={canEdit ? () => setRenaming(true) : undefined}
       onExtract={canExtract ? () => setExtractOpen(true) : undefined}
       folders={folders} folder={file.folder}

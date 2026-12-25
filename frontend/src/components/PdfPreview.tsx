@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { ChevronLeft, ChevronRight, Plus } from './icons';
+import { withPass } from '../lib/zipList';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -84,7 +85,7 @@ export default function PdfPreview({ url, compact = false }: { url: string; comp
     setDocument(null);
     setFailed(false);
     let active = true;
-    const loading = getDocument({ url });
+    const loading = getDocument({ url, withCredentials: withPass(url) === 'include' });
     void loading.promise.then((pdf) => {
       if (active) setDocument(pdf);
     }).catch(() => {

@@ -2,6 +2,9 @@
 // directory sits at the end of the file, so two Range requests are enough for any size.
 export interface ZipEntry { name: string; size: number; compressed: number; dir: boolean; modified?: Date; /** How it is packed, and where. */ method?: number; offset?: number }
 
+/** Reading from a share link takes along the cookie its password gave. */
+export const withPass = (url: string): RequestCredentials => (/\/s\/[0-9a-f]{32}\//i.test(url) ? 'include' : 'same-origin');
+
 const EOCD = 0x06054b50, ZIP64_LOCATOR = 0x07064b50, ZIP64_EOCD = 0x06064b50, CENTRAL = 0x02014b50;
 const MAX_DIRECTORY = 32 * 1024 * 1024;
 /** More would only fill the browser's memory: the preview is for looking around. */
@@ -11,7 +14,7 @@ const TOO_MANY = 'This archive lists too many files to show';
 const MAX_READ_PAST = 64 * 1024 * 1024;
 
 async function range(url: string, start: number, end: number, signal?: AbortSignal): Promise<DataView> {
-  const res = await fetch(url, { headers: { Range: `bytes=${start}-${end}` }, signal });
+  const res = await fetch(url, { credentials: withPass(url), headers: { Range: `bytes=${start}-${end}` }, signal });
   if (!res.ok) throw new Error(`Could not read the archive (${res.status})`);
   const want = end - start + 1;
   // A server that ignores Range sends the whole file: keep only what was asked for, and stop there.

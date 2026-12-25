@@ -2,7 +2,7 @@
 // Word documents, CSV, fonts, HEIC photos and unknown files that turn out to be text.
 // Heavy parsers (mammoth, read-excel-file, heic2any) load only when such a file is opened.
 import React, { useEffect, useMemo, useState } from 'react';
-import { listZip, type ZipEntry } from '../lib/zipList';
+import { listZip, withPass, type ZipEntry } from '../lib/zipList';
 import { Archive, ChevronDown, ChevronRight, Code, File as FileIcon, FileText, Film, FolderOpen, Image as ImageIcon, Music, Search } from './icons';
 import { formatSize } from './DropsList';
 import { ExtractIcon } from './ExtractDialog';
@@ -23,12 +23,12 @@ export function Note({ children }: { children: React.ReactNode }) {
 }
 
 /** Fetches the file (whole, or the first `limit` bytes) once per URL. */
-function useBytes(url: string, limit?: number) {
+export function useBytes(url: string, limit?: number) {
   const [state, setState] = useState<{ data?: ArrayBuffer; error?: string; truncated?: boolean }>({});
   useEffect(() => {
     const request = new AbortController();
     setState({});
-    fetch(url, { headers: limit ? { Range: `bytes=0-${limit - 1}` } : {}, signal: request.signal })
+    fetch(url, { credentials: withPass(url), headers: limit ? { Range: `bytes=0-${limit - 1}` } : {}, signal: request.signal })
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.arrayBuffer();
@@ -201,7 +201,7 @@ export function Table({ rows, label, note }: { rows: (string | number | boolean 
   );
 }
 
-const TEXT_LIMIT = 2 * 1024 * 1024;
+export const TEXT_LIMIT = 2 * 1024 * 1024;
 
 export function CsvView({ url, name }: { url: string; name: string }) {
   const { data, error, truncated } = useBytes(url, TEXT_LIMIT);
