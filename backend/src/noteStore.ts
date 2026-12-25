@@ -182,8 +182,8 @@ export async function removeNoteData(slug: string, force = false): Promise<boole
 /** Versions past their 30 days. One that Telegram won't delete is tried again for a day, then only its rows go. */
 export async function purgeVersions(now = Date.now()): Promise<void> {
   for (const v of await NoteVersion.find({ purge_at: { $lte: new Date(now) } }).sort({ purge_at: 1 }).limit(500).lean()) {
-    const current = (await File.findOne({ slug: v.slug }).select('note_rev').lean())?.note_rev;
-    const stale = current !== undefined && current <= v.rev; // its bytes are the note's own
+    const file = await File.findOne({ slug: v.slug }).select('note_rev').lean();
+    const stale = !!file && (file.note_rev ?? 0) <= v.rev; // its bytes are the note's own
     if (!stale && await removeVersion(v)) continue;
     if (!stale && now - new Date(v.purge_at).getTime() < DAY) continue;
     await FileChunk.deleteMany({ file_slug: versionKey(v.slug, v.rev) });

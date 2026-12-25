@@ -44,11 +44,16 @@ export function formatNote(title: string, body: string): string {
   const t = title.replace(/\s+/g, ' ').trim();
   return t ? `${t}\n${'='.repeat(Math.max(4, t.length))}\n\n${body}` : body;
 }
-export const wordCount = (body: string) => { const t = body.trim(); return t ? t.split(/\s+/).length : 0; };
-/** Markdown's own signs left out, for one line of text. */
+/** Signs on their own ("-", "[ ]", "#") are no words. */
+export function wordCount(body: string): number {
+  let n = 0;
+  for (const [w] of plainText(body).matchAll(/\S+/g)) if (/[\p{L}\p{N}]/u.test(w)) n++;
+  return n;
+}
+/** Markdown's own signs left out, for one line of text. Everything here is bounded: a note can be one very long line. */
 export const plainText = (md: string) => md
-  .replace(/^\s*(```|~~~).*$/gm, '').replace(/^\s*([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/gm, '').replace(/^\s*(#{1,6}|>)\s+/gm, '')
-  .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1').replace(/(\*\*|__|~~|`)/g, '').replace(/^\s*([-*_=]\s*){3,}$/gm, '');
+  .replace(/^[ \t]*(```|~~~).*$/gm, '').replace(/^[ \t]*([-*+]|\d{1,9}[.)])[ \t]+(\[[ xX]\][ \t]+)?/gm, '').replace(/^[ \t]*(#{1,6}|>)[ \t]+/gm, '')
+  .replace(/!?\[([^[\]\n]{0,300})\]\([^()\n]{0,1000}\)/g, '$1').replace(/(\*\*|__|~~|`)/g, '').replace(/^[ \t]*([-*_=][ \t]*){3,}$/gm, '');
 /** The start of a note, for its card. */
 export const SNIPPET = 360;
 export function snippetOf(body: string): string {
@@ -59,10 +64,14 @@ export function snippetOf(body: string): string {
 }
 /** The words around the first place `q` is found in `text` (one line), or null. */
 export function matchIn(text: string, q: string): string | null {
-  const line = plainText(text).replace(/\s+/g, ' ').trim();
-  const at = line.toLowerCase().indexOf(q.replace(/\s+/g, ' ').trim().toLowerCase());
-  if (at < 0 || !q.trim()) return null;
+  const find = q.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!find) return null;
+  const re = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+'), 'i');
+  const near = text.search(re);
+  if (near < 0) return null;
+  const line = plainText(text.slice(Math.max(0, near - 400), near + 800)).replace(/\s+/g, ' ').trim();
+  const at = Math.max(0, line.toLowerCase().indexOf(find));
   let from = Math.max(0, at - 40);
   if (from) { const sp = line.indexOf(' ', from); if (sp >= 0 && sp < at) from = sp + 1; }
-  return `${from ? '…' : ''}${line.slice(from, from + 160)}${line.length > from + 160 ? '…' : ''}`;
+  return `${from || near > 400 ? '…' : ''}${line.slice(from, from + 160)}${line.length > from + 160 ? '…' : ''}`;
 }
