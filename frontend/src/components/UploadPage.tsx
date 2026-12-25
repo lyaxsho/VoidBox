@@ -30,6 +30,7 @@ import { getTransfers, openTransfers, publishUploads, setUploadActions, takeSave
 import { uploadResumable, ResumableUnsupported, forgetResumable, discardResumable, markReceived, unfinishedUploads } from '../lib/resumableUpload';
 import { EXPIRY_PRESETS, EXPIRY_WORDS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import type { User } from '../hooks/useAuth';
+import { useMaxUpload } from '../hooks/useMaxUpload';
 import { useToast } from './Toast';
 import { fullDate } from '../lib/dates';
 import { getDupMode, setDupMode, knownSizes, hashFile, lookupDuplicate, copyDrop, type DupMatch, type DupMode } from '../lib/organize';
@@ -230,11 +231,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const [usualAccess, setUsualAccess] = useState<'restricted' | 'link'>(() => localStorage.getItem('vb-upload-access') === 'link' ? 'link' : 'restricted');
   const [uploadTags, setUploadTags] = useState<string[]>([]);
   const [namingFolder, setNamingFolder] = useState(false);
-  const [maxUploadBytes, setMaxUploadBytes] = useState(8 * 1024 ** 3);
-  useEffect(() => {
-    fetch(BASE_URL + '/limits').then((r) => (r.ok ? r.json() : null))
-      .then((l) => { if (l?.maxUploadBytes) setMaxUploadBytes(l.maxUploadBytes); }).catch(() => {});
-  }, []);
+  const maxUploadBytes = useMaxUpload();
   const [tagDraft, setTagDraft] = useState('');
   const taggedSlugs = useRef<Set<string>>(new Set());
   const [tagsOpen, setTagsOpen] = useState(false);
