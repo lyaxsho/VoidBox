@@ -25,6 +25,7 @@ import React, { lazy, Suspense, useState, useEffect, useRef, useCallback, useMem
 import { motion, AnimatePresence } from 'framer-motion';
 import DropsList, { fileKind } from './DropsList';
 import MiddleName from './MiddleName';
+import ArtPlaceholder from './ArtPlaceholder';
 import DropPeek from './DropPeek';
 import FolderPeek from './FolderPeek';
 import InlineFolderName from './InlineFolderName';
@@ -101,13 +102,17 @@ function relTime(d: string | Date | undefined): string {
 /** The grid plays its entrance once per visit to the app, not on every return to My Drops, and never while scrolling. */
 let dropsGridShown = false;
 
+/** How many folder cards My Drops had last time, so their place is kept while they load. */
+const FOLDER_CARDS = 'vb-folder-cards';
+const folderCardsBefore = () => { try { return Math.min(8, Math.max(0, parseInt(localStorage.getItem(FOLDER_CARDS) ?? '0', 10) || 0)); } catch { return 0; } };
+
 /** Tile artwork per kind, matching the V2-Drops board. Real thumbnails win when present. */
 /** Small images load their real bytes (shared with the preview page cache); big ones keep the artwork. */
 /** `enabled` = the tile has come near the screen: off-screen tiles never download their image. */
 export function useImageSrc(file: FileItem, kind: string, enabled = true): string | undefined {
   return useImageSrcState(file, kind, enabled).src;
 }
-/** Same, plus `pending` while the image bytes are still on their way (tiles show a shimmer). */
+/** Same, plus `pending` while the image bytes are still on their way. */
 function useImageSrcState(file: FileItem, kind: string, enabled = true): { src?: string; pending: boolean } {
   const fetches = !file.thumbnail && kind === 'image' && (file.size || 0) <= 8 * 1024 * 1024;
   const [state, setState] = useState<{ src?: string; pending: boolean }>({ src: file.thumbnail, pending: fetches });
@@ -135,7 +140,7 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind }> = ({ file, ki
     return () => observer.disconnect();
   }, [seen]);
   const { src: imgSrc, pending: imgPending } = useImageSrcState(file, kind, seen);
-  // Video posters and PDF/text thumbnails are made on demand: shimmer until that settles.
+  // Video posters and PDF/text thumbnails are made on demand: the placeholder shimmers until that settles.
   const [artSettled, setArtSettled] = useState(false);
   const [painted, setPainted] = useState<string>();
   const tileExtra = useViewMode()[0] === 'xl';
@@ -179,19 +184,20 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind }> = ({ file, ki
       className={`absolute inset-0 size-full object-cover ${kind === 'image' || kind === 'video' ? '' : 'object-top'}`} />;
     return (
       <>
-        {painted !== visibleImage && <span aria-hidden="true" className="vb-skel absolute inset-0 z-0" />}
+        {painted !== visibleImage && <ArtPlaceholder file={file} waiting />}
         <div className="vb-lean absolute inset-0 z-0">{thumbnail}</div>
-        {kind === 'video' && <PlayBadge />}
+        {kind === 'video' && painted === visibleImage && <PlayBadge />}
         {kind === 'video' && <><MediaBadges file={file} extra={tileExtra} /><DropWatchBar file={file} /></>}
-        {!(kind === 'video' && file.media?.w) && <span className="pointer-events-none absolute bottom-2 left-2 z-[3]">{paper}</span>}
+        {!(kind === 'video' && file.media?.w) && painted === visibleImage && <span className="pointer-events-none absolute bottom-2 left-2 z-[3]">{paper}</span>}
       </>
     );
   }
   const artPending = !visibleImage && (imgPending || ((kind === 'video' || !!docKind) && !artSettled));
+  // A kind of file that shows a picture keeps the picture's look when there is none; the others have their paper.
+  const pictured = !locked && (kind === 'image' || kind === 'video' || !!docKind || !!file.thumbnail);
   return (
     <div ref={posterAnchor} className="absolute inset-0 flex items-center justify-center gap-3 px-3">
-      {artPending && <span aria-hidden="true" className="vb-skel absolute inset-0" />}
-      {!artPending && paper}
+      {pictured ? <ArtPlaceholder file={file} waiting={artPending} /> : paper}
       {kind === 'video' && <><MediaBadges file={file} extra={tileExtra} /><DropWatchBar file={file} /></>}
       {kind === 'note' && <span className="min-w-0 max-w-[65%] line-clamp-2 text-left text-xs text-black/60 dark:text-white/60">
         {file.content || file.notes || 'Open to read this note.'}
@@ -917,6 +923,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     [filter, sharedFiles, activeFolder, files, findable, searchAll]);
   const childFolders = useMemo(() => (encryptedHere && vault.status !== 'open' ? [] : [...tree.children(activeFolder)]
     .sort((a, b) => starredOnTop ? Number(!!b.starred) - Number(!!a.starred) : 0)), [tree, activeFolder, starredOnTop, encryptedHere, vault.status]);
+  const topFolders = tree.loaded ? tree.children(null).length : null;
+  useEffect(() => { if (topFolders !== null) try { localStorage.setItem(FOLDER_CARDS, String(topFolders)); } catch { /* blocked */ } }, [topFolders]);
+  const foldersComing = !tree.loaded && !tree.error && !activeFolder ? folderCardsBefore() : 0;
   const liveFiles = useMemo(() => files.filter(isLive),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [files, minute]);
@@ -1412,7 +1421,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
         )}
         <div className="flex gap-5 items-start">
         <div className="flex-1 min-w-0">
-        {((!searchAll && filter === 'all' && childFolders.length > 0) || draftFolder) && (
+        {((!searchAll && filter === 'all' && (childFolders.length > 0 || foldersComing > 0)) || draftFolder) && (
           <section aria-labelledby="my-drops-folders" className="mb-6">
             <div className="mb-3 flex items-center justify-between gap-3">
               <h2 id="my-drops-folders" className="font-serif text-2xl">Folders</h2>
@@ -1428,6 +1437,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                   {draftEncrypted && <p className="max-w-[150px] text-[12px] leading-[1.4] text-black/55 dark:text-white/55">Opens with the same passphrase as all your encrypted folders.</p>}
                 </div>
               )}
+              {Array.from({ length: foldersComing }, (_, i) => <div key={i} aria-hidden="true" className="vb-skel min-h-[120px] rounded-2xl sm:min-h-[174px]" />)}
               {childFolders.map(node => {
                 const id = node.id;
                 const name = node.name;

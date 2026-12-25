@@ -1,4 +1,4 @@
-import { BASE_URL } from './api';
+import { BASE_URL, thumbUrl } from './api';
 import type { FileItem } from '../types';
 import type { FolderIcon } from './folders';
 
@@ -26,7 +26,11 @@ export interface TrashedFolder extends InTrash {
 export interface TrashList { files: TrashedFile[]; folders: TrashedFolder[] }
 export interface TrashPick { slugs: string[]; operations: string[] }
 
-export const getTrash = () => trashRequest<TrashList>('?lite=1');
+/** Cards show the stored picture, like in My Drops. An encrypted file has none here. */
+export const getTrash = async (): Promise<TrashList> => {
+  const list = await trashRequest<{ files: (TrashedFile & { has_thumbnail?: boolean })[]; folders: TrashedFolder[] }>('?lite=1');
+  return { ...list, files: list.files.map((f) => (f.has_thumbnail && !f.thumbnail ? { ...f, thumbnail: thumbUrl(f.slug || f.id) } : f)) };
+};
 export const restoreTrash = (pick: Partial<TrashPick>) => trashRequest<{ restored: number; folders: { id: string; name: string }[] }>('/restore', pick);
 export const purgeTrash = (pick: TrashPick | { all: true }) => trashRequest<{ deleted: number }>('/purge', pick);
 

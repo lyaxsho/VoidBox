@@ -6,6 +6,7 @@ import { refreshFolders } from '../lib/folders';
 import { editLink, fileUrl, linkUrl, listLinksPage, revokeLink, revokeLinks, type DefaultLink, type NewLinkInput, type ShareLink } from '../lib/api';
 import { LinkForm, LinkRow, OpenLink, copyText, shortWhen } from './ShareLinks';
 import { useRenderBatches } from './VaultSurfaces';
+import { LinksSkeleton } from './Skeletons';
 import { ENC_MIME, LOCKED_NAME } from '../lib/vault';
 import { openSetShare, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
 import { useToast } from './Toast';
@@ -150,7 +151,7 @@ export default function LinksPage() {
         )}
         <div className="vbl-card vbl-page mt-5">
           {error ? <p className="text-[14px]">{error} <button type="button" className="vbm-text" onClick={() => void load()}>Retry</button></p>
-            : !links ? <p role="status" className="vbm-sub">Loading links…</p>
+            : !links ? <LinksSkeleton />
             : !shown.length && !shownDefaults.length ? (
               <div className="py-10 text-center">
                 <p className="font-serif text-[26px]">{total ? 'Nothing here.' : 'No links yet.'}</p>

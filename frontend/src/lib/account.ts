@@ -32,7 +32,7 @@ export function setAccount(id: string | null) {
 }
 
 /** Kept in the browser by code that may not even be loaded now. Preferences of the device itself stay (theme, volume, view). */
-const LOCAL = ['vb-upload-access', 'vb-dup-mode', 'vb-upload-in-order'];
+const LOCAL = ['vb-upload-access', 'vb-dup-mode', 'vb-upload-in-order', 'vb-folder-cards'];
 const TAB = ['vb-tile-aspects', 'voidbox-trash-undo', 'vb-upload-folder-id', 'vb-upload-expiry', 'vb-upload-expiry-date', 'vb-downloads'];
 const TAB_PREFIXES = ['vb-thumb:', 'vb-link-grant:'];
 export const linksKey = (id: string) => `vb-links-${id}`;

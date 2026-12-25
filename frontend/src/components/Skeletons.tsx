@@ -59,6 +59,23 @@ export function DropsSkeleton({ view }: { view: ViewMode }) {
   );
 }
 
+/** The Links page while its list loads: rows with a tick, an icon and three lines. */
+export function LinksSkeleton() {
+  return (
+    <div role="status" aria-label="Loading links">
+      <ul aria-hidden="true" className="vbl-list !mt-0">
+        {Array.from({ length: 6 }, (_, i) => (
+          <li key={i} className="vbl-row vbl-link">
+            <span className="vbl-tick !cursor-default" /><span className="vbl-ic vb-skel" />
+            <span className="vbm-row-t gap-[9px] py-[3px]"><span className={`${line} h-3 ${NAME[(i + 1) % NAME.length]} max-w-[420px]`} /><span className={`${line} h-2.5 ${NAME[i % NAME.length]} max-w-[560px]`} /><span className={`${line} h-5 w-[150px]`} /></span>
+          </li>
+        ))}
+      </ul>
+      <span className="sr-only">Loading links…</span>
+    </div>
+  );
+}
+
 /** Media while the first page loads: header line, month heading, square tiles (or rows in List/Details). */
 export function MediaSkeleton({ view, cols }: { view: ViewMode; cols: string }) {
   if (view === 'list' || view === 'details') {

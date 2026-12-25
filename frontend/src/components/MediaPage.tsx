@@ -10,7 +10,8 @@ import { MediaSkeleton } from './Skeletons';
 import { formatSize, relativeTime } from './DropsList';
 import { WatchMeter, qualityLabel } from './MediaBits';
 import { fmtTime } from '../lib/playback';
-import { Image as ImageIcon, Play } from './icons';
+import ArtPlaceholder from './ArtPlaceholder';
+import { Image as ImageIcon } from './icons';
 import { byMonth, isPhoto, isVideo as isVideoFile, mediaFiles, type MediaKind as Kind } from '../lib/mediaList';
 import { useListPlace } from '../lib/listPlace';
 import { useStableActions } from '../lib/useStableActions';
@@ -40,10 +41,12 @@ const Tile = memo(function Tile({ f, onOpen, extra, still }: { f: FileItem; onOp
   const Root = (still ? 'span' : 'button') as 'button';
   const isVideo = isVideoFile(f), slug = f.slug || f.id, stored = f.thumbnail;
   const [src, setSrc] = useState<string | undefined>(stored);
-  // Shimmer until the poster/image is known (or known to be missing) and until it has painted.
+  // The placeholder shimmers until the picture is known to be missing or has painted.
   const willFetch = !stored && (isVideo || (f.size || 0) <= 8 * 1024 * 1024);
   const [settled, setSettled] = useState(!willFetch);
   const [painted, setPainted] = useState<string>();
+  const [failed, setFailed] = useState<string>();
+  const shown = src === failed ? undefined : src;
   useEffect(() => {
     if (stored || !ref.current) return;
     let live = true;
@@ -59,9 +62,8 @@ const Tile = memo(function Tile({ f, onOpen, extra, still }: { f: FileItem; onOp
   return (
     <Root ref={ref as React.RefObject<HTMLButtonElement>} {...(still ? { 'aria-hidden': true } : { type: 'button' as const, onClick: () => onOpen?.(f), 'aria-label': f.name, title: f.name })}
       className="vb-media-tile group relative block aspect-square overflow-hidden rounded-[10px] bg-black/[0.05] dark:bg-white/[0.05] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black dark:focus-visible:outline-white">
-      {((src && painted !== src) || (!src && !settled)) && <span aria-hidden="true" className="vb-skel absolute inset-0" />}
-      {src ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onLoad={() => setPainted(src)} onError={() => setPainted(src)} className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
-        : !settled ? null : <span className="absolute inset-0 grid place-items-center text-black/30 dark:text-white/30">{isVideo ? <Play size={22} /> : <ImageIcon size={22} />}</span>}
+      {(!shown || painted !== shown) && <ArtPlaceholder file={f} waiting={!!shown || (!src && !settled)} size={still ? 15 : 24} />}
+      {shown && <img src={shown} alt="" loading="lazy" decoding="async" draggable={false} onLoad={() => setPainted(shown)} onError={() => setFailed(shown)} className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />}
       {!still && isVideo && <><MediaBadges file={f} extra={extra} /><DropWatchBar file={f} /></>}
     </Root>
   );
