@@ -29,6 +29,7 @@ import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
 import { LOCAL_DEV } from './mode.js';
 import { hasOwnLimit, heavyLimiter, libraryLimiter } from './rateRules.js';
+import { health } from './health.js';
 import { uploadBody } from './uploadBody.js';
 import { allowedOrigins } from './origins.js';
 import remoteUploadRouter from './remoteUpload.js';
@@ -72,6 +73,9 @@ app.use((req, res, next) => {
   });
   next();
 });
+
+// Before the limits: a checker must get its answer also when somebody uses them up.
+app.get('/api/health', health);
 
 // Rate limiting middleware — relaxed in development
 app.use(rateLimit({

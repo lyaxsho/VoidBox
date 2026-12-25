@@ -291,7 +291,7 @@ function runPipeline(rows, pipeline) {
   return rows;
 }
 
-mongoose.connection.db = { collection: (name) => new Collection(name) };
+mongoose.connection.db = { collection: (name) => new Collection(name), command: async () => ({ ok: 1 }) };
 mongoose.connection.readyState = 1;
 
 export function resetDb() { store.clear(); calls.length = 0; }
