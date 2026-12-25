@@ -1,4 +1,6 @@
 /** Checks a file name typed by the user (Rename), before the server cleans it. */
+import { titleOf } from './noteText.ts';
+
 export const MAX_FILE_NAME = 200; // the server cuts longer names
 
 /** One line, single spaces: what the server stores. */
@@ -36,3 +38,5 @@ export function nameParts(name: string): [start: string, end: string] {
   const base = letters(type ? name.slice(0, -type.length) : name);
   return base.length < 10 ? [name, ''] : [base.slice(0, -6).join(''), base.slice(-6).join('') + type];
 }
+/** What a file is called on screen: a note goes by its title. */
+export const shownName = (f: { type?: string; name?: string; note?: { title?: string } }) => (f.type === 'note' ? titleOf(f) : f.name || '');

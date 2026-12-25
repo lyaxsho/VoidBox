@@ -3,7 +3,7 @@
  * in: signing out leaves it for that account to come back to, and nobody else gets to see it. A signed-out
  * visitor's note lasts as long as the tab.
  */
-import { savedUser } from './account';
+import { savedUser } from './account.ts';
 
 const OLD_KEY = 'vb-note-draft';
 const keyFor = (userId: string) => `vb-note-draft:${userId}`;

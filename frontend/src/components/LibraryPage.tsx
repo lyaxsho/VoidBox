@@ -26,6 +26,7 @@ import React, { lazy, Suspense, useState, useEffect, useRef, useCallback, useMem
 import { motion, AnimatePresence } from 'framer-motion';
 import DropsList, { fileKind, formatSize } from './DropsList';
 import FileRows from './FileRows';
+import NoteSnippet from './NoteSnippet';
 import MiddleName from './MiddleName';
 import ArtPlaceholder from './ArtPlaceholder';
 import SortMenu from './SortMenu';
@@ -54,7 +55,10 @@ import SharedEmailGate, { NothingShared } from './SharedEmailGate';
 import { keepThumb } from '../lib/keepThumb';
 import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
-import { ago } from '../lib/dates';
+import { ago, noteDay } from '../lib/dates';
+import { shownName } from '../lib/fileName';
+import { useNote, useNoteHits } from '../lib/noteCards';
+import { nameForTitle } from '../lib/noteText';
 
 export function formatBytes(n: number): string {
   if (!n || n <= 0) return '0 B';
@@ -125,7 +129,7 @@ function useImageSrcState(file: FileItem, kind: string, enabled = true): { src?:
   return state;
 }
 
-export const TileArt: React.FC<{ file: FileItem; kind: TileKind; /** Room for more details on a video. */ extra?: boolean }> = ({ file, kind, extra }) => {
+export const TileArt: React.FC<{ file: FileItem; kind: TileKind; /** Room for more details on a video. */ extra?: boolean; /** In Trash a note's text isn't read. */ trashed?: boolean; find?: string; match?: string }> = ({ file, kind, extra, trashed, find, match }) => {
   const posterAnchor = useRef<HTMLDivElement>(null);
   // One visibility check per tile: image bytes, video posters and PDF/text thumbnails are fetched only
   // once the tile is within 200px of the screen (stored /thumb images are <img loading="lazy">).
@@ -136,6 +140,7 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind; /** Room for mo
     observer.observe(posterAnchor.current);
     return () => observer.disconnect();
   }, [seen]);
+  const note = useNote(file, seen && !trashed);
   const { src: imgSrc, pending: imgPending } = useImageSrcState(file, kind, seen);
   // Video posters and PDF/text thumbnails are made on demand: the placeholder shimmers until that settles.
   const [artSettled, setArtSettled] = useState(false);
@@ -188,6 +193,7 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind; /** Room for mo
       </>
     );
   }
+  if (note && (note.snippet || match)) return <NoteSnippet snippet={note.snippet} find={find} match={match} />;
   const artPending = !visibleImage && (imgPending || ((kind === 'video' || !!docKind) && !artSettled));
   // A kind of file that shows a picture keeps the picture's look when there is none; the others have their paper.
   const pictured = !locked && (kind === 'image' || kind === 'video' || !!docKind || !!file.thumbnail);
@@ -196,7 +202,7 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind; /** Room for mo
       {pictured ? <ArtPlaceholder file={file} waiting={artPending} /> : paper}
       {kind === 'video' && <><MediaBadges file={file} extra={extra} /><DropWatchBar file={file} /></>}
       {kind === 'note' && <span className="min-w-0 max-w-[65%] line-clamp-2 text-left text-xs text-black/60 dark:text-white/60">
-        {file.content || file.notes || 'Open to read this note.'}
+        {note ? 'Empty note' : note === null && 'Its text can’t be shown right now.'}
       </span>}
     </div>
   );
@@ -272,22 +278,25 @@ interface DropTileProps {
   canUpdate: boolean;
   /** Changes once a minute so "5 min ago" and expiry badges stay current. */
   minute: number;
+  /** What is searched for, and the words around it when this note's text holds it. */
+  find?: string;
+  match?: string;
   actions: TileActions;
 }
 
 /** One grid tile. Memoized: starring, selecting or opening a menu re-renders only the tiles involved. */
-const DropTile = memo(function DropTile({ file, isSelected, isPeek, menuAnchor, lift, view, canUpdate, actions }: DropTileProps) {
+const DropTile = memo(function DropTile({ file, isSelected, isPeek, menuAnchor, lift, view, canUpdate, find, match, actions }: DropTileProps) {
   const slug = file.slug || file.id;
   const expiry = getExpiryInfo(file.expiry_at);
   const kind = tileKind(file);
-  const when = ago(file.created_at || file.uploadedAt), name = file.name || (file.type === 'note' ? 'Untitled note' : '');
+  const when = ago(file.created_at || file.uploadedAt), name = shownName({ ...file, note: useNote(file, false) ?? undefined });
   const menuOpen = !!menuAnchor;
   const canStar = canUpdate && !file.shared_with_me;
   /** Small icons: the star waits in the ⋯ menu, as on a phone, so the size and date fit. */
   const compact = view === 'sm' || view === 'md';
   return (
     <div
-      data-drop-slug={slug} data-drop-name={file.name}
+      data-drop-slug={slug} data-drop-name={name}
       className={`vb-card group relative ${file.shared_with_me ? '' : 'vb-pick'} rounded-[20px] flex flex-col cursor-pointer ${menuOpen ? 'z-40' : ''} border bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] transition-[border-color,box-shadow,transform] duration-200 ${lift && !menuOpen ? 'hover:-translate-y-0.5 active:scale-[0.99]' : ''} ${isSelected ? 'vb-picked' : isPeek
         ? 'border-[#cfc9ff]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_0_0_1px_rgba(207,201,255,0.3),0_0_40px_-10px_rgba(207,201,255,0.45)]'
         : menuOpen ? 'border-[#a89de9]' : 'border-black/[0.08] dark:border-white/[0.09] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] hover:border-black/20 dark:hover:border-white/20'}`}
@@ -300,7 +309,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, menuAnchor, 
     >
       <div data-art="" className="relative aspect-[4/3] flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]">
         <CardPixels />
-        <TileArt file={file} kind={kind} extra={view === 'xl'} />
+        <TileArt file={file} kind={kind} extra={view === 'xl'} find={find} match={match} />
         {file.tg_missing ? (
           <span title="Its message was deleted in Telegram, so the file can't be opened" className="vb-corner absolute z-[3] flex items-center gap-1 text-[11.5px] px-2 py-0.5 rounded-full bg-black/70 text-white border border-white/15"><AlertTriangle size={11} />Deleted in Telegram</span>
         ) : expiry && (
@@ -320,7 +329,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, menuAnchor, 
             : file.access === 'links' ? <LinkIcon size={12} className="inline -mt-0.5 mr-1" aria-label="Only links you made" />
             : (file.shared_count || file.shared_with_me) ? <Users size={12} className="inline -mt-0.5 mr-1" aria-label="Shared with people" /> : null}
           {file.shared_with_me ? `${file.owner_name || 'Shared'} · ` : ''}
-          {file.type === 'note' ? (file.size ? `Note · ${formatSize(file.size)}` : 'Note') : `${formatSize(file.size)} · ${when}`}
+          {file.type === 'note' ? `Note · ${noteDay(file)}` : `${formatSize(file.size)} · ${when}`}
         </span>
         {canStar && <button type="button" aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred}
           className={`vb-hit-y ${compact ? 'hidden' : 'grid max-sm:hidden'} h-[42px] w-[34px] shrink-0 place-items-center rounded-[10px] text-black/60 hover:bg-[#6f64d6]/[0.13] hover:text-black dark:text-white/60 dark:hover:bg-[#cfc9ff]/[0.14] dark:hover:text-white`}
@@ -328,7 +337,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, menuAnchor, 
           <Star size={16} className={file.starred ? 'fill-current text-[#a198d5] dark:text-[#e2deff]' : ''} />
         </button>}
         <div className="relative flex-none" data-tile-menu>
-          <button type="button" aria-label={`More actions for ${file.name}`} aria-haspopup="menu" aria-expanded={menuOpen}
+          <button type="button" aria-label={`More actions for ${name}`} aria-haspopup="menu" aria-expanded={menuOpen}
             onClick={(e) => { e.stopPropagation(); actions.toggleMenu(slug, e.currentTarget); }}
             onDoubleClick={(e) => e.stopPropagation()}
             className="vb-hit-y grid h-[42px] w-10 place-items-center rounded-[10px] text-black/60 hover:bg-[#6f64d6]/[0.13] hover:text-black dark:text-white/60 dark:hover:bg-[#cfc9ff]/[0.14] dark:hover:text-white sm:w-[34px]"><MoreHorizontal size={17} /></button>
@@ -573,13 +582,13 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     if (!user?.id || !slugs.length) return false;
     try {
       const data = await trashDrops(slugs);
+      const first = files.find(f => (f.slug || f.id) === data.moved[0]);
       if (animate && !reducedMotion) {
-        const first = files.find(f => (f.slug || f.id) === data.moved[0]);
-        setDiscard({ id: data.operation, name: data.moved.length > 1 ? `${data.moved.length} files` : first?.name || 'File' });
+        setDiscard({ id: data.operation, name: data.moved.length > 1 ? `${data.moved.length} files` : (first && shownName(first)) || 'File' });
       }
       setSelectedSlugs(previous => new Set([...previous].filter(slug => !data.moved.includes(slug))));
       setUndo({ operation: data.operation, count: data.moved.length, expiresAt: Date.now() + UNDO_MS,
-        detail: data.moved.length === 1 ? files.find(f => (f.slug || f.id) === data.moved[0])?.name : undefined });
+        detail: data.moved.length === 1 && first ? shownName(first) : undefined });
       void fetchUserFiles(user.id);
       if (data.error) toast.error(`${slugs.length - data.moved.length} files could not be moved to Trash. Try again.`);
       return data;
@@ -651,7 +660,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     const n = slugs.length + folderIds.length;
     let title = `Move ${n} items`;
     let subtitle = currentId !== undefined ? `From ${folderName(currentId)}` : undefined;
-    if (n === 1 && drops[0]) { title = `Move “${drops[0].name}”`; subtitle = `Currently in ${folderName(drops[0].folder_id ?? null)}`; }
+    if (n === 1 && drops[0]) { title = `Move “${shownName(drops[0])}”`; subtitle = `Currently in ${folderName(drops[0].folder_id ?? null)}`; }
     else if (n === 1 && folderIds[0]) {
       const node = tree.byId.get(folderIds[0]);
       const t = subtreeTotals(tree.folders, folderIds[0]);
@@ -682,8 +691,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   /** "+ New → Upload folder": the Upload page opens the folder picker for this folder. */
   const uploadFolderHere = () => { window.dispatchEvent(new CustomEvent('vb-upload-folder', { detail: { folderId: activeFolder } })); };
   const renameFile = async (file: FileItem, name: string) => {
-    if (!onUpdateFile || name === file.name) return;
-    await onUpdateFile(file.slug || file.id, { name });
+    const old = shownName(file);
+    if (!onUpdateFile || name === old) return;
+    await onUpdateFile(file.slug || file.id, { name: file.type === 'note' ? nameForTitle(name) : name });
     toast.success('Renamed');
   };
   const starSelected = () => {
@@ -813,9 +823,10 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const expiringSoon = useMemo(() => scoped.filter((f) => f.expiry_at && new Date(f.expiry_at).getTime() - Date.now() < WEEK && new Date(f.expiry_at).getTime() > Date.now()).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [scoped, minute]);
+  const noteHits = useNoteHits(findable, search);
   const filteredFiles = useMemo(() => {
     const getSortValue = (f: FileItem, key: SortKey): string | number => {
-      if (key === 'name') return (f.name || '').toLowerCase();
+      if (key === 'name') return shownName(f).toLowerCase();
       if (key === 'size') return f.size || 0;
       if (key === 'type') {
         if (f.type === 'note') return 'note';
@@ -833,7 +844,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       if (filter === 'expiring' && !(file.expiry_at && new Date(file.expiry_at).getTime() - Date.now() < WEEK)) return false;
       if (smart && !smartMatch(smart, file, dupes)) return false;
       if (tagFilter && !(file.tags ?? []).some((t) => t.toLowerCase() === tagFilter.toLowerCase())) return false;
-      if (search && ![file.name, file.folder_id ? tree.byId.get(file.folder_id)?.name : '', ...(file.tags ?? [])].some((value) => value?.toLowerCase().includes(search))) return false;
+      if (search && !noteHits.found.has(slugOf(file)) && ![file.name, shownName(file), file.folder_id ? tree.byId.get(file.folder_id)?.name : '', ...(file.tags ?? [])].some((value) => value?.toLowerCase().includes(search))) return false;
       if (file.expiry_at && new Date(file.expiry_at).getTime() <= Date.now()) return false;
       return true;
     })
@@ -849,7 +860,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       return sortDir === 'asc' ? cmp : -cmp;
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scoped, filter, search, sortKey, sortDir, minute, tree, starredOnTop, smart, tagFilter, dupes]);
+  }, [scoped, filter, search, noteHits, sortKey, sortDir, minute, tree, starredOnTop, smart, tagFilter, dupes]);
   const clearViews = () => { setSmart(null); setTagFilter(null); setSavedId(null); };
   const clearSaved = () => { setSearchInput(''); setFilter('all'); clearViews(); };
   const pickView = (p: ViewsPick) => {
@@ -1038,7 +1049,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     const slug = file.slug || file.id;
     return <DropTile key={slug} file={file} isSelected={selectedSlugs.has(slug)} isPeek={peekSlug === slug}
       menuAnchor={actionMenu?.key === slug ? actionMenu.anchor : null} lift={!reducedMotion}
-      view={view} canUpdate={!!onUpdateFile} minute={minute} actions={tileActions} />;
+      view={view} canUpdate={!!onUpdateFile} minute={minute} find={file.type === 'note' ? search : undefined} match={noteHits.found.get(slug)} actions={tileActions} />;
   };
 
   // Quick Look: centered dialog over a blurred page; the grid never changes shape.
@@ -1062,7 +1073,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       {peek && (
         <motion.div
           key="quick-look"
-          role="dialog" aria-modal="true" aria-label={`Quick Look: ${peek.name}`}
+          role="dialog" aria-modal="true" aria-label={`Quick Look: ${shownName(peek)}`}
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
           className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/45 backdrop-blur-[10px]"
@@ -1091,7 +1102,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       className="min-h-screen px-5 md:px-12 pt-6 md:pt-9 bg-white dark:bg-black"
     >
       {renamingFile && createPortal(
-        <NewFolderDialog open initialName={renamingFile.name} title="Rename" submitLabel="Rename" selectBaseName
+        <NewFolderDialog open initialName={shownName(renamingFile)} title="Rename" submitLabel="Rename" selectBaseName
           onClose={() => setRenamingFile(null)} onCreate={name => renameFile(renamingFile, name)} />, document.body)}
       {lookFolder && tree.byId.get(lookFolder) && <FolderLookDialog folder={tree.byId.get(lookFolder)!} onClose={() => setLookFolder(null)} />}
       {createPortal(<MoveDialog open={!!moving} {...moveDialogText()} onClose={() => setMoving(null)}
@@ -1281,7 +1292,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                     <div aria-hidden="true" {...{ inert: '' }} className={`vb-folder-art pointer-events-none absolute z-[3] flex items-center justify-center overflow-visible ${isPhone ? 'left-3 top-3 h-14 w-20' : 'inset-y-0 left-5 w-36'}`}>
                       <Folder size={isPhone ? 0.26 : 0.45} badge={node.icon && <FolderBadge icon={node.icon} size={isPhone ? 13 : 22} />} variant="matte" color={folderHex(node.color)} paperColor="#ece6f5" tilt={0} intro={false}
                         draggable={false} zoomOnClick={false} open={(overOk || (previewFolder === id && contents.length > 0)) && !reducedMotion}
-                        items={contents.slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))} />
+                        items={contents.slice(0, 3).map(file => ({ title: shownName(file), image: file.thumbnail }))} />
                     </div>
                     {renamingFolder === id ? (
                       <div className="vb-folder-face flex min-h-[120px] sm:min-h-[174px] w-full flex-col justify-center gap-1 rounded-2xl border border-[#cfc9ff]/50 bg-black/[0.025] pl-3 pr-3 pt-[76px] sm:pl-40 sm:pr-4 sm:pt-8 dark:bg-white/[0.025]">
@@ -1376,9 +1387,9 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               <div className="w-20 h-20 bg-neutral-100 dark:bg-neutral-900 rounded-2xl flex items-center justify-center mx-auto mb-6">
                 <Search className="text-neutral-400 dark:text-neutral-600" size={32} />
               </div>
-              <h3 className="text-xl text-neutral-900 dark:text-white mb-2">No matches.</h3>
+              <h3 className="text-xl text-neutral-900 dark:text-white mb-2">{search && noteHits.busy ? 'Searching…' : 'No matches.'}</h3>
               <p className="text-neutral-600 dark:text-neutral-400 mb-8">
-                {search ? `No files match "${search}".` : 'Try a different filter.'}
+                {!search ? 'Try a different filter.' : noteHits.busy ? 'Looking inside your notes…' : `No files match "${search}".${noteHits.failed ? ' Couldn’t look inside your notes: only names were searched.' : ''}`}
               </p>
               {search && (
                 <motion.button
@@ -1476,11 +1487,11 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
             </motion.div>
           ) : (
             view === 'list' ? (
-              <FileRows files={shownFiles} selected={selectedSlugs} menu={actionMenu} note={rowNote} canUpdate={!!onUpdateFile} minute={minute} actions={tileActions} />
+              <FileRows files={shownFiles} selected={selectedSlugs} menu={actionMenu} note={rowNote} find={search} matches={noteHits.found} canUpdate={!!onUpdateFile} minute={minute} actions={tileActions} />
             ) : view === 'details' ? (
             <motion.div key="list" className="flex items-start gap-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }}>
               <div className="min-w-0 flex-1"><DropsList
-                files={shownFiles}
+                files={shownFiles} find={search} matches={noteHits.found}
                 selectMode={selectMode}
                 selected={selectedSlugs}
                 onToggleSelect={toggleSelected}

@@ -16,6 +16,8 @@ import { dropSize, fileKind, formatSize, relativeTime } from './DropsList';
 import { TiltCard } from './physics/TiltCard';
 import DashboardSearch from './DashboardSearch';
 import { useFolders, folderHex } from '../lib/folders';
+import { noteDay } from '../lib/dates';
+import { shownName } from '../lib/fileName';
 import { useFolderStars } from '../hooks/useFolderStars';
 import { countLabel, isLive, isLocked, subtreeTotals } from '../lib/folderCopy';
 
@@ -232,7 +234,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                   color="#e2e2e2" trailColor="#8c8c8c" radius={22} borderColor="var(--vb-pinned-edge)"
                   backgroundColor="transparent" glow={0.25} sparkle={false} />}
                 <span className="absolute z-10 right-6 top-5 pointer-events-none" aria-hidden="true" {...{ inert: '' }}>
-                  <Folder size={0.3} badge={f.icon && <FolderBadge icon={f.icon} size={14} />} variant="matte" items={isLocked(f) ? [] : live.filter(file => file.folder_id === f.id).slice(0, 3).map(file => ({ title: file.name, image: file.thumbnail }))}
+                  <Folder size={0.3} badge={f.icon && <FolderBadge icon={f.icon} size={14} />} variant="matte" items={isLocked(f) ? [] : live.filter(file => file.folder_id === f.id).slice(0, 3).map(file => ({ title: shownName(file), image: file.thumbnail }))}
                     open={hoverFolder === f.id && !reduce} tilt={0} intro={false} draggable={false} zoomOnClick={false} color={f.color && f.color !== 'default' ? folderHex(f.color) : '#aca4bd'} />
                 </span>
               <button type="button" onClick={() => onOpenFolder(f.id)} className={`${panel} group relative overflow-hidden h-full w-full p-5 flex flex-col justify-end gap-1 text-left`}>
@@ -267,8 +269,8 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                         : <Icon size={26} className="text-black/55 dark:text-white/60" />}
                     </span>
                     <span className="relative flex flex-col gap-0.5 px-4 py-3 min-w-0">
-                      <strong className="font-medium text-[14.5px] truncate">{f.name}</strong>
-                      <span className="text-[12.5px] text-black/55 dark:text-white/55 truncate">{dropSize(f)} · {relativeTime(f.created_at || f.uploadedAt)}</span>
+                      <strong className="font-medium text-[14.5px] truncate">{shownName(f)}</strong>
+                      <span className="text-[12.5px] text-black/55 dark:text-white/55 truncate">{f.type === 'note' ? `Note · ${noteDay(f)}` : `${dropSize(f)} · ${relativeTime(f.created_at || f.uploadedAt)}`}</span>
                     </span>
                   </button>
                   </TiltCard>

@@ -37,3 +37,5 @@ export function agoDay(d: When): string {
   const n = daysAgo(d);
   return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n < 30 ? `${n} days ago` : new Date(d).getFullYear() === new Date().getFullYear() ? shortDate(d) : fullDate(d);
 }
+/** When a note was last written: "Edited today", or the day it was made. */
+export const noteDay = (f: { edited_at?: string | null; created_at?: string | Date; uploadedAt?: string | Date }) => (f.edited_at ? `Edited ${agoDay(f.edited_at)}` : agoDay(f.created_at || f.uploadedAt || Date.now()));
