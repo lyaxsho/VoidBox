@@ -1206,7 +1206,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
         ) : (
         <div className="flex flex-col gap-6">
           <div className="grid items-start gap-6 lg:gap-8 grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_380px]">
-            <section ref={viewerRef} aria-label="File viewer" className="scroll-mt-6 rounded-[26px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] min-w-0 overflow-hidden">
+            <section ref={viewerRef} aria-label="File viewer" className="scroll-mt-24 lg:scroll-mt-6 rounded-[26px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] min-w-0 overflow-hidden">
               <div className={`vv-view p-2.5 sm:p-5${note ? '' : ' min-h-[240px] sm:min-h-[520px] flex flex-col justify-center'}`}>
                 {preview ?? <div className="flex flex-col items-center gap-3 py-12 text-black/55 dark:text-white/55"><FileIcon size={34} /><p>Preview unavailable for this file.</p></div>}
               </div>

@@ -72,7 +72,7 @@ mark.vv-hit.now { background: var(--vv-now); color: #141002 }
 .vv-addtag { display: inline-flex; align-items: center; gap: 7px; height: 45px; padding: 0 16px 0 13px; border-radius: 99px; border: 1px dashed var(--vv-mut); font-size: 14px; font-weight: 500 }
 .vv-addtag:hover { background: var(--vv-bg) }
 .vv-tagin { height: 45px; width: 190px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--vv-lav); background: none; outline: 0; font-size: 14.5px; color: inherit }
-.vv-sug { position: absolute; top: 53px; z-index: 20; width: 230px; padding: 6px; border-radius: 16px; border: 1px solid var(--vv-line); background: var(--vv-paper); box-shadow: 0 18px 44px -16px rgba(0,0,0,.5) }
+.vv-sug { position: absolute; top: 53px; left: 0; z-index: 20; width: 230px; padding: 6px; border-radius: 16px; border: 1px solid var(--vv-line); background: var(--vv-paper); box-shadow: 0 18px 44px -16px rgba(0,0,0,.5) }
 .vv-sug small { display: block; padding: 6px 11px 4px; font-size: 12.5px; color: var(--vv-mut) }
 .vv-sug button { display: flex; width: 100%; height: 45px; align-items: center; padding: 0 11px; border-radius: 11px; font-size: 14px }
 .vv-sug button i { margin-left: auto; font-style: normal; color: var(--vv-mut); font-size: 13px }
@@ -144,7 +144,7 @@ button.f:hover { background: var(--vv-bg) }
   .vv-code .f { width: 22px }
   .vv-say > .acts { flex: 1 1 100% }
   .vv-say .acts .vv-btn { flex: 1 1 auto }
-  .vv-sug { max-width: 90vw }
+  .vv-sug { width: 100% }
   .vv-ver .v { padding-left: 14px }
 }
 @media (prefers-reduced-motion: reduce) { .vv-code .f svg, .vv-tab th svg { transition: none } }
