@@ -28,7 +28,7 @@ interface Props {
   firstName?: string;
   userId: string;
   onPageChange: (page: PageType) => void;
-  onOpenFile: (f: FileItem) => void;
+  onOpenFile: (f: FileItem, list?: FileItem[]) => void;
   /** Folder id. */
   onOpenFolder: (id: string) => void;
   onNewFolder: () => void;
@@ -260,7 +260,7 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
                 const { Icon } = fileKind(f);
                 return (
                   <TiltCard key={f.slug || f.id} bare maxTilt={6} className="h-[176px]">
-                  <button type="button" onClick={() => onOpenFile(f)} className={`${panel} relative overflow-hidden h-full w-full flex flex-col text-left`}>
+                  <button type="button" onClick={() => onOpenFile(f, stats.recent)} className={`${panel} relative overflow-hidden h-full w-full flex flex-col text-left`}>
                     <CardLighting radius={22} />
                     {/* Preview area on top, caption below: text never sits on the image. */}
                     <span className="relative h-[104px] flex-none flex items-center justify-center overflow-hidden bg-black/[0.04] dark:bg-[#0c0c0f] border-b border-black/[0.06] dark:border-white/[0.06]">

@@ -8,7 +8,9 @@ import { Download, Clock, Code, Eye, X, AlertTriangle, File as FileIcon, Lock, E
 import { InfoList, MoreMenu, NotesPanel, PreviewHeader, PreviewTitle, RenameField, SectionTabs, SharingPanel, panel, primaryBtn, secondaryBtn, type PreviewTab } from './PreviewChrome';
 import { QRCodeSVG } from 'qrcode.react';
 import MediaPreview from './MediaPreview';
+import FileSteps, { type Steps } from './FileSteps';
 import TagsEditor from './TagsEditor';
+import ZoomPhoto from './ZoomPhoto';
 import type { KnownTag } from '../lib/tags';
 import { FileItem, PageType } from '../types';
 import PreviewSkeleton from './PreviewSkeleton';
@@ -163,11 +165,19 @@ interface FilePreviewPageProps {
   onOpenFolder?: (folder: string) => void;
   onUpdateFile?: (slug: string, patch: Partial<Pick<FileItem, 'folder' | 'tags' | 'starred' | 'name'>>) => Promise<void>;
   onRefresh?: () => void;
+  /** Where it was opened from: its name, the way back to the very place, and to the page's start. */
+  from?: string;
+  onBack?: () => void;
+  onRoot?: () => void;
+  /** The list it was opened from, and the pictures in that list. */
+  steps?: Steps;
+  photos?: FileItem[];
+  onOpenFile?: (file: FileItem) => void;
   /** The tags in use already. */
   knownTags?: KnownTag[];
 }
 
-const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, theme, user, folders = [], onOpenFolder, onUpdateFile, onRefresh, knownTags = [] }) => {
+const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, theme, user, folders = [], onOpenFolder, onUpdateFile, onRefresh, from, onBack, onRoot, steps, photos = [], onOpenFile, knownTags = [] }) => {
   const toast = useToast();
   const [editor, setEditor] = useState<'tags' | 'folder' | 'expiry' | null>(null);
   const [expiryChoice, setExpiryChoice] = useState<ExpiryPreset['value']>('none');
@@ -736,8 +746,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   } else if (fileInfo?.mimetype?.startsWith('image/')) {
     // The cached blob URL can be revoked under us; retry once from the server before giving up.
     const direct = getDownloadUrl(slug, { preview: true });
-    preview = <img src={previewUrl || direct} alt={fileInfo.name}
-      onError={() => { if (previewUrl && previewUrl !== direct) setPreviewUrl(direct); else setPreviewFailed(true); }} className={`mx-auto max-w-full h-auto max-h-[70vh] object-contain rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
+    const self: FileItem = { ...file, name: fileInfo.name, mimetype: fileInfo.mimetype, size: fileInfo.size, created_at: fileInfo.created_at, shared_with_me: !isOwner };
+    preview = <ZoomPhoto src={previewUrl || direct} file={self} photos={photos} dark={theme === 'dark'} onOpenFile={(f) => { if ((f.slug || f.id) !== slug) onOpenFile?.(f); }}
+      onStep={steps && steps.slugs.length > 1 ? (by) => { const to = steps.slugs[steps.at + by]; if (to) steps.go(to); } : undefined}
+      onError={() => { if (previewUrl && previewUrl !== direct) setPreviewUrl(direct); else setPreviewFailed(true); }} />;
   } else if (fileInfo?.mimetype?.startsWith('video/')) {
     preview = <video src={previewUrl || getDownloadUrl(slug)} controls className={`mx-auto max-h-96 rounded-xl mb-6${theme === 'dark' ? ' bg-white' : ''}`} style={theme === 'dark' ? { backgroundColor: 'white' } : {}} />;
   } else if (fileInfo?.mimetype?.startsWith('audio/')) {
@@ -913,9 +925,10 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
   }
 
   const openShare = () => openShareDialog({ slug, name: shownName, storage_mode: fileInfo?.storage_mode });
+  const stepper = steps && <FileSteps {...steps} />;
   const header = (
-    <PreviewHeader backLabel={user ? 'My Drops' : 'Home'} onBack={() => onPageChange('library')}
-      folder={file.folder} onOpenFolder={onOpenFolder} fileName={shownName}
+    <PreviewHeader backLabel={from ?? (user ? 'My Drops' : 'Home')} onBack={onBack ?? (() => onPageChange('library'))} onRoot={onRoot ?? (() => onPageChange('library'))}
+      steps={!narrow && stepper} folder={from && from !== 'My Drops' ? undefined : file.folder} onOpenFolder={onOpenFolder} fileName={shownName}
       canStar={canEdit} starred={!!file.starred} saving={saving}
       onStar={() => void saveDetails(() => onUpdateFile!(slug, { starred: !file.starred }))}
       onShare={isOwner ? openShare : copyLink} shareLabel={isOwner ? 'Share' : 'Copy link'} />
@@ -1006,6 +1019,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       {!user && <Atmosphere kind="share" />}
       <div className="max-w-[1180px] mx-auto">
         {user && <div className="mb-6">{header}</div>}
+        {user && narrow && steps && steps.slugs.length > 1 && <div className="vv-pnrow">{stepper}</div>}
         {fileInfo?.role === 'viewer' && <div className="mb-6"><SharedBy name={fileInfo.shared_by} line={[editedAt && `Edited ${dayTimeIn(editedAt)}`, fileInfo.expiry_at && `Deletes ${fullDate(fileInfo.expiry_at)}`].filter(Boolean).join(' · ') || undefined} /></div>}
 
         <motion.div

@@ -41,8 +41,12 @@ export function useDismiss(open: boolean, onClose: (reason: 'escape' | 'outside'
 }
 
 export function PreviewHeader(p: {
+  /** The page it was opened from, and what its name opens. The arrow goes back to the very place (`onBack`). */
   backLabel: string;
+  onRoot: () => void;
   onBack: () => void;
+  /** ‹ 3 of 9 ›, on wide screens. */
+  steps?: React.ReactNode;
   /** Folder path of the file ("muj/Sem 5", no leading slash); '' / undefined = top level. */
   folder?: string;
   /** Called with a path prefix ("muj" or "muj/Sem 5"). */
@@ -61,7 +65,7 @@ export function PreviewHeader(p: {
     <header className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
       <IconAction type="button" onClick={p.onBack} aria-label={`Back to ${p.backLabel}`} className={`${ib} !rounded-full flex-none`}><ArrowLeft size={17} /></IconAction>
       <nav aria-label="Breadcrumb" className="min-w-0 flex-1 flex items-center gap-2 sm:gap-3.5 text-[15px]">
-        <button type="button" onClick={p.onBack} className={`${muted} hover:text-black dark:hover:text-white whitespace-nowrap`}>{p.backLabel}</button>
+        <button type="button" onClick={p.onRoot} className={`${muted} hover:text-black dark:hover:text-white whitespace-nowrap`}>{p.backLabel}</button>
         {/* `folder` is the folder's path ("muj/Sem 5"): one crumb per level, each opens that level. */}
         {p.folder && p.onOpenFolder && p.folder.split('/').filter(Boolean).map((name, i, parts) => (
           <React.Fragment key={i}>
@@ -74,6 +78,7 @@ export function PreviewHeader(p: {
         <span className={`${muted} max-sm:hidden`} aria-hidden="true">/</span>
         <strong className="font-medium truncate min-w-0 max-sm:hidden" aria-current="page">{p.fileName}</strong>
       </nav>
+      {p.steps && <span className="flex-none max-sm:hidden">{p.steps}</span>}
       {p.canStar && (
         <span className="flex-none vb-header-star">
           <PulseHeart icon="star" liked={p.starred} showCount={false} size={18}
@@ -184,7 +189,7 @@ export function PreviewTitle({ name }: { name: string }) {
   }, [name, long, full]);
   return (
     <div className="min-w-0">
-      <h1 ref={ref} title={long ? name : undefined} className={`font-serif font-normal tracking-[-0.02em] [overflow-wrap:anywhere] ${long ? `text-[24px] sm:text-[26px] leading-[1.18] ${full ? '' : 'line-clamp-3'}` : 'text-[30px] sm:text-[34px] xl:text-[40px] leading-[1.08]'}`}>{name}</h1>
+      <h1 ref={ref} title={long ? name : undefined} className={`lining-nums font-serif font-normal tracking-[-0.02em] [overflow-wrap:anywhere] ${long ? `text-[24px] sm:text-[26px] leading-[1.18] ${full ? '' : 'line-clamp-3'}` : 'text-[30px] sm:text-[34px] xl:text-[40px] leading-[1.08]'}`}>{name}</h1>
       {long && (cut || full) && (
         <button type="button" aria-expanded={full} onClick={() => setFull((f) => !f)} className="mt-1.5 text-[13px] font-medium text-[#5d52c4] dark:text-[#cfc9ff] hover:underline">{full ? 'Show less' : 'Show full name'}</button>
       )}

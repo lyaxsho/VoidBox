@@ -236,7 +236,8 @@ const TelegramImportDialog = lazy(() => import('./TelegramImportDialog'));
 interface LibraryPageProps {
   files: FileItem[];
   onPageChange: (page: PageType) => void;
-  onFileSelect: (file: FileItem) => void;
+  /** `list`: what is on screen, in its order. */
+  onFileSelect: (file: FileItem, list?: FileItem[]) => void;
   user?: any;
   fetchUserFiles: (userId: string) => Promise<void>;
   /** Reuses a recently fetched list (page visits) instead of refetching. */
@@ -980,7 +981,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const downloadDrop = downloadFile;
 
   const handleFileView = (file: FileItem) => {
-    onFileSelect(file);
+    onFileSelect(file, filteredFiles.filter(f => !!f.shared_with_me === !!file.shared_with_me));
   };
 
   // Trash is restorable, so it happens at once with an Undo toast (like Drive). Permanent delete

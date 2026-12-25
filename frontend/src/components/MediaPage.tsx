@@ -104,7 +104,8 @@ interface Props {
   /** Opening the page refreshes a list that is a while old, behind what is shown. */
   onVisit: () => void;
   onRefresh: () => void;
-  onOpenFile: (f: FileItem) => void;
+  /** `list`: what is on screen, in its order. */
+  onOpenFile: (f: FileItem, list?: FileItem[]) => void;
   onUpdateFile: (slug: string, patch: { starred?: boolean; name?: string }) => Promise<void>;
   onUpdateMany: (slugs: string[], patch: { folder_id?: string | null; starred?: boolean }) => Promise<number>;
 }
@@ -175,7 +176,7 @@ export default function MediaPage({ files, loading, error, onVisit, onRefresh, o
     open: (f) => {
       if (isPhoto(f)) { const photos = items.filter(isPhoto); return setLightbox({ photos, start: photos.indexOf(f) }); }
       place.leave(batches.count, { kind, sort, dir });
-      onOpenFile(f);
+      onOpenFile(f, items);
     },
     tick: (slug, e) => pick(slug, e.shiftKey),
     toggleMenu: (key, anchor) => setMenu((m) => (m?.key === key ? null : { key, anchor })),
@@ -298,7 +299,7 @@ export default function MediaPage({ files, loading, error, onVisit, onRefresh, o
 
       {lightbox && (
         <Suspense fallback={null}>
-          <Lightbox items={lightbox.photos} start={lightbox.start} onClose={() => setLightbox(null)} onOpenFile={onOpenFile} />
+          <Lightbox items={lightbox.photos} start={lightbox.start} onClose={() => setLightbox(null)} onOpenFile={(f) => onOpenFile(f, items)} />
         </Suspense>
       )}
     </section>
