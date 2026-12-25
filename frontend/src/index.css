@@ -813,6 +813,10 @@ html.vb-picking .vb-above-bar { bottom: calc(env(safe-area-inset-bottom) + 150px
 .vb-mid > :first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .vb-mid > :last-child:not(:first-child) { flex: none; }
 
+/* Shown only when the wait is long enough to notice. */
+.vb-late { animation: vb-late .2s .3s backwards; }
+@keyframes vb-late { from { opacity: 0; } }
+
 /* The picture under the pointer leans toward it (lib/useCardTilt.ts). */
 .vb-lean { transition: transform .25s cubic-bezier(.22, 1, .36, 1); }
 
