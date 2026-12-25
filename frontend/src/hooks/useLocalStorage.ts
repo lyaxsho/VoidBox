@@ -2,12 +2,24 @@ import { useEffect, useRef, useState } from 'react';
 import { FileItem } from '../types';
 import { onLeaveAccount, sameAccount } from '../lib/account';
 import { BASE_URL, thumbUrl } from '../lib/api';
-import { refreshFolders } from '../lib/folders';
+import { GONE_EVENT, shiftDrops, refreshFolders } from '../lib/folders';
 import { baseOf } from '../lib/noteText';
 import { engine, isEncrypted, useVaultRows } from '../lib/vault';
 
 export function useUserFiles() {
   const [rows, setFiles] = useState<FileItem[]>([]);
+  const latest = useRef(rows);
+  useEffect(() => { latest.current = rows; }, [rows]);
+  useEffect(() => {
+    const gone = (e: Event) => {
+      const { slugs = [], folders = [] } = (e as CustomEvent<{ slugs?: string[]; folders?: string[] }>).detail, s = new Set(slugs), d = new Set(folders);
+      const out = (f: FileItem) => s.has(f.slug || f.id) || (!!f.folder_id && d.has(f.folder_id));
+      shiftDrops(latest.current.filter(out).map((f) => ({ from: f.folder_id, size: f.size })));
+      setFiles((prev) => prev.filter((f) => !out(f)));
+    };
+    window.addEventListener(GONE_EVENT, gone);
+    return () => window.removeEventListener(GONE_EVENT, gone);
+  }, []);
   // Encrypted drops get their real names here, and only here: locking takes them back everywhere.
   const files = useVaultRows(rows);
   const [loading, setLoading] = useState(false);
@@ -68,7 +80,8 @@ export function useUserFiles() {
         if (!f.has_thumbnail || f.thumbnail) return f;
         return { ...f, thumbnail: thumbUrl(f.slug || f.id) };
       });
-      setFiles(list);
+      // Asked before a change, with another load waiting: that one has it right.
+      if (!queued.current || !fetchedAt.current) setFiles(list);
       setError(null);
       // Every mutation (upload, trash, restore, extract) reloads this list: keep folder counts in step.
       void refreshFolders().catch(() => {});
@@ -111,6 +124,7 @@ export function useUserFiles() {
     const { file } = await res.json();
     setFiles((prev) => prev.map((current) => ((current.slug || current.id) === slug ? { ...current, name: file.name ?? current.name, ...(current.note && file.name && file.name !== current.name && { note: { ...current.note, title: baseOf(file.name) } }), folder_id: file.folder_id ?? null, starred: file.starred, tags: file.tags } : current)));
     // Folder counts (sidebar, cards) change when a drop moves.
+    if (row && file.folder_id !== undefined) shiftDrops([{ from: row.folder_id, to: file.folder_id, size: row.size }]);
     if ('folder_id' in patch || 'folder' in patch) void refreshFolders().catch(() => {});
   };
 
@@ -124,6 +138,7 @@ export function useUserFiles() {
         if (!res.ok) throw new Error(data.error || 'Could not update these files');
         const done = new Set<string>(data.updated);
         changed += done.size;
+        if ('folder_id' in patch) shiftDrops(latest.current.filter((f) => done.has(f.slug || f.id)).map((f) => ({ from: f.folder_id, to: patch.folder_id, size: f.size })));
         setFiles((prev) => prev.map((f) => (done.has(f.slug || f.id) ? { ...f, ...patch } : f)));
       }
     } finally { if ('folder_id' in patch && changed) void refreshFolders().catch(() => {}); }

@@ -66,13 +66,16 @@ const emit = (next: Partial<State>) => { state = { ...state, ...next }; listener
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 
 let inflight: Promise<FolderNode[]> | null = null;
+/** Goes up with every change made here: a list asked for before the last one is old, and is asked for again. */
+let changes = 0;
 /** Fetch the tree (deduplicated: callers in the same moment share one request). */
 export function refreshFolders(): Promise<FolderNode[]> {
   if (inflight) return inflight;
   if (!authHeader().Authorization) { emit({ folders: [], loaded: true }); return Promise.resolve([]); }
   emit({ loading: true });
   const same = sameAccount();
-  const run: Promise<FolderNode[]> = call<{ folders: FolderNode[] }>('GET', '/folders')
+  const ask = async (): Promise<{ folders: FolderNode[] }> => { const at = changes, r = await call<{ folders: FolderNode[] }>('GET', '/folders'); return at === changes || !same() ? r : ask(); };
+  const run: Promise<FolderNode[]> = ask()
     .then((r) => { if (!same()) return []; emit({ folders: r.folders, loaded: true, loading: false, error: null }); return r.folders; })
     .catch((e) => { if (same()) emit({ loading: false, error: e.message }); throw e; })
     .finally(() => { if (inflight === run) inflight = null; });
@@ -81,6 +84,25 @@ export function refreshFolders(): Promise<FolderNode[]> {
 /** Sign-out: forget everything. */
 export function clearFolders() { inflight = null; setUploadFolder(null); emit({ folders: [], loaded: false, loading: false, error: null }); }
 onLeaveAccount(clearFolders);
+
+/** Drops that just went from one folder to another, or away (`to` left out): the counts change now, and the server's follow. */
+export function shiftDrops(moved: { from?: string | null; to?: string | null; size?: number }[]) {
+  const by = new Map<string, { drops: number; bytes: number; added: boolean }>();
+  const add = (id: string | null | undefined, n: 1 | -1, size = 0) => {
+    if (!id) return;
+    const d = by.get(id) ?? { drops: 0, bytes: 0, added: false };
+    by.set(id, { drops: d.drops + n, bytes: d.bytes + n * size, added: d.added || n > 0 });
+  };
+  for (const m of moved) if ((m.from ?? null) !== (m.to ?? null)) { add(m.from, -1, m.size); add(m.to, 1, m.size); }
+  if (!by.size) return;
+  changes++;
+  const now = new Date().toISOString();
+  emit({ folders: state.folders.map((f) => { const d = by.get(f.id); if (!d) return f; const drops = Math.max(0, f.drops + d.drops);
+    return { ...f, drops, bytes: drops ? Math.max(0, f.bytes + d.bytes) : 0, changed_at: !drops ? null : d.added ? now : f.changed_at }; }) });
+}
+/** Files or whole folders went to Trash: every list on screen lets go of them at once. */
+export const GONE_EVENT = 'vb-files-gone';
+export const sayGone = (gone: { slugs?: string[]; folders?: string[] }) => { window.dispatchEvent(new CustomEvent(GONE_EVENT, { detail: gone })); };
 
 export function getFoldersSnapshot(): FolderNode[] { return state.folders; }
 
@@ -162,12 +184,18 @@ export async function setFolderLook(id: string, look: { starred?: boolean; color
 /** Move a folder under another (null = top level). Throws code 'cycle' or 'exists'. */
 export async function moveFolder(id: string, parentId: string | null) {
   const r = await call<{ folder: { id: string } }>('PATCH', `/folders/${encodeURIComponent(id)}`, { parent_id: parentId });
+  changes++;
+  emit({ folders: state.folders.map((f) => (f.id === id ? { ...f, parent_id: parentId } : f)) });
   void refreshFolders().catch(() => {});
   return r.folder;
 }
 /** Delete a folder and its subfolders; every drop inside goes to Trash (undo with the operation id). */
 export async function deleteFolder(id: string) {
   const r = await call<{ folders_deleted: number; trashed: number; operation: string }>('DELETE', `/folders/${encodeURIComponent(id)}`);
+  const gone = folderHelpers(state.folders).descendants(id);
+  changes++;
+  emit({ folders: state.folders.filter((f) => !gone.has(f.id)) });
+  sayGone({ folders: [...gone] });
   void refreshFolders().catch(() => {});
   return r;
 }

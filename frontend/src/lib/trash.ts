@@ -1,6 +1,6 @@
 import { BASE_URL, thumbUrl } from './api';
 import type { FileItem } from '../types';
-import type { FolderIcon } from './folders';
+import { sayGone, type FolderIcon } from './folders';
 
 export async function trashRequest<T>(path = '', body?: object, method = body ? 'POST' : 'GET'): Promise<T> {
   const token = localStorage.getItem('voidbox_token');
@@ -44,7 +44,11 @@ const TRASH_STEP = 100;
 export async function trashDrops(slugs: string[]): Promise<{ operation: string; moved: string[]; error?: unknown }> {
   const operation = crypto.randomUUID(), moved: string[] = [];
   for (let i = 0; i < slugs.length; i += TRASH_STEP) {
-    try { moved.push(...(await trashRequest<{ moved: string[] }>('', { slugs: slugs.slice(i, i + TRASH_STEP), operation })).moved); } catch (error) {
+    try {
+      const went = (await trashRequest<{ moved: string[] }>('', { slugs: slugs.slice(i, i + TRASH_STEP), operation })).moved;
+      moved.push(...went);
+      sayGone({ slugs: went });
+    } catch (error) {
       if (!moved.length) throw error;
       return { operation, moved: [...new Set(moved)], error };
     }
