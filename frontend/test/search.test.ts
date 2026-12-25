@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { find, lockedCount, matches, namedFolders, nameRank, newest } from '../src/lib/search.ts';
+import { find, lockedCount, matches, namedFolders, nameRank, newest, rowAt } from '../src/lib/search.ts';
 import type { FileItem } from '../src/types/index.ts';
 import { isApple, modKey } from '../src/lib/keys.ts';
 
@@ -31,6 +31,14 @@ test('while locked, nothing inside an encrypted folder is named, and the folder 
   assert.deepEqual(find('goa', [], folders, byId, true).folders.map((f) => f.id), ['x', 'g', 's']);
   assert.equal(lockedCount(folders, byId, false), 1);
   assert.equal(lockedCount(folders, byId, true), 0);
+});
+
+test('a note found a moment later does not move the choice', () => {
+  assert.equal(rowAt(['a', 'all', 'Account'], 'Account', 'unlock'), 2);
+  assert.equal(rowAt(['a', 'late note', 'all', 'Account'], 'Account', 'unlock'), 3);
+  assert.equal(rowAt(['unlock', 'New note'], null, 'unlock'), 1, 'Enter never lands on Unlock by itself');
+  assert.equal(rowAt(['unlock', 'New note'], 'gone', 'unlock'), 1);
+  assert.equal(rowAt([], null, 'unlock'), 0);
 });
 
 test('the key reads as the computer names it', () => {

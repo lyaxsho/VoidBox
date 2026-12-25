@@ -4,7 +4,7 @@ import { useFolders, type FolderNode } from '../lib/folders';
 import { folderCount, isLive } from '../lib/folderCopy';
 import { shownName } from '../lib/fileName';
 import { useNoteHits } from '../lib/noteCards';
-import { find, lockedCount, newest, tidyQuery } from '../lib/search';
+import { find, lockedCount, newest, rowAt, tidyQuery } from '../lib/search';
 import { requireVault, useVault, withoutLocked } from '../lib/vault';
 import { dropSize, fileKind } from './DropsList';
 import { FoundIn, FoundName } from './FoundIn';
@@ -41,8 +41,8 @@ export default function SearchWindow({ files, loaded, theme, onClose, onOpenFile
   const open = status === 'open';
   const [typed, setTyped] = useState('');
   const query = useDeferredValue(typed);
-  /** null = the first result. */
-  const [active, setActive] = useState<number | null>(null);
+  /** The chosen row, by its id: a note found a moment later must not move the choice. null = the first result. */
+  const [active, setActive] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => focusSoon(() => input.current), []);
   const list = useRef<HTMLDivElement>(null);
@@ -129,14 +129,14 @@ export default function SearchWindow({ files, loaded, theme, onClose, onOpenFile
 
   const rows = groups.flatMap((g) => g.rows);
   // Enter should never land on "Unlock" by itself.
-  const at = active === null ? Math.max(0, rows.findIndex((r) => r.id !== unlock.id)) : Math.min(active, rows.length - 1);
+  const at = rowAt(rows.map((r) => r.id), active, unlock.id);
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }); }, [at]);
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
     if (e.key === '?' && !typed) { e.preventDefault(); leave(() => onAction('shortcuts'))(); return; }
     const move = e.key === 'ArrowDown' ? at + 1 : e.key === 'ArrowUp' ? at - 1 : e.key === 'PageDown' ? Math.min(at + 6, rows.length - 1) : e.key === 'PageUp' ? Math.max(at - 6, 0) : null;
-    if (move !== null) { e.preventDefault(); if (rows.length) setActive((move + rows.length) % rows.length); }
+    if (move !== null) { e.preventDefault(); if (rows.length) setActive(rows[(move + rows.length) % rows.length].id); }
     else if (e.key === 'Enter') { e.preventDefault(); rows[at]?.run(); }
     else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); onClose(); }
   };
@@ -167,7 +167,7 @@ export default function SearchWindow({ files, loaded, theme, onClose, onOpenFile
                 {g.rows.map((row) => {
                   const me = ++n;
                   return (
-                    <div key={row.id} id={`${uid}${me}`} role="option" aria-selected={me === at} className={row.className} onMouseMove={() => { if (me !== at) setActive(me); }} onClick={row.run}>
+                    <div key={row.id} id={`${uid}${me}`} role="option" aria-selected={me === at} className={row.className} onMouseMove={() => { if (me !== at) setActive(row.id); }} onClick={row.run}>
                       {row.content}<kbd className="go" aria-hidden="true">↵</kbd>
                     </div>
                   );

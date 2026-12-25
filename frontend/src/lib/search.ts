@@ -45,3 +45,9 @@ export function find<T extends Node>(typed: string, files: FileItem[], folders: 
     notes: hits.filter((f) => f.type === 'note'),
   };
 }
+
+/** Which row is chosen: the one picked, wherever later results moved it to; else the first that isn't `skip`. */
+export function rowAt(ids: string[], picked: string | null, skip: string): number {
+  const at = picked === null ? -1 : ids.indexOf(picked);
+  return at >= 0 ? at : Math.max(0, ids.findIndex((id) => id !== skip));
+}
