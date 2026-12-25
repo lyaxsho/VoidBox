@@ -1,6 +1,8 @@
 import { Fragment, type ComponentType } from 'react';
 import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
 import { ArrowRight, CheckSquare, Download, Eye, FolderOpen, LinkIcon, Pencil, Star, Trash2, UserPlus } from './icons';
+import { linkOpens } from '../lib/fileActions';
+import { shownName } from '../lib/fileName';
 import type { FileItem } from '../types';
 
 export type DropMenuActions = {
@@ -28,7 +30,7 @@ export default function DropMenu({ file, anchor, close, selected, actions, canUp
     actions.peek && ['Quick preview', Eye, () => actions.peek!(file)],
     ['Open', ArrowRight, () => actions.open(file)],
     own && ['Share…', UserPlus, () => actions.share(file)],
-    ['Copy link', LinkIcon, () => actions.copyLink(file)],
+    linkOpens(file) && ['Copy link', LinkIcon, () => actions.copyLink(file)],
     file.type === 'file' && ['Download', Download, () => actions.download(file)],
     own && canUpdate && [file.starred ? 'Remove star' : 'Star', Star, () => actions.star(file), starClass],
     own && canUpdate && ['Rename', Pencil, () => actions.rename(file)],
@@ -37,7 +39,7 @@ export default function DropMenu({ file, anchor, close, selected, actions, canUp
     own && ['Move to Trash', Trash2, () => actions.trash(file), '!text-danger'],
   ].filter(Boolean) as [string, ComponentType<{ size: number }>, () => void, string?][];
   return (
-    <DropActionsPopup anchor={anchor} close={close}>
+    <DropActionsPopup anchor={anchor} close={close} title={shownName(file)}>
       {items.map(([label, Glyph, run, extra = '']) => (
         <Fragment key={label}>
           {label === 'Move to Trash' && <div role="separator" className="mx-1 my-1 h-px bg-black/[0.09] dark:bg-white/[0.11]" />}

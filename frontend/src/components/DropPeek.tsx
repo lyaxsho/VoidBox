@@ -1,3 +1,4 @@
+import { linkOpens } from '../lib/fileActions';
 import FlipCard from './approved/FlipCard/FlipCard';
 import { getCachedNoteContent, getQuickPreviewText, getVideoPoster } from '../lib/previewCache';
 import { getDownloadUrl } from '../lib/api';
@@ -163,7 +164,7 @@ function DropPeek({ file, onClose, onOpen, onDownload, onCopyLink, onStar, onTag
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <span className="mr-auto text-[14px] text-black/55 dark:text-white/55 tabular">{dropSize(file)} · {rows[0]?.[1] ?? label}</span>
         {!file.shared_with_me && <IconAction type="button" onClick={() => openShareDialog({ slug: file.slug || file.id, name, storage_mode: file.storage_mode })} aria-label="Share" title="Share" className={`${action} !w-11`}><UserPlus size={17} /></IconAction>}
-        <IconAction type="button" onClick={() => onCopyLink(file)} aria-label="Copy share link" title="Copy share link" className={`${action} !w-11`}><LinkIcon size={17} /></IconAction>
+        {linkOpens(file) && <IconAction type="button" onClick={() => onCopyLink(file)} aria-label="Copy share link" title="Copy share link" className={`${action} !w-11`}><LinkIcon size={17} /></IconAction>}
         <IconAction type="button" onClick={() => onDownload(file)} aria-label="Download" title="Download" disabled={file.type === 'note'} className={`${action} !w-11 disabled:opacity-40`}><Download size={17} /></IconAction>
         <IconAction type="button" onClick={() => onStar(file)} aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred} title={file.starred ? 'Remove star' : 'Star'} className={`${action} !w-11`}>
           <Star size={17} className={file.starred ? 'fill-current' : ''} />

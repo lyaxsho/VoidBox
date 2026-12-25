@@ -1,4 +1,5 @@
 import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
+import { linkOpens } from '../lib/fileActions';
 import { WatchMeter } from './MediaBits';
 import { VaultRows } from './VaultSurfaces';
 import { IconAction } from './approved/controls';
@@ -100,7 +101,7 @@ const RowMenu: React.FC<{ file: FileItem; onClose: () => void; anchor: HTMLButto
           {!file.shared_with_me && onRename && <button role="menuitem" className={item} onClick={run(() => onRename(file))}><Pencil size={16} />Rename</button>}
           {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => onMove(file))}><FolderOpen size={16} />Move to…</button>}
           {!file.shared_with_me && <button role="menuitem" className={item} onClick={run(() => openShareDialog({ slug: file.slug || file.id, name: shownName(file), storage_mode: file.storage_mode }))}><UserPlus size={16} />Share…</button>}
-          <button role="menuitem" className={item} onClick={run(() => onCopyLink(file))}><LinkIcon size={16} />Copy link</button>
+          {linkOpens(file) && <button role="menuitem" className={item} onClick={run(() => onCopyLink(file))}><LinkIcon size={16} />Copy link</button>}
           <button role="menuitem" className={item} onClick={run(() => onDownload(file))}><Download size={16} />Download</button>
           {!file.shared_with_me && <div className="h-px my-1 bg-black/[0.07] dark:bg-white/[0.08]" />}
           {!file.shared_with_me && <button role="menuitem" className={`${item} !text-danger`} onClick={run(() => onDelete(file))}><Trash2 size={16} />Move to Trash</button>}

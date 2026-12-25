@@ -25,10 +25,12 @@ export function openMenuOnRightClick(event: MouseEvent) {
   requestAnimationFrame(() => { pointer = null; });
 }
 
-export default function DropActionsPopup({ anchor, close, label, children }: {
+export default function DropActionsPopup({ anchor, close, label, title, children }: {
   anchor: HTMLButtonElement;
   close: () => void;
   label?: string;
+  /** What the menu is about, shown on top where there is no room next to it. */
+  title?: string;
   children: ReactNode;
 }) {
   const popup = useRef<HTMLDivElement>(null);
@@ -39,6 +41,7 @@ export default function DropActionsPopup({ anchor, close, label, children }: {
     const element = popup.current;
     if (!element) return;
     const at = pointer?.anchor === anchor ? pointer : null;
+    const item = anchor.closest('[data-drop-slug], .vb-folder-card');
     const place = () => {
       const rect = at ? new DOMRect(at.x, at.y, 0, 0) : anchor.getBoundingClientRect();
       const { clientWidth, clientHeight } = document.documentElement;
@@ -46,6 +49,18 @@ export default function DropActionsPopup({ anchor, close, label, children }: {
         closeRef.current();
         return;
       }
+      // Next to a card, so what was picked stays in sight; else under or over it, with its name on top.
+      const card = item?.getBoundingClientRect(), wide = element.offsetWidth + 6;
+      const left = !card ? -1 : card.right + wide <= clientWidth - 8 ? card.right + 6 : card.left - wide;
+      const beside = !!card && left >= 8;
+      element.toggleAttribute('data-beside', beside);
+      if (beside) {
+        element.style.maxHeight = `${clientHeight - 16}px`;
+        element.style.left = `${left}px`;
+        element.style.top = `${Math.max(8, Math.min(card.top, clientHeight - element.offsetHeight - 8))}px`;
+        return;
+      }
+      if (at && card) { rect.y = Math.max(0, card.top); rect.height = Math.min(clientHeight, card.bottom) - rect.y; }
       const gap = at ? 2 : 8;
       const below = clientHeight - rect.bottom - gap - 8;
       const above = rect.top - gap - 8;
@@ -94,6 +109,7 @@ export default function DropActionsPopup({ anchor, close, label, children }: {
           : event.key === 'Home' ? 0 : event.key === 'End' ? actions.length - 1 : -1;
         if (next >= 0) { event.preventDefault(); actions[next].focus(); }
       }}>
+      {title && <p aria-hidden="true" className="vb-menu-title">{title}</p>}
       {children}
     </div>, document.body
   );

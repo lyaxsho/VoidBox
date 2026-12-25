@@ -20,6 +20,9 @@ export function shareFiles(files: FileItem[]): (() => void) | undefined {
   return open.length ? () => openSetShare({ files: open.map((f) => ({ slug: slugOf(f), name: shownName(f), size: f.size, mimetype: f.mimetype })), leftOut: files.length - open.length }) : undefined;
 }
 
+/** Whether the file's own address opens for whoever gets it. Copying one that doesn't would send people to a closed door: Share… is offered instead. */
+export const linkOpens = (f: FileItem) => !!f.shared_with_me || !f.access || (f.access === 'link' && !isEncrypted(f));
+
 export async function copyFileLink(f: FileItem, toast: Toast) {
   const r = await shareOrCopy({ title: shownName(f) || 'VoidBox file', text: 'Shared via VoidBox', url: `${window.location.origin}/file/${slugOf(f)}` });
   if (r === 'copied') toast.success('Link copied'); else if (r === 'failed') toast.error('Could not copy the link');

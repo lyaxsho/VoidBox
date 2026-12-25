@@ -94,7 +94,8 @@ const item = 'w-full flex items-center gap-2 px-3 h-9 rounded-xl text-left hover
 
 /** The ⋯ menu of the action row. Owner-only rows appear when their handler is given. */
 export function MoreMenu(p: {
-  onCopyLink: () => void;
+  /** Left out when the file's address opens only for some people. */
+  onCopyLink?: () => void;
   onShowQR: () => void;
   onRename?: () => void;
   /** Owner, .zip / .tar / .tar.gz / .tgz: opens the Extract dialog. */
@@ -119,7 +120,7 @@ export function MoreMenu(p: {
           <motion.div role="menu" aria-label="More actions" initial={{ opacity: 0, y: -4, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }}
             className="absolute right-0 top-[58px] z-30 w-60 max-w-[calc(100vw-40px)] rounded-2xl vb-liquid-host p-1.5 text-[13.5px]">
             <LiquidGlass radius={16} strong />
-            <button role="menuitem" type="button" onClick={pick(p.onCopyLink)} className={item}><Copy size={15} /> Copy link</button>
+            {p.onCopyLink && <button role="menuitem" type="button" onClick={pick(p.onCopyLink)} className={item}><Copy size={15} /> Copy link</button>}
             <button role="menuitem" type="button" onClick={pick(p.onShowQR)} className={item}><QrCode size={15} /> QR code</button>
             {p.onRename && <button role="menuitem" type="button" onClick={pick(p.onRename)} className={item}><Pencil size={15} /> Rename</button>}
             {p.onExtract && <button role="menuitem" type="button" onClick={pick(p.onExtract)} className={item}><ExtractIcon size={15} /> Extract…</button>}
