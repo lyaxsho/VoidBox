@@ -378,7 +378,11 @@ async function rebuild(userId: string, job: Rebuild): Promise<void> {
       last = Math.max(...msgs.map((m) => m.id));
       job.scanned += msgs.length;
     }
-    for (const d of [...drops.values()].sort((a, b) => a.size - b.size)) {
+    // An edited note is in the channel once per version, all under its one address: the newest whole one comes back, the others find the address taken.
+    const lastPart = (d: Labelled) => Math.max(...[...d.parts.values()].map((p) => p.messageId));
+    const sizeOf = new Map<string, number>();
+    for (const d of drops.values()) sizeOf.set(d.slug, Math.min(d.size, sizeOf.get(d.slug) ?? Infinity));
+    for (const d of [...drops.values()].sort((a, b) => sizeOf.get(a.slug)! - sizeOf.get(b.slug)! || (a.slug === b.slug ? lastPart(b) - lastPart(a) : a.slug < b.slug ? -1 : 1))) {
       const found = Array.from({ length: d.total }, (_, i) => d.parts.get(i));
       if (found.some((p) => !p) || found.reduce((n, p) => n + p!.size, 0) !== d.size) { job.incomplete++; continue; }
       if (await File.exists({ slug: d.slug }) || await UserFile.exists({ slug: d.slug })) continue; // still being stored, or another account's
