@@ -1,4 +1,5 @@
 import { engine, entries, getVault, isEncrypted, overlay, vaultUrl } from './vault';
+import { brightness, DARK, frameTimes } from './videoFrame';
 
 /** The live site never talks to a program on the visitor's own computer: without its setting it only asks itself. */
 export const BASE_URL: string = import.meta.env.VITE_BACKEND_URL || (import.meta.env.PROD ? '/api' : 'http://localhost:4000/api');
@@ -62,21 +63,33 @@ function imageThumb(file: File): Promise<string | undefined> {
   });
 }
 
+/** After a first, dark frame: how long to look for a better one before that one is used. */
+const LOOK_FURTHER_MS = 3000;
 function videoThumb(file: File, stop: AbortSignal): Promise<string | undefined> {
   return new Promise((resolve) => {
     const video = document.createElement('video');
     const url = URL.createObjectURL(file);
-    let done = false;
-    const finish = (value?: string) => {
+    let done = false, times: number[] = [], enough: ReturnType<typeof setTimeout> | undefined;
+    let best: { light: number; image?: string } | undefined;
+    const finish = () => {
       if (done) return;
       done = true;
+      clearTimeout(enough);
       video.removeAttribute('src');
       video.load();
       URL.revokeObjectURL(url);
-      resolve(value);
+      resolve(best?.image);
     };
     const draw = () => {
-      try { finish(canvasToThumb(video, video.videoWidth, video.videoHeight)); } catch { finish(); }
+      if (done) return;
+      try {
+        const light = frameLight(video);
+        if (!best || light > best.light) best = { light, image: canvasToThumb(video, video.videoWidth, video.videoHeight) };
+        const next = light < DARK ? times.shift() : undefined;
+        if (next === undefined) return finish();
+        enough ??= setTimeout(finish, LOOK_FURTHER_MS);
+        video.currentTime = next;
+      } catch { finish(); }
     };
     // iOS Safari only decodes frames for muted, inline video and ignores preload="metadata".
     video.muted = true;
@@ -84,16 +97,24 @@ function videoThumb(file: File, stop: AbortSignal): Promise<string | undefined> 
     video.setAttribute('playsinline', '');
     video.preload = 'auto';
     video.onloadedmetadata = () => {
-      const target = Number.isFinite(video.duration) && video.duration > 0.2 ? Math.min(1, video.duration * 0.1) : 0;
-      if (target > 0) video.currentTime = target;
+      times = frameTimes(video.duration);
+      const first = times.shift()!;
+      if (first > 0) video.currentTime = first;
     };
     video.onseeked = draw;
     video.onloadeddata = () => { if (!video.seeking && video.currentTime === 0 && !(video.duration > 0.2)) draw(); };
-    video.onerror = () => finish();
-    stop.addEventListener('abort', () => finish(), { once: true }); // a stuck decoder is let go, not left running
+    video.onerror = finish;
+    stop.addEventListener('abort', finish, { once: true }); // a stuck decoder is let go, not left running
     video.src = url;
     video.load();
   });
+}
+/** The brightness of the frame a video is on, from a tiny copy of it. */
+function frameLight(video: HTMLVideoElement): number {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 32, height: 18 });
+  const context = canvas.getContext('2d', { willReadFrequently: true })!;
+  context.drawImage(video, 0, 0, 32, 18);
+  return brightness(context.getImageData(0, 0, 32, 18).data);
 }
 
 async function pdfThumb(file: File): Promise<string | undefined> {
@@ -164,7 +185,7 @@ export async function generateThumbnail(file: File): Promise<string | undefined>
   }
   if (!work) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), 8000); });
+  const timeout = new Promise<undefined>((resolve) => { timer = setTimeout(() => { stop.abort(); setTimeout(resolve, 0, undefined); }, 8000); }); // a video hands over what it has by then
   try {
     return await Promise.race([work.catch(() => undefined), timeout]);
   } finally {
