@@ -54,5 +54,5 @@ if (/\{\{|dc-import/.test(mobile)) throw new Error('mobile hole left');
 const esc = (s) => '`' + s.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${') + '`';
 fs.writeFileSync(OUT + '/sceneMarkup.ts', `/* Generated from the approved storyboard (Void2-Scene, Void2-Mobile). Do not edit by hand: run node scripts/gen-landing.cjs. */\nexport const SCENE_HTML = ${esc(scene)};\nexport const MOBILE_HTML = ${esc(mobile)};\n`);
 fs.writeFileSync(OUT + '/sceneLogic.js', logic);
-fs.writeFileSync(OUT + '/sceneLogic.d.ts', `export function computeScene(p: number, opts?: { hud?: boolean; nav?: boolean }): Record<string, unknown>;\n`);
+fs.writeFileSync(OUT + '/sceneLogic.d.ts', `export function computeScene(p: number, opts?: { hud?: boolean; nav?: boolean; side?: number; top?: number }): Record<string, unknown>;\n`);
 console.log('scene', scene.length, 'mobile', mobile.length, 'logic', logic.length);

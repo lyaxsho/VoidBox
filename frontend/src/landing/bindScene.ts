@@ -8,7 +8,7 @@ type Binding = { el: HTMLElement | SVGElement; attr: string; key: string };
  * Wires a rendered copy of SCENE_HTML to the scene function. Returns apply(p), which writes every
  * layer's style and SVG attributes for one scroll position. No React renders happen per frame.
  */
-export function bindScene(root: HTMLElement, opts?: { hud?: boolean; nav?: boolean }) {
+export function bindScene(root: HTMLElement, opts?: { hud?: boolean; nav?: boolean; side?: number; top?: number }) {
   const bindings: Binding[] = [];
   root.querySelectorAll<HTMLElement | SVGElement>('*').forEach((el) => {
     for (const a of Array.from(el.attributes)) {
