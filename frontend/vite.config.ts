@@ -25,7 +25,7 @@ function vaultWorker(): Plugin {
 }
 
 // https://vitejs.dev/config/
-export default {
+const config = {
   plugins: [react(), vaultWorker()],
   optimizeDeps: {
     exclude: ['lucide-react'],
@@ -44,4 +44,10 @@ export default {
       '/api': 'https://localhost:4000/',
     },
   },
+};
+
+/** A build is always for visitors, whatever NODE_ENV the machine has set: with "development", Vite bundles React's slow debug build. */
+export default ({ command }: { command: string }) => {
+  if (command === 'build') process.env.NODE_ENV = 'production';
+  return config;
 };
