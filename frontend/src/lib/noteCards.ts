@@ -14,7 +14,7 @@ import { entries, getVault, subscribeVault, useVault } from './vault';
 export type NoteStart = NonNullable<FileItem['note']>;
 interface Held { rev: number; card: NoteStart | null; text: string; secret: boolean }
 
-const held = new Map<string, Held>(), asked = new Set<string>(), listeners = new Set<() => void>();
+const held = new Map<string, Held>(), asked = new Map<string, Promise<void>>(), listeners = new Set<() => void>();
 let version = 0;
 const tell = () => { version++; listeners.forEach((l) => l()); };
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
@@ -32,11 +32,15 @@ const MOST = 1024 * 1024, AT_ONCE = 3;
 let busy = 0;
 const waiting: (() => void)[] = [];
 
-/** Reads one note, a few at a time. Resolves when it is in `held`, or can't be. */
-async function read(file: FileItem): Promise<void> {
+/** Reads one note, a few at a time. Resolves when it is in `held`, or can't be, also for who asks while it is being read. */
+function read(file: FileItem): Promise<void> {
   const slug = slugOf(file), rev = file.note_rev ?? 0, id = `${slug}@${rev}`;
-  if (asked.has(id) || held.get(slug)?.rev === rev) return;
-  asked.add(id);
+  if (held.get(slug)?.rev === rev) return Promise.resolve();
+  let job = asked.get(id);
+  if (!job) asked.set(id, job = readNow(file, slug, rev).finally(() => { asked.delete(id); tell(); }));
+  return job;
+}
+async function readNow(file: FileItem, slug: string, rev: number): Promise<void> {
   const secret = !!file.encrypted, same = sameAccount();
   if (busy >= AT_ONCE) await new Promise<void>((go) => waiting.push(go));
   busy++;
@@ -49,8 +53,7 @@ async function read(file: FileItem): Promise<void> {
   } catch {
     if (same() && (!secret || entries.has(slug))) held.set(slug, { rev, secret, card: null, text: '' });
   } finally {
-    busy--; asked.delete(id); waiting.shift()?.();
-    tell();
+    busy--; waiting.shift()?.();
   }
 }
 
