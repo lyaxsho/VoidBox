@@ -9,7 +9,7 @@ import { Atmosphere } from './approved/atmosphere';
 import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import type { FileItem, PageType } from '../types';
-import { Clock, FolderOpen, FolderPlus, FileText, Send, Zap, Upload, Plus, Lock } from './icons';
+import { Clock, FolderOpen, FolderPlus, FileText, Send, Zap, Upload, Plus, Lock, Search } from './icons';
 import { requireVault, useVault, withoutLocked } from '../lib/vault';
 import { useToast } from './Toast';
 import { dropSize, fileKind, formatSize, relativeTime } from './DropsList';
@@ -17,7 +17,7 @@ import MiddleName from './MiddleName';
 import { useMaxUploadText } from '../hooks/useMaxUpload';
 import { shortDate } from '../lib/dates';
 import { TiltCard } from './physics/TiltCard';
-import DashboardSearch from './DashboardSearch';
+import { modKey } from '../lib/keys';
 import StorageSplit from './StorageSplit';
 import { panel } from './panel';
 import { useFolders, folderHex } from '../lib/folders';
@@ -36,6 +36,7 @@ interface Props {
   onOpenFile: (f: FileItem, list?: FileItem[]) => void;
   /** Folder id. */
   onOpenFolder: (id: string) => void;
+  onSearch: () => void;
   onNewFolder: () => void;
   /** The drops list failed to load: show Retry instead of zeros. */
   loadError?: string | null;
@@ -109,10 +110,11 @@ function FirstSteps({ onUpload, onNote, onFolder, onLinkTelegram, telegramLinked
   </>);
 }
 
-/** Signed-in home: what is in the vault right now, at a glance. All numbers come from the user's drops. */
+/** Second line of a recent file. */
 const recentLine = (f: FileItem) => (f.type === 'note' ? `Note · ${noteDay(f)}` : `${dropSize(f)} · ${relativeTime(f.created_at || f.uploadedAt)}`);
 
-const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange, onOpenFile, onOpenFolder, onNewFolder, loadError, onRetry, retrying, loaded, telegramLinked, onLinkTelegram }) => {
+/** Signed-in home: what is in the vault right now, at a glance. All numbers come from the user's drops. */
+const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange, onOpenFile, onOpenFolder, onSearch, onNewFolder, loadError, onRetry, retrying, loaded, telegramLinked, onLinkTelegram }) => {
   const reduce = useReducedMotion();
   const tree = useFolders();
   const stars = useFolderStars(userId, tree.folders, tree.loaded);
@@ -182,9 +184,11 @@ const DashboardPage: React.FC<Props> = ({ files, firstName, userId, onPageChange
           </div>
           {/* Search and Upload stay on one row at every width: the search takes what the button leaves. */}
           <div className="flex w-full sm:w-auto items-start gap-3">
-          <div className="flex-1 min-w-0 sm:flex-none [&>div]:w-full sm:[&>div]:w-[300px]">
-            <DashboardSearch files={files} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onSeeAll={() => onPageChange('library')} />
-          </div>
+          <button type="button" onClick={onSearch} aria-haspopup="dialog" className="vb-glass h-12 min-w-0 flex-1 sm:w-[300px] sm:flex-none rounded-full flex items-center gap-2.5 pl-[18px] pr-3 text-left text-[14px] text-black/60 dark:text-white/60">
+            <Search size={17} className="flex-none" />
+            <span className="min-w-0 flex-1 truncate">Search files, notes, folders</span>
+            <kbd className="hidden flex-none whitespace-nowrap rounded-md border border-black/10 px-1.5 font-sans text-[11px] leading-[18px] dark:border-white/15 lg:block">{modKey('K')}</kbd>
+          </button>
           <button type="button" onClick={() => onPageChange('upload')} className="shrink-0 h-12 px-5 rounded-2xl flex items-center gap-2.5 text-[14.5px] font-semibold text-[#0b0a14] bg-gradient-to-b from-[#e2deff] to-[#b9b1f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_10px_30px_-10px_rgba(185,177,245,0.6)] hover:brightness-105 active:translate-y-px">
             <Upload size={17} /> Upload
           </button>

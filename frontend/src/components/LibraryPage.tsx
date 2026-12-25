@@ -9,6 +9,7 @@ import ViewMenu from './ViewMenu';
 import Folder from './approved/Folder/Folder';
 import PixelCard from './approved/PixelCard/PixelCard';
 import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useLibraryDrag, type DragItems } from '../hooks/useLibraryDrag';
 import { useReducedMotion } from 'framer-motion';
 import DropActionsPopup, { dropActionClass, openMenuOnRightClick } from './DropActionsPopup';
@@ -715,6 +716,15 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     if (folders.length && (files || !slugs.length)) await deleteFolders(folders, files || undefined);
   };
   const [searchInput, setSearchInput] = useState('');
+  // "See all results" in the search window: the words come with the page, not in its address, and only once.
+  const location = useLocation(), navigate = useNavigate();
+  const asked = (location.state as { search?: string } | null)?.search;
+  useEffect(() => {
+    if (!asked) return;
+    setFilter('all'); setSmart(null); setTagFilter(null); setSavedId(null); setSearchInput(asked);
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
   // Search filters on every keystroke; useDeferredValue keeps typing responsive while the grid
   // catches up. Only very large vaults (500+) also wait for a short pause in typing.
   const deferredSearch = useDeferredValue(searchInput);

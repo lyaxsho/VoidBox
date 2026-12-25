@@ -35,6 +35,9 @@ import { PageType, FileItem } from './types';
 const loadAccountMenu = () => import('./components/AccountMenu');
 const AccountMenu = lazy(loadAccountMenu);
 const AccountDialog = lazy(() => import('./components/AccountDialog'));
+import { dialogOpen, isTyping } from './lib/keys';
+import { openTransfers } from './lib/transfers';
+import type { SearchAction } from './components/SearchWindow';
 import GlobalDropOverlay from './components/GlobalDropOverlay';
 import type { Waiting } from './components/WaitingFiles';
 import MobileBottomNav from './components/MobileBottomNav';
@@ -50,7 +53,7 @@ import EncryptionDialogHost from './components/EncryptionDialogs';
 import { resetVault } from './lib/vault';
 import PreviewSkeleton from './components/PreviewSkeleton';
 import BootSplash from './components/BootSplash';
-import { Bell } from './components/icons';
+import { Bell, Search } from './components/icons';
 import { BASE_URL } from './lib/api';
 import { syncTelegram } from './lib/telegramFiles';
 import RouteMetadata from './components/RouteMetadata';
@@ -74,6 +77,8 @@ const VerifyEmailPage = lazy(() => import('./components/VerifyEmailPage'));
 const MagicLinkPage = lazy(() => import('./components/MagicLinkPage'));
 const ChangePasswordPage = lazy(() => import('./components/ChangePasswordPage'));
 const FilePreviewPage = lazy(() => import('./components/FilePreviewPage'));
+const loadSearch = () => import('./components/SearchWindow');
+const SearchWindow = lazy(loadSearch);
 const ShortcutsHelp = lazy(() => import('./components/ShortcutsHelp'));
 
 function PublicFilePreview({ theme, user, files, updateFile, refresh }: {
@@ -184,6 +189,8 @@ function App() {
   // Tab to light up in the sidebar / bottom nav. On a 404 none: 'preview' has no tab.
   const navPage: PageType = knownPage || pathname.startsWith('/file/') ? currentPage : 'preview';
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const openSearch = useCallback(() => setSearchOpen(true), []);
   const reducedMotion = useReducedMotion();
   const [selectedFile, setSelectedFile] = useState<FileItem | undefined>();
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -226,6 +233,7 @@ function App() {
       void import('./components/FilePreviewPage');
       void import('./components/PoliciesPage');
       void loadAccountMenu();
+      void loadSearch();
     } : () => { void import('./components/LoginPage'); };
     const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
     if (w.requestIdleCallback) {
@@ -419,7 +427,7 @@ function App() {
     navigate('/');
   });
   useEffect(() => onLeaveAccount(() => {
-    setPendingDropFiles(null); setSelectedFile(undefined); setProfileOpen(false); setAccountAnchor(null); setLeaving(null); setShowLinkTelegram(false); setLinkWaiting(undefined); setNewFolderOpen(false);
+    setPendingDropFiles(null); setSelectedFile(undefined); setProfileOpen(false); setAccountAnchor(null); setLeaving(null); setShowLinkTelegram(false); setLinkWaiting(undefined); setNewFolderOpen(false); setSearchOpen(false);
   }), []);
 
   const handleLoginSuccess = () => setShowLoginModal(false);
@@ -527,14 +535,14 @@ function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, user?.id]);
 
+  const runSearchAction = (action: SearchAction) => {
+    ({ 'new-folder': () => setNewFolderOpen(true), theme: toggleTheme, account: () => setProfileOpen(true), shortcuts: () => setShortcutsOpen(true), transfers: openTransfers,
+      notifications: () => setShowNotifications(true), sidebar: () => window.dispatchEvent(new Event('vb-toggle-sidebar')), 'sign-out': () => void handleSignOut() })[action]();
+  };
+
   // Global keyboard shortcuts: Esc to close modals, g+<key> to navigate
   useEffect(() => {
     let lastG = 0;
-    const isTyping = (el: EventTarget | null): boolean => {
-      if (!(el instanceof HTMLElement)) return false;
-      const tag = el.tagName;
-      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
-    };
     const handler = (e: KeyboardEvent) => {
       // Esc: close any open modal
       if (e.key === 'Escape') {
@@ -542,11 +550,18 @@ function App() {
         if (profileOpen) { setProfileOpen(false); return; }
         return;
       }
+      // Ctrl+K (Cmd+K on a Mac), or "/" where the page has no search of its own: files, folders, notes and actions.
+      const mod = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
+      if (user && !e.defaultPrevented && !isTyping(e.target) && !dialogOpen() && (mod || (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !window.location.pathname.startsWith('/library')))) {
+        e.preventDefault();
+        setSearchOpen(true);
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isTyping(e.target)) return;
       // ? opens the shortcuts sheet (not over another dialog).
       if (e.key === '?') {
-        if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
+        if (dialogOpen()) return;
         e.preventDefault();
         setShortcutsOpen(true);
         return;
@@ -567,7 +582,7 @@ function App() {
         return;
       }
       // Single keys, as the sidebar hints show: U upload, N new note. Skipped while a dialog is open.
-      if (!user || document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
+      if (!user || dialogOpen()) return;
       if (e.key === 'u' || e.key === 'U') { e.preventDefault(); navigate('/upload'); }
       else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); navigate('/text'); }
       else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); navigate('/media'); }
@@ -609,6 +624,7 @@ function App() {
               onPageChange={handlePageChange}
               onOpenFile={handleFileSelect}
               onOpenFolder={openFolder}
+              onSearch={openSearch}
               onNewFolder={() => navigate('/library?new=1')}
               loadError={filesError}
               retrying={filesLoading}
@@ -740,6 +756,8 @@ function App() {
                 </div>
                 <div className="flex items-center space-x-2">
                   <ThemeToggle theme={theme} onToggle={toggleTheme} />
+                  {user && <button type="button" onClick={openSearch} aria-label="Search" aria-haspopup="dialog" title="Search"
+                    className="w-10 h-10 rounded-full flex items-center justify-center text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"><Search size={19} /></button>}
                   <button
                     onClick={() => setShowNotifications(true)}
                     className="w-10 h-10 rounded-full flex items-center justify-center text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] relative" aria-label="Notifications"
@@ -905,6 +923,9 @@ function App() {
         onRefresh={fetchNotifications}
         refreshing={notificationsLoading}
       /></Suspense>}
+      {user && searchOpen && <Suspense fallback={null}><SearchWindow files={files} loaded={filesFetched} theme={theme} onClose={() => setSearchOpen(false)}
+        onOpenFile={handleFileSelect} onOpenFolder={openFolder} onGo={navigate} onAction={runSearchAction}
+        onSeeAll={(query) => navigate('/library', { state: { search: query } })} /></Suspense>}
       {shortcutsOpen && <Suspense fallback={null}><ShortcutsHelp onClose={() => setShortcutsOpen(false)} /></Suspense>}
     </div>
   );
