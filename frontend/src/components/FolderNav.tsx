@@ -200,12 +200,14 @@ export function FolderPathBar({ currentId, onGo, onCancel }: { currentId: string
 }
 
 /** Phones, inside a folder: back to the parent + the folder name; tapping the name opens the path sheet. */
-export function MobileFolderHeader({ currentId, onOpen, onEditPath, countText, menu }: {
+export function MobileFolderHeader({ currentId, onOpen, onEditPath, countText, menu, shared }: {
   currentId: string;
   onOpen: (id: string | null) => void;
   onEditPath: () => void;
   countText: string;
   menu?: React.ReactNode;
+  /** After the count, when the folder has a share link. */
+  shared?: React.ReactNode;
 }) {
   const tree = useFolders();
   const path = tree.pathTo(currentId);
@@ -227,9 +229,9 @@ export function MobileFolderHeader({ currentId, onOpen, onEditPath, countText, m
         </button>
         {menu}
       </div>
-      <p className="mb-3 ml-[52px] truncate text-[12.5px] text-black/55 dark:text-white/55">
-        {['My Drops', ...parents].slice(parents.length ? 1 : 0).join(' / ')} · {countText}
-      </p>
+      <div className="mb-3 ml-[52px] flex min-w-0 items-center text-[12.5px] text-black/55 dark:text-white/55">
+        <p className="min-w-0 truncate">{['My Drops', ...parents].slice(parents.length ? 1 : 0).join(' / ')} · {countText}</p>{shared}
+      </div>
       <PathSheet open={sheet} path={path} onClose={() => setSheet(false)} onOpen={(id) => { setSheet(false); onOpen(id); }}
         onCopy={() => { void navigator.clipboard?.writeText(tree.pathString(currentId)).catch(() => {}); setSheet(false); }}
         onType={() => { setSheet(false); onEditPath(); }} />

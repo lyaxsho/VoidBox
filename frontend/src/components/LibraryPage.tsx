@@ -41,7 +41,7 @@ import { FileItem, PageType } from '../types';
 import { startDownload, startZip } from '../lib/transfers';
 import { syncTelegram } from '../lib/telegramFiles';
 import { shareOrCopy, TEXT_THUMB, fetchSharedWithMe, thumbUrl } from '../lib/api';
-import { openShareDialog } from './ShareDialog';
+import { openSetShare, openShareDialog } from './ShareDialog';
 import SharedEmailGate, { NothingShared } from './SharedEmailGate';
 import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
@@ -795,6 +795,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   /** Folder ⋯ menu: Open, Rename, Move, Download as ZIP, Star, then Delete in red (mockup section 4). */
   const folderMenuItems = (node: FolderNode) => ([
     ['Open', FolderOpen, () => onOpenFolder(node.id), 'Enter'],
+    ...(node.encrypted ? [] : [['Share…', UserPlus, () => openSetShare({ folder: node })]]),
     ...(!node.encrypted ? [] : vault.status === 'open' ? [['Lock encrypted folders', Lock, () => void engine().then(e => e.lock())]] : [['Unlock', KeyRound, () => void requireVault().catch(e => toast.error(e.message))]]),
     ['Rename', Pencil, () => unlockFirst([node.id], () => setRenamingFolder(node.id)), lockedAmong([node.id]) ? 'Unlock first' : 'F2'],
     ['Move to…', FolderMove, () => unlockFirst([node.id], () => setMoving({ slugs: [], folders: [node.id] })), ...(lockedAmong([node.id]) ? ['Unlock first'] : [])],
@@ -966,6 +967,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     return liveFiles.filter((f) => f.folder_id && ids.has(f.folder_id)).length;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveFiles, activeFolder, tree.folders]);
+  const activeNode = activeFolder ? tree.byId.get(activeFolder) : undefined, sharedLinks = activeNode?.links ?? 0, sharedText = `${sharedLinks} ${sharedLinks === 1 ? 'link' : 'links'}`;
   const insideText = insideDrops ? countLabel(0, insideDrops) : countLabel(childFolders.length, 0);
   const whereText = childFolders.length
     ? `${hereDrops} here, ${insideDrops - hereDrops} in ${countLabel(childFolders.length, 0)}.`
@@ -1306,7 +1308,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               </div>
             )}
             {activeFolder && !pathEditing && <MobileFolderHeader currentId={activeFolder} onOpen={onOpenFolder}
-              onEditPath={() => setPathEditing(true)} countText={insideText} />}
+              onEditPath={() => setPathEditing(true)} countText={insideText} shared={sharedLinks > 0 && activeNode && <button type="button" className="vb-hit-y ml-[7px] inline-flex shrink-0 items-center gap-[5px]" aria-label={`Shared with ${sharedText}. Open sharing`} onClick={() => openSetShare({ folder: activeNode })}><LinkIcon size={13} />Shared</button>} />}
             <div className={`flex min-w-0 items-center gap-3.5 ${activeFolder ? 'max-sm:hidden' : ''}`}>
               <h1 title={activeFolder ? folderName(activeFolder) : undefined} className="min-w-0 font-serif font-normal text-[36px] sm:text-[44px] md:text-[56px] leading-none truncate pb-[0.25em] -mb-[0.25em] tracking-[-0.025em] text-black dark:text-white">{activeFolder ? folderName(activeFolder) : 'My Drops'}</h1>
               {(filesFetched && !(filesError && files.length === 0)) || filter === 'shared'
@@ -1314,6 +1316,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                     {searchAll || filter === 'shared' ? `${filteredFiles.length} ${filteredFiles.length === 1 ? 'drop' : 'drops'}` : insideText}
                   </span>
                 : <span className="h-[26px] w-16 rounded-full bg-black/[0.05] dark:bg-white/[0.06] animate-pulse" aria-hidden="true" />}
+              {activeNode && sharedLinks > 0 && <button type="button" onClick={() => openSetShare({ folder: activeNode })} title="Open this folder’s sharing"
+                className="vb-hit-y -ml-1.5 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-black/15 px-[11px] py-1 text-[13px] hover:bg-black/[0.05] dark:border-white/14 dark:hover:bg-white/[0.07]"><LinkIcon size={13} />Shared · {sharedText}</button>}
             </div>
             <p className="hidden sm:block text-[15px] text-black/52 dark:text-white/52">
               {whereText}{expiringSoon > 0 && ` ${expiringSoon} will be deleted within a week.`}
@@ -1406,9 +1410,14 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
                 const one = selectedSlugs.size === 1 && selectedFolders.size === 0 ? files.find(f => (f.slug || f.id) === [...selectedSlugs][0]) : undefined;
                 const btn = 'flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-2.5 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40';
                 const label = 'hidden md:inline';
+                const folderOne = selectedSlugs.size === 0 && selectedFolders.size === 1 ? tree.byId.get([...selectedFolders][0]) : undefined;
+                const several = selectedFolders.size === 0 && selectedSlugs.size > 1 ? files.filter(f => selectedSlugs.has(f.slug || f.id) && !f.shared_with_me && !isEncrypted(f)) : [];
+                const share = one && !one.shared_with_me ? () => openShareDialog({ slug: one.slug || one.id, name: one.name, storage_mode: one.storage_mode })
+                  : folderOne && !folderOne.encrypted ? () => openSetShare({ folder: folderOne })
+                  : several.length ? () => openSetShare({ files: several.map(f => ({ slug: f.slug || f.id, name: f.name, size: f.size, mimetype: f.mimetype })), leftOut: selectedSlugs.size - several.length }) : undefined;
                 return <>
+                  {share && <button type="button" className={btn} onClick={share} aria-label="Share" title="Share"><UserPlus size={16} /><span className={label}>Share</span></button>}
                   {(selectedSlugs.size > 0 || selectedFolders.size > 1) && <button type="button" className={btn} onClick={downloadSelected} aria-label="Download" title="Download"><Download size={16} /><span className={label}>Download</span></button>}
-                  {one && !one.shared_with_me && <button type="button" className={btn} onClick={() => openShareDialog({ slug: one.slug || one.id, name: one.name, storage_mode: one.storage_mode })} aria-label="Share" title="Share"><UserPlus size={16} /><span className={label}>Share</span></button>}
                   {(selectedSlugs.size > 0 || selectedFolders.size > 0) && onUpdateFile && <button type="button" className={btn} onClick={() => unlockFirst(selectedFolders, () => setMoving({ slugs: [...selectedSlugs], folders: [...selectedFolders] }))} aria-label="Move to folder" title="Move to folder"><FolderOpen size={16} /><span className={label}>Move</span></button>}
                   {selectedSlugs.size > 0 && onUpdateFile && <button type="button" className={btn} onClick={starSelected} aria-label="Star" title="Star"><Star size={16} /><span className={label}>Star</span></button>}
                   {one && onUpdateFile && !one.shared_with_me && <button type="button" className={btn} onClick={() => setRenamingFile(one)} aria-label="Rename (F2)" title="Rename (F2)"><Pencil size={16} /><span className={label}>Rename</span></button>}
