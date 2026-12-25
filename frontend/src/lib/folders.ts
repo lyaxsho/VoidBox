@@ -17,6 +17,8 @@ export interface FolderNode {
   /** Drops directly inside (not in subfolders), not trashed. */
   drops: number;
   bytes: number;
+  /** When a drop was last added to it or moved in, directly; null when it holds none. An older server leaves it out. */
+  changed_at?: string | null;
   subfolders: number;
   /** Working share links to this folder. */
   links?: number;
