@@ -17,8 +17,11 @@ import { pausedShare } from './telegramPush.js';
 export const UPLOAD_TEMP_DIR_PATH = TEMP_DIR;
 /** Form fields next to the file: the largest are the thumbnail and the sealed details. */
 const FIELD_LIMITS = { fields: 40, fieldNameSize: 100, fieldSize: 1024 * 1024 };
+/** Browsers send file names as UTF-8; the parser takes them for Latin-1 unless told, and a Hindi title came out as signs. */
+const NAMES = { defParamCharset: 'utf8' };
 
 const withFile = fileUpload({
+  ...NAMES,
   // Whole-upload ceiling (temp disk). Files above Telegram's per-file limit are stored in parts.
   limits: { ...FIELD_LIMITS, fileSize: MAX_UPLOAD_BYTES, files: 1 },
   useTempFiles: true,
@@ -26,7 +29,7 @@ const withFile = fileUpload({
   abortOnLimit: true,
   uploadTimeout: UPLOADS.idleMs,
 });
-const withNote = fileUpload({ limits: { ...FIELD_LIMITS, fileSize: NOTES.bytes, files: 1 }, useTempFiles: true, tempFileDir: UPLOAD_TEMP_DIR_PATH, abortOnLimit: true, uploadTimeout: UPLOADS.idleMs });
+const withNote = fileUpload({ ...NAMES, limits: { ...FIELD_LIMITS, fileSize: NOTES.bytes, files: 1 }, useTempFiles: true, tempFileDir: UPLOAD_TEMP_DIR_PATH, abortOnLimit: true, uploadTimeout: UPLOADS.idleMs });
 /** Finishing a resumable upload sends the form fields only; its bytes are here already. */
 const fieldsOnly = fileUpload({ limits: { ...FIELD_LIMITS, files: 0 } });
 const receiving = new Slots(UPLOADS.receiving.running, UPLOADS.receiving.perUser);

@@ -215,6 +215,12 @@ test('My Drops shows a note\'s title and first lines, and search looks inside', 
   await models.File.updateOne({ slug }, { $set: { expiry_at: new Date(1) } });
   assert.deepEqual(await find('only trains'), []);
 });
+test('a title keeps its letters, whatever the language', async () => {
+  const me = await account(), slug = await newNote(me, 'गोवा यात्रा, जनवरी', 'स्कूटर');
+  const row = (await list(me)).find((f) => f.slug === slug);
+  assert.deepEqual([row.name, row.note.title], ['गोवा यात्रा, जनवरी.txt', 'गोवा यात्रा, जनवरी']);
+  assert.equal((await (await api(`/note-search?q=${encodeURIComponent('स्कूटर')}`, { as: me })).json()).notes[0].slug, slug);
+});
 test('a renamed note is found and shown by its new name', async () => {
   const me = await account(), slug = await newNote(me, 'Plan', 'one');
   await api(`/mydrops/${slug}`, { as: me, method: 'PATCH', json: { name: 'Goa ideas.txt' } });
