@@ -331,6 +331,14 @@ test('an older version keeps its text when the last copy of it goes', async () =
   await store.purgeVersions(Date.now() + 40 * DAYS);
   assert.ok(!bot.has(at));
 });
+test('notes in Trash do not push the others out of the search', async () => {
+  const me = await account(), rows = Array.from({ length: 230 }, (_, i) => `trashed${me.id}${i}`);
+  await models.UserFile.insertMany(rows.map((slug) => ({ user_id: me.id, slug, name: 'a.txt', size: 1, mimetype: 'text/plain', type: 'note', trashed_at: new Date() })));
+  await models.File.insertMany(rows.map((slug) => ({ slug, name: 'a.txt', size: 1, mimetype: 'text/plain', uploader_ip: 'x', storage_mode: 'standard' })));
+  await store.NoteText.insertMany(rows.map((_id) => ({ _id, user_id: me.id, rev: 0, title: 'a', snippet: '', words: 1, text: 'zebra' })));
+  const slug = await newNote(me, 'Plan', 'a zebra crossing');
+  assert.deepEqual((await (await api('/note-search?q=zebra', { as: me })).json()).notes.map((n) => n.slug), [slug]);
+});
 test('a plain note can not be turned into sealed bytes', async () => {
   const me = await account(), slug = await newNote(me, 'Plan', 'one'), two = sealed(prelude(5), 9);
   assert.equal((await save(me, slug, two.bytes, 0, { enc: JSON.stringify(two.enc) })).status, 400);

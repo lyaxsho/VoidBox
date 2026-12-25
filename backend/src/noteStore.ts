@@ -90,15 +90,13 @@ const escaped = (q: string) => q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(
 /** The account's own notes whose title or text holds `q`, newest first, with the words around it. Not the ones in Trash or expired. */
 export async function searchNotes(userId: string, q: string): Promise<{ slug: string; match: string | null }[]> {
   const re = { $regex: escaped(q.trim()), $options: 'i' };
-  const found = await NoteText.find({ user_id: userId, $or: [{ text: re }, { title: re }] }).select('text').limit(NOTES.found).lean();
-  if (!found.length) return [];
-  const slugs = found.map((f) => f._id), now = new Date();
-  const [rows, files] = await Promise.all([
-    UserFile.find({ user_id: userId, slug: { $in: slugs }, type: 'note', trashed_at: null }).select('slug created_at').lean(),
-    File.find({ slug: { $in: slugs }, $or: [{ expiry_at: null }, { expiry_at: { $gt: now } }] }).select('slug edited_at').lean(),
-  ]);
-  const live = new Map(files.map((f) => [f.slug, f.edited_at])), text = new Map(found.map((f) => [f._id, f.text]));
-  return rows.filter((r) => live.has(r.slug))
+  // The limit counts what is shown, so notes in Trash can't push the others out.
+  const rows = await UserFile.find({ user_id: userId, type: 'note', trashed_at: null }).select('slug created_at').lean();
+  const files = await File.find({ slug: { $in: rows.map((r) => r.slug) }, $or: [{ expiry_at: null }, { expiry_at: { $gt: new Date() } }] }).select('slug edited_at').lean();
+  const live = new Map(files.map((f) => [f.slug, f.edited_at]));
+  const found = await NoteText.find({ user_id: userId, _id: { $in: [...live.keys()] }, $or: [{ text: re }, { title: re }] }).select('text').limit(NOTES.found).lean();
+  const text = new Map(found.map((f) => [f._id, f.text]));
+  return rows.filter((r) => text.has(r.slug))
     .sort((a, b) => +new Date(live.get(b.slug) ?? b.created_at) - +new Date(live.get(a.slug) ?? a.created_at))
     .map((r) => ({ slug: r.slug, match: matchIn(text.get(r.slug) ?? '', q) }));
 }
