@@ -501,18 +501,37 @@ export const revokeLinks = (ids: string[]) => jsonReq<{ revoked: number }>('/lin
 // Public side (/s/:token): no auth needed; the owner's own token rides along so their downloads don't count.
 /** With a password still to give there is nothing about the file, only who shares it (when they gave a name). */
 export type PublicLink = { needs_password: true; unlocked: false; shared_by?: string | null }
-  | { label: string; needs_password: boolean; unlocked: true; shared_by?: string | null; expires_at: string | null; downloads_left: number | null; name: string; size: number; mimetype?: string; download_path: string };
+  | { kind?: undefined; label: string; needs_password: boolean; unlocked: true; shared_by?: string | null; expires_at: string | null; downloads_left: number | null; name: string; size: number; mimetype?: string; download_path: string }
+  | SharedSet;
+/** A folder or several files. The ids mean something only with this link. */
+export interface SharedSet {
+  kind: 'folder' | 'files'; needs_password: boolean; unlocked: true; shared_by?: string | null; expires_at: string | null; downloads_left: number | null; title: string;
+  folders: { id: string; name: string; parent: string | null }[];
+  files: { id: string; name: string; size: number; mimetype: string; folder: string | null; has_thumbnail: boolean }[];
+}
 export const openPublicLink = (token: string, grant?: string) =>
   jsonReq<PublicLink>(`/s/${encodeURIComponent(token)}`, { credentials: 'include', headers: { ...jsonAuthHeaders(), ...(grant && { 'X-Link-Grant': grant }) } as any });
 export const unlockPublicLink = (token: string, password: string) =>
   jsonReq<{ grant: string | null; expires_at: string | null }>(`/s/${encodeURIComponent(token)}/unlock`, { method: 'POST', credentials: 'include', body: JSON.stringify({ password }) });
-export function publicLinkDownloadUrl(token: string, opts: { grant?: string | null; preview?: boolean } = {}) {
+export function publicLinkDownloadUrl(token: string, opts: { grant?: string | null; preview?: boolean; file?: string } = {}) {
   const q = new URLSearchParams();
+  if (opts.file) q.set('file', opts.file);
   if (opts.grant) q.set('grant', opts.grant);
   if (opts.preview) q.set('preview', '1');
   const s = q.toString();
   return `${BASE_URL}/s/${encodeURIComponent(token)}/download${s ? '?' + s : ''}`;
 }
+
+/** The small picture of a shared file, or the ZIP of everything (of one `folder`). */
+export function publicSetUrl(token: string, what: 'thumb' | 'zip', opts: { grant?: string | null; file?: string; folder?: string }) {
+  const q = new URLSearchParams(Object.entries(opts).filter((e): e is [string, string] => !!e[1])).toString();
+  return `${BASE_URL}/s/${encodeURIComponent(token)}/${what}${q ? '?' + q : ''}`;
+}
+/** Asks whether the ZIP can start now, so a refusal shows on the page and not as a page of code. */
+export const checkPublicZip = (token: string, opts: { grant?: string | null; folder?: string }) => {
+  const url = publicSetUrl(token, 'zip', opts);
+  return jsonReq<{ files: number }>(`${url}${url.includes('?') ? '&' : '?'}check=1`.slice(BASE_URL.length), { credentials: 'include' }, 'Could not start the download.').then(() => url);
+};
 
 // ── Personal access tokens (Settings → Developer) ────────────────────────────────────────────
 export interface ApiTokenInfo { id: string; name: string; prefix: string; scopes: string[]; created_at: string; last_used_at: string | null; expires_at: string | null; revoked_at: string | null }

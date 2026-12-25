@@ -4,6 +4,7 @@ import './modals.css';
 import { Download, Eye, Lock } from './icons';
 import { PrimaryAction } from './approved/controls';
 import SharedBy from './SharedBy';
+import SharedSet from './SharedSet';
 import { openPublicLink, publicLinkDownloadUrl, unlockPublicLink, type PublicLink } from '../lib/api';
 import { formatSize } from './DropsList';
 import { fullDate } from '../lib/dates';
@@ -13,6 +14,8 @@ const ENDED: Record<string, [string, string]> = {
   revoked: ['This link was turned off', 'The owner stopped sharing through this link.'],
   limit: ['This link has been used up', 'It reached the number of downloads its owner allowed.'],
   removed: ['This file is no longer available', 'The owner removed it, or it expired.'],
+  removed_folder: ['This folder is no longer available', 'The owner removed it.'],
+  removed_files: ['These files are no longer available', 'The owner removed them, or they expired.'],
   not_found: ['Link not found', 'Check the address. Links are 32 letters and numbers after /s/.'],
 };
 const ends = (i: { expires_at: string | null; downloads_left: number | null }) => [
@@ -46,7 +49,7 @@ export default function PublicLinkPage() {
       if (live) { setUrlGrant(pass); setInfo(i); }
     })().catch((e: any) => {
       if (!live) return;
-      if (e.status === 410 || e.status === 404) setEnded(e.data?.code ?? 'not_found'); else setNetErr(e.message);
+      if (e.status === 410 || e.status === 404) setEnded(e.data?.code === 'removed' && e.data.kind ? `removed_${e.data.kind}` : e.data?.code ?? 'not_found'); else setNetErr(e.message);
     });
     return () => { live = false; };
   }, [token, grant]);
@@ -74,13 +77,14 @@ export default function PublicLinkPage() {
   };
 
   const mm = Math.max(0, Math.ceil((lockedUntil - now) / 1000));
-  const kind = (info?.unlocked && info.mimetype) || '';
-  const preview = info?.unlocked && publicLinkDownloadUrl(token, { grant: urlGrant, preview: true });
+  const set = info?.unlocked && info.kind ? info : null;
+  const kind = (info?.unlocked && !info.kind && info.mimetype) || '';
+  const preview = info?.unlocked && !info.kind && publicLinkDownloadUrl(token, { grant: urlGrant, preview: true });
 
   return (
     <main id="main-content" tabIndex={-1} className="vbm min-h-screen bg-white text-black dark:bg-black dark:text-white flex flex-col items-center px-5 py-10">
       <Link to="/" aria-label="VoidBox"><img src="/light.png" alt="VoidBox" className="w-10 h-10 dark:hidden" /><img src="/dark.png" alt="" className="w-10 h-10 hidden dark:block" /></Link>
-      <div className="vbm-panel mt-10 max-w-[440px] !rounded-[24px] !border">
+      <div className={`vbm-panel mt-10 !rounded-[24px] !border ${set && !ended ? 'max-w-[640px]' : 'max-w-[440px]'}`}>
         {ended ? (<>
           <h1 className="font-serif text-[30px] leading-tight">{ENDED[ended]?.[0] ?? ENDED.not_found[0]}</h1>
           <p className="vbm-sub mt-2">{ENDED[ended]?.[1] ?? ENDED.not_found[1]}</p>
@@ -104,7 +108,7 @@ export default function PublicLinkPage() {
             </p>
             <PrimaryAction type="submit" className="mt-3 w-full" disabled={busy || locked || !pw}>{busy ? 'Checking…' : 'Unlock'}</PrimaryAction>
           </form>
-        ) : (<>
+        ) : info.kind ? <SharedSet token={token} info={info} grant={urlGrant} line={ends(info)} /> : (<>
           <SharedBy name={info.shared_by} line={ends(info)} />
           <div className="mt-5" />
           {preview && kind.startsWith('image/') && <img src={preview} alt="" className="w-full max-h-[50vh] object-contain rounded-2xl bg-white/5 mb-5" />}
