@@ -7,6 +7,7 @@ import { Archive, ChevronDown, ChevronRight, Code, File as FileIcon, FileText, F
 import { formatSize } from './DropsList';
 import { ExtractIcon } from './ExtractDialog';
 import { buildTree, visibleRows, type TreeRow } from '../lib/archiveTree';
+import { JsonText, TextView } from './TextViews';
 import { MAX_ROWS, parseDelimited, tableSize } from '../lib/tableData';
 import { unpacksTo } from '../lib/zipCheck';
 import { summarizeZip, type ArchiveSummary } from '../lib/zipSummary';
@@ -176,7 +177,7 @@ export function TarView({ name, size, onExtract }: { name: string; size: number;
   );
 }
 
-// ── CSV / TSV ───────────────────────────────────────────────────────────────────────────────
+// ── Tables ───────────────────────────────────────────────────────────────────────────────
 export function Table({ rows, label, note }: { rows: (string | number | boolean | null | Date)[][]; label: string; note?: string }) {
   const size = tableSize(rows);
   const show = (v: unknown) => v == null ? '' : v instanceof Date ? fullDate(v) : String(v);
@@ -209,6 +210,22 @@ export function CsvView({ url, name }: { url: string; name: string }) {
   const delimiter = /\.tsv$/i.test(name) ? '\t' : ([',', ';', '\t'].map((d) => [d, text.slice(0, 2000).split(d).length] as const).sort((a, b) => b[1] - a[1])[0][0]);
   const rows = parseDelimited(text, delimiter, MAX_ROWS);
   return <Table rows={rows} label={/\.tsv$/i.test(name) ? 'TSV' : 'CSV'} note={truncated || rows.length >= MAX_ROWS ? 'Showing the start of the file' : undefined} />;
+}
+
+/** The text, without a line that the limit cut in two. */
+function readText(data: ArrayBuffer, truncated?: boolean): string {
+  const text = new TextDecoder().decode(data);
+  return truncated && text.includes('\n') ? text.slice(0, text.lastIndexOf('\n') + 1) : text;
+}
+
+// ── JSON ────────────────────────────────────────────────────────────────────────────────────
+/** Read whole up to 20 MB; of a bigger one the start shows, as it is. */
+export function JsonView({ url, size }: { url: string; size: number }) {
+  const { data, error, truncated } = useBytes(url, size > 20 * 1024 * 1024 ? TEXT_LIMIT : undefined);
+  const text = useMemo(() => data && new TextDecoder().decode(data), [data]);
+  if (error) return <Note>Couldn't load this file ({error}). Download it to open it.</Note>;
+  if (text === undefined) return <Note>Loading JSON…</Note>;
+  return <JsonText key={url} text={text} part={truncated} />;
 }
 
 /** Refuse a small file that unpacks to more than a browser tab can hold. */
@@ -333,16 +350,11 @@ function looksLikeText(bytes: Uint8Array): boolean {
   return odd / Math.min(bytes.length, 4096) < 0.02;
 }
 
-export function SniffView({ url, size }: { url: string; size: number }) {
+export function SniffView({ url, size, name }: { url: string; size: number; name: string }) {
   const { data, error, truncated } = useBytes(url, TEXT_LIMIT);
+  const text = useMemo(() => data && (looksLikeText(new Uint8Array(data)) ? readText(data, truncated) : null), [data, truncated]);
   if (error) return <Note>No preview for this file type. Download it to open it.</Note>;
-  if (!data) return <Note>Checking the file…</Note>;
-  const bytes = new Uint8Array(data);
-  if (!looksLikeText(bytes)) return <Note>No preview for this file type ({formatSize(size)}). Download it to open it.</Note>;
-  return (
-    <div className={card}>
-      <div className={bar}><FileText size={14} /><span className="font-semibold uppercase tracking-wider">Text</span>{truncated && <span className="ml-auto">Showing the first 2 MB</span>}</div>
-      <pre className="m-0 max-h-[60vh] overflow-auto whitespace-pre-wrap break-words p-5 font-mono text-[13px] leading-relaxed">{new TextDecoder().decode(bytes)}</pre>
-    </div>
-  );
+  if (text === undefined) return <Note>Checking the file…</Note>;
+  if (text === null) return <Note>No preview for this file type ({formatSize(size)}). Download it to open it.</Note>;
+  return <TextView key={url} text={text} name={name} part={truncated} />;
 }

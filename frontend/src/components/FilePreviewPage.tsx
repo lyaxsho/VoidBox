@@ -33,7 +33,7 @@ import { EXPIRY_PRESETS, EXPIRY_WORDS, computeExpiryAt, getMinDateTimeString, to
 import { formatSize } from './DropsList';
 
 const PdfPreview = lazy(() => import('./PdfPreview'));
-import { ArchiveView, CsvView, DocxView, FontView, HeicView, Note, SheetView, SniffView, TarView } from './FileViewers';
+import { ArchiveView, CsvView, DocxView, FontView, HeicView, JsonView, Note, SheetView, SniffView, TarView } from './FileViewers';
 import { ExtractDialog, isExtractable, type ArchiveSummary } from './ExtractDialog';
 import { useNavigate } from 'react-router-dom';
 import { ZIP_LIKE } from '../lib/zipList';
@@ -71,6 +71,8 @@ function isCodeFile(fileInfo: any): boolean {
   if (CODE_EXTS.has(getFileExt(fileInfo.name))) return true;
   return isCodeMimetype(fileInfo.mimetype);
 }
+
+const isJson = (info: any): boolean => getFileExt(info?.name) === 'json' || info?.mimetype === 'application/json';
 
 const EXT_TO_PRISM_LANG: Record<string, string> = {
   md: 'markdown', markdown: 'markdown',
@@ -571,7 +573,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       setCodeContent(null);
       return;
     }
-    if (!fileInfo || !isCodeFile(fileInfo)) {
+    if (!fileInfo || !isCodeFile(fileInfo) || isJson(fileInfo)) {
       setCodeContent(null);
       return;
     }
@@ -763,15 +765,17 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     const status = <p className="py-12 text-center text-sm" role="status">Loading PDF…</p>;
     preview = previewUrl ? <Suspense fallback={status}><PdfPreview key={previewUrl} url={previewUrl} /></Suspense> : status;
   } else if (fileInfo?.mimetype === 'text/plain' && !note && !isCodeFile(fileInfo)) {
-    preview = <SniffView url={streamUrl} size={fileInfo.size} />;
+    preview = <SniffView url={streamUrl} size={fileInfo.size} name={fileInfo.name} />;
   } else if (note) {
     preview = noteContent === null ? <div className="vv-card" aria-busy={noteLoading} role="status"><div className="vv-bar"><span className="what"><b>Note</b></span></div><div className="vv-pad animate-pulse space-y-3"><span className="sr-only">Loading note…</span>{['w-1/2 h-7', 'w-full h-4', 'w-11/12 h-4', 'w-2/3 h-4'].map((c) => <span key={c} className={`block rounded bg-black/[0.07] dark:bg-white/[0.08] ${c}`} />)}</div></div> : (
       <NoteCard slug={slug} name={nameOverride ?? fileInfo.name} text={noteContent.text} rev={noteContent.rev}
         owner={canEdit && isOwner && fileInfo.type === 'note'} userId={user?.id} folderId={file.folder_id ?? null} encrypted={!!fileInfo.encrypted}
         old={oldNote} onBack={() => setOldNote(null)} onSaved={noteSaved} onStale={() => onRefresh?.()} />
     );
+  } else if (isJson(fileInfo)) {
+    preview = <JsonView url={streamUrl} size={fileInfo.size || 0} />;
   } else if (isCodeFile(fileInfo) && (fileInfo?.size || 0) > BLOB_PREVIEW_MAX) {
-    preview = <SniffView url={streamUrl} size={fileInfo.size} />;
+    preview = <SniffView url={streamUrl} size={fileInfo.size} name={fileInfo.name} />;
   } else if (isCodeFile(fileInfo)) {
     const ext = getFileExt(fileInfo?.name);
     const lang = ext.toUpperCase();
@@ -846,7 +850,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
       preview = <div className="mx-auto text-center text-neutral-400 mb-6">Failed to load source.</div>;
     }
   } else {
-    preview = <SniffView url={streamUrl} size={fileInfo?.size || 0} />;
+    preview = <SniffView url={streamUrl} size={fileInfo?.size || 0} name={fileInfo?.name || file.name} />;
   }
 
   const fileName: string = nameOverride ?? (fileInfo?.name || file.name);
@@ -1201,7 +1205,7 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
         <div className="flex flex-col gap-6">
           <div className="grid items-start gap-6 lg:gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
             <section ref={viewerRef} aria-label="File viewer" className="scroll-mt-6 rounded-[26px] border border-black/[0.08] dark:border-white/[0.09] bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] min-w-0 overflow-hidden">
-              <div className={`p-2.5 sm:p-5${note ? '' : ' min-h-[240px] sm:min-h-[520px] flex flex-col justify-center'}`}>
+              <div className={`vv-view p-2.5 sm:p-5${note ? '' : ' min-h-[240px] sm:min-h-[520px] flex flex-col justify-center'}`}>
                 {preview ?? <div className="flex flex-col items-center gap-3 py-12 text-black/55 dark:text-white/55"><FileIcon size={34} /><p>Preview unavailable for this file.</p></div>}
               </div>
             </section>
