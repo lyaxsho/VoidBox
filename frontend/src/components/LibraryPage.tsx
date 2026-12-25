@@ -51,6 +51,7 @@ import { syncTelegram } from '../lib/telegramFiles';
 import { TEXT_THUMB, fetchSharedWithMe, thumbUrl } from '../lib/api';
 import { openSetShare } from './ShareDialog';
 import SharedEmailGate, { NothingShared } from './SharedEmailGate';
+import { keepThumb } from '../lib/keepThumb';
 import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
 import { ago } from '../lib/dates';
@@ -175,7 +176,7 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind; /** Room for mo
   const paper = <FilePaper file={file} compact={showsImage} />;
   if (showsImage && visibleImage) {
     const thumbnail = <img draggable={false} src={visibleImage} alt="" loading="lazy" decoding="async"
-      onLoad={() => setPainted(visibleImage)} onError={() => rememberImageError(visibleImage)}
+      onLoad={() => { setPainted(visibleImage); keepThumb(file, visibleImage); }} onError={() => rememberImageError(visibleImage)}
       className={`absolute inset-0 size-full object-cover ${kind === 'image' || kind === 'video' ? '' : 'object-top'}`} />;
     return (
       <>

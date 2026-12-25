@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ArtPlaceholder from './ArtPlaceholder';
 import { getCachedPreviewUrl, getVideoPoster } from '../lib/previewCache';
+import { keepThumb } from '../lib/keepThumb';
 import { isVideo } from '../lib/mediaList';
 import type { FileItem } from '../types';
 
@@ -30,7 +31,7 @@ export default function MediaArt({ file, iconSize = 24, className = '' }: { file
   return (
     <span ref={anchor} className="absolute inset-0">
       {(!shown || painted !== shown) && <ArtPlaceholder file={file} waiting={!!shown || (!src && !settled)} size={iconSize} label={iconSize > 16} />}
-      {shown && <img src={shown} alt="" loading="lazy" decoding="async" draggable={false} onLoad={() => setPainted(shown)} onError={() => setFailed(shown)} className={`absolute inset-0 size-full object-cover ${className}`} />}
+      {shown && <img src={shown} alt="" loading="lazy" decoding="async" draggable={false} onLoad={() => { setPainted(shown); keepThumb(file, shown); }} onError={() => setFailed(shown)} className={`absolute inset-0 size-full object-cover ${className}`} />}
     </span>
   );
 }

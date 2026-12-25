@@ -50,6 +50,16 @@ function canvasToThumb(source: CanvasImageSource, width: number, height: number)
   return canvas.toDataURL('image/jpeg', THUMB_QUALITY);
 }
 
+/** A stored-size picture from one that a page has drawn. `video`: undefined when it is too dark to say anything. */
+export function smallPicture(url: string, video = false): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => { try { resolve(video && lightOf(img) < DARK ? undefined : canvasToThumb(img, img.naturalWidth, img.naturalHeight)); } catch { resolve(undefined); } };
+    img.onerror = () => resolve(undefined);
+    img.src = url;
+  });
+}
+
 function imageThumb(file: File): Promise<string | undefined> {
   return new Promise((resolve) => {
     const img = new Image();
@@ -83,7 +93,7 @@ function videoThumb(file: File, stop: AbortSignal): Promise<string | undefined> 
     const draw = () => {
       if (done) return;
       try {
-        const light = frameLight(video);
+        const light = lightOf(video);
         if (!best || light > best.light) best = { light, image: canvasToThumb(video, video.videoWidth, video.videoHeight) };
         const next = light < DARK ? times.shift() : undefined;
         if (next === undefined) return finish();
@@ -109,11 +119,11 @@ function videoThumb(file: File, stop: AbortSignal): Promise<string | undefined> 
     video.load();
   });
 }
-/** The brightness of the frame a video is on, from a tiny copy of it. */
-function frameLight(video: HTMLVideoElement): number {
+/** The brightness of a picture, or of the frame a video is on, from a tiny copy of it. */
+function lightOf(source: CanvasImageSource): number {
   const canvas = Object.assign(document.createElement('canvas'), { width: 32, height: 18 });
   const context = canvas.getContext('2d', { willReadFrequently: true })!;
-  context.drawImage(video, 0, 0, 32, 18);
+  context.drawImage(source, 0, 0, 32, 18);
   return brightness(context.getImageData(0, 0, 32, 18).data);
 }
 
