@@ -85,7 +85,7 @@ const DetailRow = memo(function DetailRow({ f, selected, actions }: { f: FileIte
       className={`flex items-center gap-3 rounded-xl px-3 py-2 text-left md:grid md:grid-cols-[minmax(0,1fr)_90px_90px_90px_120px] md:gap-4 border-b border-black/[0.05] dark:border-white/[0.06] ${selected ? 'bg-[#6f64d6]/[0.13] dark:bg-[#cfc9ff]/[0.14]' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'}`}>
       <span className="flex min-w-0 items-center gap-3">
         <span aria-hidden="true" className="relative size-9 flex-none overflow-hidden rounded-lg"><MediaArt file={f} iconSize={15} /></span>
-        <span className="flex min-w-0 flex-col"><span className="truncate text-[14px]">{f.name}</span><WatchMeter file={f} /></span>
+        <span className="flex min-w-0 flex-col"><span aria-hidden="true" className="text-[14px]"><MiddleName name={f.name} /></span><span className="sr-only">{f.name}</span><WatchMeter file={f} /></span>
         {selected && <span className="sr-only">Selected</span>}
       </span>
       <span className={cell}>{qualityLabel(f.media) ?? '—'}</span>
