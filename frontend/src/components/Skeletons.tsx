@@ -18,8 +18,20 @@ function TileSkeleton({ i }: { i: number }) {
   );
 }
 
-/** One List / Details row: checkbox, icon tile, name + folder, then the detail columns (Details only). */
-function RowSkeleton({ i, details }: { i: number; details: boolean }) {
+/** One List row (FileRows): tick, picture, name, then type, size and date; on a phone those go under the name. */
+function ListRowSkeleton({ i }: { i: number }) {
+  return (
+    <div className="vb-row !cursor-default hover:!bg-transparent">
+      <span className="vb-skel size-[27px] rounded-[8px]" /><span className="vb-skel size-[42px] rounded-[11px]" />
+      <span className="flex min-w-0 flex-col gap-2"><span className={`${line} h-3 ${NAME[i % NAME.length]} max-w-[320px]`} /><span className={`${line} h-2.5 w-1/2 min-[701px]:hidden`} /></span>
+      <span className="vb-row-c"><span className={`${line} block h-3 w-10`} /></span><span className="vb-row-c"><span className={`${line} block h-3 w-14`} /></span><span className="vb-row-c"><span className={`${line} block h-3 w-20`} /></span>
+      <span />
+    </div>
+  );
+}
+
+/** One Details row: checkbox, icon tile, name + folder, then the detail columns. */
+function RowSkeleton({ i }: { i: number }) {
   return (
     <div className="flex items-center gap-3 border-b border-black/[0.06] dark:border-white/[0.06] px-3 py-3 last:border-b-0">
       <span className="vb-skel size-[18px] rounded-[5px] shrink-0" />
@@ -28,24 +40,32 @@ function RowSkeleton({ i, details }: { i: number; details: boolean }) {
         <span className={`${line} h-3 ${NAME[i % NAME.length]} max-w-[320px]`} />
         <span className={`${line} h-2.5 w-20`} />
       </span>
-      {details && <>
-        <span className="vb-skel hidden h-5 w-11 rounded-full md:block" />
-        <span className="vb-skel hidden h-5 w-16 rounded-full md:block" />
-        <span className={`${line} hidden h-3 w-20 lg:block`} />
-        <span className={`${line} hidden h-3 w-14 lg:block`} />
-        <span className={`${line} hidden h-3 w-16 lg:block`} />
-      </>}
+      <span className="vb-skel hidden h-5 w-11 rounded-full md:block" />
+      <span className="vb-skel hidden h-5 w-16 rounded-full md:block" />
+      <span className={`${line} hidden h-3 w-20 lg:block`} />
+      <span className={`${line} hidden h-3 w-14 lg:block`} />
+      <span className={`${line} hidden h-3 w-16 lg:block`} />
       <span className="vb-skel size-7 rounded-[8px] shrink-0" />
+    </div>
+  );
+}
+
+function ListSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label} className="vb-rows">
+      {Array.from({ length: 9 }, (_, i) => <ListRowSkeleton key={i} i={i} />)}
+      <span className="sr-only">{label}…</span>
     </div>
   );
 }
 
 /** My Drops while the list loads: matches the View menu choice (icon sizes, List or Details). */
 export function DropsSkeleton({ view }: { view: ViewMode }) {
-  if (view === 'list' || view === 'details') {
+  if (view === 'list') return <ListSkeleton label="Loading your drops" />;
+  if (view === 'details') {
     return (
       <div role="status" aria-label="Loading your drops" className="rounded-[20px] border border-black/10 dark:border-white/10 overflow-hidden">
-        {Array.from({ length: 9 }, (_, i) => <RowSkeleton key={i} i={i} details={view === 'details'} />)}
+        {Array.from({ length: 9 }, (_, i) => <RowSkeleton key={i} i={i} />)}
         <span className="sr-only">Loading your drops…</span>
       </div>
     );

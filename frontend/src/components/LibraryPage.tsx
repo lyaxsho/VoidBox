@@ -23,7 +23,8 @@ import { PrimaryAction } from './approved/controls';
 import { IconAction } from './approved/controls';
 import React, { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo, useDeferredValue, memo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import DropsList, { fileKind } from './DropsList';
+import DropsList, { fileKind, formatSize } from './DropsList';
+import FileRows from './FileRows';
 import MiddleName from './MiddleName';
 import ArtPlaceholder from './ArtPlaceholder';
 import DropMenu, { type DropMenuActions } from './DropMenu';
@@ -46,7 +47,7 @@ import { openSetShare, openShareDialog } from './ShareDialog';
 import SharedEmailGate, { NothingShared } from './SharedEmailGate';
 import { getCachedPreviewUrl, getDocThumb, getVideoPoster } from '../lib/previewCache';
 import { useToast } from './Toast';
-import { shortDate } from '../lib/dates';
+import { ago } from '../lib/dates';
 
 export function formatBytes(n: number): string {
   if (!n || n <= 0) return '0 B';
@@ -86,18 +87,6 @@ export function tileKind(file: FileItem): TileKind {
   if (['js','ts','tsx','jsx','py','go','rs','java','c','cpp','h','json','html','css','sh','yml','yaml','toml','env','example'].includes(ext)) return 'code';
   if (['pdf','doc','docx','txt','md','rtf','odt','ppt','pptx','xls','xlsx','csv','epub'].includes(ext) || mime === 'application/pdf' || mime.startsWith('text/')) return 'doc';
   return 'other';
-}
-
-function relTime(d: string | Date | undefined): string {
-  if (!d) return '';
-  const ms = Date.now() - new Date(d).getTime();
-  const m = Math.round(ms / 60000), h = Math.round(ms / 3600000), days = Math.round(ms / 86400000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m} min ago`;
-  if (h < 24) return `${h} h ago`;
-  if (days === 1) return 'Yesterday';
-  if (days < 30) return `${days} days ago`;
-  return shortDate(d);
 }
 
 /** The grid plays its entrance once per visit to the app, not on every return to My Drops, and never while scrolling. */
@@ -254,6 +243,7 @@ interface LibraryPageProps {
 /** Handlers shared by every tile. Identities never change (useStableActions), so tiles stay memoized. */
 type TileActions = Required<DropMenuActions> & {
   click: (file: FileItem, event: React.MouseEvent) => void;
+  tick: (slug: string, event: React.MouseEvent) => void;
   toggleMenu: (slug: string, anchor: HTMLButtonElement) => void;
   closeMenu: () => void;
   pointerDown: (slug: string, event: React.PointerEvent) => void;
@@ -283,7 +273,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
   const slug = file.slug || file.id;
   const expiry = getExpiryInfo(file.expiry_at);
   const kind = tileKind(file);
-  const when = relTime(file.created_at || file.uploadedAt), name = file.name || (file.type === 'note' ? 'Untitled note' : '');
+  const when = ago(file.created_at || file.uploadedAt), name = file.name || (file.type === 'note' ? 'Untitled note' : '');
   const menuOpen = !!menuAnchor;
   const canStar = canUpdate && !file.shared_with_me;
   /** Small icons: the star waits in the ⋯ menu, as on a phone, so the size and date fit. */
@@ -327,7 +317,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
             : file.access === 'links' ? <LinkIcon size={12} className="inline -mt-0.5 mr-1" aria-label="Only links you made" />
             : (file.shared_count || file.shared_with_me) ? <Users size={12} className="inline -mt-0.5 mr-1" aria-label="Shared with people" /> : null}
           {file.shared_with_me ? `${file.owner_name || 'Shared'} · ` : ''}
-          {file.type === 'note' ? (file.size ? `Note · ${formatBytes(file.size)}` : 'Note') : `${formatBytes(file.size || 0)} · ${when}`}
+          {file.type === 'note' ? (file.size ? `Note · ${formatSize(file.size)}` : 'Note') : `${formatSize(file.size)} · ${when}`}
         </span>
         {canStar && <button type="button" aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred}
           className={`vb-hit-y ${compact ? 'hidden' : 'grid max-sm:hidden'} h-[42px] w-[34px] shrink-0 place-items-center rounded-[10px] text-black/60 hover:bg-[#6f64d6]/[0.13] hover:text-black dark:text-white/60 dark:hover:bg-[#cfc9ff]/[0.14] dark:hover:text-white`}
@@ -1103,6 +1093,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
       handleFileView(file);
     },
     star: (file) => { void onUpdateFile?.(file.slug || file.id, { starred: !file.starred }).catch(error => toast.error(error.message)); },
+    tick: (slug) => toggleSelected(slug),
     toggleMenu,
     closeMenu: () => setActionMenu(null),
     peek: setPeek,
@@ -1143,6 +1134,11 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     const id = setTimeout(() => setEntrance(false), 900);
     return () => clearTimeout(id);
   }, [entrance, gridShown]);
+  /** List view, second line: only what the row would otherwise hide. */
+  const rowNote = (f: FileItem) => [
+    f.shared_with_me && `Shared by ${f.owner_name || 'someone'}`, f.tg_missing && 'Deleted in Telegram',
+    searchAll && f.folder_id && ['My Drops', ...tree.pathTo(f.folder_id).map(x => x.name)].join(' / '),
+  ].filter(Boolean).join(' · ') || undefined;
   const peekSlug = peek ? peek.slug || peek.id : undefined;
   const renderTile = (file: FileItem) => {
     const slug = file.slug || file.id;
@@ -1624,9 +1620,11 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               </motion.div>
             </motion.div>
           ) : (
-            viewMode === 'list' ? (
+            view === 'list' ? (
+              <FileRows files={shownFiles} selected={selectedSlugs} menu={actionMenu} note={rowNote} canUpdate={!!onUpdateFile} minute={minute} actions={tileActions} />
+            ) : view === 'details' ? (
             <motion.div key="list" className="flex items-start gap-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }}>
-              <div className={`min-w-0 flex-1 ${view === 'list' ? 'vb-list-compact' : ''}`}><DropsList
+              <div className="min-w-0 flex-1"><DropsList
                 files={shownFiles}
                 selectMode={selectMode}
                 selected={selectedSlugs}

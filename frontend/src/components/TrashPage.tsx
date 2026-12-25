@@ -10,6 +10,7 @@ import Modal from './Modal';
 import { CloseButton, FieldError, ModalPanel, focusSoon } from './ModalKit';
 import { DropsSkeleton } from './Skeletons';
 import { useToast } from './Toast';
+import { dropSize } from './DropsList';
 import MiddleName from './MiddleName';
 import { useRenderBatches } from './VaultSurfaces';
 import { folderHex, refreshFolders } from '../lib/folders';
@@ -254,7 +255,7 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
                   </span>
                   <span className="block w-full px-[13px] pb-3 pt-[9px]">
                     <MiddleName name={name} className="text-[13.5px] leading-5 text-black dark:text-white sm:text-[14.5px]" />
-                    <span className="tabular mt-[3px] block truncate text-[12px] text-black/60 dark:text-white/60 sm:text-[12.5px]">{f.encrypted && <Lock size={12} aria-label="Encrypted" className="mr-1 inline-block align-[-1px]" />}{f.type === 'note' && !f.size ? 'Note' : formatBytes(f.size || 0)}<span className="hidden sm:inline"> · was in {f.trash_from}</span></span>
+                    <span className="tabular mt-[3px] block truncate text-[12px] text-black/60 dark:text-white/60 sm:text-[12.5px]">{f.encrypted && <Lock size={12} aria-label="Encrypted" className="mr-1 inline-block align-[-1px]" />}{dropSize(f)}<span className="hidden sm:inline"> · was in {f.trash_from}</span></span>
                   </span>
                 </button>
               );

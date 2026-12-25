@@ -735,12 +735,32 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .glide-select__name, .glide-select__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .glide-select__trigger { max-width: 100%; min-width: 0; }
 
-/* View > List: names only (Details keeps every column). */
-.vb-list-compact .hidden.md\:block, .vb-list-compact .hidden.md\:flex, .vb-list-compact .hidden.md\:grid { display: none !important; }
-.vb-list-compact [data-drop-slug] { display: flex !important; padding-top: .45rem; padding-bottom: .45rem; }
-.vb-list-compact [data-drop-slug] > span:last-child { margin-left: auto; }
+/* View > List (FileRows.tsx): a tick, the type or picture, the name, then type, size and date. On a phone those three go under the name. */
+.vb-rows { padding-bottom: 6rem; border-top: 1px solid var(--vb-line); }
+.vb-row { display: grid; grid-template-columns: 28px 46px minmax(0, 1fr) 120px 100px 130px 45px; align-items: center; gap: 14px; min-height: 58px; padding: 0 10px; border-bottom: 1px solid var(--vb-line); font-size: 14.5px; color: rgba(0, 0, 0, .6); cursor: pointer; content-visibility: auto; contain-intrinsic-height: auto 58px; }
+.dark .vb-row { color: rgba(255, 255, 255, .6); }
+.vb-row:hover { background: rgba(127, 127, 127, .07); }
+.vb-row.on { background: rgba(111, 100, 214, .13); } .dark .vb-row.on { background: rgba(207, 201, 255, .14); }
+.vb-row-head { min-height: 38px; font-size: 12.5px; cursor: default; }
+.vb-row-head:hover { background: none; }
+.vb-row-c { font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vb-row-sub { display: none; }
+.vb-row-pic { position: relative; display: grid; place-items: center; width: 42px; height: 42px; overflow: hidden; border: 1px solid var(--vb-line); border-radius: 11px; background: rgba(127, 127, 127, .1); color: var(--vb-drop-ink); }
+.vb-row-play { position: relative; z-index: 2; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgba(0, 0, 0, .66); }
+@media (max-width: 700px) {
+  .vb-row { grid-template-columns: 28px 42px minmax(0, 1fr) 45px; gap: 11px; min-height: 66px; padding: 0; }
+  .vb-row-head, .vb-row > .vb-row-c { display: none; }
+  .vb-row-sub { display: block; margin-top: 1px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+}
 
-/* A picture that isn't there (yet): the file's type on soft grey, never a black box (ArtPlaceholder.tsx). */
+/* The square tick (Tick.tsx). `over` is the one on a picture. */
+.vb-tick { flex: none; display: grid; place-items: center; width: 27px; height: 27px; border: 2px solid rgba(0, 0, 0, .42); border-radius: 8px; color: #0b0a14; }
+.dark .vb-tick { border-color: rgba(255, 255, 255, .5); }
+.vb-tick > svg { opacity: 0; }
+.vb-tick.on > svg { opacity: 1; }
+.vb-tick.on, .dark .vb-tick.on { border-color: #cfc9ff; background: #cfc9ff; }
+
+/* A picture that isn't there/* A picture that isn't there (yet): the file's type on soft grey, never a black box (ArtPlaceholder.tsx). */
 .vb-ph { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; background: #ececf0; color: rgba(0, 0, 0, .5); }
 .dark .vb-ph { background: #1d1d22; color: rgba(255, 255, 255, .5); }
 .vb-ph > span { display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }
