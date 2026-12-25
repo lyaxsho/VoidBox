@@ -43,6 +43,9 @@ export const UPLOADS = {
   workerSilenceMs: num('UPLOAD_WORKER_SILENCE_MIN', 10) * 60_000,
 };
 
+/** Requests in 15 minutes: of one account wherever it is used from, and of everybody signed out behind one internet address. */
+export const REQUESTS = { windowMs: 15 * 60_000, perAccount: num('REQUESTS_PER_ACCOUNT', 4500), perAddress: num('REQUESTS_PER_ADDRESS', 300) };
+
 /** Uploads from a link. */
 export const REMOTE = {
   running: 4, perUser: 2, waitingPerUser: 20, waiting: 100,

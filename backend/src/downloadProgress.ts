@@ -5,9 +5,10 @@
  */
 import type { Request, Response, NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
+import { callerKey } from './jwtAuth.js';
 
 /** Polling by the transfer center (this and GET /upload/url). */
-export const transferPollLimiter = rateLimit({ windowMs: 60_000, max: 240, standardHeaders: true, legacyHeaders: false });
+export const transferPollLimiter = rateLimit({ windowMs: 60_000, max: 240, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false });
 
 interface Entry { sent: number; total: number | null; state: 'sending' | 'done' | 'stopped'; at: number }
 const entries = new Map<string, Entry>();

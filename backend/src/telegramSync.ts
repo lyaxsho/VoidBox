@@ -17,7 +17,7 @@ import mongoose, { Schema } from 'mongoose';
 import rateLimit from 'express-rate-limit';
 import bigInt from 'big-integer';
 import { Api, utils, type TelegramClient } from 'telegram';
-import { extractAuth } from './jwtAuth.js';
+import { callerKey, extractAuth } from './jwtAuth.js';
 import { File, FileChunk, User, UserFile } from './models.js';
 import { inputChannelPeer } from './telegram.js';
 import { acquireClient, invalidateClient, releaseClient } from './telegramPool.js';
@@ -474,7 +474,7 @@ async function importFiles(userId: string, chat: string, ids: number[], folder_i
 
 // ── Routes ────────────────────────────────────────────────────────────────────────────────────
 const router = Router();
-const limiter = rateLimit({ windowMs: 60_000, max: LOCAL_DEV ? 5000 : 60, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests to Telegram. Wait a minute and try again.' } });
+const limiter = rateLimit({ windowMs: 60_000, max: LOCAL_DEV ? 5000 : 60, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests to Telegram. Wait a minute and try again.' } });
 router.use('/telegram', limiter);
 
 const RECONNECT = { error: 'Telegram signed VoidBox out. Reconnect Telegram to go on.', code: 'telegram_reconnect' };

@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import type { Request } from 'express';
+import { ipKeyGenerator } from 'express-rate-limit';
 import type { IUser } from './models.js';
 import { jwtSecret } from './mode.js';
 
@@ -75,6 +76,9 @@ export function urlTokenAllowed(scope: unknown, method: string | undefined, url:
 
 /** The signed-in caller, or null. */
 export const extractAuth = (req: Request): JwtPayload | null => ((req as any).login_ended ? null : readToken(req));
+
+/** The account a request belongs to, or its address: what request limits count by. People on one network share an address. */
+export const callerKey = (req: Request) => extractAuth(req)?.id ?? `ip:${ipKeyGenerator(req.ip || 'anon')}`;
 
 /** The token of a request when it is genuine and in its place. Whether its login was ended: see sessions.ts. */
 export function readToken(req: Request): JwtPayload | null {

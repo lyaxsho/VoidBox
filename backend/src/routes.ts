@@ -38,7 +38,7 @@ import {
   STANDARD_MAX_BYTES,
   STANDARD_CHUNK_SIZE,
 } from './standardStorage.js';
-import { extractAuth, usesSecureStorage, sameLogin, signDownloadToken } from './jwtAuth.js';
+import { callerKey, extractAuth, usesSecureStorage, sameLogin, signDownloadToken } from './jwtAuth.js';
 import { protectBytes, servedAs } from './safeServe.js';
 import { openId } from './sealedIds.js';
 import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Access, type Role, inTrash, sharedPeople, accessEnds, MAX_SHARED_PEOPLE, sharedBy } from './sharing.js';
@@ -104,18 +104,20 @@ export function isMediaRead(method: string, path: string): boolean {
 const mediaLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: LOCAL_DEV ? 50_000 : 1500,
+  keyGenerator: callerKey,
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => !isMediaRead(req.method, req.path) || isInternalRead(req),
 });
 
 // Global: 200 req/min — generous enough for library pages, tight enough to block abuse
-const limiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 200, skip: (req) => isMediaRead(req.method, req.path) });
+const limiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 200, keyGenerator: callerKey, skip: (req) => isMediaRead(req.method, req.path) });
 
 // Progress polling: dedicated 500 req/min limiter (registered BEFORE global limiter)
 const progressLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: LOCAL_DEV ? 50_000 : 500,
+  keyGenerator: callerKey,
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -135,6 +137,7 @@ router.get('/upload-progress/:uploadId', progressLimiter, (req, res) => {
 const mydropsLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: LOCAL_DEV ? 50_000 : 600,
+  keyGenerator: callerKey,
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -669,7 +672,7 @@ export const downloadLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: LOCAL_DEV ? 5_000 : 20,
   // req.ip honours 'trust proxy' (Caddy); the raw X-Forwarded-For header can be set by anyone.
-  keyGenerator: (req) => `${req.params.slug ?? linkKey(req)}:${ipKeyGenerator(req.ip || 'anon')}`,
+  keyGenerator: (req) => `${req.params.slug ?? linkKey(req)}:${callerKey(req)}`,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many download requests for this file. Try again in a minute.' },

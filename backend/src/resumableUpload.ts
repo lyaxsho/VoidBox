@@ -22,7 +22,7 @@ import crypto from 'crypto';
 import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import rateLimit from 'express-rate-limit';
-import { extractAuth } from './jwtAuth.js';
+import { callerKey, extractAuth } from './jwtAuth.js';
 import { resolveSecureMode, uploadMaxBytes, handleUpload, EMPTY_FILE, TELEGRAM_RECONNECT } from './routes.js';
 import { discardFailedUpload, hasRoomToPark, pausedShare, resumeInterruptedPushes } from './telegramPush.js';
 import { claimIsFile, claimSpace, NO_ROOM, releaseSpace, restoreClaims, TEMP_DIR } from './diskSpace.js';
@@ -105,9 +105,9 @@ async function settleStored(s: Session): Promise<'stored' | 'open' | 'gone'> {
   return 'gone';
 }
 
-const sessionLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 120, standardHeaders: true, legacyHeaders: false });
-// 8 MB per PUT: 1200/min is ~160 MB/s per IP, far above any real link, while still capping request floods.
-const chunkLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 50_000 : 1200, standardHeaders: true, legacyHeaders: false });
+const sessionLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 300, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests. Wait a minute and try again.', code: 'slow_down' } });
+// 8 MB per PUT: 1200/min is ~160 MB/s per account, far above any real link, while still capping request floods.
+const chunkLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 50_000 : 1200, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false });
 
 /** Sessions being opened now: not on disk yet, but they count. */
 const starting = new Map<string, number>();

@@ -3,9 +3,10 @@
  * alone: nothing in the query string counts.
  */
 import type { Request } from 'express';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import rateLimit from 'express-rate-limit';
 import { isInternalRead } from './internalRead.js';
-import { extractAuth } from './jwtAuth.js';
+import { callerKey, extractAuth } from './jwtAuth.js';
+import { REQUESTS } from './limits.js';
 import { LOCAL_DEV } from './mode.js';
 import { isMediaRead } from './routes.js';
 
@@ -16,6 +17,7 @@ const OWN: [method: RegExp, path: RegExp][] = [
   [/^PUT$/, /^\/upload\/resumable\/[^/]+$/], // one file is many chunks; starting and finishing one still count here
   [/^GET$/, /^\/s\/[0-9a-f]{32}\/download$/],
   [/./, /^\/mydrops(\/|$)/], // libraryLimiter
+  [/^GET$/, /^\/notifications\/(active|stream)$/], // announcementLimiter: every page asks, without saying who it is
 ];
 
 export function hasOwnLimit(req: Request): boolean {
@@ -23,8 +25,22 @@ export function hasOwnLimit(req: Request): boolean {
   return OWN.some(([method, p]) => method.test(req.method) && p.test(path)) || isMediaRead(req.method, path) || isInternalRead(req);
 }
 
-/** The account a request belongs to, or its address. */
-export const callerKey = (req: Request) => extractAuth(req)?.id ?? `ip:${ipKeyGenerator(req.ip || 'anon')}`;
+/** The upload page waits by itself when it reads this code (resumableUpload.ts of the website). */
+export const SLOW_DOWN = { error: 'Too many requests. Wait a few minutes and try again.', code: 'slow_down' };
+/** Everything without a limit of its own. Runs after the login was checked, so that an ended one counts as signed out. */
+export const generalLimiter = rateLimit({
+  windowMs: REQUESTS.windowMs, max: (req) => (LOCAL_DEV ? 10_000 : extractAuth(req) ? REQUESTS.perAccount : REQUESTS.perAddress),
+  keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false, skip: hasOwnLimit,
+  message: SLOW_DOWN,
+});
+/** Runs before access tokens are looked up. Only wrong ones count, so nobody can try them without end. */
+export const wrongTokenLimiter = rateLimit({
+  windowMs: REQUESTS.windowMs, max: LOCAL_DEV ? 10_000 : REQUESTS.perAddress, standardHeaders: false, legacyHeaders: false,
+  skip: (req) => !req.headers.authorization?.startsWith('Bearer vbp_'),
+  skipSuccessfulRequests: true, requestWasSuccessful: (_req, res) => res.statusCode !== 401,
+  message: { error: 'Too many requests. Wait a few minutes and try again.' },
+});
+export const announcementLimiter = rateLimit({ windowMs: 60_000, max: LOCAL_DEV ? 50_000 : 600, standardHeaders: true, legacyHeaders: false });
 
 /** Everything under /mydrops: a library page makes many of these, a script shouldn't make endless ones. */
 export const libraryLimiter = rateLimit({

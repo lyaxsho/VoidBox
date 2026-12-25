@@ -28,7 +28,7 @@ import { mediaLibraryRouter } from './mediaLibrary.js';
 import authRouter from './auth.js';
 import adminRouter, { requireAdmin } from './admin.js';
 import { LOCAL_DEV } from './mode.js';
-import { hasOwnLimit, heavyLimiter, libraryLimiter } from './rateRules.js';
+import { announcementLimiter, generalLimiter, heavyLimiter, libraryLimiter, wrongTokenLimiter } from './rateRules.js';
 import { health } from './health.js';
 import { uploadBody } from './uploadBody.js';
 import { allowedOrigins } from './origins.js';
@@ -77,14 +77,14 @@ app.use((req, res, next) => {
 // Before the limits: a checker must get its answer also when somebody uses them up.
 app.get('/api/health', health);
 
+// Who is asking, before the limits: they count per account (rateRules.ts).
+// Personal access tokens (vbp_…): checked + scoped here, then routes see the owner's short-lived JWT.
+app.use('/api', wrongTokenLimiter, patAuth);
+app.use('/api', endedLogins);
+
 // Rate limiting middleware — relaxed in development
-app.use(rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: LOCAL_DEV ? 10_000 : 300,
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: hasOwnLimit,
-}));
+app.use(generalLimiter);
+app.use('/api/notifications', announcementLimiter);
 
 app.use('/api/mydrops', libraryLimiter);
 app.post(['/api/mydrops/:slug/copy', '/api/mydrops/:slug/extract', '/api/mydrops/trash/restore', '/api/mydrops/trash/purge', '/api/zip', '/api/folders/tree', '/api/me/organisation/import'], heavyLimiter);
@@ -133,9 +133,6 @@ const emailCodeSendLimiter = rateLimit({
 });
 app.use(['/api/auth/magic-link/request', '/api/auth/resend-verification', '/api/auth/signup', '/api/auth/confirm/code'], emailCodeSendLimiter);
 
-// Personal access tokens (vbp_…): checked + scoped here, then routes see the owner's short-lived JWT.
-app.use('/api', patAuth);
-app.use('/api', endedLogins);
 // Bodies are read after the limits above. A multipart one also needs an account first (uploadBody.ts).
 app.use(json());
 app.use(uploadBody);
