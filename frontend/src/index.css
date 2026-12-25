@@ -476,10 +476,6 @@ button, a, [role='button'], input, textarea, select {
 .vb-animated-rows .animated-list__track.grid { display: grid; }
 .vb-animated-rows .animated-list__track.gap-3 { gap: .75rem; }
 .vb-animated-rows .animated-list__track.gap-4 { gap: 1rem; }
-/* My Drops grid: masonry that reads left to right, then the next row. Tiles keep their thumbnail's
-   shape: each spans as many 4 px rows as it is tall (LibraryPage sets grid-row-end). At most 5 columns. */
-.vb-animated-rows .animated-list__track.vb-masonry { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 4px; column-gap: .625rem; row-gap: 0; align-items: start; }
-@media (min-width: 640px) { .vb-animated-rows .animated-list__track.vb-masonry { grid-template-columns: repeat(auto-fill, minmax(max(13rem, calc((100% - 3rem) / 5)), 1fr)); column-gap: .75rem; } }
 .vb-liquid-host { isolation: isolate; }
 :root { --vb-pinned-edge: #555; }
 .dark { --vb-pinned-edge: #a0a0a0; }
@@ -739,15 +735,6 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .glide-select__name, .glide-select__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .glide-select__trigger { max-width: 100%; min-width: 0; }
 
-/* Phase 4 View menu: icon sizes for the My Drops masonry grid (lg = the original 5-per-row). */
-.vb-animated-rows .animated-list__track.vb-masonry.vb-size-xl { grid-template-columns: repeat(1, minmax(0, 1fr)); }
-.vb-animated-rows .animated-list__track.vb-masonry.vb-size-md { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.vb-animated-rows .animated-list__track.vb-masonry.vb-size-sm { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: .4rem; }
-@media (min-width: 640px) {
-  .vb-animated-rows .animated-list__track.vb-masonry.vb-size-xl { grid-template-columns: repeat(auto-fill, minmax(max(18rem, calc((100% - 1.5rem) / 3)), 1fr)); }
-  .vb-animated-rows .animated-list__track.vb-masonry.vb-size-md { grid-template-columns: repeat(auto-fill, minmax(max(9.5rem, calc((100% - 5.25rem) / 8)), 1fr)); }
-  .vb-animated-rows .animated-list__track.vb-masonry.vb-size-sm { grid-template-columns: repeat(auto-fill, minmax(max(7rem, calc((100% - 7.5rem) / 11)), 1fr)); column-gap: .5rem; }
-}
 /* View > List: names only (Details keeps every column). */
 .vb-list-compact .hidden.md\:block, .vb-list-compact .hidden.md\:flex, .vb-list-compact .hidden.md\:grid { display: none !important; }
 .vb-list-compact [data-drop-slug] { display: flex !important; padding-top: .45rem; padding-bottom: .45rem; }
@@ -772,17 +759,25 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .dark .vb-skel::after { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .07), transparent); }
 @keyframes vb-skel-sweep { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .vb-skel::after { animation: none; display: none; } }
-/* Skeleton grid follows the View menu sizes (same columns as the real masonry). */
-.vb-skel-grid { display: grid; gap: .625rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-.vb-skel-grid.vb-size-xl { grid-template-columns: repeat(1, minmax(0, 1fr)); }
-.vb-skel-grid.vb-size-md { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; }
-.vb-skel-grid.vb-size-sm { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .4rem; }
+/* My Drops and Trash: cards of one height, at most 5 in a row, and their skeletons. The View menu picks the size (lg = the 5-per-row one). */
+.vb-cards { display: grid; column-gap: .625rem; row-gap: 13px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.vb-cards.vb-size-xl { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+.vb-cards.vb-size-md { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vb-cards.vb-size-sm { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: .4rem; }
 @media (min-width: 640px) {
-  .vb-skel-grid { grid-template-columns: repeat(auto-fill, minmax(max(13rem, calc((100% - 3rem) / 5)), 1fr)); gap: .75rem; }
-  .vb-skel-grid.vb-size-xl { grid-template-columns: repeat(auto-fill, minmax(max(18rem, calc((100% - 1.5rem) / 3)), 1fr)); }
-  .vb-skel-grid.vb-size-md { grid-template-columns: repeat(auto-fill, minmax(max(9.5rem, calc((100% - 5.25rem) / 8)), 1fr)); }
-  .vb-skel-grid.vb-size-sm { grid-template-columns: repeat(auto-fill, minmax(max(7rem, calc((100% - 7.5rem) / 11)), 1fr)); gap: .5rem; }
+  .vb-cards { column-gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(max(13rem, calc((100% - 3rem) / 5)), 1fr)); }
+  .vb-cards.vb-size-xl { grid-template-columns: repeat(auto-fill, minmax(max(18rem, calc((100% - 1.5rem) / 3)), 1fr)); }
+  .vb-cards.vb-size-md { grid-template-columns: repeat(auto-fill, minmax(max(9.5rem, calc((100% - 5.25rem) / 8)), 1fr)); }
+  .vb-cards.vb-size-sm { grid-template-columns: repeat(auto-fill, minmax(max(7rem, calc((100% - 7.5rem) / 11)), 1fr)); column-gap: .5rem; }
 }
+/* Cards off the screen cost nothing to draw. The height is a first guess; the browser remembers the real one. */
+.vb-card { content-visibility: auto; contain-intrinsic-height: auto 240px; }
+@media (prefers-reduced-motion: no-preference) {
+  .vb-cards-in > :nth-child(-n+12) { animation: vb-card-in .32s cubic-bezier(.22, 1, .36, 1) backwards; }
+  .vb-cards-in > :nth-child(3n+2) { animation-delay: .06s; }
+  .vb-cards-in > :nth-child(3n) { animation-delay: .12s; }
+}
+@keyframes vb-card-in { from { opacity: 0; transform: translateY(8px); } }
 
 /* Transfer center pill: above the phone tab bar, bottom right on desktop. */
 .vb-transfer-pill { bottom: calc(env(safe-area-inset-bottom) + 92px); }

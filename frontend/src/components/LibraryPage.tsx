@@ -1,6 +1,5 @@
 import NewFolderDialog from './NewFolderDialog';
 import { MediaBadges, DropWatchBar } from './MediaBits';
-import { onLeaveAccount } from '../lib/account';
 import { useViewMode, isGridMode, useStarredOnTop } from '../lib/viewMode';
 import FolderLookDialog, { FolderBadge } from './FolderLookDialog';
 import { DropsSkeleton } from './Skeletons';
@@ -13,10 +12,9 @@ import { createPortal } from 'react-dom';
 import { useLibraryDrag, type DragItems } from '../hooks/useLibraryDrag';
 import { useReducedMotion } from 'framer-motion';
 import DropActionsPopup, { dropActionClass, openMenuOnRightClick } from './DropActionsPopup';
-import { CardLighting, VaultRows, WhileHovered, useRenderBatches } from './VaultSurfaces';
+import { CardLighting, WhileHovered, useRenderBatches } from './VaultSurfaces';
 import { useStableActions } from '../lib/useStableActions';
 import StarBorder from './approved/StarBorder/StarBorder';
-import { useMasonry } from '../lib/useMasonry';
 import { useCardTilt } from '../lib/useCardTilt';
 import Shredder from './approved/Shredder/Shredder';
 import FuseButton from './approved/FuseButton/FuseButton';
@@ -26,6 +24,7 @@ import { IconAction } from './approved/controls';
 import React, { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo, useDeferredValue, memo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import DropsList, { fileKind } from './DropsList';
+import MiddleName from './MiddleName';
 import DropPeek from './DropPeek';
 import FolderPeek from './FolderPeek';
 import InlineFolderName from './InlineFolderName';
@@ -99,23 +98,7 @@ function relTime(d: string | Date | undefined): string {
   return shortDate(d);
 }
 
-/** Tile shapes survive page switches (and reloads in this tab), so the gallery doesn't jump on return. */
-const ASPECT_KEY = 'vb-tile-aspects';
-const tileAspectCache: Record<string, number> = (() => {
-  try { return JSON.parse(sessionStorage.getItem(ASPECT_KEY) || '{}'); } catch { return {}; }
-})();
-let aspectSaveTimer: ReturnType<typeof setTimeout> | undefined;
-onLeaveAccount(() => { clearTimeout(aspectSaveTimer); for (const k of Object.keys(tileAspectCache)) delete tileAspectCache[k]; });
-function saveTileAspects() {
-  clearTimeout(aspectSaveTimer);
-  aspectSaveTimer = setTimeout(() => { try { sessionStorage.setItem(ASPECT_KEY, JSON.stringify(tileAspectCache)); } catch { /* full */ } }, 400);
-}
-/** Tile art shape bounds (width / height): a tall PDF page or phone screenshot is at most ~1.33x as tall
- *  as wide, so the grid scans evenly; wide images and videos keep their shape up to 1.9. */
-const MIN_TILE_ASPECT = 0.75;
-const MAX_TILE_ASPECT = 1.9;
-const clampAspect = (ratio: number) => Math.min(MAX_TILE_ASPECT, Math.max(MIN_TILE_ASPECT, ratio));
-/** The grid plays its entrance once per visit to the app, not on every return to My Drops. */
+/** The grid plays its entrance once per visit to the app, not on every return to My Drops, and never while scrolling. */
 let dropsGridShown = false;
 
 /** Tile artwork per kind, matching the V2-Drops board. Real thumbnails win when present. */
@@ -140,7 +123,7 @@ function useImageSrcState(file: FileItem, kind: string, enabled = true): { src?:
   return state;
 }
 
-export const TileArt: React.FC<{ file: FileItem; kind: TileKind; onAspect?: (ratio: number) => void }> = ({ file, kind, onAspect }) => {
+export const TileArt: React.FC<{ file: FileItem; kind: TileKind }> = ({ file, kind }) => {
   const posterAnchor = useRef<HTMLDivElement>(null);
   // One visibility check per tile: image bytes, video posters and PDF/text thumbnails are fetched only
   // once the tile is within 200px of the screen (stored /thumb images are <img loading="lazy">).
@@ -192,8 +175,8 @@ export const TileArt: React.FC<{ file: FileItem; kind: TileKind; onAspect?: (rat
   const paper = <FilePaper file={file} compact={showsImage} />;
   if (showsImage && visibleImage) {
     const thumbnail = <img draggable={false} src={visibleImage} alt="" loading="lazy" decoding="async"
-      onLoad={event => { setPainted(visibleImage); const image = event.currentTarget; if (image.naturalWidth && image.naturalHeight) onAspect?.(image.naturalWidth / image.naturalHeight); }}
-      onError={() => rememberImageError(visibleImage)} className="absolute inset-0 size-full object-cover" />;
+      onLoad={() => setPainted(visibleImage)} onError={() => rememberImageError(visibleImage)}
+      className={`absolute inset-0 size-full object-cover ${kind === 'image' || kind === 'video' ? '' : 'object-top'}`} />;
     return (
       <>
         {painted !== visibleImage && <span aria-hidden="true" className="vb-skel absolute inset-0 z-0" />}
@@ -277,7 +260,6 @@ type TileActions = {
   move: (slug: string) => void;
   toggleSelected: (slug: string) => void;
   trash: (file: FileItem) => void;
-  aspect: (slug: string, ratio: number) => void;
   pointerDown: (slug: string, event: React.PointerEvent) => void;
   pointerMove: (event: React.PointerEvent) => void;
   pointerUp: () => void;
@@ -293,7 +275,8 @@ interface DropTileProps {
   /** Set only on the tile whose ⋯ menu is open. */
   menuAnchor: HTMLButtonElement | null;
   lift: boolean;
-  aspect?: number;
+  /** Small icons: the star waits in the ⋯ menu, as on a phone, so the size and date fit. */
+  compact: boolean;
   canUpdate: boolean;
   /** Changes once a minute so "5 min ago" and expiry badges stay current. */
   minute: number;
@@ -301,17 +284,17 @@ interface DropTileProps {
 }
 
 /** One grid tile. Memoized: starring, selecting or opening a menu re-renders only the tiles involved. */
-const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, menuAnchor, lift, aspect, canUpdate, actions }: DropTileProps) {
+const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, menuAnchor, lift, compact, canUpdate, actions }: DropTileProps) {
   const slug = file.slug || file.id;
   const expiry = getExpiryInfo(file.expiry_at);
   const kind = tileKind(file);
-  const when = relTime(file.created_at || file.uploadedAt);
+  const when = relTime(file.created_at || file.uploadedAt), name = file.name || (file.type === 'note' ? 'Untitled note' : '');
   const menuOpen = !!menuAnchor;
-  const onAspect = useCallback((ratio: number) => actions.aspect(slug, ratio), [actions, slug]);
+  const canStar = canUpdate && !file.shared_with_me;
   return (
     <div
       data-drop-slug={slug} data-drop-name={file.name}
-      className={`group relative rounded-[20px] flex flex-col cursor-pointer ${menuOpen ? 'z-40' : ''} border bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] transition-[border-color,box-shadow,transform] duration-200 ${lift && !menuOpen ? 'hover:-translate-y-0.5 active:scale-[0.99]' : ''} ${isSelected || isPeek
+      className={`vb-card group relative rounded-[20px] flex flex-col cursor-pointer ${menuOpen ? 'z-40' : ''} border bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] transition-[border-color,box-shadow,transform] duration-200 ${lift && !menuOpen ? 'hover:-translate-y-0.5 active:scale-[0.99]' : ''} ${isSelected || isPeek
         ? 'border-[#cfc9ff]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_0_0_1px_rgba(207,201,255,0.3),0_0_40px_-10px_rgba(207,201,255,0.45)]'
         : 'border-black/[0.08] dark:border-white/[0.09] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] hover:border-black/20 dark:hover:border-white/20'}`}
       onPointerDown={event => actions.pointerDown(slug, event)}
@@ -321,10 +304,9 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
       onContextMenu={actions.contextMenu}
       onClick={event => actions.click(file, event)}
     >
-      <div data-art="" style={aspect ? { aspectRatio: String(aspect) } : undefined}
-        className={`relative ${aspect ? '' : 'h-[112px] sm:h-[132px]'} flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]`}>
+      <div data-art="" className="relative aspect-[4/3] flex items-center justify-center overflow-hidden rounded-t-[19px] border-b border-black/[0.06] dark:border-white/[0.06] bg-black/[0.03] dark:bg-[#0c0c0f]">
         <CardPixels />
-        <TileArt file={file} kind={kind} onAspect={onAspect} />
+        <TileArt file={file} kind={kind} />
         {file.tg_missing ? (
           <span title="Its message was deleted in Telegram, so the file can't be opened" className="absolute left-2.5 top-2.5 z-[3] flex items-center gap-1 text-[11.5px] px-2 py-0.5 rounded-full bg-black/70 text-white border border-white/15"><AlertTriangle size={11} />Deleted in Telegram</span>
         ) : expiry && (
@@ -338,20 +320,20 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
           </span>
         )}
       </div>
-      <div className="relative z-[3] flex items-center gap-1.5 px-3 py-1.5">
-        <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-          <button type="button" data-drop-handle="" aria-keyshortcuts="Space" className="line-clamp-2 break-words [overflow-wrap:anywhere] text-left text-[13.5px] leading-snug text-black dark:text-white sm:text-[14.5px]">{file.type === 'note' ? (file.name || 'Untitled note') : file.name}</button>
-          <span className="text-[12px] sm:text-[12.5px] text-black/52 dark:text-white/52 tabular truncate">
-            {(file.access ?? (file.storage_mode === 'standard' ? 'link' : 'restricted')) === 'link'
-              ? <Globe size={12} className="inline -mt-0.5 mr-1" aria-label="Anyone with the link" />
-              : file.access === 'links' ? <LinkIcon size={12} className="inline -mt-0.5 mr-1" aria-label="Only links you made" />
-              : (file.shared_count || file.shared_with_me) ? <Users size={12} className="inline -mt-0.5 mr-1" aria-label="Shared with people" /> : null}
-            {file.shared_with_me ? `${file.owner_name || 'Shared'} · ` : ''}
-            {file.type === 'note' ? (file.size ? `Note · ${formatBytes(file.size)}` : 'Note') : `${formatBytes(file.size || 0)} · ${when}`}
-          </span>
+      <div className="relative z-[3] pb-[3px] pl-[13px] pr-1 pt-[9px]">
+        <button type="button" data-drop-handle="" aria-keyshortcuts="Space" aria-label={name} className="block w-full pr-[9px] text-left text-[13.5px] leading-5 text-black dark:text-white sm:text-[14.5px]"><MiddleName name={name} /></button>
+        <div className="-mt-px flex h-[42px] items-center">
+        <span className="tabular min-w-0 flex-1 truncate text-[12px] text-black/60 dark:text-white/60 sm:text-[12.5px]">
+          {file.starred && canStar && <Star size={12} aria-label="Starred" aria-hidden={undefined} className={`mr-1 inline -mt-0.5 fill-current text-[#a198d5] dark:text-[#e2deff] ${compact ? '' : 'sm:hidden'}`} />}
+          {(file.access ?? (file.storage_mode === 'standard' ? 'link' : 'restricted')) === 'link'
+            ? <Globe size={12} className="inline -mt-0.5 mr-1" aria-label="Anyone with the link" />
+            : file.access === 'links' ? <LinkIcon size={12} className="inline -mt-0.5 mr-1" aria-label="Only links you made" />
+            : (file.shared_count || file.shared_with_me) ? <Users size={12} className="inline -mt-0.5 mr-1" aria-label="Shared with people" /> : null}
+          {file.shared_with_me ? `${file.owner_name || 'Shared'} · ` : ''}
+          {file.type === 'note' ? (file.size ? `Note · ${formatBytes(file.size)}` : 'Note') : `${formatBytes(file.size || 0)} · ${when}`}
         </span>
-        {canUpdate && !file.shared_with_me && <button type="button" aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred}
-          className="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-black/60 hover:bg-black/[0.05] dark:text-white/65 dark:hover:bg-white/[0.07]"
+        {canStar && <button type="button" aria-label={file.starred ? 'Remove star' : 'Star'} aria-pressed={!!file.starred}
+          className={`vb-hit-y ${compact ? 'hidden' : 'grid max-sm:hidden'} h-[42px] w-[34px] shrink-0 place-items-center rounded-[10px] text-black/60 hover:bg-[#6f64d6]/[0.13] hover:text-black dark:text-white/60 dark:hover:bg-[#cfc9ff]/[0.14] dark:hover:text-white`}
           onClick={event => { event.stopPropagation(); actions.star(file); }}>
           <Star size={16} className={file.starred ? 'fill-current text-[#a198d5] dark:text-[#e2deff]' : ''} />
         </button>}
@@ -359,7 +341,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
           <button type="button" aria-label={`More actions for ${file.name}`} aria-haspopup="menu" aria-expanded={menuOpen}
             onClick={(e) => { e.stopPropagation(); actions.toggleMenu(slug, e.currentTarget); }}
             onDoubleClick={(e) => e.stopPropagation()}
-            className="w-10 h-10 -mr-1.5 rounded-[10px] flex items-center justify-center text-black/52 dark:text-white/52 hover:text-black dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07] tracking-[1px] text-[13px]"><MoreHorizontal size={17} /></button>
+            className="vb-hit-y grid h-[42px] w-10 place-items-center rounded-[10px] text-black/60 hover:bg-[#6f64d6]/[0.13] hover:text-black dark:text-white/60 dark:hover:bg-[#cfc9ff]/[0.14] dark:hover:text-white sm:w-[34px]"><MoreHorizontal size={17} /></button>
           {menuAnchor && <DropActionsPopup anchor={menuAnchor} close={actions.closeMenu}>
             {([
               ['Quick preview', Eye, () => actions.peek(file)],
@@ -367,20 +349,22 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
               ...(!file.shared_with_me ? [['Share…', UserPlus, () => actions.share(file)]] : []),
               ['Copy link', LinkIcon, () => actions.copyLink(file)],
               ...(file.type === 'file' ? [['Download', Download, () => actions.download(file)]] : []),
+              ...(canStar ? [[file.starred ? 'Remove star' : 'Star', Star, () => actions.star(file), compact ? '' : ' sm:hidden']] : []),
               ...(!file.shared_with_me ? [
                 ...(canUpdate ? [['Rename', Pencil, () => actions.rename(file)], ['Move to…', FolderOpen, () => actions.move(slug)]] : []),
                 [isSelected ? 'Deselect' : 'Select', CheckSquare, () => actions.toggleSelected(slug)],
                 ['Move to Trash', Trash2, () => actions.trash(file)],
               ] : []),
-            ] as [string, React.ComponentType<{size: number}>, () => void][]).map(([label, Glyph, run]) => (
+            ] as [string, React.ComponentType<{size: number}>, () => void, string?][]).map(([label, Glyph, run, extra = '']) => (
               <button key={label} role="menuitem" type="button"
-                className={dropActionClass + (label === 'Move to Trash' ? ' !text-danger' : '')}
+                className={dropActionClass + extra + (label === 'Move to Trash' ? ' !text-danger' : '')}
                 onClick={() => { actions.closeMenu(); run(); }}>
                 <Glyph size={15} />{label}
                 {label === 'Quick preview' && <kbd aria-hidden="true" className="ml-auto text-[10px] opacity-55">Space</kbd>}
               </button>
             ))}
           </DropActionsPopup>}
+        </div>
         </div>
       </div>
     </div>
@@ -489,16 +473,8 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const isPhone = useIsPhone();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [isTouch, setIsTouch] = useState(false);
-  // Thumbnail aspect ratio per drop: phone grid tiles take the shape of their thumbnail (masonry).
-  const [tileAspects, setTileAspects] = useState<Record<string, number>>(() => ({ ...tileAspectCache }));
-  const rememberAspect = useCallback((slug: string, ratio: number) => {
-    const clamped = clampAspect(ratio);
-    if (Math.abs((tileAspectCache[slug] ?? 0) - clamped) >= 0.01) { tileAspectCache[slug] = clamped; saveTileAspects(); }
-    setTileAspects(previous => Math.abs((previous[slug] ?? 0) - clamped) < 0.01 ? previous : { ...previous, [slug]: clamped });
-  }, []);
-  const [animateGrid] = useState(() => !dropsGridShown);
-  const masonryHostRef = useMasonry();
-  useEffect(() => { dropsGridShown = true; }, []);
+  /** The first cards of the first visit come in one after another; everything after that is just there. */
+  const [entrance, setEntrance] = useState(() => !dropsGridShown);
 
   // Keep a stable ref to fetchUserFiles so effects don't need it in their
   // dependency arrays. Adding an unstable function to deps causes infinite loops:
@@ -1159,7 +1135,6 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
     move: (slug) => setMovingSlugs([slug]),
     toggleSelected,
     trash: (file) => { void handleDelete(file); },
-    aspect: rememberAspect,
     pointerDown: (slug, e) => {
       if (e.pointerType !== 'touch') return;
       const lp = { timer: 0, x: e.clientX, y: e.clientY, fired: false };
@@ -1182,13 +1157,19 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   // First screen at once, the rest as the user scrolls toward it. Restarts on another filter/view/sort.
   const batches = useRenderBatches(filteredFiles.length, `${filter}|${view}|${activeFolder}|${sortKey}|${sortDir}`);
   const shownFiles = useMemo(() => filteredFiles.slice(0, batches.count), [filteredFiles, batches.count]);
+  const gridShown = viewMode === 'grid' && shownFiles.length > 0;
+  useEffect(() => {
+    if (!entrance || !gridShown) return;
+    dropsGridShown = true;
+    const id = setTimeout(() => setEntrance(false), 900);
+    return () => clearTimeout(id);
+  }, [entrance, gridShown]);
   const peekSlug = peek ? peek.slug || peek.id : undefined;
   const renderTile = (file: FileItem) => {
     const slug = file.slug || file.id;
-    const aspect = tileAspects[slug];
     return <DropTile key={slug} file={file} isSelected={selectedSlugs.has(slug)} isPeek={peekSlug === slug} selectMode={selectMode}
       menuAnchor={actionMenu?.key === slug ? actionMenu.anchor : null} lift={!reducedMotion}
-      aspect={aspect ? clampAspect(aspect) : undefined} canUpdate={!!onUpdateFile} minute={minute} actions={tileActions} />;
+      compact={view === 'sm' || view === 'md'} canUpdate={!!onUpdateFile} minute={minute} actions={tileActions} />;
   };
 
   // Quick Look: centered dialog over a blurred page; the grid never changes shape.
@@ -1681,12 +1662,7 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
               /></div>
             </motion.div>
           ) : (
-            <div key="files" ref={tiltRef} className="flex gap-5 items-start">
-            <div ref={masonryHostRef} className="flex-1 min-w-0">
-              <VaultRows animate={animateGrid} items={shownFiles} rowKey={file => file.slug || file.id}
-                grid={`vb-masonry vb-size-${view}`} render={renderTile} />
-            </div>
-            </div>
+            <div key="files" ref={tiltRef} className={`vb-cards vb-size-${view} ${entrance ? 'vb-cards-in' : ''}`}>{shownFiles.map(renderTile)}</div>
           ))}
           {batches.sentinel}
         </>

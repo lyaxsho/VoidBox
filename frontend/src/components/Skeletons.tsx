@@ -3,21 +3,16 @@
 import type { ViewMode } from '../lib/viewMode';
 
 const line = 'vb-skel rounded-full';
-/** Art heights vary like the masonry does, so the page doesn't jump much when real tiles land. */
-const ART = ['h-[112px] sm:h-[132px]', 'h-[150px] sm:h-[180px]', 'h-[112px] sm:h-[132px]', 'h-[132px] sm:h-[156px]', 'h-[150px] sm:h-[200px]'];
 const NAME = ['w-3/4', 'w-1/2', 'w-2/3', 'w-4/5', 'w-3/5'];
 
-/** One My Drops grid tile: art block, name, meta, star + menu dots. */
-function TileSkeleton({ i, small }: { i: number; small?: boolean }) {
+/** One My Drops card: the picture's place, then name and details, as tall as the real one. */
+function TileSkeleton({ i }: { i: number }) {
   return (
-    <div className="rounded-[20px] border border-black/10 dark:border-white/10 bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06] dark:to-white/[0.012] overflow-hidden">
-      <div className={`vb-skel rounded-t-[19px] ${small ? 'h-[72px] sm:h-[86px]' : ART[i % ART.length]}`} />
-      <div className="flex items-center gap-1.5 px-3 py-2.5">
-        <span className="flex-1 min-w-0 flex flex-col gap-1.5">
-          <span className={`${line} h-3 ${NAME[i % NAME.length]}`} />
-          {!small && <span className={`${line} h-2.5 w-2/5`} />}
-        </span>
-        {!small && <><span className="vb-skel size-6 rounded-[8px]" /><span className="vb-skel size-6 rounded-[8px]" /></>}
+    <div className="overflow-hidden rounded-[20px] border border-black/10 dark:border-white/10">
+      <div className="vb-skel aspect-[4/3]" />
+      <div className="px-[13px] pb-[3px] pt-[9px]">
+        <span className="flex h-5 items-center"><span className={`${line} h-3 ${NAME[i % NAME.length]}`} /></span>
+        <span className="-mt-px flex h-[42px] items-center"><span className={`${line} h-2.5 w-1/2`} /></span>
       </div>
     </div>
   );
@@ -57,8 +52,8 @@ export function DropsSkeleton({ view }: { view: ViewMode }) {
   }
   const n = view === 'sm' ? 22 : view === 'md' ? 16 : view === 'xl' ? 6 : 10;
   return (
-    <div role="status" aria-label="Loading your drops" className={`vb-skel-grid vb-size-${view}`}>
-      {Array.from({ length: n }, (_, i) => <TileSkeleton key={i} i={i} small={view === 'sm' || view === 'md'} />)}
+    <div role="status" aria-label="Loading your drops" className={`vb-cards vb-size-${view}`}>
+      {Array.from({ length: n }, (_, i) => <TileSkeleton key={i} i={i} />)}
       <span className="sr-only">Loading your drops…</span>
     </div>
   );
