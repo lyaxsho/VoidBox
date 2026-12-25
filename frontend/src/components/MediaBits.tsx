@@ -18,7 +18,8 @@ export const channelsLabel = (ch?: number) => (!ch ? null : ch === 1 ? 'Mono' : 
 const CODEC: Record<string, string> = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1', vp9: 'VP9', vp8: 'VP8', mpeg4: 'MPEG-4', aac: 'AAC', eac3: 'E-AC-3', ac3: 'AC-3', dts: 'DTS', opus: 'Opus', mp3: 'MP3', flac: 'FLAC', truehd: 'TrueHD' };
 export const codecLabel = (c?: string) => (c ? CODEC[c] || c.toUpperCase() : null);
 
-const chip = 'pointer-events-none rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-medium leading-none text-white backdrop-blur-sm tabular-nums';
+/** Solid, not blurred: a page of videos has dozens of these, and each blur is redrawn on every scrolled frame. */
+const chip = 'pointer-events-none rounded-md bg-black/[0.68] px-1.5 py-1 text-[11px] font-medium leading-none text-white tabular-nums';
 
 /** Quality bottom-left, duration bottom-right (videos with metadata only). */
 export function MediaBadges({ file, extra }: { file: FileItem; extra?: boolean }) {

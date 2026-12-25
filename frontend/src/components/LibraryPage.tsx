@@ -242,7 +242,7 @@ function CardPixels() {
 }
 
 const PlayBadge: React.FC = () => (
-  <span className="relative z-[3] w-8 h-8 rounded-full bg-white/[0.14] border border-white/30 backdrop-blur flex items-center justify-center">
+  <span className="relative z-[3] w-8 h-8 rounded-full bg-black/[0.62] border border-white/30 flex items-center justify-center">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
   </span>
 );
@@ -336,7 +336,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, selectMode, 
         {file.tg_missing ? (
           <span title="Its message was deleted in Telegram, so the file can't be opened" className="absolute left-2.5 top-2.5 z-[3] flex items-center gap-1 text-[11.5px] px-2 py-0.5 rounded-full bg-black/70 text-white border border-white/15"><AlertTriangle size={11} />Deleted in Telegram</span>
         ) : expiry && (
-          <span className={`absolute left-2.5 top-2.5 z-[3] text-[11.5px] px-2 py-0.5 rounded-full tabular ${expiry.tone === 'danger' || expiry.tone === 'expired' ? 'bg-white text-black dark:bg-white dark:text-black shadow' : 'bg-black/55 text-white border border-white/15 backdrop-blur'}`}>
+          <span className={`absolute left-2.5 top-2.5 z-[3] text-[11.5px] px-2 py-0.5 rounded-full tabular ${expiry.tone === 'danger' || expiry.tone === 'expired' ? 'bg-white text-black dark:bg-white dark:text-black shadow' : 'bg-black/[0.62] text-white border border-white/15'}`}>
             {expiry.label.replace('expires ', '')}
           </span>
         )}
