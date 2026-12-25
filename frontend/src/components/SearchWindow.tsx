@@ -6,11 +6,10 @@ import { shownName } from '../lib/fileName';
 import { find, lockedCount, newest, tidyQuery } from '../lib/search';
 import { requireVault, useVault, withoutLocked } from '../lib/vault';
 import { dropSize, fileKind } from './DropsList';
-import Matches from './Matches';
-import MiddleName from './MiddleName';
+import Matches, { FoundIn, FoundName } from './Matches';
 import Modal from './Modal';
 import { focusSoon } from './ModalKit';
-import { ArrowRight, Bell, Code, FileText, FolderOpen, FolderPlus, Globe, Home, Image, Info, LinkIcon, Lock, LogOut, Moon, Search, Sun, Transfers, Trash2, Upload, User, type IconProps } from './icons';
+import { ArrowRight, Bell, Code, FileText, FolderOpen, FolderPlus, Home, Image, Info, LinkIcon, Lock, LogOut, Moon, Search, Sun, Transfers, Trash2, Upload, User, type IconProps } from './icons';
 import './search.css';
 
 export type SearchAction = 'new-folder' | 'theme' | 'account' | 'shortcuts' | 'transfers' | 'notifications' | 'sidebar' | 'sign-out';
@@ -91,15 +90,14 @@ export default function SearchWindow({ files, loaded, theme, onClose, onOpenFile
     };
   };
   const fileRow = (f: FileItem): Row => {
-    const name = shownName(f), folder = f.folder_id ? tree.byId.get(f.folder_id)?.name : undefined, secure = f.storage_mode === 'secure';
+    const name = shownName(f), folder = f.folder_id ? tree.byId.get(f.folder_id)?.name : undefined;
     const Icon = fileKind(f).Icon;
     return {
       id: f.slug || f.id, className: 'vbs-row', run: leave(() => onOpenFile(f)),
       content: <><span className="vbs-pic">{f.thumbnail ? <img src={f.thumbnail} alt="" loading="lazy" decoding="async" /> : <Icon size={18} aria-hidden="true" />}</span>
         <span className="vbs-text">
-          {q && name.toLowerCase().includes(q) ? <span className="vbs-name" title={name}><Matches text={name} query={query} /></span> : <MiddleName name={name} title={f.type === 'note'} />}
-          <small><FolderOpen size={13} aria-hidden="true" /><span className="cut"><Matches text={folder ?? 'My Drops'} query={folder ? query : ''} /></span><i>·</i>
-            {secure ? <Lock size={13} aria-hidden="true" /> : <Globe size={13} aria-hidden="true" />}{secure ? 'Secure' : 'Standard'}<i>·</i>{dropSize(f)}</small>
+          <FoundName name={name} query={query} title={f.type === 'note'} />
+          <small><FoundIn file={f} folder={folder} query={query} /><i>·</i>{dropSize(f)}</small>
         </span></>,
     };
   };

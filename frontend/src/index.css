@@ -746,6 +746,15 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .dark .vb-row { color: rgba(255, 255, 255, .6); }
 .vb-row:hover { background: rgba(127, 127, 127, .07); }
 .vb-row.on { background: rgba(111, 100, 214, .13); } .dark .vb-row.on { background: rgba(207, 201, 255, .14); }
+.vb-rows.is-found .vb-row { grid-template-columns: 28px 46px minmax(0, 1fr) 150px 120px 100px 90px 120px 45px; }
+@media (max-width: 1279.98px) { /* the type and the date give way first */
+  .vb-rows.is-found .vb-row { grid-template-columns: 28px 46px minmax(0, 1fr) 140px 104px 80px 45px; }
+  .vb-rows.is-found .vb-row > :nth-child(6), .vb-rows.is-found .vb-row > :nth-child(8) { display: none; }
+}
+@media (max-width: 1023.98px) {
+  .vb-rows.is-found .vb-row { grid-template-columns: 28px 46px minmax(0, 1fr) 120px 100px 45px; }
+  .vb-rows.is-found .vb-row > :nth-child(7) { display: none; }
+}
 .vb-row-head { min-height: 38px; font-size: 12.5px; cursor: default; }
 .vb-row-head:hover { background: none; }
 .vb-row-c { font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -753,7 +762,7 @@ html:not(.dark) .pulse-heart { --ph-pill: rgba(0, 0, 0, 0.04); --ph-idle: rgba(0
 .vb-row-pic { position: relative; display: grid; place-items: center; width: 42px; height: 42px; overflow: hidden; border: 1px solid var(--vb-line); border-radius: 11px; background: rgba(127, 127, 127, .1); color: var(--vb-drop-ink); }
 .vb-row-play { position: relative; z-index: 2; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgba(0, 0, 0, .66); }
 @media (max-width: 700px) {
-  .vb-row { grid-template-columns: 28px 42px minmax(0, 1fr) 45px; gap: 11px; min-height: 66px; padding: 0; }
+  .vb-rows.is-found .vb-row, .vb-row { grid-template-columns: 28px 42px minmax(0, 1fr) 45px; gap: 11px; min-height: 66px; padding: 0; }
   .vb-row-head, .vb-row > .vb-row-c { display: none; }
   .vb-row-sub { display: block; margin-top: 1px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 }
