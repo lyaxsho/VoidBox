@@ -3,6 +3,7 @@
 // private) or "link" (anyone with the normal address). Independent of where the bytes are stored.
 import { User, UserFile, type IUser } from './models.js';
 import { provenEmail } from './emailProof.js';
+import { shownText } from './shownText.js';
 import type { JwtPayload } from './jwtAuth.js';
 
 export type Access = 'restricted' | 'links' | 'link';
@@ -61,4 +62,22 @@ export async function roleFor(
 export async function ownerUser(slug: string): Promise<IUser | null> {
   const row = await UserFile.findOne({ slug }, { user_id: 1 }).sort({ created_at: 1 }).lean();
   return row ? await User.findById(row.user_id).lean() as IUser | null : null;
+}
+
+/**
+ * What somebody who opens a shared drop is told about who shared it. Null when they never gave a name: accounts without one are called by the
+ * first part of their address, and no part of an address is shown to somebody who only has the link.
+ */
+export async function ownerName(userId: string): Promise<string | null> {
+  const u = await User.findById(userId, { first_name: 1, last_name: 1, email: 1 }).lean();
+  const first = shownText(u?.first_name), last = shownText(u?.last_name);
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  if (!first || /[@]/.test(first + last) || (!last && u?.email && same(first, u.email.split('@')[0]))) return null;
+  return `${first} ${last}`.trim().replace(/\s+/g, ' ').slice(0, 60);
+}
+
+/** The same, for a drop's own address. */
+export async function sharedBy(slug: string): Promise<string | null> {
+  const own = await UserFile.findOne({ slug }, { user_id: 1 }).lean();
+  return own ? ownerName(own.user_id) : null;
 }

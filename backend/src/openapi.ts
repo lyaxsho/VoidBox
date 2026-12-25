@@ -43,7 +43,7 @@ const OPS: Op[] = [
   ['get', '/mydrops/{slug}/links', 'Links', "A drop's share links", { scope: R }],
   ['post', '/mydrops/{slug}/links', 'Links', 'New share link (default 7 days, capped at the drop expiry). A restricted drop moves to "links"', { scope: S, idem: true,
     body: { label: 'string', expires_in_days: 'number (0 = never)', expires_at: 'string (date-time)', password: 'string (8-128)', max_downloads: 'integer' } }],
-  ['get', '/links', 'Links', 'All my links (off: the drop is restricted)', { scope: R }],
+  ['get', '/links', 'Links', 'All my links (off: the drop is restricted). ?defaults=1 adds default_links: drops open to anyone at their own address', { scope: R }],
   ['patch', '/links/{id}', 'Links', 'Change a link (password null removes it; revoked false = undo)', { scope: S, idem: true }],
   ['delete', '/links/{id}', 'Links', 'Revoke a link', { scope: S, idem: true }],
   ['post', '/links/revoke', 'Links', 'Revoke many links', { scope: S, idem: true, body: { ids: 'array' } }],

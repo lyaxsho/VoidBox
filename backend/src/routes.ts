@@ -37,7 +37,7 @@ import {
 } from './standardStorage.js';
 import { extractAuth, usesSecureStorage, sameLogin, signDownloadToken } from './jwtAuth.js';
 import { protectBytes, servedAs } from './safeServe.js';
-import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Role, inTrash, sharedPeople, accessEnds, MAX_SHARED_PEOPLE } from './sharing.js';
+import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Role, inTrash, sharedPeople, accessEnds, MAX_SHARED_PEOPLE, sharedBy } from './sharing.js';
 import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MAX_SOURCE } from './videoPreview.js';
 import { sendShareInvite } from './email.js';
 import { queueProbes } from './mediaLibrary.js';
@@ -583,7 +583,7 @@ router.get('/file/:slug', async (req, res) => {
       role,
       ...(sealed && { enc: sealed.enc ?? null, enc_slot: sealed.enc_slot ?? null, has_enc_thumb: !!sealed.enc_thumb }),
       access: effectiveAccess(file),
-      ...(role === 'owner' && { shared_count: sharedPeople(file).length }),
+      ...(role === 'owner' ? { shared_count: sharedPeople(file).length } : { shared_by: await sharedBy(slug) }),
       name: shownText(file.name), // also for names from before they were cleaned
       size: file.size,
       mimetype: file.mimetype,

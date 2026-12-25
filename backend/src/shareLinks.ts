@@ -22,7 +22,7 @@ import mongoose, { Schema } from 'mongoose';
 import { File, User, UserFile } from './models.js';
 import { ENC_MIME } from './vault.js';
 import { extractAuth, JWT_SECRET } from './jwtAuth.js';
-import { effectiveAccess } from './sharing.js';
+import { effectiveAccess, ownerName } from './sharing.js';
 import { ShareLink, type IShareLink } from './shareLinkModel.js';
 export { ShareLink, type IShareLink };
 import { streamDrop, downloadLimiter, openingKey } from './routes.js';
@@ -203,7 +203,17 @@ router.post('/mydrops/:slug/links', async (req, res) => {
   }
 });
 
-// GET /links — all my links across drops, with the drop's name.
+/** Drops open to anyone at their own address (/file/:slug): that address is a link too. */
+async function defaultLinks(userId: string) {
+  const rows = await UserFile.find({ user_id: userId, trashed_at: null }, { slug: 1, name: 1, mimetype: 1, size: 1, created_at: 1 }).sort({ created_at: -1 }).lean() as any[];
+  const open = new Map((await File.find({ slug: { $in: rows.map((r) => r.slug) }, $or: [{ access: 'link' }, { access: null, storage_mode: 'standard' }] },
+    { slug: 1, expiry_at: 1, download_count: 1 }).lean() as any[]).map((f) => [f.slug, f]));
+  return rows.filter((r) => { const f = open.get(r.slug); return f && !(f.expiry_at && new Date(f.expiry_at).getTime() <= Date.now()); })
+    .slice(0, 1000).map((r) => ({ slug: r.slug, name: r.name, mimetype: r.mimetype, size: r.size, created_at: r.created_at,
+      expires_at: open.get(r.slug).expiry_at ?? null, downloads: open.get(r.slug).download_count ?? 0 }));
+}
+
+// GET /links (?defaults=1: also the drops open to anyone at their own address) — all my links across drops, with the drop's name.
 router.get('/links', async (req, res) => {
   const auth = ownerAuth(req, res); if (!auth) return;
   const list = await ShareLink.find({ user_id: auth.id }).sort({ created_at: -1 }).limit(1000).lean() as IShareLink[];
@@ -214,7 +224,7 @@ router.get('/links', async (req, res) => {
   res.json({ links: list.map((l) => {
     const f = bySlug.get(l.slug);
     return publicLink(l, { off: isOff(l, files.get(l.slug)), file: f ? { name: f.name, mimetype: f.mimetype, size: f.size, trashed: !!f.trashed_at } : null });
-  }) });
+  }), ...(req.query.defaults === '1' && { default_links: await defaultLinks(auth.id) }) });
 });
 
 // PATCH /links/:id {label?, expires_*?, password? (null removes), max_downloads?, revoked?: false}
@@ -292,18 +302,6 @@ async function openLink(req: Request, res: Response): Promise<{ link: IShareLink
 
 const unlocked = (req: Request, link: IShareLink) => !link.password_hash || checkGrant(grantFrom(req, link.token), link.token, link.password_hash);
 
-/**
- * What a locked link calls its owner. Null when they never gave a name: accounts without one are called by the
- * first part of their address, and no part of an address is shown to somebody who only has the link.
- */
-async function ownerName(userId: string): Promise<string | null> {
-  const u = await User.findById(userId, { first_name: 1, last_name: 1, email: 1 }).lean();
-  const first = shownText(u?.first_name), last = shownText(u?.last_name);
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  if (!first || /[@]/.test(first + last) || (!last && u?.email && same(first, u.email.split('@')[0]))) return null;
-  return `${first} ${last}`.trim().replace(/\s+/g, ' ').slice(0, 60);
-}
-
 // GET /s/:token — what the link opens (name, size, type). One that needs its password says only that, and who shares it.
 router.get('/s/:token', async (req, res) => {
   try {
@@ -311,7 +309,7 @@ router.get('/s/:token', async (req, res) => {
     const { link, file } = o;
     if (!unlocked(req, link)) return res.json({ needs_password: true, unlocked: false, shared_by: await ownerName(link.user_id) });
     res.json({
-      label: link.label, needs_password: !!link.password_hash, unlocked: true,
+      label: link.label, needs_password: !!link.password_hash, unlocked: true, shared_by: await ownerName(link.user_id),
       expires_at: link.expires_at ?? null,
       downloads_left: link.max_downloads ? Math.max(0, link.max_downloads - link.downloads) : null,
       name: shownText(file.name), size: file.size, mimetype: file.mimetype, created_at: file.created_at,

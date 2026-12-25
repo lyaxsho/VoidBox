@@ -125,3 +125,29 @@ test('a link with a password says who shares it and nothing about the file, unti
     assert.deepEqual(body, { needs_password: true, unlocked: false, shared_by: null }, JSON.stringify(fields));
   }
 });
+test('whoever opens a shared file is told who sent it: a name, never an address', async () => {
+  const sender = await account({ first_name: 'Asha', last_name: 'Rao' }), other = await account();
+  const slug = await drop(sender, { file: { access: 'link' } });
+  const { token } = await (await api(`/mydrops/${slug}/links`, { as: sender, method: 'POST', json: {} })).json();
+  assert.equal((await (await api(`/s/${token}`)).json()).shared_by, 'Asha Rao');
+  for (const as of [undefined, other]) {
+    const text = await (await api(`/file/${slug}`, { as })).text();
+    assert.equal(JSON.parse(text).shared_by, 'Asha Rao');
+    assert.ok(!text.includes(sender.user.email));
+  }
+  assert.ok(!('shared_by' in await (await api(`/file/${slug}`, { as: sender })).json()));
+  const quiet = await account({ first_name: 'someone', email: 'someone@quiet.example' }), theirs = await drop(quiet, { file: { access: 'link' } });
+  assert.equal((await (await api(`/file/${theirs}`)).json()).shared_by, null);
+});
+test('the list of links can include files open to anyone at their own address', async () => {
+  const me = await account(), other = await account();
+  const open = await drop(me, { name: 'open.pdf', file: { access: 'link' } });
+  await drop(me, { name: 'private.pdf', file: { access: 'restricted' } });
+  await drop(me, { name: 'over.pdf', file: { access: 'link', expiry_at: new Date(Date.now() - 1000) } });
+  await drop(other, { name: 'theirs.pdf', file: { access: 'link' } });
+  const binned = await drop(me, { name: 'binned.pdf', file: { access: 'link' } });
+  await models.UserFile.updateOne({ slug: binned }, { $set: { trashed_at: new Date() } });
+  const list = async (q) => (await (await api(`/links${q}`, { as: me })).json());
+  assert.ok(!('default_links' in await list('')), 'as before when not asked for');
+  assert.deepEqual((await list('?defaults=1')).default_links.map((d) => d.slug), [open]);
+});
