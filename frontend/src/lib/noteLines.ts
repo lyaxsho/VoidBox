@@ -7,7 +7,8 @@ export function noteLines(snippet: string, most = 9): Line[] {
   for (const raw of snippet.split('\n')) {
     if (out.length === most) break;
     const box = /^\s*[-*+]\s+\[([ xX])\]\s+/.exec(raw), kind = /^\s*#{1,6}\s/.test(raw) ? 'head' : box ? (box[1] === ' ' ? 'off' : 'on') : /^\s*[-*+]\s+/.test(raw) ? 'dot' : '';
-    const number = kind ? '' : /^\s*(\d{1,9}[.)])\s+/.exec(raw)?.[1] ?? '', text = plainText(raw).trim();
+    if (/^[\s|:-]+$/.test(raw)) continue; // a line, or the one under a table's header
+    const number = kind ? '' : /^\s*(\d{1,9}[.)])\s+/.exec(raw)?.[1] ?? '', text = plainText(/^\s*\|.*\|\s*$/.test(raw) ? raw.trim().slice(1, -1).split('|').map((c) => c.trim()).filter(Boolean).join(' · ') : raw).trim();
     if (text) out.push({ kind, text: `${kind === 'dot' ? '• ' : number && `${number} `}${text}` });
   }
   return out;

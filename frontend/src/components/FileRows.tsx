@@ -44,7 +44,7 @@ const Row = memo(function Row({ file, selected, menuAnchor, pictures, note, find
       <span className="vb-row-pic">{pictures ? <><MediaArt file={file} iconSize={16} />{video && <span aria-hidden="true" className="vb-row-play"><svg width="11" height="11" viewBox="0 0 24 24" fill="#fff"><path d="M7 4v16l13-8z" /></svg></span>}</> : <Icon size={18} />}</span>
       <span className="min-w-0">
         <span className="flex min-w-0 items-center gap-1.5">
-          <button type="button" data-drop-handle="" aria-keyshortcuts="Space" aria-label={name} className="vb-hit-y min-w-0 text-left font-medium text-black dark:text-white"><MiddleName name={name} /></button>
+          <button type="button" data-drop-handle="" aria-keyshortcuts="Space" aria-label={name} className="vb-hit-y min-w-0 text-left font-medium text-black dark:text-white"><MiddleName name={name} title={file.type === 'note'} /></button>
           {file.starred && <Star size={13} aria-label="Starred" aria-hidden={undefined} className="flex-none fill-current text-[#a198d5] dark:text-[#e2deff]" />}
         </span>
         {text && (match || text.snippet) && <span className="vv-sub">{match ? <Marked text={match} find={find} /> : noteLine(text.snippet)}</span>}

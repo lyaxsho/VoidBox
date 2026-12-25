@@ -321,7 +321,7 @@ const DropTile = memo(function DropTile({ file, isSelected, isPeek, menuAnchor, 
       </div>
       {!file.shared_with_me && <Tick over on={isSelected} label={`Select ${name}`} onPick={event => actions.tick(slug, event)} />}
       <div className="relative z-[3] pb-[3px] pl-[13px] pr-1 pt-[9px]">
-        <button type="button" data-drop-handle="" aria-keyshortcuts="Space" aria-label={name} className="block w-full pr-[9px] text-left text-[13.5px] leading-5 text-black dark:text-white sm:text-[14.5px]"><MiddleName name={name} /></button>
+        <button type="button" data-drop-handle="" aria-keyshortcuts="Space" aria-label={name} className="block w-full pr-[9px] text-left text-[13.5px] leading-5 text-black dark:text-white sm:text-[14.5px]"><MiddleName name={name} title={file.type === 'note'} /></button>
         <div className="-mt-px flex h-[42px] items-center">
         <span className="tabular min-w-0 flex-1 truncate text-[12px] text-black/60 dark:text-white/60 sm:text-[12.5px]">
           {file.starred && canStar && <Star size={12} aria-label="Starred" aria-hidden={undefined} className={`mr-1 inline -mt-0.5 fill-current text-[#a198d5] dark:text-[#e2deff] ${compact ? '' : 'sm:hidden'}`} />}

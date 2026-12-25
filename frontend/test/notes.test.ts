@@ -31,6 +31,7 @@ test('card lines: headings, boxes, numbers and plain words', () => {
   assert.equal(noteLine(BODY).slice(0, 49), 'Book the 6:40 train · Rent two scooters from Ravi');
   assert.equal(noteLine('# Only a heading'), 'Only a heading');
   assert.equal(noteLines('a\n'.repeat(50)).length, 9);
+  assert.deepEqual(noteLines('| Day | Plan |\n| --- | :-: |\n| Fri | Beach |').map((l) => l.text), ['Day · Plan', 'Fri · Beach']);
 });
 test('the words around what was found', () => {
   const far = `${'word '.repeat(300)}the blue  tent ${'more '.repeat(300)}`;

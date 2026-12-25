@@ -78,7 +78,7 @@ export function PreviewHeader(p: {
         <span className={`${muted} max-sm:hidden`} aria-hidden="true">/</span>
         <strong className="font-medium truncate min-w-0 max-sm:hidden" aria-current="page">{p.fileName}</strong>
       </nav>
-      {p.steps && <span className="flex-none max-sm:hidden">{p.steps}</span>}
+      {p.steps && <span className="flex-none">{p.steps}</span>}
       {p.canStar && (
         <span className="flex-none vb-header-star">
           <PulseHeart icon="star" liked={p.starred} showCount={false} size={18}
