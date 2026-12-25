@@ -12,6 +12,7 @@ import { dropSize } from './DropsList';
 import MiddleName from './MiddleName';
 import SelectionBar from './SelectionBar';
 import Tick from './Tick';
+import { pickedAfter } from '../lib/picks';
 import { useRenderBatches } from './VaultSurfaces';
 import { folderHex, refreshFolders } from '../lib/folders';
 import { daysLeft, getTrash, purgeTrash, restoreTrash, type TrashList, type TrashPick, type TrashedFile, type TrashedFolder } from '../lib/trash';
@@ -73,13 +74,8 @@ export default function TrashPage({ onHome, onLibrary, onOpenFolder, onRestored 
   const visible = useMemo(() => shownFiles.slice(0, batches.count), [shownFiles, batches.count]);
 
   const toggle = (id: string, range: boolean) => {
-    const from = last.current ? order.indexOf(last.current) : -1, to = order.indexOf(id);
-    setPicked(old => {
-      const next = new Set(old);
-      if (range && from >= 0) order.slice(Math.min(from, to), Math.max(from, to) + 1).forEach(x => next.add(x));
-      else if (!next.delete(id)) next.add(id);
-      return next;
-    });
+    const from = last.current;
+    setPicked(old => pickedAfter(old, order, from, id, range));
     last.current = id;
   };
   const clear = () => setPicked(new Set());
