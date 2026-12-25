@@ -5,6 +5,7 @@ import { BASE_URL, createToken, listTokens, revokeToken, type ApiTokenInfo } fro
 import { copyText, shortWhen } from './ShareLinks';
 import { useToast } from './Toast';
 import ConfirmIdentity from './ConfirmIdentity';
+import CliSteps from './CliSteps';
 
 const SCOPE_HINT: Record<string, string> = { 'files:read': 'list, info, download', 'files:write': 'upload, edit, delete', share: 'make and revoke share links' };
 const EXPIRY: [string, number][] = [['30 days', 30], ['90 days', 90], ['1 year', 365], ['Never', 0]];
@@ -109,13 +110,18 @@ export default function DeveloperPage({ email, hasPassword }: { email: string; h
         </div>
 
         <div className="vbl-card mt-5">
+          <h2 className="mb-4 text-[16px] font-medium">Use VoidBox from the command line</h2>
+          <CliSteps />
+        </div>
+
+        <div className="vbl-card mt-5">
           <h2 className="text-[16px] font-medium">API</h2>
           <dl className="mt-3 grid grid-cols-[110px_1fr] gap-y-2 text-[13.5px]">
             <dt className="vbm-row-t2">Base URL</dt><dd className="vbl-mono">{BASE_URL}</dd>
             <dt className="vbm-row-t2">Auth</dt><dd className="vbl-mono">Authorization: Bearer vbp_…</dd>
             <dt className="vbm-row-t2">Retries</dt><dd>Send a unique <span className="vbl-mono">Idempotency-Key</span> on POST / PATCH / DELETE: the same key within 24 h returns the first answer instead of doing it twice.</dd>
           </dl>
-          <a href={`${BASE_URL}/docs`} target="_blank" rel="noreferrer" className="vbm-btn sm mt-4 inline-flex">Open API docs</a>
+          <a href="/docs" target="_blank" rel="noreferrer" className="vbm-btn sm mt-4 inline-flex">Open API docs</a>
         </div>
       </div>
     </section>
