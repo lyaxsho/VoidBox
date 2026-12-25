@@ -304,7 +304,7 @@ export async function openVersion(slug: string, stored: Uint8Array): Promise<{ n
   const e = entries.get(slug);
   if (!e) throw new Error('Unlock your encrypted folders first.');
   await ready();
-  const { prelude, box } = splitHeader(stored);
+  const { prelude, box } = splitHeader(stored.subarray(0, HEADER_BYTES));
   const meta = await openMeta(e.key, prelude, box);
   const s = decryptRange(e.key, prelude, stored.length, 0, plainSize(stored.length), async (a, b) => new Response(stored.slice(a, b)).body!);
   return { name: meta.name, text: meta.size ? await new Response(s as BodyInit).text() : '' };
