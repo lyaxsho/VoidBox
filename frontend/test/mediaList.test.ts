@@ -24,3 +24,11 @@ test('months, and where each one starts', () => {
   const list = media.mediaFiles([f('a', 'image/png', at(2026, 12, 9)), f('b', 'image/png', at(2026, 12, 1)), f('c', 'image/png', at(2026, 10, 30)), f('d', 'video/mp4', at(2025, 10, 2))], 'all');
   assert.deepEqual(media.byMonth(list).map((m: { key: string; at: number; files: unknown[] }) => [m.key, m.at, m.files.length]), [['2026-12', 0, 2], ['2026-10', 2, 1], ['2025-10', 3, 1]]);
 });
+test('by name, size or type; the same size stays newest first', () => {
+  const all = [f('b10', 'image/png', at(2026, 1, 1), { size: 5 }), f('b9', 'video/mp4', at(2026, 2, 1), { size: 9 }), f('a', 'image/jpeg', at(2026, 3, 1), { size: 5 })];
+  assert.deepEqual(slugs(media.mediaFiles(all, 'all', 'name', 'asc')), ['a', 'b9', 'b10']);
+  assert.deepEqual(slugs(media.mediaFiles(all, 'all', 'size', 'desc')), ['b9', 'a', 'b10']);
+  assert.deepEqual(slugs(media.mediaFiles(all, 'all', 'size', 'asc')), ['a', 'b10', 'b9']);
+  assert.deepEqual(slugs(media.mediaFiles(all, 'all', 'type', 'asc')), ['a', 'b10', 'b9']);
+  assert.deepEqual(slugs(media.mediaFiles(all, 'all', 'added', 'asc')), ['b10', 'b9', 'a']);
+});
