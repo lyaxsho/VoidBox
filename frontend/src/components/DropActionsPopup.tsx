@@ -3,6 +3,28 @@ import { createPortal } from 'react-dom';
 
 export const dropActionClass = 'flex h-11 lg:h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-neutral-800 hover:bg-black/5 focus-visible:bg-black/5 dark:text-neutral-100 dark:hover:bg-white/10 dark:focus-visible:bg-white/10';
 
+/** Set while a right-click opens a menu: the menu then starts at the pointer instead of at its button. */
+let pointer: { anchor: Element; x: number; y: number } | null = null;
+
+/** Right-click on a drop or folder opens its own ⋯ menu, on empty space the + New menu. The browser's menu stays with
+ *  Shift, on links, in text fields and on selected text (copy, paste, spelling), and for touch, where a long press selects. */
+export function openMenuOnRightClick(event: MouseEvent) {
+  const target = event.target;
+  if (event.defaultPrevented || event.shiftKey || (event as PointerEvent).pointerType === 'touch' || !(target instanceof Element)) return;
+  if (target.closest('[role="menu"]')) return event.preventDefault();
+  if (target.closest('input, textarea, select, a[href], [contenteditable="true"], dialog, [role="dialog"]')) return;
+  const selected = window.getSelection();
+  if (selected && !selected.isCollapsed && selected.containsNode(target, true)) return;
+  const item = target.closest('main [data-drop-slug], main .vb-folder-card');
+  if (!item && (!target.closest('main') || target.closest('button, [role="toolbar"]'))) return;
+  const anchor = (item ?? document).querySelector<HTMLButtonElement>(item ? '[aria-haspopup="menu"]' : '.vb-new-btn');
+  if (!anchor) return;
+  event.preventDefault();
+  pointer = { anchor, x: event.clientX, y: event.clientY };
+  if (anchor.getAttribute('aria-expanded') !== 'true') anchor.click();
+  requestAnimationFrame(() => { pointer = null; });
+}
+
 export default function DropActionsPopup({ anchor, close, children }: {
   anchor: HTMLButtonElement;
   close: () => void;
@@ -15,19 +37,21 @@ export default function DropActionsPopup({ anchor, close, children }: {
   useLayoutEffect(() => {
     const element = popup.current;
     if (!element) return;
+    const at = pointer?.anchor === anchor ? pointer : null;
     const place = () => {
-      const rect = anchor.getBoundingClientRect();
+      const rect = at ? new DOMRect(at.x, at.y, 0, 0) : anchor.getBoundingClientRect();
       const { clientWidth, clientHeight } = document.documentElement;
       if (!anchor.isConnected || rect.bottom < 0 || rect.top > clientHeight) {
         closeRef.current();
         return;
       }
-      const below = clientHeight - rect.bottom - 16;
-      const above = rect.top - 16;
+      const gap = at ? 2 : 8;
+      const below = clientHeight - rect.bottom - gap - 8;
+      const above = rect.top - gap - 8;
       const openBelow = below >= element.scrollHeight || below >= above;
       element.style.maxHeight = `${Math.max(44, openBelow ? below : above)}px`;
-      element.style.left = `${Math.max(8, Math.min(rect.right - element.offsetWidth, clientWidth - element.offsetWidth - 8))}px`;
-      element.style.top = `${openBelow ? rect.bottom + 8 : Math.max(8, rect.top - element.offsetHeight - 8)}px`;
+      element.style.left = `${Math.max(8, Math.min(at ? at.x : rect.right - element.offsetWidth, clientWidth - element.offsetWidth - 8))}px`;
+      element.style.top = `${openBelow ? rect.bottom + gap : Math.max(8, rect.top - element.offsetHeight - gap)}px`;
     };
     const dismiss = (event: PointerEvent) => {
       if (event.target instanceof Node && !element.contains(event.target) && !anchor.contains(event.target)) closeRef.current();
@@ -36,12 +60,14 @@ export default function DropActionsPopup({ anchor, close, children }: {
     element.focus({ preventScroll: true });
     const observer = new ResizeObserver(place);
     observer.observe(element);
-    window.addEventListener('scroll', place, true);
+    // A menu at the pointer belongs to what was under it: once that scrolls away, close.
+    const onScroll = (event: Event) => { if (!at) place(); else if (!element.contains(event.target as Node)) closeRef.current(); };
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', place);
     document.addEventListener('pointerdown', dismiss);
     return () => {
       observer.disconnect();
-      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', place);
       document.removeEventListener('pointerdown', dismiss);
     };

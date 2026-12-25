@@ -13,7 +13,7 @@ import PixelCard from './approved/PixelCard/PixelCard';
 import { createPortal } from 'react-dom';
 import { useLibraryDrag, type DragItems } from '../hooks/useLibraryDrag';
 import { useReducedMotion } from 'framer-motion';
-import DropActionsPopup, { dropActionClass } from './DropActionsPopup';
+import DropActionsPopup, { dropActionClass, openMenuOnRightClick } from './DropActionsPopup';
 import { CardLighting, VaultRows, WhileHovered, useRenderBatches } from './VaultSurfaces';
 import { useStableActions } from '../lib/useStableActions';
 import StarBorder from './approved/StarBorder/StarBorder';
@@ -761,6 +761,10 @@ const LibraryPage: React.FC<LibraryPageProps> = ({
   const [lookFolder, setLookFolder] = useState<string | null>(null);
   const setMovingSlugs = (slugs: string[] | null) => setMoving(slugs ? { slugs, folders: [] } : null);
   const [newMenu, setNewMenu] = useState<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    document.addEventListener('contextmenu', openMenuOnRightClick);
+    return () => document.removeEventListener('contextmenu', openMenuOnRightClick);
+  }, []);
   /** Title, subtitle, current folder and disabled rows for the Move dialog (mockup section 6). */
   const moveDialogText = () => {
     const slugs = moving?.slugs ?? [];
