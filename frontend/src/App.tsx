@@ -36,6 +36,7 @@ const loadAccountMenu = () => import('./components/AccountMenu');
 const AccountMenu = lazy(loadAccountMenu);
 const AccountDialog = lazy(() => import('./components/AccountDialog'));
 import GlobalDropOverlay from './components/GlobalDropOverlay';
+import type { Waiting } from './components/WaitingFiles';
 import MobileBottomNav from './components/MobileBottomNav';
 import { Link, Routes, Route, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { useToast } from './components/Toast';
@@ -186,6 +187,8 @@ function App() {
   const reducedMotion = useReducedMotion();
   const [selectedFile, setSelectedFile] = useState<FileItem | undefined>();
   const [showLoginModal, setShowLoginModal] = useState(false);
+  /** What was dropped on the Upload page before signing in; the dialog names it. */
+  const [loginWaiting, setLoginWaiting] = useState<Waiting>();
   const { files, setUserFiles, fetchUserFiles, fetchIfStale, error: filesError, loading: filesLoading, hasFetched: filesFetched, updateFile, updateMany } = useUserFiles();
   // Folder being viewed in My Drops: /library?folder=<folder id> (lib/folders.ts).
   const tree = useFolders();
@@ -371,7 +374,7 @@ function App() {
   }, [location.pathname, navigate]);
 
   // Add a function to allow children to trigger the login modal (must be before any return)
-  const triggerLoginModal = useCallback(() => setShowLoginModal(true), []);
+  const triggerLoginModal = useCallback(() => { setLoginWaiting(undefined); setShowLoginModal(true); }, []);
 
   // Modified toggleTheme to show overlay from button position
   const toggleTheme = useCallback(() => {
@@ -692,6 +695,7 @@ function App() {
                   onVerifyCode={verifyEmailCode}
                   onFinish={finishSignup}
                   onClose={handleLoginSuccess}
+                  waiting={loginWaiting}
                 /></Suspense>
               </Modal>
             )}
@@ -814,7 +818,7 @@ function App() {
                   onFileAdd={handleFileAdd}
                   theme={theme}
                   user={user}
-                  triggerLoginModal={triggerLoginModal}
+                  triggerLoginModal={(waiting) => { setLoginWaiting(waiting); setShowLoginModal(true); }}
                   onSetSecureUpload={setSecureUpload}
                   onRequestLinkTelegram={(waiting) => { setLinkWaiting(waiting); setShowLinkTelegram(true); }}
                   folders={folderNames}

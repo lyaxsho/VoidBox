@@ -23,6 +23,8 @@ import type { EncryptedSource } from '../lib/vault/crypto';
 import { sharedAbove, useFolders, getFoldersSnapshot, refreshFolders, getUploadFolder, setUploadFolder, UPLOAD_FOLDER_KEY, onUploadFolder as onFolderOpened, checkFolderTree, createFolderTree, createFolder as createTreeFolder, type FolderNode } from '../lib/folders';
 import { collectFromEntries, collectFromRelativePaths, cleanDir, cleanSegment, numberedName, folderItemCount, MAX_FOLDER_ITEMS, type CollectedFolder } from '../lib/folderUpload';
 import UploadFolder from './UploadFolder';
+import UploadGate from './UploadGate';
+import type { Waiting } from './WaitingFiles';
 import { TiltCard } from './physics/TiltCard';
 import { PageType } from '../types';
 import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL, authHeader, type UploadResponse } from '../lib/api';
@@ -52,7 +54,8 @@ interface UploadPageProps {
   onFileAdd: (file: { name: string; type: 'file'; fileType: string; notes?: string; slug?: string }) => void;
   theme: 'dark' | 'light';
   user?: User | null;
-  triggerLoginModal?: () => void;
+  /** `waiting`: what was dropped before signing in, named in the dialog. */
+  triggerLoginModal?: (waiting?: Waiting) => void;
   onSetSecureUpload?: (enabled: boolean) => Promise<{ error?: { message: string; code?: string } | null }>;
   /** `waiting`: this many uploads go on once Telegram is linked again (the dialog says "Reconnect"). */
   onRequestLinkTelegram?: (waiting?: number) => void;
@@ -361,6 +364,21 @@ const UploadPage: React.FC<UploadPageProps> = ({
     return others;
   };
 
+  /** Folders dropped before signing in. Files wait in the queue. */
+  const [waitingFolders, setWaitingFolders] = useState<CollectedFolder[]>([]);
+  const waitingOf = (items: QueueItem[], folders: CollectedFolder[]): Waiting | null => {
+    const count = items.length + folders.length;
+    return count ? { name: folders[0]?.name ?? items[0].file.name, more: count - 1, folder: folders.length > 0, type: items[0]?.file.type } : null;
+  };
+  const waiting = user ? null : waitingOf(queue, waitingFolders);
+  const forgetWaiting = () => { setQueue([]); setWaitingFolders([]); };
+  // Signed in: the folders go on as if they were dropped now.
+  useEffect(() => {
+    if (!user || !waitingFolders.length) return;
+    setWaitingFolders([]);
+    void startFoldersRef.current(waitingFolders);
+  }, [user, waitingFolders]);
+
   const enqueueFiles = (picked: File[]) => {
     const files = resumeSaved(picked);
     // Same cap for both modes: big files are stored on Telegram in parts. The server is the authority.
@@ -372,6 +390,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
         toast.error(`${file.name}: exceeds ${limitLabel} limit`);
         continue;
       }
+      if (!user && file.size === 0) { toast.error(`${file.name}: ${EMPTY_FILE}`); continue; }
       // Telegram can't hold a file with nothing in it. Say so at once; the other files go on.
       items.push(newItem(file, file.size === 0 ? { status: 'error', error: EMPTY_FILE } : undefined));
     }
@@ -386,7 +405,11 @@ const UploadPage: React.FC<UploadPageProps> = ({
       }
       void preview.then(thumbnail => updateItem(item.id, { thumbnailPending: false, thumbnail }));
     }
-    if (items.length > 0) setQueue((q) => [...q, ...items]);
+    if (items.length > 0) {
+      setQueue((q) => [...q, ...items]);
+      const ask = !user && waitingOf([...queueRef.current, ...items], waitingFolders);
+      if (ask) triggerLoginModal?.(ask);
+    }
   };
 
   const enqueueRef = useRef(enqueueFiles);
@@ -504,7 +527,12 @@ const UploadPage: React.FC<UploadPageProps> = ({
    */
   const startFolders = async (list: CollectedFolder[]) => {
     if (!list.length) return;
-    if (!user) { triggerLoginModal?.(); return; }
+    if (!user) {
+      const all = [...waitingFolders, ...list];
+      setWaitingFolders(all);
+      triggerLoginModal?.(waitingOf(queueRef.current, all) ?? undefined);
+      return;
+    }
     const parent = target;
     const where = targetName(parent);
     const entries = list.map((f) => {
@@ -1531,7 +1559,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const openToAll = (it: QueueItem) => (sharedNow[it.slug ?? ''] ?? it.settings?.access ?? shareAccess) === 'link' && !isEncryptedFolder(it.folderId);
 
   // ── What shows when (docs/phase4-mockups §2): before files are picked, with files waiting, and while they go out ──
-  const phase = queueEmpty ? 'before' : pendingCount > 0 && !isUploading ? 'picked' : 'sending';
+  const phase = queueEmpty || !user ? 'before' : pendingCount > 0 && !isUploading ? 'picked' : 'sending';
   const compact = phase !== 'before';
   /** Clicking anywhere on the drop card opens the file picker; its own buttons and links keep doing their thing. */
   const browse = (e: React.MouseEvent) => { if (!(e.target as HTMLElement).closest('button, a, input')) pickWithAccept(''); };
@@ -1565,6 +1593,20 @@ const UploadPage: React.FC<UploadPageProps> = ({
                 </p>
               )}</>
   );
+  const folderArt = (
+    <UploadFolder
+      className={compact ? 'w-[70px] lg:w-[118px] h-auto flex-none lg:-mt-1.5 lg:-mb-3.5' : 'relative w-full max-w-[320px] xl:max-w-[400px] h-auto'}
+      mode={folderDrag || pageDragging ? 'carry' : folderOpen ? 'open' : 'rest'}
+      dropKey={dropKey}
+      fileName={pageDragging || folderDrag ? dragLabel : dropName}
+      stack={queue
+        .filter((it) => it.status !== 'cancelled' && it.status !== 'error' && !it.groupId)
+        .map((it) => {
+          const ext = !it.hidden && it.file.name.includes('.') ? it.file.name.split('.').pop()!.toUpperCase() : '';
+          return ext && ext.length <= 5 ? ext : it.file.type.startsWith('image/') ? 'IMG' : 'FILE';
+        })}
+    />
+  );
   const dropCard = (
           <TiltCard bare maxTilt={compact ? 1 : 4} className={`min-w-0 !h-auto ${compact ? '[--tc-radius:22px]' : '[--tc-radius:28px]'}`}>
             <div
@@ -1578,18 +1620,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
             >
               <div aria-hidden="true" className="absolute inset-0 pointer-events-none bg-[radial-gradient(60%_55%_at_50%_30%,rgba(207,201,255,0.08),transparent_70%)]" />
               <div className={compact ? 'relative flex items-center gap-3 lg:gap-4' : 'contents'}>
-              <UploadFolder
-                className={compact ? 'w-[70px] lg:w-[118px] h-auto flex-none lg:-mt-1.5 lg:-mb-3.5' : 'relative w-full max-w-[320px] xl:max-w-[400px] h-auto'}
-                mode={folderDrag || pageDragging ? 'carry' : folderOpen ? 'open' : 'rest'}
-                dropKey={dropKey}
-                fileName={pageDragging || folderDrag ? dragLabel : dropName}
-                stack={queue
-                  .filter((it) => it.status !== 'cancelled' && it.status !== 'error' && !it.groupId)
-                  .map((it) => {
-                    const ext = !it.hidden && it.file.name.includes('.') ? it.file.name.split('.').pop()!.toUpperCase() : '';
-                    return ext && ext.length <= 5 ? ext : it.file.type.startsWith('image/') ? 'IMG' : 'FILE';
-                  })}
-              />
+              {folderArt}
               {compact ? (<>
                 <div className="flex-1 min-w-0">
                   <h2 className="font-sans font-medium text-[16px]">Add more files</h2>
@@ -1842,9 +1873,15 @@ const UploadPage: React.FC<UploadPageProps> = ({
             )}
           </section>
   );
+  const gate = !user && (
+    <div className={`${panel} relative rounded-[28px] overflow-hidden px-4 sm:px-6 pt-6 pb-7`}>
+      <div aria-hidden="true" className="absolute inset-0 pointer-events-none bg-[radial-gradient(60%_55%_at_50%_30%,rgba(207,201,255,0.08),transparent_70%)]" />
+      <UploadGate art={folderArt} waiting={waiting} onSignIn={() => triggerLoginModal?.(waiting ?? undefined)} onForget={forgetWaiting} />
+    </div>
+  );
   // Keyed, so the queue and its rows stay alive while they change places.
-  const slots: [string, React.ReactNode, string][] = [['drop', dropCard, 'lg:col-start-1'], ['queue', queueCard, 'lg:col-start-1'], ['settings', settings, phase === 'picked' ? 'lg:col-start-2 lg:row-start-1 lg:row-span-2' : '']];
-  if (phase === 'sending') slots.unshift(...slots.splice(1, 1));
+  const slots: [string, React.ReactNode, string][] = gate ? [['gate', gate, '']] : [['drop', dropCard, 'lg:col-start-1'], ['queue', queueCard, 'lg:col-start-1'], ['settings', settings, phase === 'picked' ? 'lg:col-start-2 lg:row-start-1 lg:row-span-2' : '']];
+  if (user && phase === 'sending') slots.unshift(...slots.splice(1, 1));
 
   return (
     <motion.div
@@ -1856,8 +1893,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
       <div className="max-w-[1180px] mx-auto flex flex-col gap-6">
         <header className="flex flex-col gap-2">
           <span className="text-[16px] text-black/70 dark:text-white/75">{greet}{user?.first_name ? `, ${user.first_name}` : ''}</span>
-          <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">Upload to your vault.</h1>
-          <p className="text-[16px] text-black/55 dark:text-white/55">{phase === 'before' ? 'Drop your files. You choose where they live before anything is sent.' : phase === 'picked' ? 'Check where they go, then upload.' : isUploading ? 'Keep this page open until it’s done.' : 'Add more files whenever you like.'}</p>
+          <h1 className="font-serif font-normal text-[44px] xl:text-[60px] leading-[1.02] tracking-[-0.025em]">{user ? 'Upload to your vault.' : 'Upload to VoidBox.'}</h1>
+          <p className="text-[16px] text-black/55 dark:text-white/55">{!user ? 'Keep a file, or send it to someone with a link.' : phase === 'before' ? 'Drop your files. You choose where they live before anything is sent.' : phase === 'picked' ? 'Check where they go, then upload.' : isUploading ? 'Keep this page open until it’s done.' : 'Add more files whenever you like.'}</p>
         </header>
 
         {(isPaused || expiredCount > 0) && <div ref={pauseRef}><SecurePauseNotice state={securePushes.state} full={noRoom} expired={expiredCount} className={panel} formatBytes={formatBytes}
