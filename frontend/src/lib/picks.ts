@@ -5,3 +5,6 @@ export function pickedAfter(picked: Set<string>, order: string[], last: string |
   else if (!next.delete(id)) next.add(id);
   return next;
 }
+
+/** On mouse down: Shift+click picks a range of files, not of text. */
+export const keepText = (event: { shiftKey: boolean; preventDefault: () => void }) => { if (event.shiftKey) event.preventDefault(); };

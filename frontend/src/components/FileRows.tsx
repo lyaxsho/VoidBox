@@ -9,6 +9,7 @@ import Tick from './Tick';
 import { MoreHorizontal, Star } from './icons';
 import { ago } from '../lib/dates';
 import { isVideo } from '../lib/mediaList';
+import { keepText } from '../lib/picks';
 import { fmtTime } from '../lib/playback';
 import type { FileItem } from '../types';
 
@@ -24,9 +25,6 @@ export type RowActions = DropMenuActions & {
   pointerCancel: () => void;
   contextMenu: (event: MouseEvent) => void;
 };
-
-/** Shift+click picks a range of files, not of text. */
-export const keepText = (event: MouseEvent) => { if (event.shiftKey) event.preventDefault(); };
 
 const Row = memo(function Row({ file, selected, menuAnchor, pictures, note, canUpdate, actions }: {
   file: FileItem; selected: boolean; menuAnchor: HTMLButtonElement | null; pictures?: boolean; note?: string; canUpdate: boolean; actions: RowActions; minute: number;
