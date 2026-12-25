@@ -13,6 +13,7 @@ test('the package can be published, and holds the program and nothing else', () 
   assert.equal(pkg.private, undefined);
   const [{ files }] = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: root, encoding: 'utf8', shell: process.platform === 'win32' }));
   const names = files.map((f) => f.path);
-  assert.ok(names.includes(pkg.bin.voidbox));
-  assert.deepEqual(names.filter((n) => !/^(package\.json|README\.md|(bin|src)\/[\w/-]+\.mjs)$/.test(n)), []);
+  assert.ok(names.includes(pkg.bin.voidbox) && names.includes('LICENSE'));
+  assert.equal(pkg.license, 'MIT');
+  assert.deepEqual(names.filter((n) => !/^(package\.json|README\.md|LICENSE|(bin|src)\/[\w/-]+\.mjs)$/.test(n)), []);
 });

@@ -2,6 +2,7 @@
   "name": "voidbox-cli",
   "version": "0.1.0",
   "description": "Command-line client for VoidBox: upload, download and manage files with a personal access token.",
+  "license": "MIT",
   "type": "module",
   "bin": { "voidbox": "bin/voidbox.mjs" },
   "engines": { "node": ">=20" },

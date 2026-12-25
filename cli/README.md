@@ -51,3 +51,5 @@ voidbox commands --json      # manifest of commands and flags
 - Exit codes: 0 ok, 1 other, 2 usage, 3 auth, 4 not found, 5 conflict/needs `--yes`/exists, 6 timeout/unavailable.
 
 Tests: `npm test` (fake in-memory API, CLI run as a child process).
+
+Licence: MIT, see `LICENSE`.
