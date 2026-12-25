@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './modals.css';
-import { Check, Copy, LinkIcon, Search } from './icons';
+import { Check, Copy, FolderOpen, LinkIcon, Search } from './icons';
+import { refreshFolders } from '../lib/folders';
 import { editLink, fileUrl, linkUrl, listLinksPage, revokeLink, revokeLinks, type DefaultLink, type NewLinkInput, type ShareLink } from '../lib/api';
 import { LinkForm, LinkRow, OpenLink, copyText, shortWhen } from './ShareLinks';
 import { useRenderBatches } from './VaultSurfaces';
 import { ENC_MIME, LOCKED_NAME } from '../lib/vault';
-import { openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
+import { openSetShare, openShareDialog, SHARE_CHANGED_EVENT } from './ShareDialog';
 import { useToast } from './Toast';
 
 type Filter = 'all' | 'active' | 'off' | 'expired' | 'revoked' | 'limit' | 'password';
@@ -59,11 +60,14 @@ export default function LinksPage() {
     window.addEventListener(SHARE_CHANGED_EVENT, changed);
     return () => window.removeEventListener(SHARE_CHANGED_EVENT, changed);
   }, []);
-  const put = (l: ShareLink) => setLinks((cur) => cur?.map((x) => x.id === l.id ? { ...l, file: x.file } : x) ?? null);
+  const put = (l: ShareLink) => setLinks((cur) => cur?.map((x) => x.id === l.id ? { ...l, file: x.file, set: x.set } : x) ?? null);
+  /** The set link whose files are listed below it. */
+  const [listing, setListing] = useState<string | null>(null);
+  const countAgain = (l: ShareLink) => { if (l.kind === 'folder') void refreshFolders().catch(() => {}); };
 
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (links ?? []).filter((l) => match(l, filter) && (!s || [l.file?.name, l.label, l.token].some((v) => v?.toLowerCase().includes(s))))
+    return (links ?? []).filter((l) => match(l, filter) && (!s || [l.file?.name, l.set?.name, ...(l.set?.names ?? []), l.title, l.label, l.token].some((v) => v?.toLowerCase().includes(s))))
       .sort((a, b) => (b.last_used_at ?? b.created_at).localeCompare(a.last_used_at ?? a.created_at));
   }, [links, filter, q]);
   // Links people made come first; the files open at their own address follow, newest first.
@@ -76,13 +80,13 @@ export default function LinksPage() {
   const toggle = (id: string) => setPicked((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
 
   const revoke = async (l: ShareLink) => {
-    try { put(await revokeLink(l.id)); toast.success('Link revoked.'); } catch (e: any) { toast.error(e.message); }
+    try { put(await revokeLink(l.id)); countAgain(l); toast.success('Link revoked.'); } catch (e: any) { toast.error(e.message); }
   };
   const save = async (l: ShareLink, body: NewLinkInput) => {
     setBusy(true);
     try { put(await editLink(l.id, body)); setEditing(null); toast.success('Link saved.'); } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not change the link.'); } finally { setBusy(false); }
   };
-  const undo = async (l: ShareLink) => { try { put(await editLink(l.id, { revoked: false } as any)); } catch (e: any) { toast.error(e.message); } };
+  const undo = async (l: ShareLink) => { try { put(await editLink(l.id, { revoked: false } as any)); countAgain(l); } catch (e: any) { toast.error(e.message); } };
   // Asked in the page: window.confirm can be blocked by the browser, and then Revoke silently did nothing.
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -90,7 +94,7 @@ export default function LinksPage() {
   const nLinks = (n: number) => `${n} link${n === 1 ? '' : 's'}`;
   const bulkRevoke = async () => {
     setBusy(true);
-    try { const r = await revokeLinks(live); toast.success(`${nLinks(r.revoked)} revoked.`); setPicked(new Set()); void load(); }
+    try { const r = await revokeLinks(live); toast.success(`${nLinks(r.revoked)} revoked.`); setPicked(new Set()); void load(); void refreshFolders().catch(() => {}); }
     catch (e: any) { toast.error(e.message); }
     finally { setBusy(false); setAsking(false); }
   };
@@ -100,6 +104,19 @@ export default function LinksPage() {
     if (await copyText(urls.join('\n'))) toast.success(`${urls.length} link${urls.length === 1 ? '' : 's'} copied.`);
   };
   const count = (f: Filter) => (links ?? []).filter((l) => match(l, f)).length + (f === 'all' || f === 'active' ? defaults.length : 0);
+
+  const nFiles = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+  const setRow = (l: ShareLink) => {
+    const folder = l.kind === 'folder', Icon = folder ? FolderOpen : Copy;
+    return {
+      title: folder ? [l.set?.name ?? 'Deleted folder', l.label].filter(Boolean).join(' · ') : l.title, icon: <Icon size={15} />,
+      kind: <span className="vbl-chip accent inline-flex items-center gap-1"><Icon size={11} />{folder ? 'Folder' : nFiles(l.set?.files ?? 0)}</span>,
+    };
+  };
+  const setExtra = (l: ShareLink) => l.kind === 'folder' ? (l.set && l.folder_id && <>
+    <button type="button" className="vb-hit-y vbl-chip" title="Open this folder’s Share dialog" onClick={() => openSetShare({ folder: { id: l.folder_id!, name: l.set!.name } })}>{nFiles(l.set.files)}</button>
+    <button type="button" className="vb-hit-y vbm-text !h-6 !text-[12px]" onClick={() => navigate(`/library?folder=${encodeURIComponent(l.folder_id!)}`)}>Open folder</button>
+  </>) : <button type="button" className="vb-hit-y vbm-text !h-6 !text-[12px]" aria-expanded={listing === l.id} aria-controls={`vbl-files-${l.id}`} onClick={() => setListing(listing === l.id ? null : l.id)}>{listing === l.id ? 'Hide files' : 'Show files'}</button>;
 
   return (
     <section className="vbm px-5 md:px-12 py-8 xl:py-10 text-black dark:text-white">
@@ -144,11 +161,15 @@ export default function LinksPage() {
                 {shown.map((l) => (<Fragment key={l.id}>
                   <LinkRow link={l} onEdit={() => setEditing(editing === l.id ? null : l.id)} off={l.off ? 'Off · file is Restricted' : undefined} onRevoke={() => revoke(l)} onUndo={() => undo(l)}
                     lead={<label className="vbl-tick"><input type="checkbox" checked={picked.has(l.id)} onChange={() => toggle(l.id)} aria-label={`Select ${l.label || l.token}`} /></label>}
-                    extra={<>
+                    {...(l.kind && setRow(l))}
+                    extra={l.kind ? setExtra(l) : <>
                       <button type="button" className="vb-hit-y vbl-chip min-w-0 max-w-[min(240px,100%)]" title="Open this drop’s Share dialog"
                         onClick={() => l.file && openShareDialog({ slug: l.slug, name: l.file.name })}><span className="block truncate py-px">{l.file?.name ?? 'Deleted drop'}{l.file?.trashed ? ' · in Trash' : ''}</span></button>
                       {l.file && !l.file.trashed && <button type="button" className="vb-hit-y vbm-text !h-6 !text-[12px]" onClick={() => navigate(`/file/${l.slug}`)}>Open drop</button>}
                     </>} />
+                  {listing === l.id && l.set && <li className="pb-3 pl-[52px] text-[12.5px] leading-[1.7] text-black/60 dark:text-white/60"><ul id={`vbl-files-${l.id}`}>
+                    {l.set.names.map((n, i) => <li key={i} className="truncate">{n}</li>)}{l.set.files > l.set.names.length && <li>and {l.set.files - l.set.names.length} more</li>}{!l.set.files && <li>None of its files can be opened right now.</li>}
+                  </ul></li>}
                   {editing === l.id && <li><LinkForm wide initial={l} busy={busy} submitLabel="Save" onSubmit={(b) => void save(l, b)} onCancel={() => setEditing(null)} /></li>}
                 </Fragment>))}
                 {shownDefaults.slice(0, batches.count).map((d) => <DefaultRow key={d.slug} link={d} />)}
