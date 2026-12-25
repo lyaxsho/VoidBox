@@ -9,6 +9,8 @@ export class NoteError extends Error {
   constructor(message: string, more: { code?: string; rev?: number; edited_at?: string | null } = {}) { super(message); Object.assign(this, more); }
 }
 const LOCKED = 'This note is locked. Unlock your encrypted folders first.';
+/** As the server has it (NOTES.bytes in limits.ts): it takes anything smaller. */
+const MOST = 10 * 1024 * 1024;
 export interface Saved { rev: number; edited_at: string; size: number; name: string; text: string }
 
 /** `base`: the version the edit was made on. If somebody saved since, this throws with code "changed" and nothing is overwritten.
@@ -20,11 +22,14 @@ export async function saveNote(slug: string, base: number, name: string, before:
   const next = title === baseOf(name) || (!title && !before.named) ? name : nameForTitle(title);
   const text = formatNote(title, after.body);
   const file = new File([text], next, { type: 'text/plain' });
+  // Refused here: the server would hang up on it, which looks like being offline.
+  if (file.size >= MOST) throw tooLarge();
   const form = new FormData();
   form.append('base', String(base));
   let sealed: Awaited<ReturnType<Awaited<ReturnType<typeof engine>>['sealNote']>> | null = null;
   if (encrypted) {
     sealed = await (await engine()).sealNote(slug, file).catch(() => { throw new NoteError(LOCKED, { code: 'locked' }); });
+    if (sealed.bytes.size >= MOST) throw tooLarge();
     form.append('enc', JSON.stringify(sealed.enc));
     form.append('file', sealed.bytes, sealed.name);
   } else {
@@ -39,6 +44,8 @@ export async function saveNote(slug: string, base: number, name: string, before:
   if (!encrypted || entries.has(slug)) keepNoteContent(slug, data.rev, text); // locked meanwhile: saved all the same
   return { rev: data.rev, edited_at: data.edited_at, size: file.size, name: next, text };
 }
+
+const tooLarge = () => new NoteError('Notes can be up to 10 MB.', { code: 'too_large' });
 
 export interface Version { rev: number; saved_at: string; size: number; words: number | null; name?: string; current?: boolean; until?: string }
 async function get(path: string): Promise<Response> {

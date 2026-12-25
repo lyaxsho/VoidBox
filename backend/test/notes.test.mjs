@@ -27,7 +27,7 @@ await new Promise((r) => fake.listen(0, '127.0.0.1', r));
 process.env.TELEGRAM_BOT_TOKEN = '1:made-up'; process.env.TELEGRAM_CHANNEL_ID = '-1';
 process.env.TELEGRAM_BOT_API_BASE = `http://127.0.0.1:${fake.address().port}`;
 
-const { account, api, drop, models, multipart, stop } = await import('./helpers/app.mjs');
+const { account, api, drop, halfUpload, models, multipart, stop } = await import('./helpers/app.mjs');
 const { raw } = await import('./helpers/memoryDb.mjs');
 const { send } = await import('../dist/notes.js');
 const store = await import('../dist/noteStore.js');
@@ -133,7 +133,9 @@ test('a note thrown away while it is being saved stays thrown away', async () =>
 });
 test('a note too large to edit is refused before it is read', async () => {
   const me = await account(), slug = await newNote(me, 'Plan', 'one');
-  assert.equal((await save(me, slug, Buffer.alloc(12 * 1024 * 1024, 97), 0)).status, 413);
+  // It says 50 MB and has sent half of one: the answer is there already.
+  const half = await halfUpload(`/notes/${slug}`, { as: me });
+  assert.equal(half.answer?.statusCode, 413); await half.end();
   assert.match(await text(me, slug), /one$/);
 });
 

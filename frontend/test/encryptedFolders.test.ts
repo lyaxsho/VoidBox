@@ -103,6 +103,12 @@ test('a draft is sealed with the real key, also when locking comes in between', 
   await unlocked();
   assert.equal(await engine.openDraft(sealed), 'typed just now');
 });
+test('a note over the limit is refused here, with its size as the reason', async () => {
+  answer({ '*': { rev: 1, size: 1 } });
+  const parts = { title: 'a', body: 'b', named: true };
+  await assert.rejects(notes.saveNote('p', 0, 'a.txt', parts, { title: 'a', body: 'x'.repeat(10 * 1024 * 1024) }, false), (e: any) => e.code === 'too_large' && /10 MB/.test(e.message));
+  assert.equal(requests.length, 0);
+});
 test('a vault removed or replaced on another device closes this one', async () => {
   for (const now of [null, { ...info, id: 'v2' }]) {
     await unlocked();
