@@ -137,7 +137,7 @@ button.f:hover { background: var(--vv-bg) }
   .vv-foot.edit .end { width: 100% }
   .vv-foot.edit .end .vv-btn { flex: 1 }
   .vv-lbl { display: none }
-  .vv-bar .vv-btn:not(.lav):not(.word) { padding: 0; width: 45px }
+  .vv-bar .vv-btn:not(.lav):not(.word):not(.ink) { padding: 0; width: 45px }
   .vv-snip { font-size: 12px; padding: 11px 11px 0 }
   .vv-code { font-size: 12.5px }
   .vv-code .g { width: 32px; padding-right: 4px }
