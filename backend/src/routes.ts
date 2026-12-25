@@ -1484,6 +1484,22 @@ router.patch('/mydrops/:slug/expiry', async (req, res) => {
     return res.status(500).json({ error: 'Could not change expiry.' });
   }
 });
+// PUT /mydrops/:slug/thumb { thumbnail }: a picture the owner's browser drew for a file that has none, from before pictures
+// were made at upload or from Telegram. Set once, never replaced, and never for an encrypted file.
+router.put('/mydrops/:slug/thumb', async (req, res) => {
+  try {
+    const auth = extractAuth(req);
+    if (!auth) return res.status(401).json({ error: 'Authentication required' });
+    const thumbnail = cleanThumbnail(req.body?.thumbnail);
+    if (!thumbnail) return res.status(400).json({ error: 'Not a picture this can store.' });
+    const r = await UserFile.updateOne({ slug: req.params.slug, user_id: auth.id, trashed_at: null, mimetype: { $ne: ENC_MIME }, thumbnail: { $in: [null, ''] } }, { $set: { thumbnail } });
+    res.json({ stored: r.modifiedCount > 0 });
+  } catch (err) {
+    console.error('mydrops thumb error:', err);
+    res.status(500).json({ error: 'Could not store the picture.' });
+  }
+});
+
 // PATCH /mydrops/:slug  { folder_id?, name?, starred?, tags? }  (folder_id null = top level)
 router.patch('/mydrops/:slug', async (req, res) => {
   try {
