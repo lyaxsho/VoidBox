@@ -562,6 +562,8 @@ function App() {
   // Folders are created inline (Windows-style), no dialog.
   const createFolderInline = async (name: string) => { await createFolder(name, null); return (await refreshFolders()).filter((f) => !f.parent_id).map((f) => f.name); };
 
+  // Somebody opened a shared file without an account: the file, not an app they have no use for.
+  const receiving = !user && location.pathname.startsWith('/file/');
   const showLanding = location.pathname === '/' || (!user && location.pathname === '/dashboard');
 
   const renderPage = () => {
@@ -683,6 +685,12 @@ function App() {
                 </Suspense>
               </main>
             ) : (<>
+            {receiving ? (
+              <header className="flex h-16 items-center justify-between border-b border-black/[0.07] px-5 dark:border-white/[0.08] md:px-12">
+                <Link to="/" className="flex min-h-11 items-center text-[17px] font-medium text-black dark:text-white">VoidBox</Link>
+                <button type="button" onClick={triggerLoginModal} className="h-10 rounded-xl border border-black/15 px-4 text-[13.5px] font-medium text-black hover:bg-black/[0.04] dark:border-white/15 dark:text-white dark:hover:bg-white/[0.06]">Sign in</button>
+              </header>
+            ) : (<>
             <Glass radius={24} bezel={24} strength={56} className="lg:hidden fixed top-2 left-3 right-3 z-30">
               <div className="px-3 py-2">
               <div className="flex items-center justify-between">
@@ -756,8 +764,9 @@ function App() {
               isSignedIn={!!user}
               onSignIn={triggerLoginModal}
             />
+            </>)}
 
-            <main id="main-content" tabIndex={-1} className={`lg:ml-[72px] pt-[76px] lg:pt-0 pb-28 lg:pb-0 flex-1 min-w-0`}>
+            <main id="main-content" tabIndex={-1} className={receiving ? 'flex-1 min-w-0' : 'lg:ml-[72px] pt-[76px] lg:pt-0 pb-28 lg:pb-0 flex-1 min-w-0'}>
               {/* Outside <Routes>: opening a file preview used to unmount the Upload page and kill running uploads. */}
               <div style={{ display: knownPage && currentPage === 'upload' ? 'block' : 'none' }}>
                 {(uploadWanted || !!user || currentPage === 'upload') && <Suspense fallback={currentPage === 'upload' ? <BootSplash /> : null}><UploadPage

@@ -17,6 +17,8 @@ import { getDownloadUrl, shareOrCopy, BASE_URL, authHeader, NoAccessError, type 
 import { getCachedFileInfo, getCachedNoteContent, getCachedZipList, peekFileInfo, peekNoteContent, invalidatePreviewCache, invalidateFileInfo, peekPreviewUrl, getCachedPreviewUrl, fileInfoIsNew, refreshFileInfo } from '../lib/previewCache';
 import { useToast } from './Toast';
 import EncryptedGate from './EncryptedGate';
+import SharedBy from './SharedBy';
+import { fullDate } from '../lib/dates';
 import { useVault, useVaultEntry } from '../lib/vault';
 import type { User } from '../hooks/useAuth';
 import { EXPIRY_PRESETS, EXPIRY_WORDS, computeExpiryAt, getMinDateTimeString, toDateTimeField, type ExpiryPreset } from '../lib/expiryUtils';
@@ -998,7 +1000,8 @@ const FilePreviewPage: React.FC<FilePreviewPageProps> = ({ file, onPageChange, t
     >
       {!user && <Atmosphere kind="share" />}
       <div className="max-w-[1180px] mx-auto">
-        <div className="mb-6">{header}</div>
+        {user && <div className="mb-6">{header}</div>}
+        {fileInfo?.role === 'viewer' && <div className="mb-6"><SharedBy name={fileInfo.shared_by} line={fileInfo.expiry_at ? `Deletes ${fullDate(fileInfo.expiry_at)}` : undefined} /></div>}
 
         <motion.div
           initial={{ opacity: 0, y: 20 }}

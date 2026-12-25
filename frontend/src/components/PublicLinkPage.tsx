@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import './modals.css';
 import { Download, Eye, Lock } from './icons';
 import { PrimaryAction } from './approved/controls';
+import SharedBy from './SharedBy';
 import { openPublicLink, publicLinkDownloadUrl, unlockPublicLink, type PublicLink } from '../lib/api';
 import { formatSize } from './DropsList';
 import { fullDate } from '../lib/dates';
@@ -14,6 +15,11 @@ const ENDED: Record<string, [string, string]> = {
   removed: ['This file is no longer available', 'The owner removed it, or it expired.'],
   not_found: ['Link not found', 'Check the address. Links are 32 letters and numbers after /s/.'],
 };
+const ends = (i: { expires_at: string | null; downloads_left: number | null }) => [
+  i.expires_at && `Link ends ${fullDate(i.expires_at)}`,
+  i.downloads_left != null && `${i.downloads_left} download${i.downloads_left === 1 ? '' : 's'} left`,
+].filter(Boolean).join(' · ');
+const ext = (name: string) => /\.([a-z0-9]{1,8})$/i.exec(name)?.[1].toUpperCase() ?? '';
 const grantKey = (t: string) => `vb-link-grant:${t}`;
 
 /** Public page for a share link (docs/links-mockups §3-4): password gate, ended (410), file + download. */
@@ -74,7 +80,7 @@ export default function PublicLinkPage() {
   return (
     <main id="main-content" tabIndex={-1} className="vbm min-h-screen bg-white text-black dark:bg-black dark:text-white flex flex-col items-center px-5 py-10">
       <Link to="/" aria-label="VoidBox"><img src="/light.png" alt="VoidBox" className="w-10 h-10 dark:hidden" /><img src="/dark.png" alt="" className="w-10 h-10 hidden dark:block" /></Link>
-      <div className="vbm-panel mt-10 max-w-[440px]">
+      <div className="vbm-panel mt-10 max-w-[440px] !rounded-[24px] !border">
         {ended ? (<>
           <h1 className="font-serif text-[30px] leading-tight">{ENDED[ended]?.[0] ?? ENDED.not_found[0]}</h1>
           <p className="vbm-sub mt-2">{ENDED[ended]?.[1] ?? ENDED.not_found[1]}</p>
@@ -85,12 +91,11 @@ export default function PublicLinkPage() {
           <button type="button" className="vbm-btn mt-6" onClick={() => window.location.reload()}>Try again</button>
         </>) : !info ? <p role="status" className="vbm-sub">Opening link…</p> : !info.unlocked ? (
           <form onSubmit={unlock}>
-            <span className="vbl-ic !w-11 !h-11 !rounded-2xl"><Lock size={20} /></span>
-            <h1 className="font-serif text-[30px] leading-tight mt-4 [overflow-wrap:anywhere]">{info.shared_by ? `${info.shared_by} shared a file with you` : 'This link has a password'}</h1>
-            <p className="vbm-sub mt-1.5 [overflow-wrap:anywhere]">{info.shared_by ? `Enter the password ${info.shared_by.split(' ')[0]} gave you to see it.` : 'Enter the password the person who shared it gave you. You’ll see the file after that.'}</p>
-            <div className="vbm-field mt-4" data-invalid={err ? 'true' : undefined} data-busy={locked ? 'true' : undefined}>
+            <SharedBy heading="h1" name={info.shared_by} line="Enter the password they gave you" />
+            <label className="vbm-label mt-5 block" htmlFor="vbl-gate">Password</label>
+            <div className="vbm-field" data-invalid={err ? 'true' : undefined} data-busy={locked ? 'true' : undefined}>
               <Lock size={16} />
-              <input type={show ? 'text' : 'password'} aria-label="Password" autoFocus autoComplete="off" value={pw} disabled={locked}
+              <input type={show ? 'text' : 'password'} id="vbl-gate" autoFocus autoComplete="off" value={pw} disabled={locked}
                 onChange={(e) => { setPw(e.target.value); if (err) setErr(''); }} aria-invalid={!!err} />
               <button type="button" className="vbl-icon" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow((s) => !s)}><Eye size={16} /></button>
             </div>
@@ -100,14 +105,15 @@ export default function PublicLinkPage() {
             <PrimaryAction type="submit" className="mt-3 w-full" disabled={busy || locked || !pw}>{busy ? 'Checking…' : 'Unlock'}</PrimaryAction>
           </form>
         ) : (<>
+          <SharedBy name={info.shared_by} line={ends(info)} />
+          <div className="mt-5" />
           {preview && kind.startsWith('image/') && <img src={preview} alt="" className="w-full max-h-[50vh] object-contain rounded-2xl bg-white/5 mb-5" />}
           {preview && kind.startsWith('video/') && <video src={preview} controls playsInline className="w-full max-h-[50vh] rounded-2xl bg-black mb-5" />}
           {preview && kind.startsWith('audio/') && <audio src={preview} controls className="w-full mb-5" />}
-          <h1 className="font-serif text-[28px] leading-tight break-words [overflow-wrap:anywhere]">{info.name}</h1>
-          <p className="vbm-sub mt-1">{formatSize(info.size)}{info.expires_at ? ` · link ends ${fullDate(info.expires_at)}` : ''}
-            {info.downloads_left != null ? ` · ${info.downloads_left} download${info.downloads_left === 1 ? '' : 's'} left` : ''}</p>
+          <h1 className="font-serif text-[28px] leading-tight truncate" title={info.name}>{info.name}</h1>
+          <p className="vbm-sub mt-1">{formatSize(info.size)}{ext(info.name) && ` · ${ext(info.name)}`}</p>
           <a href={publicLinkDownloadUrl(token, { grant: urlGrant })} className="vb-primary mt-6 inline-flex w-full justify-center items-center gap-2"><Download size={16} />Download</a>
-          <p className="vbm-row-t2 mt-4">Shared with VoidBox. <Link to="/" className="underline">What’s this?</Link></p>
+          <p className="vbm-row-t2 mt-4 text-center">Shared with VoidBox. <Link to="/" className="underline">What’s this?</Link></p>
         </>)}
       </div>
     </main>
