@@ -47,6 +47,9 @@ function spend(r: Reading, { bytes, piece, preview }: Ask, res: Response) {
 /** Whether this reader has something left of `key`. */
 export const isReading = (req: Request, key: string) => { const r = current(req, key); return !!r && (r.left > 0 || r.mayDownload); };
 
+/** Whether the whole file can still be fetched again without counting: it was begun by a preview, or got an error. */
+export const hasFreeDownload = (req: Request, key: string) => !!current(req, key)?.mayDownload;
+
 /** Bytes one count covers. `tight` is for links with a download limit: one copy, or watching with room to seek. */
 const allowance = (size: number, watching: boolean, tight: boolean) =>
   !tight ? 3 * size + READINGS.spareBytes : (watching ? 2 * size : size) + Math.min(watching ? size : size / 4, READINGS.spareBytes);

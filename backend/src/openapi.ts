@@ -4,7 +4,7 @@
  * Account, login and admin routes are left out on purpose: access tokens cannot use them.
  */
 import { Router } from 'express';
-import { allowedOrigins } from './origins.js';
+import { siteUrl } from './origins.js';
 
 type Op = [method: string, path: string, tag: string, summary: string, opts?: { scope?: string; public?: boolean; body?: Record<string, string>; idem?: boolean }];
 
@@ -65,7 +65,8 @@ const OPS: Op[] = [
   ['post', '/links/revoke', 'Links', 'Revoke many links', { scope: S, idem: true, body: { ids: 'array' } }],
   ['get', '/s/{token}', 'Public links', 'What a link opens. With a password still to give: only needs_password and shared_by. 410 with code expired | revoked | limit | removed', { public: true }],
   ['post', '/s/{token}/unlock', 'Public links', 'Password → 30-min grant (5 tries / 5 min per link; 429 when locked)', { public: true, body: { password: 'string' } }],
-  ['get', '/s/{token}/download', 'Public links', 'Bytes via a link (?grant= or X-Link-Grant for password links). Link to a folder or several files: ?file= with an id from GET /s/{token}', { public: true }],
+  ['get', '/s/{token}/download', 'Public links', 'Bytes via a link (?grant= or X-Link-Grant for password links). Link to a folder or several files: ?file= with an id from GET /s/{token}. ?check=1 only says whether it would work', { public: true }],
+  ['get', '/s/{token}/peek', 'Public links', 'The first lines of a text (?file= for one of several). Never the whole file, and never counted as a download', { public: true }],
   ['get', '/s/{token}/thumb', 'Public links', 'Small picture of one file of such a link (?file=)', { public: true }],
   ['get', '/s/{token}/zip', 'Public links', 'All files of such a link, or of one ?folder=, as one ZIP: one download', { public: true }],
 
@@ -103,5 +104,5 @@ const router = Router();
 let cached: string | null = null;
 router.get('/openapi.json', (_req, res) => { res.type('application/json').send(cached ??= JSON.stringify(buildSpec())); });
 /** The readable page is part of the website (frontend DocsPage), in its look and both themes. */
-router.get('/docs', (_req, res) => { res.redirect(302, `${[...allowedOrigins(process.env.FRONTEND_URL)][0]}/docs`); });
+router.get('/docs', (_req, res) => { res.redirect(302, siteUrl('/docs')); });
 export default router;

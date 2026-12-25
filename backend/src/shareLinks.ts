@@ -30,8 +30,8 @@ export { ShareLink, linkState, type IShareLink, type LinkState };
 import { contentsOf, isSet, openedBy, shownFolders, type SetContents, type SetSpec } from './setLinks.js';
 import { linkZipFree, streamZip, TooMany, ZIP_BUSY, zipPath, type ZipEntry } from './folders.js';
 import { openId, sealId } from './sealedIds.js';
-import { streamDrop, downloadLimiter, openingKey } from './routes.js';
-import { begin, goOn, isDownload, isReading, oneByOne } from './openings.js';
+import { streamDrop, downloadLimiter, openingKey, readDrop, readWhole, refusedToPage } from './routes.js';
+import { begin, goOn, hasFreeDownload, isDownload, isReading, oneByOne } from './openings.js';
 import { Budget } from './fairQueue.js';
 import { FOLDERS, LINK_PASSWORDS } from './limits.js';
 import { LOCAL_DEV } from './mode.js';
@@ -455,6 +455,7 @@ router.get('/s/:token', async (req, res) => {
       label: link.label, needs_password: !!link.password_hash, unlocked: true, shared_by: await ownerName(link.user_id),
       expires_at: link.expires_at ?? null,
       downloads_left: link.max_downloads ? Math.max(0, link.max_downloads - link.downloads) : null,
+      can_download: linkState(link) === 'active' || hasFreeDownload(req, openingKey(req)),
       name: shownText(file.name), size: file.size, mimetype: file.mimetype, created_at: file.created_at,
       download_path: `/s/${link.token}/download`,
     });
@@ -513,8 +514,10 @@ async function count(req: Request, res: Response, link: IShareLink, file: any): 
   return true;
 }
 
-// GET /s/:token/download (?preview=1, ?grant=) — the bytes.
-router.get('/s/:token/download', downloadLimiter, async (req, res) => {
+const linkPage = refusedToPage((req) => `/s/${encodeURIComponent(req.params.token)}`);
+
+// GET /s/:token/download (?preview=1, ?grant=) — the bytes. ?check=1 only says whether a download would work, and counts nothing.
+router.get('/s/:token/download', linkPage, downloadLimiter, async (req, res) => {
   try {
     const link = await findLink(req, res); if (!link) return;
     const one = isSet(link) ? null : await dropOf(res, link);
@@ -524,6 +527,10 @@ router.get('/s/:token/download', downloadLimiter, async (req, res) => {
     if (!one && !found) return;
     // In a set the owner's name for it counts; a link to one file keeps the file's own.
     const file = one ? one.file : { ...found!.file, name: found!.row.name };
+    if (req.query.check === '1') {
+      if (linkState(link) !== 'active' && !hasFreeDownload(req, openingKey(req))) return void gone(res, 'limit', link);
+      return res.json({ ok: true });
+    }
     const auth = extractAuth(req);
     const isOwner = !!auth && auth.id === link.user_id;
     if (!isOwner && !await oneByOne(req, openingKey(req), () => count(req, res, link, file))) return res.status(410).json({ error: ENDED.limit, code: 'limit' });
@@ -535,13 +542,50 @@ router.get('/s/:token/download', downloadLimiter, async (req, res) => {
   }
 });
 
-// GET /s/:token/thumb?file= — a small picture for the list. Not counted: it is not the file.
+/** The most of a text that shows for free on a link with a limit: a few lines, and never more than a third of it. */
+const PEEK = { chars: 600, share: 1 / 3, readBytes: 1024 * 1024 };
+const TEXT_NAME = /\.(txt|md|markdown|csv|tsv|json|log|xml|ya?ml|html?|css|jsx?|tsx?|py|java|c|cpp|h|go|rs|rb|php|sh|sql)$/i;
+
+// GET /s/:token/peek?file= — the start of a text, for a link with a download limit. Not counted: it is not the file.
+router.get('/s/:token/peek', downloadLimiter, readWhole, async (req, res) => {
+  try {
+    const link = await findLink(req, res); if (!link) return;
+    if (linkState(link) !== 'active') return void gone(res, 'limit', link);
+    const one = isSet(link) ? null : await dropOf(res, link);
+    if (!one && !isSet(link)) return;
+    if (!unlocked(req, link)) return res.status(401).json({ error: 'This link needs its password.', code: 'password_required' });
+    const found = one ? null : await memberOf(req, res, link);
+    if (!one && !found) return;
+    const file = one ? one.file : found!.file;
+    const text = file.mimetype !== ENC_MIME && (/^text\//.test(file.mimetype ?? '') || TEXT_NAME.test(file.name ?? ''));
+    if (!text || file.size > PEEK.readBytes) return res.json({ text: null });
+    const bytes = await readDrop(file, 'viewer', null);
+    if (bytes.includes(0)) return res.json({ text: null });
+    const all = [...bytes.toString('utf8')];
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ text: all.slice(0, Math.min(PEEK.chars, Math.floor(all.length * PEEK.share))).join('') || null });
+  } catch (err: any) {
+    console.error('[links] peek:', err?.message);
+    if (!res.headersSent) res.json({ text: null });
+  }
+});
+
+// GET /s/:token/thumb?file= — a small picture for the list, or of the one file. Not counted: it is not the file.
 router.get('/s/:token/thumb', async (req, res) => {
   try {
     const link = await findLink(req, res); if (!link) return;
-    if (!isSet(link) || !unlocked(req, link)) return res.status(404).end();
-    const found = await memberOf(req, res, link); if (!found) return;
-    const m = /^data:(image\/(?:jpeg|png|webp));base64,(.*)$/s.exec(found.row.thumbnail ?? '');
+    if (!unlocked(req, link)) return res.status(404).end();
+    let thumbnail: string | undefined;
+    if (isSet(link)) {
+      const found = await memberOf(req, res, link); if (!found) return;
+      thumbnail = found.row.thumbnail;
+    } else {
+      // Of a text or a document the small picture can be all there is to read: pictures and videos only.
+      const o = await dropOf(res, link); if (!o) return;
+      if (linkState(link) !== 'active' || !/^(image|video)\//.test(o.file.mimetype ?? '')) return res.status(404).end();
+      thumbnail = (await UserFile.findOne({ slug: link.slug, user_id: link.user_id }, { thumbnail: 1 }).lean() as any)?.thumbnail;
+    }
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,(.*)$/s.exec(thumbnail ?? '');
     if (!m) return res.status(404).end();
     res.setHeader('Content-Type', m[1]);
     res.setHeader('Cache-Control', 'private, max-age=300');
@@ -551,7 +595,7 @@ router.get('/s/:token/thumb', async (req, res) => {
 });
 
 // GET /s/:token/zip (?folder=, ?grant=) — everything, or one folder of it, as one ZIP: one download. ?check=1 only says whether it would work.
-router.get('/s/:token/zip', downloadLimiter, async (req, res) => {
+router.get('/s/:token/zip', linkPage, downloadLimiter, async (req, res) => {
   try {
     const link = await findLink(req, res); if (!link) return;
     if (!isSet(link)) return res.status(404).json({ error: 'This link opens one file.', code: 'not_found' });

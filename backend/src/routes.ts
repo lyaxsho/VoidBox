@@ -23,6 +23,7 @@ import { baseOf } from './noteText.js';
 import { NoteText, bytesSharedElsewhere, noteCards, oneSave, queueNoteTexts, removeNoteData, saveNoteText } from './noteStore.js';
 import { resolveFolderTarget, Folder } from './folders.js';
 import { isInternalRead } from './internalRead.js';
+import { siteUrl } from './origins.js';
 import { begin, goOn, isDownload, isReading } from './openings.js';
 import {
   streamBotFileToResponse,
@@ -651,6 +652,19 @@ function cachePreview(req: Request, res: Response, file: any): boolean {
 const linkKey = (req: Request) => { const t = req.params.token.toLowerCase(), f = req.query.file && openId(t, req.query.file); return f ? `${t}:${f}` : t; };
 /** One file for one reader; a share link is a file of its own. */
 export const openingKey = (req: Request) => req.params.token ? `link:${linkKey(req)}` : `drop:${req.params.slug}`;
+/** Someone opening a download address in a browser tab: a refusal shows them the website's page, not a page of code.
+ *  Apps, the command line and the app's own requests (fetch, hidden frames, players) still get the JSON. */
+export const refusedToPage = (page: (req: Request) => string) => (req: Request, res: Response, next: NextFunction) => {
+  if (req.headers['sec-fetch-mode'] !== 'navigate' || req.headers['sec-fetch-dest'] !== 'document') return next();
+  const json = res.json.bind(res);
+  res.json = (body: any) => {
+    if (res.statusCode < 400) return json(body);
+    res.setHeader('Cache-Control', 'no-store');
+    res.redirect(302, siteUrl(page(req)));
+    return res;
+  };
+  next();
+};
 export const downloadLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: LOCAL_DEV ? 5_000 : 20,
@@ -663,7 +677,7 @@ export const downloadLimiter = rateLimit({
   skip: (req) => isInternalRead(req) || (typeof req.headers.range === 'string' && isReading(req, openingKey(req))),
 });
 
-router.get('/download/:slug', downloadLimiter, async (req: Request, res: Response) => {
+router.get('/download/:slug', refusedToPage((req) => `/file/${encodeURIComponent(req.params.slug)}`), downloadLimiter, async (req: Request, res: Response) => {
   const auth = extractAuth(req);
   const { slug } = req.params;
 
@@ -929,7 +943,7 @@ async function denyAccess(res: Response, auth: ReturnType<typeof extractAuth>, s
 
 /** These routes hold a whole file in memory, so only a few run at a time and each reader gets some of the places. */
 const wholeReads = new FairQueue(STREAMS.whole);
-function readWhole(req: Request, res: Response, next: NextFunction) {
+export function readWhole(req: Request, res: Response, next: NextFunction) {
   const leave = new AbortController();
   const over = new Promise<void>((done) => res.once('close', () => { leave.abort(); done(); }));
   wholeReads.run(viewer(req, extractAuth(req)), async () => { if (!res.destroyed) { next(); await over; } }, leave.signal).catch((err) => {
