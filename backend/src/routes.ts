@@ -590,6 +590,8 @@ router.get('/file/:slug', async (req, res) => {
     if (!role) return denyAccess(res, auth, req.params.slug);
     // What the browser needs to decrypt it, once it has the vault or the file's passphrase.
     const sealed = file.mimetype === ENC_MIME ? await UserFile.findOne({ slug }, { enc: 1, enc_slot: 1, enc_thumb: 1 }).lean() : null;
+    // A receiver's page shows a note as a note too, not as a text file.
+    const isNote = file.mimetype === 'text/plain' && !!await UserFile.exists({ slug, type: 'note' });
 
     res.json({
       role,
@@ -601,6 +603,8 @@ router.get('/file/:slug', async (req, res) => {
       mimetype: file.mimetype,
       storage_mode: file.storage_mode,
       created_at: file.created_at,
+      ...(isNote && { type: 'note' }),
+      ...(file.note_rev && { edited_at: file.edited_at, note_rev: file.note_rev }),
       download_count: file.download_count,
       expiry_at: file.expiry_at,
       download_url: `/api/download/${slug}`,
@@ -1411,7 +1415,7 @@ router.get('/shared-with-me', mydropsLimiter, async (req, res) => {
     const files = await File.find({
       shared_with: email,
       $or: [{ expiry_at: null }, { expiry_at: { $exists: false } }, { expiry_at: { $gt: new Date() } }],
-    }, { slug: 1, name: 1, size: 1, mimetype: 1, storage_mode: 1, created_at: 1, expiry_at: 1, access: 1, shared_with: 1, shared_until: 1 }).sort({ created_at: -1 }).limit(500).lean();
+    }, { slug: 1, name: 1, size: 1, mimetype: 1, storage_mode: 1, created_at: 1, expiry_at: 1, access: 1, shared_with: 1, shared_until: 1, edited_at: 1, note_rev: 1 }).sort({ created_at: -1 }).limit(500).lean();
     const rows = await UserFile.find({ slug: { $in: files.map((f) => f.slug) } }, { slug: 1, user_id: 1, type: 1, thumbnail: 1, trashed_at: 1 }).lean();
     const rowBySlug = new Map(rows.map((r: any) => [r.slug, r]));
     const owners = await User.find({ _id: { $in: [...new Set(rows.map((r: any) => r.user_id))] } }, { first_name: 1, last_name: 1, email: 1 }).lean();
@@ -1422,7 +1426,7 @@ router.get('/shared-with-me', mydropsLimiter, async (req, res) => {
       const owner: any = row && ownerById.get(String(row.user_id));
       return {
         id: f.slug, slug: f.slug, name: shownText(f.name), size: f.size, mimetype: f.mimetype, storage_mode: f.storage_mode,
-        created_at: f.created_at, expiry_at: f.expiry_at ?? null, type: row?.type || 'file',
+        created_at: f.created_at, expiry_at: f.expiry_at ?? null, type: row?.type || 'file', ...(f.note_rev && { edited_at: f.edited_at, note_rev: f.note_rev }),
         has_thumbnail: Boolean(row?.thumbnail), access: effectiveAccess(f), shared_with_me: true,
         owner_name: owner ? `${owner.first_name || ''} ${owner.last_name || ''}`.trim() || owner.email : null,
       };
