@@ -96,7 +96,7 @@ export async function searchNotes(userId: string, q: string): Promise<{ slug: st
 const reading = new Set<string>();
 const readQueue = new FairQueue(NOTES.reading);
 /** Notes from before the readable copy existed are read once, in the background, when their owner's list is asked for. */
-export function queueNoteTexts(rows: { slug: string; user_id: string; name: string; type?: string; mimetype?: string }[], have: Map<string, unknown>, read: (slug: string) => Promise<{ bytes: Buffer | null; rev: number } | null>) {
+export function queueNoteTexts(rows: { slug: string; user_id: string; name: string; type?: string; mimetype?: string }[], have: Set<string>, read: (slug: string) => Promise<{ bytes: Buffer | null; rev: number } | null>) {
   for (const r of rows) {
     if (r.type !== 'note' || r.mimetype !== 'text/plain' || have.has(r.slug) || reading.has(r.slug)) continue;
     reading.add(r.slug);

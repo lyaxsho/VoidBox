@@ -19,7 +19,7 @@ import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
 import { ENC_MIME, PLAIN_IN_VAULT, cleanEnc, cleanEncThumb } from './vault.js';
-import { oneSave, removeNoteData } from './noteStore.js';
+import { noteCards, oneSave, queueNoteTexts, removeNoteData, saveNoteText } from './noteStore.js';
 import { resolveFolderTarget, Folder } from './folders.js';
 import { isInternalRead } from './internalRead.js';
 import { begin, goOn, isDownload, isReading } from './openings.js';
@@ -230,6 +230,13 @@ export function uploadMaxBytes(secure: boolean): number {
 /** Express works out the address behind the proxy; only our own hand-made requests (extracting, link uploads) have none and name it themselves. */
 const callerIp = (req: Request): string => String(req.ip ?? req.headers['x-forwarded-for'] ?? '').slice(0, 64);
 
+/** A new note's title and text for My Drops and its search. Without them the note is saved all the same, and read later (queueNoteTexts). */
+async function keepNoteText(slug: string, userId: string, name: string, source: string | Buffer) {
+  try {
+    await saveNoteText(slug, userId, name, typeof source === 'string' ? await fs.readFile(source) : source, 0);
+  } catch (err: any) { console.warn(`[notes] ${slug}: search text:`, err?.message || err); }
+}
+
 export async function handleUpload(req: Request, res: Response) {
   const resolved = await resolveSecureMode(req);
   if (!resolved) {
@@ -325,6 +332,7 @@ export async function handleUpload(req: Request, res: Response) {
     const storedPath = path.join(localUploadDir, slug);
     try {
       await fs.mkdir(localUploadDir, { recursive: true });
+      if (isNote) await keepNoteText(slug, auth.id, name, tempPath || data);
       if (tempPath) {
         await fs.copyFile(tempPath, storedPath, fsSync.constants.COPYFILE_EXCL);
         await fs.unlink(tempPath).catch(() => {});
@@ -471,6 +479,7 @@ export async function handleUpload(req: Request, res: Response) {
         thumbnail: cleanThumbnail(req.body.thumbnail),
         ...(expiry_at && { expiry_at }),
       });
+      await keepNoteText(slug, auth.id, name, uploadSource);
       if (tempPath) fs.unlink(tempPath).catch(() => {});
       return res.status(201).json({
         slug, storage_mode,
@@ -1126,6 +1135,24 @@ router.get('/thumb/:slug', mydropsLimiter, async (req, res) => {
   }
 });
 
+/** Notes show their title and first lines in My Drops. Encrypted ones have nothing readable here, so nothing is added to them. */
+async function addNoteCards(userId: string, files: any[]) {
+  const cards = await noteCards(userId);
+  const have = new Set<string>();
+  for (const f of files) {
+    const c = f.type === 'note' && f.mimetype !== ENC_MIME && cards.get(f.slug);
+    if (!c) continue;
+    f.note = { title: c.title, snippet: c.snippet, words: c.words };
+    if (c.rev === (f.note_rev ?? 0)) have.add(f.slug);
+  }
+  queueNoteTexts(files, have, async (slug) => {
+    const file = await File.findOne({ slug }).lean();
+    if (!file || (file.expiry_at && new Date(file.expiry_at) < new Date())) return null;
+    const bytes = file.size > MAX_TEXT_READ_BYTES ? null : await readDrop(file, 'owner', { id: userId } as any);
+    return { bytes, rev: file.note_rev ?? 0 };
+  });
+}
+
 router.get('/mydrops', mydropsLimiter, async (req, res) => {
   try {
     const auth = extractAuth(req);
@@ -1146,6 +1173,7 @@ router.get('/mydrops', mydropsLimiter, async (req, res) => {
       { $sort: { created_at: -1 } },
     ]);
     queueProbes(files);
+    if (files.some((f) => f.type === 'note')) await addNoteCards(auth.id, files);
     res.json({ files });
   } catch (err) {
     console.error('mydrops fetch error:', err);
