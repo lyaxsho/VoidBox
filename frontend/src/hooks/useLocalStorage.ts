@@ -103,6 +103,12 @@ export function useUserFiles() {
   /** Apply the server-confirmed update without rolling back edits to other drops. */
   const updateFile = async (slug: string, patch: Partial<Pick<FileItem, 'folder' | 'folder_id' | 'starred' | 'tags' | 'name'>>) => {
     if (patch.name !== undefined && isEncrypted(rows.find((f) => (f.slug || f.id) === slug))) {
+      // The server can't read these names, so the same-name check it does for other files happens here.
+      const key = (n?: string) => (n ?? '').normalize('NFC').toLowerCase();
+      const me = files.find((f) => (f.slug || f.id) === slug), wanted = key(patch.name);
+      if (key(me?.name) !== wanted && files.some((f) => f !== me && isEncrypted(f) && (f.folder_id ?? null) === (me?.folder_id ?? null) && key(f.name) === wanted)) {
+        throw new Error(`There’s already a file named “${patch.name}” here. Choose another name.`);
+      }
       const enc = await (await engine()).rename(slug, patch.name);
       setFiles((prev) => prev.map((f) => ((f.slug || f.id) === slug ? { ...f, enc } : f)));
       const { name: _sealed, ...rest } = patch;

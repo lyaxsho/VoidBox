@@ -94,3 +94,23 @@ test('the old address of the API page goes to the one on the website', async () 
   assert.deepEqual(link.expires_in_days, { type: 'number', description: '0 means it never ends. 7 if you leave it out' });
   assert.deepEqual(spec.paths['/upload/resumable'].post.requestBody.content['application/json'].schema.properties.size, { type: 'integer' });
 });
+
+test('a file can\'t take the name of another file in its folder', async () => {
+  const mk = (name, row = {}) => drop(me, { name, row });
+  const { folder } = await (await api('/folders', { as: me, method: 'POST', json: { name: 'Names' } })).json();
+  const a = await mk('Taken.pdf'), b = await mk('free.pdf'), inFolder = await mk('free.pdf', { folder_id: folder.id });
+  for (const name of ['Taken.pdf', 'taken.PDF']) {
+    const r = await rename(b, name), body = await r.json();
+    assert.equal(r.status, 409); assert.equal(body.code, 'exists'); assert.match(body.error, /Taken\.pdf/);
+  }
+  assert.equal(row('userfiles', b).name, 'free.pdf');
+  assert.equal((await rename(a, 'TAKEN.pdf')).status, 200, 'its own name in other letters');
+  assert.equal((await rename(inFolder, 'Taken.pdf')).status, 200, 'another folder');
+  const move = await api(`/mydrops/${b}`, { as: me, method: 'PATCH', json: { name: 'Taken.pdf', folder_id: folder.id } });
+  assert.equal(move.status, 409, 'the folder it moves to counts');
+  const twin = await mk('TAKEN.pdf');
+  assert.equal((await rename(twin, 'TAKEN.pdf')).status, 200, 'files that already share a name are left alone');
+  await mk('gone.pdf', { trashed_at: new Date() }); await drop(other, { name: 'theirs.pdf' });
+  assert.equal((await rename(b, 'gone.pdf')).status, 200, 'Trash does not hold a name');
+  assert.equal((await rename(b, 'theirs.pdf')).status, 200, 'nor do other people');
+});

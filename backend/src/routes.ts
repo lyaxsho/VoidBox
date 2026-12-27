@@ -21,7 +21,7 @@ import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, s
 import { ENC_MIME, PLAIN_IN_VAULT, cleanEnc, cleanEncThumb } from './vault.js';
 import { baseOf } from './noteText.js';
 import { NoteText, bytesSharedElsewhere, noteCards, oneSave, queueNoteTexts, removeNoteData, saveNoteText } from './noteStore.js';
-import { resolveFolderTarget, Folder } from './folders.js';
+import { resolveFolderTarget, Folder, nameKey } from './folders.js';
 import { isInternalRead } from './internalRead.js';
 import { siteUrl } from './origins.js';
 import { begin, goOn, isDownload, isReading } from './openings.js';
@@ -1537,6 +1537,14 @@ router.patch('/mydrops/:slug', async (req, res) => {
       if (!name) return res.status(400).json({ error: 'Name required' });
       // The app seals an encrypted drop's new name itself (PUT …/enc): never store it in clear here.
       if (await UserFile.exists({ slug: req.params.slug, user_id: auth.id, mimetype: ENC_MIME })) return res.status(400).json({ error: 'Rename encrypted files in the VoidBox app.', code: 'encrypted' });
+      // Two files with one name in one folder can't be told apart. Files that already share a name keep it.
+      const now = await UserFile.findOne({ slug: req.params.slug, user_id: auth.id }).select('name folder_id').lean();
+      if (now && nameKey(now.name) !== nameKey(name)) {
+        const folder_id = 'folder_id' in set ? set.folder_id as string | null : now.folder_id ?? null;
+        const there = await UserFile.find({ user_id: auth.id, folder_id, trashed_at: null, slug: { $ne: req.params.slug }, mimetype: { $ne: ENC_MIME } }).select('name type').lean();
+        const same = there.find((f) => nameKey(f.name) === nameKey(name));
+        if (same) return res.status(409).json({ error: `There’s already a ${same.type === 'note' ? 'note' : 'file'} named “${same.type === 'note' ? baseOf(same.name) : same.name}” here. Choose another name.`, code: 'exists' });
+      }
       set.name = name;
     }
     if ('tags' in req.body) {
