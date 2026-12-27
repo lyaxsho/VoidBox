@@ -5,7 +5,8 @@
 <h1 align="center">VoidBox</h1>
 
 <p align="center">
-  Free, open source file and note storage that keeps your files in Telegram channels.<br>
+  Free, open source cloud storage and file sharing, powered by Telegram.<br>
+  A Google Drive alternative you can use online or host yourself.<br>
   Up to 8 GB per file, with no storage quota and no paid plans.
 </p>
 

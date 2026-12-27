@@ -7,7 +7,7 @@
   "bin": { "voidbox": "bin/voidbox.mjs" },
   "engines": { "node": ">=20" },
   "files": ["bin", "src", "README.md"],
-  "keywords": ["voidbox", "cli", "upload", "file-sharing", "telegram"],
+  "keywords": ["voidbox", "cli", "upload", "file-upload", "file-sharing", "cloud-storage", "telegram", "telegram-storage", "telegram-cloud"],
   "homepage": "https://voidbox.lyaxsh.com/docs",
   "repository": { "type": "git", "url": "git+https://github.com/lyaxsho/voidbox.git", "directory": "cli" },
   "scripts": { "test": "node --test", "prepublishOnly": "node --test" }
