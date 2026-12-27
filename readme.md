@@ -197,7 +197,7 @@ Then the website, in a second terminal in the same `VoidBox` folder. It opens on
 cd frontend && npm install && npm run dev
 ```
 
-On your own computer, set `VOIDBOX_LOCAL_DEV=1` in `backend/.env` and remove `NODE_ENV=production`. The [self-hosting guide](docs/self-hosting.md) covers every setting, Docker and HTTPS.
+The example file is set up for your own computer. On a server, remove `VOIDBOX_LOCAL_DEV` and `REQUIRE_EMAIL_VERIFICATION` from `backend/.env` and set `NODE_ENV=production`. The [self-hosting guide](docs/self-hosting.md) covers every setting, Docker and HTTPS.
 
 ## How it works
 
