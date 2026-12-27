@@ -15,7 +15,7 @@ interface LoginPageProps {
   waiting?: Waiting;
 }
 
-/** Every address goes the same way: a code by email, or the password on request. A name is asked only once the code was right. */
+/** Every address goes the same way: a code by email, or the password, offered before any code is sent. A name is asked only once the code was right. */
 type Step = 'email' | 'code' | 'password' | 'name';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -53,8 +53,6 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onRequestCode, onVerify
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState<'' | 'signin' | 'finish' | 'send'>('');
   const [error, setError] = useState('');
-  /** No code could be sent, so the password is offered at once. */
-  const [noCode, setNoCode] = useState(false);
   const passwordRef = useRef<HTMLInputElement>(null);
   const firstNameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -73,7 +71,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onRequestCode, onVerify
   const busy = loading !== '';
   const strength = scorePassword(password);
 
-  const goTo = (next: Step) => { setStep(next); setError(''); setNoCode(false); setPassword(''); setShowPassword(false); };
+  const goTo = (next: Step) => { setStep(next); setError(''); setPassword(''); setShowPassword(false); };
 
   /** Mails a code and goes to its step. */
   const sendCode = async () => {
@@ -82,7 +80,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onRequestCode, onVerify
     setError('');
     const result = await onRequestCode(trimmedEmail);
     setLoading('');
-    if (result.error) { setError(result.error); setNoCode(true); } else goTo('code');
+    if (result.error) setError(result.error); else goTo('code');
   };
 
   const handleEmailSubmit = async (e: FormEvent) => {
@@ -93,6 +91,14 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onRequestCode, onVerify
     await sendCode();
   };
 
+  /** Password instead of a code: nothing is mailed. */
+  const usePassword = () => {
+    setEmailTouched(true);
+    if (!emailValid) { if (!trimmedEmail) setError('Enter your email first.'); emailRef.current?.focus(); return; }
+    setEmail(trimmedEmail);
+    goTo('password');
+  };
+
   const handleSignIn = async (e: FormEvent) => {
     e.preventDefault();
     if (!password || busy) return;
@@ -101,7 +107,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onRequestCode, onVerify
     const { error: err } = await onSignIn(trimmedEmail, password);
     setLoading('');
     if (!err) { onClose?.(); return; }
-    setError(/invalid email or password/i.test(err.message) ? 'That email and password don’t match. Try again, or get a sign-in code.'
+    setError(/invalid email or password/i.test(err.message) ? 'That email and password don’t match. New to VoidBox? Get a sign-in code below to create your account.'
       : /verify your email/i.test(err.message) ? 'Confirm your email first: get a sign-in code.' : err.message);
   };
 
@@ -189,7 +195,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onRequestCode, onVerify
                   readOnly={busy}
                   aria-invalid={!!emailError}
                   aria-describedby={emailError || error ? 'vbm-email-err' : undefined}
-                  onChange={(e) => { setEmail(e.target.value); if (error) { setError(''); setNoCode(false); } }}
+                  onChange={(e) => { setEmail(e.target.value); if (error) setError(''); }}
                   onBlur={() => setEmailTouched(true)}
                   placeholder="you@example.com"
                 />
@@ -199,7 +205,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onRequestCode, onVerify
             <PrimaryAction type="submit" className="vbm-primary" disabled={!trimmedEmail || busy}>
               {loading === 'send' ? <>{spinner}Sending code…</> : 'Continue'}
             </PrimaryAction>
-            {noCode && emailValid && <button type="button" className="vbm-btn full" onClick={() => goTo('password')}><Lock size={16} />Use my password</button>}
+            <p className="vbm-sub text-center">Have a password? <button type="button" className="vbm-text vbm-link !px-1" disabled={busy} onClick={usePassword}>Sign in</button></p>
           </div>
           <p className="vbm-legal">By continuing you agree to the <a href="/policies">Terms</a> and <a href="/policies">Privacy Policy</a>.</p>
         </form>
@@ -231,7 +237,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onSignIn, onRequestCode, onVerify
             </PrimaryAction>
             <div className="vbm-or">or</div>
             <button type="button" className="vbm-btn full" disabled={busy} onClick={() => void sendCode()}>
-              {loading === 'send' ? <>{spinner}Sending code…</> : <><Mail size={16} />Email me a sign-in code</>}
+              {loading === 'send' ? <>{spinner}Sending code…</> : <><Mail size={16} />New here? Email me a sign-in code</>}
             </button>
           </div>
         </form>
