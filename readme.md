@@ -549,6 +549,15 @@ Screenshots in `docs/readme/screens/` are captured from a local build with a tes
 
 ---
 
+## 📄 License
+VoidBox is open source under the [GNU Affero General Public License v3.0](LICENSE). You can use, copy, change and share it, but if you share a changed version or run one as a service, you must publish its source code under the same license.
+
+Two parts have their own terms:
+- `cli/` is under the [MIT License](cli/LICENSE).
+- `frontend/src/components/approved/` holds third-party components from React Bits, under [their license](frontend/src/components/approved/LICENSE.md). As an extra permission under section 7 of the AGPL, you may combine VoidBox with them and share the result.
+
+---
+
 ## 🏅 Credits
 
 - Developed by [lyaxsho](https://www.github.com/lyaxsho) // [contact@lyaxsh.com](mailto:contact@lyaxsh.com) 
