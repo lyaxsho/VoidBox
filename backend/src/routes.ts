@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs/promises';
 import fsSync from 'fs';
+import { pipeline } from 'stream';
 import {
   sendFileToChannel,
   downloadFile,
@@ -793,12 +794,11 @@ async function sendDrop(req: Request, res: Response, file: any, role: Role, auth
             res.setHeader('Content-Length', String(stat.size));
           }
 
-          stream.on('error', (err) => {
-            console.error('[download-tempfile] stream error:', err);
-            if (!res.headersSent) res.status(500).json({ error: 'Failed to stream temp file.' });
+          // Not stream.pipe(res): that leaves the file open when the viewer leaves early, and a deleted
+          // file that is still open keeps its disk space until the process ends.
+          pipeline(stream, res, (err) => {
+            if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('[download-tempfile] stream error:', err);
           });
-
-          stream.pipe(res);
           return;
         } catch (err: any) {
           // temp file not accessible or stream failed to open — fall through to Telegram
