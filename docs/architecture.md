@@ -44,7 +44,7 @@ graph TB
 1. **Standard Storage (Shared Bot Channel)**: Uploads are sent to VoidBox's bot channel. No Telegram account needed.
 2. **Secure Storage (User Private Channel)**: Uploads are sent to the user's own private channel using their MTProto session, which the server keeps in MongoDB so it can read the files back.
 
-In both modes the upload lands as a temporary file on the server (`UPLOAD_TEMP_DIR`), is sent to Telegram, then deleted. Telegram's MTProto AES-IGE protects the transfer to Telegram; it is not end-to-end encryption, and the server can read what it relays. Uploads go up to 8 GB (`MAX_UPLOAD_GB`); files over ~2000 MiB are stored as several Telegram parts.
+In both modes the upload lands as a temporary file on the server (`UPLOAD_TEMP_DIR`), is sent to Telegram, then deleted. Standard files are also kept, encrypted with a key that exists only in the server's memory, for up to 24 hours after they were last read (`backend/src/blockCache.ts`), because Telegram sends one server only about 8 MB/s. Telegram's MTProto AES-IGE protects the transfer to Telegram; it is not end-to-end encryption, and the server can read what it relays. Uploads go up to 8 GB (`MAX_UPLOAD_GB`); files over ~2000 MiB are stored as several Telegram parts.
 
 ## Sharing (per drop, like Google Drive)
 Every drop has its own access setting, picked by its owner on upload or later from **Share**:

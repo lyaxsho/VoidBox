@@ -212,7 +212,7 @@ flowchart LR
     B -->|preview or download| F["You, or anyone<br/>you shared with"]
 ```
 
-The server keeps a temporary copy only until Telegram has the file.
+The server keeps the temporary file only until Telegram has it. For fast downloads, an encrypted copy of a Standard file can stay up to 24 hours after it was last opened (`CACHE_GB=0` turns this off).
 
 | Guide | What's in it |
 | --- | --- |

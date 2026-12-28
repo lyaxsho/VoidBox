@@ -87,7 +87,7 @@ const topicData: Record<InfoTopic, TopicContent> = {
       {
         title: 'API Gateway Routing',
         tech: 'Express Server',
-        details: 'The backend handles authentication and access checks. Each upload is saved as a temporary file on the server, sent on to Telegram, then deleted.',
+        details: 'The backend handles authentication and access checks. Each upload is saved as a temporary file on the server, sent on to Telegram, then deleted. For Standard files an encrypted copy can stay up to 24 hours after it was last opened, so the next download is fast.',
         stat: 'Express REST Endpoints'
       },
       {
@@ -171,7 +171,7 @@ const topicData: Record<InfoTopic, TopicContent> = {
       {
         title: 'Bot Upload',
         tech: 'Shared Bot',
-        details: 'The backend uses the VoidBox bot to send the parts to the hidden shared channel, then deletes the temporary copy.',
+        details: 'The backend uses the VoidBox bot to send the parts to the hidden shared channel, then deletes the temporary file. An encrypted copy can stay up to 24 hours after it was last opened, so the next download is fast.',
         stat: 'Shared Bot Connection'
       },
       {
@@ -587,7 +587,7 @@ const PoliciesPage: React.FC = () => {
 
               <h3 className="text-lg font-semibold text-neutral-900 dark:text-white pt-2">3. How Files Travel</h3>
               <p>
-                In both modes your file is uploaded to VoidBox’s server and kept as a temporary file until it reaches Telegram; the temporary copy is then deleted. The trip from VoidBox to Telegram is encrypted in transit, mostly by Telegram’s MTProto protocol. This is transport encryption, not end-to-end encryption: VoidBox and Telegram can read stored files.
+                In both modes your file is uploaded to VoidBox’s server and kept as a temporary file until it reaches Telegram; the temporary file is then deleted. To make downloads fast, VoidBox’s server can keep an encrypted copy of a Standard file for up to 24 hours after it was last opened. That copy is removed when the file is deleted. Secure files are not kept this way. The trip from VoidBox to Telegram is encrypted in transit, mostly by Telegram’s MTProto protocol. This is transport encryption, not end-to-end encryption: VoidBox and Telegram can read stored files.
               </p>
 
               <h3 className="text-lg font-semibold text-neutral-900 dark:text-white pt-2">4. Data Retention and Automatic Expiry</h3>
