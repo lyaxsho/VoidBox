@@ -141,8 +141,8 @@ function whenOnline(signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** PUT one chunk at `offset`; reports absolute bytes on the server side of the wire. Resolves with the new offset. */
-function putChunk(id: string, offset: number, blob: Blob, onBytes: (n: number) => void, signal?: AbortSignal, sha256?: string | null): Promise<number> {
+/** PUT one chunk at `offset`; reports absolute bytes on the server side of the wire. Resolves with the new offset. `onSent`: its last byte has left. */
+function putChunk(id: string, offset: number, blob: Blob, onBytes: (n: number) => void, signal?: AbortSignal, sha256?: string | null, onSent?: () => void): Promise<number> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(abortError(signal));
     const xhr = new XMLHttpRequest();
@@ -159,6 +159,7 @@ function putChunk(id: string, offset: number, blob: Blob, onBytes: (n: number) =
       if (err) reject(err); else resolve(value!);
     };
     xhr.upload.onprogress = (e) => { if (settled) return; arm(); onBytes(offset + e.loaded); };
+    xhr.upload.onload = () => { if (!settled) onSent?.(); };
     xhr.onload = () => {
       let body: any = null;
       try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
@@ -268,16 +269,50 @@ export async function uploadResumable(file: File | EncryptedSource, opts: Resuma
     }
   };
 
+  // The line is never left idle: the next chunk is read and hashed while this one goes out, and where the
+  // server takes it (init.overlap) it leaves right behind the last byte, not after the answer has come back.
+  const prepare = async (at: number) => {
+    const end = Math.min(file.size, at + chunkBytes);
+    const blob = 'read' in file ? await file.read(at, end) : file.slice(at, end);
+    return { at, end, blob, sha256: await chunkSha256(blob) };
+  };
+  type Chunk = Awaited<ReturnType<typeof prepare>>;
+  const send = (c: Chunk) => {
+    const own = new AbortController(), stop = () => own.abort(signal?.reason);
+    if (signal?.aborted) stop();
+    signal?.addEventListener('abort', stop, { once: true });
+    let left = () => {};
+    const sent = new Promise<void>((r) => { left = r; });
+    const done = putChunk(id, c.at, c.blob, (n) => { opts.onProgress?.(n, file.size); }, own.signal, c.sha256, left)
+      .finally(() => signal?.removeEventListener('abort', stop));
+    done.catch(() => {}); // it is awaited below, unless the chunk before it failed first
+    return { at: c.at, end: c.end, sent, done, stop };
+  };
+  type Flight = ReturnType<typeof send>;
+  let ready = null as { at: number; chunk: Promise<Chunk> } | null;
+  let flying = null as Flight | null;
   while (offset < file.size) {
+    let now = null as Flight | null, after = null as Flight | null;
     try {
-      const end = Math.min(file.size, offset + chunkBytes);
-      const blob = 'read' in file ? await file.read(offset, end) : file.slice(offset, end);
-      const next = await putChunk(id, offset, blob, (n) => { opts.onProgress?.(n, file.size); }, signal, await chunkSha256(blob));
+      now = flying?.at === offset ? flying : send(await (ready?.at === offset ? ready.chunk : prepare(offset)));
+      flying = null;
+      if (now.end < file.size) {
+        ready = { at: now.end, chunk: prepare(now.end) };
+        ready.chunk.catch(() => {});
+        if (init.overlap) {
+          await Promise.race([now.sent, now.done]);
+          after = send(await ready.chunk);
+        }
+      } else ready = null;
+      const next = await now.done;
       if (failures || next > offset) opts.onWaiting?.(null);
       failures = 0;
       offset = next;
-      opts.onProgress?.(offset, file.size);
+      if (!after) opts.onProgress?.(offset, file.size); // else the next chunk already reports more
+      if (after?.at === offset) flying = after; else after?.stop();
     } catch (err) {
+      now?.stop(); after?.stop();
+      ready = null; // read it again: a file that changed or can't be read says so now
       await recover(err);
     }
   }
