@@ -62,8 +62,10 @@ export async function secureUploadInWorker(opts: SecureUploadOptions): Promise<T
 function runWorker(opts: SecureUploadOptions): Promise<StoredPartInfo[]> {
   // 4 connections x SECURE_UPLOAD_INFLIGHT (2) parts each = 8 parts of 512 KB in flight.
   // The old 2 x 1 left the link idle for most of every round trip to Telegram.
+  // A small file doesn't fill them: each one opened for nothing is a handshake it waits for.
+  const toSend = opts.parts?.reduce((n, p) => n + p.size, 0) ?? opts.fileSize;
   const concurrency = opts.concurrency
-    ?? Math.max(1, parseInt(process.env.SECURE_UPLOAD_CONCURRENCY || '4', 10) || 4);
+    ?? Math.min(Math.max(1, Math.ceil(toSend / (2 * 1024 * 1024))), Math.max(1, parseInt(process.env.SECURE_UPLOAD_CONCURRENCY || '4', 10) || 4));
 
   return new Promise<StoredPartInfo[]>((resolve, reject) => {
     const workerPath = path.join(__dirname, 'uploadWorker.js');

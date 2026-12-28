@@ -8,6 +8,8 @@
  *   POST   /upload/resumable                 JSON {name,size,mimetype,lastModified,session_id?} -> {id,offset,size,chunkBytes}
  *   GET    /upload/resumable/:id             -> {id,offset,size,state}
  *   PUT    /upload/resumable/:id?offset=N    raw bytes (application/octet-stream) -> {offset}; 409 {offset} when N is not the server's offset
+ *                                            The next chunk may be sent while the last bytes of the one before are still being
+ *                                            written (`overlap: true` in the first answer): it waits for that one, then goes on.
  *   POST   /upload/resumable/:id/complete    the same form fields as POST /upload, no file -> POST /upload's answer
  *   DELETE /upload/resumable/:id             drop the session and its bytes
  *
@@ -63,16 +65,23 @@ async function readSession(id: string): Promise<Session | null> {
   try { return JSON.parse(await fs.readFile(metaPath(id), 'utf8')) as Session; } catch { return null; }
 }
 
+/** Unfinished sessions and whose they are. Read from the disk once: finished ones stay there for a day, and a large folder leaves thousands. */
+let unfinished: Promise<Map<string, string>> | undefined;
+const unfinishedSessions = () => unfinished ??= listSessions().then((all) => new Map(all.filter((s) => s.state === 'open').map((s) => [s.id, s.userId])));
+
 async function writeSession(s: Session): Promise<void> {
   s.updatedAt = Date.now();
   const tmp = `${metaPath(s.id)}.${process.pid}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(s));
   await fs.rename(tmp, metaPath(s.id)).catch(async (err) => { await fs.unlink(tmp).catch(() => {}); throw err; });
+  const open = await unfinishedSessions();
+  if (s.state === 'open') open.set(s.id, s.userId); else open.delete(s.id);
 }
 
 async function dropSession(id: string): Promise<void> {
   releaseSpace(partPath(id));
   await Promise.allSettled([fs.unlink(partPath(id)), fs.unlink(metaPath(id))]);
+  (await unfinishedSessions()).delete(id);
 }
 
 async function receivedBytes(id: string): Promise<number | null> {
@@ -80,8 +89,8 @@ async function receivedBytes(id: string): Promise<number | null> {
   return st ? st.size : null;
 }
 
-/** One writer per session. A new PUT ends a previous one that is still open (a dead mobile connection). */
-const writers = new Map<string, { req: Request; done: Promise<void> }>();
+/** One writer per session. A new PUT ends a previous one that is still open (a dead mobile connection), unless it is the chunk right after it. */
+const writers = new Map<string, { req: Request; done: Promise<void>; end: number }>();
 
 async function ownedSession(req: Request, res: Response): Promise<Session | null> {
   const auth = extractAuth(req);
@@ -105,7 +114,8 @@ async function settleStored(s: Session): Promise<'stored' | 'open' | 'gone'> {
   return 'gone';
 }
 
-const sessionLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 300, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests. Wait a minute and try again.', code: 'slow_down' } });
+// Two for each file. A folder of small ones goes several at a time.
+const sessionLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 2400, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests. Wait a minute and try again.', code: 'slow_down' } });
 // 8 MB per PUT: 1200/min is ~160 MB/s per account, far above any real link, while still capping request floods.
 const chunkLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 50_000 : 1200, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false });
 
@@ -137,10 +147,10 @@ router.post('/upload/resumable', sessionLimiter, async (req: Request, res: Respo
     const old = await readSession(body.session_id);
     if (old && old.userId === String(auth.id) && old.name === name && old.size === size && old.lastModified === lastModified) {
       const state = await settleStored(old);
-      if (state === 'stored') return res.json({ id: old.id, offset: old.size, size, state, result: old.result, chunkBytes: RESUMABLE_CHUNK_BYTES });
+      if (state === 'stored') return res.json({ id: old.id, offset: old.size, size, state, result: old.result, chunkBytes: RESUMABLE_CHUNK_BYTES, overlap: true });
       if (state === 'open') {
         const offset = await receivedBytes(old.id);
-        if (offset !== null) return res.json({ id: old.id, offset, size, state, chunkBytes: RESUMABLE_CHUNK_BYTES });
+        if (offset !== null) return res.json({ id: old.id, offset, size, state, chunkBytes: RESUMABLE_CHUNK_BYTES, overlap: true });
         await dropSession(old.id);
       }
     }
@@ -148,12 +158,12 @@ router.post('/upload/resumable', sessionLimiter, async (req: Request, res: Respo
 
   if (secure && !(await hasRoomToPark(user, size))) return res.status(409).json(TELEGRAM_RECONNECT);
   // Cap open sessions per account and together, and claim the disk space before the first byte.
-  const open = (await listSessions()).filter((s) => s.state === 'open');
-  const mine = open.filter((s) => s.userId === String(auth.id)).length + (starting.get(auth.id) ?? 0);
+  const open = await unfinishedSessions();
+  const mine = [...open.values()].filter((u) => u === String(auth.id)).length + (starting.get(auth.id) ?? 0);
   if (mine >= UPLOADS.sessions.perUser) {
     return res.status(429).json({ error: 'Too many unfinished uploads. Finish or remove some first.' });
   }
-  if (open.length >= UPLOADS.sessions.total) return res.status(NO_ROOM.server.status).json(NO_ROOM.server.body);
+  if (open.size >= UPLOADS.sessions.total) return res.status(NO_ROOM.server.status).json(NO_ROOM.server.body);
 
   const now = Date.now();
   const session: Session = { id: crypto.randomUUID(), userId: String(auth.id), name, size, mimetype, lastModified, createdAt: now, updatedAt: now, state: 'open' };
@@ -176,7 +186,7 @@ router.post('/upload/resumable', sessionLimiter, async (req: Request, res: Respo
     const n = (starting.get(auth.id) ?? 1) - 1;
     if (n > 0) starting.set(auth.id, n); else starting.delete(auth.id);
   }
-  res.status(201).json({ id: session.id, offset: 0, size, state: 'open', chunkBytes: RESUMABLE_CHUNK_BYTES });
+  res.status(201).json({ id: session.id, offset: 0, size, state: 'open', chunkBytes: RESUMABLE_CHUNK_BYTES, overlap: true });
 });
 
 router.get('/upload/resumable/:id', sessionLimiter, async (req: Request, res: Response) => {
@@ -201,7 +211,7 @@ router.put('/upload/resumable/:id', chunkLimiter, async (req: Request, res: Resp
 
   // A previous PUT for this session may still be open on a dead connection: end it, then continue.
   const previous = writers.get(s.id);
-  if (previous) { previous.req.destroy(); await previous.done.catch(() => {}); }
+  if (previous) { if (offset !== previous.end) previous.req.destroy(); await previous.done.catch(() => {}); }
   const have = await receivedBytes(s.id);
   if (have === null) { req.resume(); return res.status(404).json({ error: 'Upload session not found or expired.' }); }
   if (writers.has(s.id)) { req.resume(); return res.status(409).json({ error: 'Another chunk is being received.', offset: have }); }
@@ -233,7 +243,7 @@ router.put('/upload/resumable/:id', chunkLimiter, async (req: Request, res: Resp
       badChunk = written === length;
       await fs.truncate(partPath(s.id), offset).catch(() => {});
     });
-  const entry = { req, done };
+  const entry = { req, done, end: offset + length };
   writers.set(s.id, entry);
   try {
     await done;
