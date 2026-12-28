@@ -13,6 +13,8 @@ export interface Health {
   version: string;
   memory: { rss: number; heapUsed: number; heapTotal: number };
   system: { total: number; free: number; load1: number };
+  /** Missing from a server older than this page. */
+  disk?: { total: number; used: number; free: number } | null;
   uploads: { running: number; waiting: number; concurrency: number };
   restart_cooldown_s: number;
 }
@@ -109,6 +111,7 @@ export default function ServerCard({ api }: { api: AdminApi }) {
     ['Node', health.node],
     ['API memory', `${formatSize(health.memory.rss)}`, `Heap ${formatSize(health.memory.heapUsed)} of ${formatSize(health.memory.heapTotal)}`],
     ['Server memory', `${Math.round((sysUsed / health.system.total) * 100)}% used`, `${formatSize(sysUsed)} of ${formatSize(health.system.total)} · load ${health.system.load1}`],
+    ...(health.disk ? [['Server disk', `${Math.round((health.disk.used / health.disk.total) * 100)}% used`, `${formatSize(health.disk.used)} of ${formatSize(health.disk.total)} · ${formatSize(health.disk.free)} free`] as [string, string, string]] : []),
     ['Uploads', health.uploads.running || health.uploads.waiting ? `${health.uploads.running} running · ${health.uploads.waiting} waiting` : 'None running', `Up to ${health.uploads.concurrency} at once`],
   ] : [];
 
@@ -143,7 +146,7 @@ export default function ServerCard({ api }: { api: AdminApi }) {
               <dd title={t ?? v} className="truncate text-[15px] tabular">{v}</dd>
             </div>
           ))
-          : loading && Array.from({ length: 7 }, (_, i) => (
+          : loading && Array.from({ length: 8 }, (_, i) => (
             <div key={i} className="min-w-0 space-y-1.5"><Skeleton className="h-3 w-16" /><Skeleton className="h-4 w-24" /></div>
           ))}
       </dl>

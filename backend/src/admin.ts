@@ -7,7 +7,8 @@ import { extractAuth } from './jwtAuth.js';
 import { removeAccount, removeDrop } from './accountRemoval.js';
 import { sweepTrash } from './trash.js';
 import { broadcastSseMessage } from './sse.js';
-import { standardUploadQueue } from './uploadQueue.js';
+import { pushQueueStats } from './telegramPush.js';
+import { TEMP_DIR } from './diskSpace.js';
 import { LOCAL_DEV } from './mode.js';
 import { checkAdminSecret, secretRetryAfter } from './adminSecret.js';
 import { provenNow } from './emailProof.js';
@@ -328,9 +329,11 @@ router.delete('/notifications/:id', requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/health — read-only process facts for the Server card (and restart polling).
-router.get('/health', requireAdmin, (_req, res) => {
+router.get('/health', requireAdmin, async (_req, res) => {
   const mem = process.memoryUsage();
   const cooldownLeft = Math.max(0, lastRestartAt + restartControl.cooldownMs - Date.now());
+  const pushes = pushQueueStats();
+  const disk = await fs.promises.statfs(TEMP_DIR).catch(() => null);
   res.set('Cache-Control', 'no-store').json({
     uptime_s: Math.round(process.uptime()),
     started_at: STARTED_AT.toISOString(),
@@ -338,7 +341,8 @@ router.get('/health', requireAdmin, (_req, res) => {
     version: VERSION,
     memory: { rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal },
     system: { total: os.totalmem(), free: os.freemem(), load1: +os.loadavg()[0].toFixed(2) },
-    uploads: standardUploadQueue.getStats(),
+    disk: disk && { total: disk.blocks * disk.bsize, used: (disk.blocks - disk.bfree) * disk.bsize, free: disk.bavail * disk.bsize },
+    uploads: { running: pushes.active, waiting: pushes.waiting, concurrency: pushes.max },
     restart_cooldown_s: Math.ceil(cooldownLeft / 1000),
   });
 });
