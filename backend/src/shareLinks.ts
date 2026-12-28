@@ -30,7 +30,7 @@ export { ShareLink, linkState, type IShareLink, type LinkState };
 import { contentsOf, isSet, openedBy, shownFolders, type SetContents, type SetSpec } from './setLinks.js';
 import { linkZipFree, streamZip, TooMany, ZIP_BUSY, zipPath, type ZipEntry } from './folders.js';
 import { openId, sealId } from './sealedIds.js';
-import { streamDrop, downloadLimiter, openingKey, readDrop, readWhole, refusedToPage } from './routes.js';
+import { countDownload, partsOf, streamDrop, downloadLimiter, openingKey, readDrop, readWhole, refusedToPage } from './routes.js';
 import { begin, goOn, hasFreeDownload, isDownload, isReading, oneByOne } from './openings.js';
 import { Budget } from './fairQueue.js';
 import { FOLDERS, LINK_PASSWORDS } from './limits.js';
@@ -510,7 +510,7 @@ async function count(req: Request, res: Response, link: IShareLink, file: any): 
     if (!await takeOne(link)) return false;
   } else ShareLink.updateOne({ _id: link._id }, { $set: { last_used_at: new Date() } }).catch(() => {});
   if (!going) begin(req, res, key, file.size, { tight, ...(tight && { cookiePath: `/api/s/${link.token}` }) });
-  if (download) await File.updateOne({ slug: file.slug }, { $inc: { download_count: 1 } });
+  if (download) countDownload(file.slug);
   return true;
 }
 
@@ -520,6 +520,8 @@ const linkPage = refusedToPage((req) => `/s/${encodeURIComponent(req.params.toke
 router.get('/s/:token/download', linkPage, downloadLimiter, async (req, res) => {
   try {
     const link = await findLink(req, res); if (!link) return;
+    const slug = isSet(link) ? openId(link.token, req.query.file) : link.slug;
+    const partsSoon = slug ? partsOf(slug).catch(() => undefined) : undefined; // read alongside the checks below, used only after them
     const one = isSet(link) ? null : await dropOf(res, link);
     if (!one && !isSet(link)) return;
     if (!unlocked(req, link)) return res.status(401).json({ error: 'This link needs its password.', code: 'password_required' });
@@ -534,7 +536,7 @@ router.get('/s/:token/download', linkPage, downloadLimiter, async (req, res) => 
     const auth = extractAuth(req);
     const isOwner = !!auth && auth.id === link.user_id;
     if (!isOwner && !await oneByOne(req, openingKey(req), () => count(req, res, link, file))) return res.status(410).json({ error: ENDED.limit, code: 'limit' });
-    await streamDrop(req, res, file, 'viewer', null);
+    await streamDrop(req, res, file, 'viewer', null, await partsSoon);
   } catch (err: any) {
     console.error('[links] download:', err?.message);
     if (!res.headersSent) res.status(500).json({ error: 'Failed to download file.' });

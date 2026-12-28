@@ -40,15 +40,21 @@ export function sharedPeople(file: Shared, now = Date.now()): string[] {
 /** In Trash, a drop is only its owner's: shared people and links wait until it is restored. */
 export const inTrash = async (slug: string) => !!(await UserFile.exists({ slug, trashed_at: { $ne: null } }));
 
-/** 'owner', 'viewer', or null when this request may not open the drop. */
+type LibraryRow = { user_id: string; trashed_at?: Date | null; trash_purging?: boolean };
+/** Whose libraries hold a drop, and what decides who may open it. */
+export const libraryRows = (slug: string): Promise<LibraryRow[]> => UserFile.find({ slug }, { user_id: 1, trashed_at: 1, trash_purging: 1 }).lean() as any;
+
+/** 'owner', 'viewer', or null when this request may not open the drop. `known`: its rows, read just now for this request. */
 export async function roleFor(
   file: { slug: string; access?: Access | null; storage_mode?: string } & Shared,
   auth: JwtPayload | null,
+  known?: LibraryRow[],
 ): Promise<Role | null> {
+  const rows = known ?? await libraryRows(file.slug);
   // Deleted forever, or by an admin: closed for everybody while the bytes go.
-  if (await UserFile.exists({ slug: file.slug, trash_purging: true })) return null;
-  if (auth && await UserFile.exists({ slug: file.slug, user_id: auth.id })) return 'owner';
-  if (await inTrash(file.slug)) return null;
+  if (rows.some((r) => r.trash_purging)) return null;
+  if (auth && rows.some((r) => String(r.user_id) === String(auth.id))) return 'owner';
+  if (rows.some((r) => r.trashed_at)) return null;
   if (effectiveAccess(file) === 'link') return 'viewer';
   if (auth && file.shared_with?.length) {
     // From the account as it is now, never from the token: the address must be confirmed.
