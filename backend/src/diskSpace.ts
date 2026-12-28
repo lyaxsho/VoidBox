@@ -31,6 +31,10 @@ export class NoSpace extends Error {
 const sizeNow = (file: string) => { try { return statSync(file).size; } catch { return 0; } };
 const missing = (c: Claim) => (c.open ? Math.max(0, c.bytes - (c.file ? sizeNow(c.file) : 0)) : 0);
 
+/** Space that is only borrowed (blockCache.ts): asked back before an upload is refused. */
+let giveBack: (bytes: number) => Promise<boolean> = async () => false;
+export function onShortage(fn: typeof giveBack): void { giveBack = fn; }
+
 let sweptAt = 0;
 /** Forget claims whose file is gone. Reads each folder once, however many claims there are. */
 async function sweep(maxAgeMs: number) {
@@ -55,7 +59,9 @@ export interface ClaimOptions {
 /** Claim `bytes` for `user`, or change the claim `id` to that much. null when it worked, else whose limit is in the way. */
 export async function claimSpace(id: string, user: string, bytes: number, opts: ClaimOptions = {}): Promise<NoRoom | null> {
   await fs.mkdir(TEMP_DIR, { recursive: true });
+  let short = 0; // what the disk itself lacks
   const look = async (): Promise<NoRoom | null> => {
+    short = 0;
     const disk = await fs.statfs(TEMP_DIR).catch(() => null);
     // From here to the claim nothing waits, so two requests can't both see the same room.
     let mine = 0, myFiles = 0, all = 0, promised = 0;
@@ -67,7 +73,8 @@ export async function claimSpace(id: string, user: string, bytes: number, opts: 
     }
     if (user !== SERVER && (mine + bytes > (opts.share ?? DISK.perUser) || myFiles >= DISK.filesPerUser)) return 'user';
     if (all + bytes > DISK.total || (!claims.has(id) && claims.size >= DISK.filesTotal)) return 'server';
-    if (disk && disk.bavail * disk.bsize - promised - toCome < DISK.reserve) return 'server';
+    if (disk) short = DISK.reserve + promised + toCome - disk.bavail * disk.bsize;
+    if (short > 0) return 'server';
     claims.set(id, { user, bytes, file: opts.file, open: true });
     return null;
   };
@@ -75,7 +82,8 @@ export async function claimSpace(id: string, user: string, bytes: number, opts: 
   const no = await look();
   if (!no) return null;
   await sweep(0);
-  return look();
+  const still = await look();
+  return still && short > 0 && await giveBack(short) ? look() : still;
 }
 
 /** The bytes are all in `file` now: from here on the claim follows the file. */

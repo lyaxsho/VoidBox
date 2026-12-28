@@ -22,7 +22,8 @@ import path from 'path';
 import { File, FileChunk, UserFile, User } from './models.js';
 import { uploadPartsInWorker, splitParts } from './secureUpload.js';
 import { secureMaxBytes, TELEGRAM_FILE_MAX, acquireClient, releaseClient } from './telegramPool.js';
-import { MAX_UPLOAD_BYTES, UPLOADS } from './limits.js';
+import { CACHE, MAX_UPLOAD_BYTES, UPLOADS } from './limits.js';
+import { keepStored, storedKey } from './blockCache.js';
 import { FairQueue } from './fairQueue.js';
 import { isBotMtprotoConfigured, botChannelId, botSessionString } from './botMtproto.js';
 import { uploadViaStandardQueue, uploadChunkedViaQueue, STANDARD_CHUNK_SIZE } from './standardStorage.js';
@@ -407,6 +408,17 @@ async function pushOnce(file: any, owner: string, tempPath: string, uploadId: st
   if (uploadId) markUploadDone(uploadId);
   completeBgUpload(slug);
   console.log(`[push] done | slug=${slug} | ${plan.length} part(s) | sha256=${fileSha.slice(0, 12)}…`);
+  // Whoever opens it first is usually only moments away: keep a copy for them (blockCache.ts) before the file goes.
+  if (transport === 'bot_mtproto' || (transport === 'secure' && CACHE.secure)) {
+    let left = CACHE.perUpload;
+    for (const [i, p] of plan.entries()) {
+      if (left <= 0) break;
+      const channel = transport === 'secure' ? file.channel_id : botChannelId();
+      await keepStored(storedKey(channel, (chunks[i] as any).telegram_message_id), tempPath, p.offset, p.size, left)
+        .catch((err) => console.warn(`[push] no quick copy kept | slug=${slug} | ${err?.message}`));
+      left -= p.size;
+    }
+  }
   fs.unlink(tempPath).catch((err) => console.error(`[push] temp cleanup error: ${err?.message}`));
 }
 

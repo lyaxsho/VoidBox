@@ -27,13 +27,24 @@ export const DISK = {
   filesTotal: 40_000,
 };
 
+/** Copies of file bytes on this server's disk, so that not every reader waits for Telegram (blockCache.ts). CACHE_GB=0 switches it off. */
+export const CACHE = {
+  bytes: num('CACHE_GB', 10, 0) * GB,
+  /** A copy nobody read for this long goes. */
+  keepMs: num('CACHE_HOURS', 24, 0.001) * 60 * 60_000,
+  /** Of one new upload, at most this much from its start. */
+  perUpload: num('CACHE_PER_UPLOAD_GB', 2, 0) * GB,
+  /** Secure drops too. Off: their bytes stay on this server only while they are being sent. */
+  secure: process.env.CACHE_SECURE === '1',
+};
+
 export const UPLOADS = {
   /** Multipart uploads being received at the same moment. */
   receiving: { running: 24, perUser: 6 },
   /** An upload that sends nothing for this long is given up. */
   idleMs: num('UPLOAD_IDLE_SECONDS', 60) * 1000,
-  /** Unfinished resumable uploads. */
-  sessions: { total: 200, perUser: 20 },
+  /** Unfinished resumable uploads. The website sends up to 12 small files at once, next to what was left unfinished. */
+  sessions: { total: 400, perUser: 40 },
   /** Pushes to Telegram: sending now, and alive (sending or waiting to retry). */
   pushes: { running: num('PUSH_CONCURRENCY', 3) },
   alive: { running: 60, perUser: 20 },
