@@ -59,3 +59,20 @@ test('nothing answers at all: it gives up with an error instead of hanging', asy
   const sec = await run(t, s, 206);
   assert.equal(s.res.code, 500); assert.ok(sec <= 27, `${sec} s`); assert.equal(s.log.closed, 2);
 });
+
+test('MTProto uses the first file block for previews, never a later part', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { streamPartsToResponse } = await import('../dist/telegram.js');
+  for (const [start, expectInline] of [[0, true], [16, false]]) {
+    const { data, client, res } = setup(16);
+    data.set(Buffer.from('89504e470d0a1a0a', 'hex'));
+    const headers = new Map();
+    res.setHeader = (name, value) => headers.set(name, value);
+    await streamPartsToResponse(client, 1, [{ size: 16, messageId: 1 }, { size: 16, messageId: 2 }], res, {
+      fileSize: 32, mimetype: 'image/png', filename: 'sample.png', inline: true, range: { start, end: 31 },
+    });
+    assert.deepEqual(res.read(), Buffer.concat([data, data]).subarray(start));
+    assert.equal(headers.get('Content-Type'), expectInline ? 'image/png' : 'application/octet-stream');
+    assert.equal(headers.get('Content-Disposition').split(';')[0], expectInline ? 'inline' : 'attachment');
+  }
+});

@@ -31,10 +31,11 @@ import { contentsOf, isSet, openedBy, shownFolders, type SetContents, type SetSp
 import { linkZipFree, streamZip, TooMany, ZIP_BUSY, zipPath, type ZipEntry } from './folders.js';
 import { openId, sealId } from './sealedIds.js';
 import { streamDrop, downloadLimiter, openingKey, readDrop, readWhole, refusedToPage } from './routes.js';
-import { begin, goOn, hasFreeDownload, isDownload, isReading, oneByOne } from './openings.js';
-import { Budget } from './fairQueue.js';
+import { hasFreeDownload, isReading, recordOpening } from './openings.js';
+import { Budget, takeBudgets } from './budget.js';
 import { FOLDERS, LINK_PASSWORDS } from './limits.js';
 import { LOCAL_DEV } from './mode.js';
+import { protectBytes, thumbnailBytes } from './safeServe.js';
 import { shownText } from './shownText.js';
 
 export const BCRYPT_COST = 12;
@@ -50,24 +51,24 @@ export const TOKEN_RE = /^[0-9a-f]{32}$/;
 
 // ── Password tries: reserved before bcrypt ────────────────────────────────────────────────────
 const budgets = {
-  address: new Budget(LINK_PASSWORDS.perAddress.max, LINK_PASSWORDS.perAddress.ms),
-  hour: new Budget(LINK_PASSWORDS.perAddressHour.max, LINK_PASSWORDS.perAddressHour.ms),
-  link: new Budget(LINK_PASSWORDS.perLink.max, LINK_PASSWORDS.perLink.ms),
+  address: new Budget('link-address', LINK_PASSWORDS.perAddress.max, LINK_PASSWORDS.perAddress.ms),
+  hour: new Budget('link-hour', LINK_PASSWORDS.perAddressHour.max, LINK_PASSWORDS.perAddressHour.ms),
+  link: new Budget('link-all', LINK_PASSWORDS.perLink.max, LINK_PASSWORDS.perLink.ms),
 };
 /** Take one try for this link from this address. null when allowed, else ms until the next one is. */
-export function reserveTry(token: string, now = Date.now(), who = ''): number | null {
-  const key = `${token} ${who}`;
-  const wait = Math.max(budgets.address.wait(key, now), budgets.hour.wait(key, now), budgets.link.wait(token, now));
-  if (wait) return wait;
-  budgets.address.take(key, now); budgets.hour.take(key, now); budgets.link.take(token, now);
-  return null;
+export async function reserveTry(token: string, now = Date.now(), who = '') {
+  const key: [string, string] = [token, who];
+  return await takeBudgets([[budgets.address, key], [budgets.hour, key], [budgets.link, token]], now) || null;
 }
-export const triesLeft = (token: string, now = Date.now(), who = '') =>
-  Math.min(budgets.address.left(`${token} ${who}`, now), budgets.hour.left(`${token} ${who}`, now), budgets.link.left(token, now));
-/** After a right password: this address starts fresh. After a new password (no `who`): everybody does. */
-export function resetTries(token: string, who?: string) {
-  for (const b of [budgets.address, budgets.hour]) b.forget(who === undefined ? `${token} ` : `${token} ${who}`, who === undefined);
-  if (who === undefined) budgets.link.forget(token);
+export async function triesLeft(token: string, now = Date.now(), who = '') {
+  const key: [string, string] = [token, who];
+  return Math.min(...await Promise.all([budgets.address.left(key, now), budgets.hour.left(key, now), budgets.link.left(token, now)]));
+}
+/** After a right password this address starts fresh. A new password resets everybody. */
+export async function resetTries(token: string, who?: string) {
+  await Promise.all([budgets.address, budgets.hour].map(b =>
+    who === undefined ? b.forgetGroup(token) : b.forget([token, who])));
+  if (who === undefined) await budgets.link.forget(token);
 }
 const addressOf = (req: Request) => ipKeyGenerator(req.ip || 'anon');
 
@@ -349,7 +350,7 @@ router.patch('/links/:id', async (req, res) => {
     if (max !== undefined) link.max_downloads = max;
     const pw = parsePassword(body.password);
     if (pw === 'bad') return res.status(400).json({ error: `Password must be ${LINK_PASSWORDS.minLength} to 128 characters.` });
-    if (pw !== undefined) { link.password_hash = pw ? await bcrypt.hash(pw, BCRYPT_COST) : undefined; resetTries(link.token); }
+    if (pw !== undefined) { link.password_hash = pw ? await bcrypt.hash(pw, BCRYPT_COST) : undefined; await resetTries(link.token); }
     if (typeof body.title === 'string' && link.slugs?.length && shownText(body.title)) link.title = shownText(body.title).slice(0, 60);
     if (typeof body.label === 'string') link.label = shownText(body.label).slice(0, 60);
     if (body.revoked === false) link.revoked_at = null; // Undo
@@ -399,7 +400,7 @@ async function findLink(req: Request, res: Response): Promise<IShareLink | null>
   if (!link) { res.status(404).json({ error: 'Link not found.', code: 'not_found' }); return null; }
   const state = linkState(link);
   // Used up, but this reader's count still covers them: a video goes on, and the page can be opened again.
-  if (state !== 'active' && !(state === 'limit' && isReading(req, openingKey(req)))) return gone(res, state, link);
+  if (state !== 'active' && !(state === 'limit' && await isReading(req, openingKey(req)))) return gone(res, state, link);
   return link;
 }
 /** The drop of a link to one file. */
@@ -455,7 +456,7 @@ router.get('/s/:token', async (req, res) => {
       label: link.label, needs_password: !!link.password_hash, unlocked: true, shared_by: await ownerName(link.user_id),
       expires_at: link.expires_at ?? null,
       downloads_left: link.max_downloads ? Math.max(0, link.max_downloads - link.downloads) : null,
-      can_download: linkState(link) === 'active' || hasFreeDownload(req, openingKey(req)),
+      can_download: linkState(link) === 'active' || await hasFreeDownload(req, openingKey(req)),
       name: shownText(file.name), size: file.size, mimetype: file.mimetype, created_at: file.created_at,
       download_path: `/s/${link.token}/download`,
     });
@@ -472,16 +473,16 @@ router.post('/s/:token/unlock', async (req, res) => {
     if (!isSet(link) && !await dropOf(res, link)) return;
     if (!link.password_hash) return res.json({ grant: null, expires_at: null });
     const who = addressOf(req);
-    const wait = reserveTry(link.token, Date.now(), who);
+    const wait = await reserveTry(link.token, Date.now(), who);
     if (wait !== null) {
       res.setHeader('Retry-After', String(Math.ceil(wait / 1000)));
       return res.status(429).json({ error: 'Too many tries. Try again later.', code: 'locked', retry_after: Math.ceil(wait / 1000) });
     }
     const pw = typeof req.body?.password === 'string' ? req.body.password.slice(0, 128) : '';
     if (!pw || !await bcrypt.compare(pw, link.password_hash)) {
-      return res.status(401).json({ error: 'Wrong password.', code: 'wrong_password', tries_left: triesLeft(link.token, Date.now(), who) });
+      return res.status(401).json({ error: 'Wrong password.', code: 'wrong_password', tries_left: await triesLeft(link.token, Date.now(), who) });
     }
-    resetTries(link.token, who);
+    await resetTries(link.token, who);
     const { grant, exp } = makeGrant(link.token, link.password_hash);
     const secure = !LOCAL_DEV;
     res.setHeader('Set-Cookie', `${cookieName(link.token)}=${grant}; Max-Age=${GRANT_MS / 1000}; Path=/api/s/${link.token}; HttpOnly;${secure ? ' Secure; SameSite=None' : ' SameSite=Lax'}`);
@@ -492,25 +493,44 @@ router.post('/s/:token/unlock', async (req, res) => {
   }
 });
 
-/** One download of the link's. Taken atomically, so parallel requests can't pass the limit. False: there is none left. */
-async function takeOne(link: IShareLink): Promise<boolean> {
-  const took = await ShareLink.updateOne(
-    { _id: link._id, revoked_at: null, $or: [{ max_downloads: null }, { $expr: { $lt: ['$downloads', '$max_downloads'] } }] },
-    { $inc: { downloads: 1 }, $set: { last_used_at: new Date() } });
-  return !!took.modifiedCount;
+/** Re-check the link as we record use. A policy change during the reservation requires a fresh request. */
+async function takeOne(link: IShareLink, charge = true, operation?: string, deadline?: Date): Promise<boolean> {
+  const now = new Date();
+  if (operation && (!deadline || deadline.getTime() <= now.getTime())) return false;
+  const policy = {
+    _id: link._id, revoked_at: null, password_hash: link.password_hash ?? null,
+    max_downloads: link.max_downloads ?? null,
+    $or: [{ expires_at: null }, { expires_at: { $gt: now } }],
+  };
+  if (operation) {
+    // A receipt and its debit are one MongoDB write. Retry never charges this intent twice.
+    if (await ShareLink.exists({ ...policy, debit_receipts: { $elemMatch: { id: operation, until: { $gt: now } } } })) return true;
+    await ShareLink.updateOne({ _id: link._id }, { $pull: { debit_receipts: { until: { $lte: now } } } });
+  }
+  const took = await ShareLink.updateOne({
+    ...policy,
+    ...(charge && link.max_downloads && { downloads: { $lt: link.max_downloads } }),
+    ...(operation && { 'debit_receipts.id': { $ne: operation }, 'debit_receipts.999': { $exists: false } }),
+  }, {
+    ...(charge && { $inc: { downloads: 1 } }), $set: { last_used_at: now },
+    ...(operation && { $push: { debit_receipts: { id: operation, until: deadline } } }),
+  });
+  if (took.matchedCount) return true;
+  if (operation && await ShareLink.exists({ ...policy, debit_receipts: { $elemMatch: { id: operation, until: { $gt: now } } } })) return true;
+  if (operation && await ShareLink.exists({ _id: link._id, 'debit_receipts.999': { $exists: true } })) throw new Error('Download accounting temporarily busy');
+  return false;
 }
-/**
- * Counts what is about to be sent. With a limit, whoever reads bytes takes one: a preview or a piece only goes
- * free as part of a reading that was counted. Without one, only downloads are counted. False: the limit is reached.
- */
+
+const dropReceipt = (link: IShareLink, id: string) => ShareLink.updateOne({ _id: link._id }, { $pull: { debit_receipts: { id } } }).exec();
+
 async function count(req: Request, res: Response, link: IShareLink, file: any): Promise<boolean> {
-  const tight = !!link.max_downloads, key = openingKey(req);
-  const going = goOn(req, res, key, file.size, tight), download = isDownload(req, going);
-  if (tight ? !going : download) {
-    if (!await takeOne(link)) return false;
-  } else ShareLink.updateOne({ _id: link._id }, { $set: { last_used_at: new Date() } }).catch(() => {});
-  if (!going) begin(req, res, key, file.size, { tight, ...(tight && { cookiePath: `/api/s/${link.token}` }) });
-  if (download) await File.updateOne({ slug: file.slug }, { $inc: { download_count: 1 } });
+  const opening = await recordOpening(req, res, openingKey(req), file.size, {
+    ...(link.max_downloads && { cookiePath: `/api/s/${link.token}` }),
+    authorize: (charge, operation, deadline) => takeOne(link, charge, operation, deadline),
+    settled: (operation) => dropReceipt(link, operation),
+  });
+  if (!opening) return false;
+  if (opening.download) await File.updateOne({ slug: file.slug }, { $inc: { download_count: 1 } });
   return true;
 }
 
@@ -528,12 +548,12 @@ router.get('/s/:token/download', linkPage, downloadLimiter, async (req, res) => 
     // In a set the owner's name for it counts; a link to one file keeps the file's own.
     const file = one ? one.file : { ...found!.file, name: found!.row.name };
     if (req.query.check === '1') {
-      if (linkState(link) !== 'active' && !hasFreeDownload(req, openingKey(req))) return void gone(res, 'limit', link);
+      if (linkState(link) !== 'active' && !await hasFreeDownload(req, openingKey(req))) return void gone(res, 'limit', link);
       return res.json({ ok: true });
     }
     const auth = extractAuth(req);
     const isOwner = !!auth && auth.id === link.user_id;
-    if (!isOwner && !await oneByOne(req, openingKey(req), () => count(req, res, link, file))) return res.status(410).json({ error: ENDED.limit, code: 'limit' });
+    if (!isOwner && !await count(req, res, link, file)) return res.status(410).json({ error: ENDED.limit, code: 'limit' });
     await streamDrop(req, res, file, 'viewer', null);
   } catch (err: any) {
     console.error('[links] download:', err?.message);
@@ -585,12 +605,12 @@ router.get('/s/:token/thumb', async (req, res) => {
       if (linkState(link) !== 'active' || !/^(image|video)\//.test(o.file.mimetype ?? '')) return res.status(404).end();
       thumbnail = (await UserFile.findOne({ slug: link.slug, user_id: link.user_id }, { thumbnail: 1 }).lean() as any)?.thumbnail;
     }
-    const m = /^data:(image\/(?:jpeg|png|webp));base64,(.*)$/s.exec(thumbnail ?? '');
-    if (!m) return res.status(404).end();
-    res.setHeader('Content-Type', m[1]);
+    const image = thumbnailBytes(thumbnail);
+    if (!image) return res.status(404).end();
+    res.setHeader('Content-Type', image.type);
     res.setHeader('Cache-Control', 'private, max-age=300');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.end(Buffer.from(m[2], 'base64'));
+    protectBytes(res);
+    res.end(image.bytes);
   } catch { if (!res.headersSent) res.status(500).end(); }
 });
 
@@ -621,7 +641,12 @@ router.get('/s/:token/zip', linkPage, downloadLimiter, async (req, res) => {
     if (req.query.check === '1') return linkZipFree(who) ? res.json({ files: entries.length, bytes: entries.reduce((n, e) => n + e.size, 0) }) : res.status(429).json(ZIP_BUSY);
     const auth = extractAuth(req), isOwner = !!auth && auth.id === link.user_id;
     await streamZip(req, res, link.user_id, `${(top && byId.get(top)?.name) || link.title || 'VoidBox'}.zip`, entries, [], 0, {
-      who, start: async () => isOwner || takeOne(link),
+      who, start: async () => isOwner || !!await recordOpening(req, res, openingKey(req),
+        entries.reduce((total, entry) => total + entry.size, 0), {
+          ...(link.max_downloads && { cookiePath: `/api/s/${link.token}` }),
+          authorize: (charge, operation, deadline) => takeOne(link, charge, operation, deadline),
+          settled: (operation) => dropReceipt(link, operation),
+        }),
       // Between files the owner may have revoked the link, or made a file Restricted.
       still: async (slug) => !!await ShareLink.exists({ _id: link._id, revoked_at: null }) && !!await openedBy(link, slug),
     });

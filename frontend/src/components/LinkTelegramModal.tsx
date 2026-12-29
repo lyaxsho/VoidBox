@@ -33,7 +33,7 @@ interface LinkTelegramModalProps {
 
 type Step = 'qr' | 'phone' | 'code' | '2fa' | 'done';
 
-const CODE_LENGTH = 5;
+const validTelegramCode = (code: string) => /^\d{5,6}$/.test(code);
 const digits = (s: string) => s.replace(/\D/g, '');
 
 /** Splits a pasted full number ("+44 7700 900123") into country code and the rest. Best effort: 1–3 digit codes. */
@@ -174,7 +174,7 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
   };
 
   const verifyCode = async (value = phoneCode) => {
-    if (value.length !== CODE_LENGTH || loading) return;
+    if (!validTelegramCode(value) || loading) return;
     setLoading(true);
     setError('');
     const { error: err, data } = await onVerifyCode(phone, value, phoneCodeHash, tempToken);
@@ -331,17 +331,17 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
       {step === 'code' && (
         <form className="vbm-stack" onSubmit={(e) => { e.preventDefault(); void verifyCode(); }}>
           <p className="vbm-sub">
-            Enter the code Telegram sent to <b>{prettyPhone}</b>{' '}
+            Enter the 5- or 6-digit code Telegram sent to <b>{prettyPhone}</b>{' '}
             <button type="button" className="vbm-link" onClick={changeNumber}>Change</button>
           </p>
           <div>
             <div className="vbm-code">
               <CodeSlots
-                length={CODE_LENGTH}
+                length={6}
                 value={phoneCode}
                 autoFocus
-                slotSize={52}
-                gap={10}
+                slotSize={40}
+                gap={6}
                 ariaLabel="Telegram verification code"
                 status={codeStatus}
                 {...codeSlotColors(dark)}
@@ -351,7 +351,7 @@ export default function LinkTelegramModal({ onSendCode, onVerifyCode, onVerify2F
             </div>
             {error && <FieldError center>{error}</FieldError>}
           </div>
-          <PrimaryAction type="submit" className="vbm-primary" disabled={phoneCode.length !== CODE_LENGTH || loading}>
+          <PrimaryAction type="submit" className="vbm-primary" disabled={!validTelegramCode(phoneCode) || loading}>
             {loading ? <>{spinner}Verifying…</> : 'Verify and link'}
           </PrimaryAction>
           <div className="vbm-meta justify-center">

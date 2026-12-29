@@ -28,6 +28,7 @@ const MAX_ACTIVE_PER_USER = 20;
 export interface IApiToken {
   _id: string;
   user_id: string;
+  token_version?: number;
   name: string;
   /** First characters of the token, to recognise it in a list (`vbp_AbCd`). */
   prefix: string;
@@ -43,6 +44,7 @@ export interface IApiToken {
 const apiTokenSchema = new Schema<IApiToken>({
   _id: { type: String, required: true },
   user_id: { type: String, required: true, index: true },
+  token_version: { type: Number },
   name: { type: String, required: true, maxlength: 80 },
   prefix: { type: String, required: true },
   hash: { type: String, required: true, unique: true },
@@ -64,15 +66,28 @@ function cleanScopes(v: unknown): Scope[] {
   return out.length ? out : ['files:read'];
 }
 
+// Legacy tokens belong to version zero. A password reset advances the owner atomically.
+function versionFilter(version: number) {
+  return version === 0
+    ? { $or: [{ token_version: 0 }, { token_version: { $exists: false } }] }
+    : { token_version: version };
+}
+
 /** Create a token for a user. Returns the token text (shown once) and its stored record. */
-export async function issueToken(userId: string, name: string, scopes: unknown, expiresDays?: number) {
-  const active = await ApiToken.countDocuments({ user_id: userId, revoked_at: { $exists: false } });
+export async function issueToken(userId: string, name: string, scopes: unknown, expiresDays?: number, sessionVersion?: number) {
+  const owner = await User.findById(userId).select('token_version deleted_at').lean();
+  const version = owner?.token_version ?? 0;
+  if (!owner || owner.deleted_at || (sessionVersion !== undefined && sessionVersion !== version)) {
+    throw Object.assign(new Error('Sign in again to create a token.'), { status: 401 });
+  }
+  const current = { user_id: userId, revoked_at: { $exists: false }, ...versionFilter(version) };
+  const active = await ApiToken.countDocuments(current);
   const tooMany = () => Object.assign(new Error(`At most ${MAX_ACTIVE_PER_USER} active tokens.`), { status: 409 });
   if (active >= MAX_ACTIVE_PER_USER) throw tooMany();
   const token = TOKEN_PREFIX + crypto.randomBytes(32).toString('base64url');
   const doc = await ApiToken.create({
     _id: `tok_${crypto.randomUUID()}`,
-    user_id: userId,
+    user_id: userId, token_version: version,
     name: String(name || 'token').trim().slice(0, 80) || 'token',
     prefix: token.slice(0, 8),
     hash: hashToken(token),
@@ -80,7 +95,7 @@ export async function issueToken(userId: string, name: string, scopes: unknown, 
     ...(expiresDays && expiresDays > 0 && { expires_at: new Date(Date.now() + Math.min(expiresDays, 3650) * 864e5) }),
   });
   // Asked for at the same time, several can pass the check above: the newest ones over the limit go again.
-  const oldest = await ApiToken.find({ user_id: userId, revoked_at: { $exists: false } }).sort({ created_at: 1, _id: 1 }).limit(MAX_ACTIVE_PER_USER).select('_id').lean();
+  const oldest = await ApiToken.find(current).sort({ created_at: 1, _id: 1 }).limit(MAX_ACTIVE_PER_USER).select('_id').lean();
   if (!oldest.some((t) => t._id === doc._id)) { await ApiToken.deleteOne({ _id: doc._id }); throw tooMany(); }
   return { token, record: publicToken(doc.toObject()) };
 }
@@ -94,38 +109,29 @@ function publicToken(t: IApiToken) {
 
 // ── Request auth ───────────────────────────────────────────────────────────────────────────────
 
-interface Resolved { tokenId: string; userId: string; scopes: Scope[]; jwt: string; jwtExp: number; meta: ReturnType<typeof publicToken> }
-/** hash → resolved token, for 10 s, and never past its end (revoking clears it at once in this process). */
-const cache = new Map<string, { at: number; value: Resolved }>();
-const CACHE_MS = 10_000;
+interface Resolved { tokenId: string; userId: string; scopes: Scope[]; jwt: string; meta: ReturnType<typeof publicToken> }
 const lastUsedWrites = new Map<string, number>();
 
 async function resolve(token: string): Promise<Resolved | null> {
   const h = hashToken(token);
-  const hit = cache.get(h);
+  // Always read the owner version, including after a reset on another worker.
   const now = Date.now();
-  if (hit && now - hit.at < CACHE_MS && hit.value.jwtExp > now) return hit.value;
   const t = await ApiToken.findOne({ hash: h }).lean() as IApiToken | null;
-  if (!t || t.revoked_at || (t.expires_at && t.expires_at.getTime() <= now)) { cache.delete(h); return null; }
+  if (!t || t.revoked_at || (t.expires_at && t.expires_at.getTime() <= now)) return null;
   const user = await User.findById(t.user_id);
-  if (!user || user.deleted_at) return null;
+  if (!user || user.deleted_at || (user.token_version ?? 0) !== (t.token_version ?? 0)) return null;
   // Seconds, as in the JWT: both end with the token itself.
   const exp = Math.floor(Math.min(now + 5 * 60_000, t.expires_at?.getTime() ?? Infinity) / 1000);
   if (exp * 1000 <= now) return null;
   const signed = jwt.sign({ ...buildJwtPayload(user), via: 'pat', pat_id: t._id, exp }, JWT_SECRET);
-  const value: Resolved = { tokenId: t._id, userId: t.user_id, scopes: t.scopes, jwt: signed, jwtExp: Math.min(exp * 1000, now + 4 * 60_000), meta: publicToken(t) };
-  cache.set(h, { at: now, value });
+  const value: Resolved = { tokenId: t._id, userId: t.user_id, scopes: t.scopes, jwt: signed, meta: publicToken(t) };
   return value;
 }
 
-function forget(tokenId: string) {
-  for (const [h, v] of cache) if (v.value.tokenId === tokenId) cache.delete(h);
-}
-
-/** Ends every token of an account. */
-export async function revokeAllTokens(userId: string): Promise<void> {
-  await ApiToken.updateMany({ user_id: userId, revoked_at: { $exists: false } }, { $set: { revoked_at: new Date() } });
-  for (const [h, v] of cache) if (v.value.userId === userId) cache.delete(h);
+/** Record revocation for display. Authorization already checks the version. */
+export async function markResetTokens(userId: string, previousVersion: number): Promise<void> {
+  await ApiToken.updateMany({ user_id: userId, revoked_at: { $exists: false }, ...versionFilter(previousVersion) },
+    { $set: { revoked_at: new Date() } });
 }
 
 /** Work that starts later than it was asked for: is the token or login it was asked with still good? */
@@ -133,7 +139,9 @@ export async function stillAllowed(auth: JwtPayload & { via?: string; pat_id?: s
   if (!await stillSignedIn(auth)) return false;
   if (auth.via !== 'pat') return true;
   const t = await ApiToken.findOne({ _id: auth.pat_id }).lean() as IApiToken | null;
-  return !!t && !t.revoked_at && !(t.expires_at && t.expires_at.getTime() <= Date.now());
+  if (!t || t.user_id !== auth.id || (t.token_version ?? 0) !== (auth.sv ?? 0)) return false;
+  const owner = await User.findById(t.user_id).select('token_version deleted_at').lean();
+  return !!owner && !owner.deleted_at && (owner.token_version ?? 0) === (t.token_version ?? 0) && !t.revoked_at && !(t.expires_at && t.expires_at.getTime() <= Date.now());
 }
 
 /** The path as the router reads it: any letter case, any number of slashes at the end. */
@@ -210,16 +218,16 @@ router.get('/me', async (req, res) => {
 router.get('/', async (req, res) => {
   const auth = sessionAuth(req, res); if (!auth) return;
   const list = await ApiToken.find({ user_id: auth.id }).sort({ created_at: -1 }).lean() as IApiToken[];
-  res.json({ tokens: list.map(publicToken), scopes: SCOPES });
+  res.json({ tokens: list.filter(t => t.revoked_at || (t.token_version ?? 0) === (auth.sv ?? 0)).map(publicToken), scopes: SCOPES });
 });
 
 router.post('/', async (req, res) => {
   const auth = sessionAuth(req, res); if (!auth) return;
-  // A token outlives the login that makes it: whoever asks shows first that the account is theirs (POST /auth/confirm).
-  if (!isConfirmed(auth)) return res.status(403).json({ error: 'Confirm it’s you first. Reload the page if it doesn’t ask.', code: 'confirm_needed' });
   try {
+    // A token outlives the login that makes it: whoever asks shows first that the account is theirs (POST /auth/confirm).
+    if (!await isConfirmed(auth)) return res.status(403).json({ error: 'Confirm it’s you first. Reload the page if it doesn’t ask.', code: 'confirm_needed' });
     const days = Number(req.body?.expires_days);
-    const { token, record } = await issueToken(auth.id, req.body?.name, req.body?.scopes, Number.isFinite(days) ? days : undefined);
+    const { token, record } = await issueToken(auth.id, req.body?.name, req.body?.scopes, Number.isFinite(days) ? days : undefined, auth.sv ?? 0);
     res.status(201).json({ token, ...record });
   } catch (err: any) {
     res.status(err?.status ?? 500).json({ error: err?.status ? err.message : 'Could not create the token.' });
@@ -229,7 +237,6 @@ router.post('/', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   const auth = sessionAuth(req, res); if (!auth) return;
   const r = await ApiToken.updateOne({ _id: req.params.id, user_id: auth.id, revoked_at: { $exists: false } }, { revoked_at: new Date() });
-  forget(req.params.id);
   if (!r.matchedCount) return res.status(404).json({ error: 'Token not found.' });
   res.json({ success: true });
 });

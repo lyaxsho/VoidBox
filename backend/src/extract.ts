@@ -82,7 +82,7 @@ function skip(job: ExtractJob, p: string, reason: string) {
 async function storeAsDrop(user: any, tempPath: string, name: string, size: number, folderId: string | null): Promise<string> {
   const token = jwt.sign(buildJwtPayload(user), JWT_SECRET, { expiresIn: '1h' });
   const req: any = {
-    headers: { authorization: `Bearer ${token}`, 'x-forwarded-for': 'extract' },
+    headers: { authorization: `Bearer ${token}` }, ip: 'extract',
     query: {}, socket: { remoteAddress: '127.0.0.1' },
     body: { folder_id: folderId ?? '', upload_id: crypto.randomUUID(), access: 'restricted' },
     files: { file: { name, size, mimetype: 'application/octet-stream', tempFilePath: tempPath, data: Buffer.alloc(0), encoding: '7bit', truncated: false, md5: '', mv: async () => {} } },

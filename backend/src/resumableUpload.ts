@@ -21,7 +21,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
-import rateLimit from 'express-rate-limit';
+import rateLimit from './rateStore.js';
 import { callerKey, extractAuth } from './jwtAuth.js';
 import { resolveSecureMode, uploadMaxBytes, handleUpload, EMPTY_FILE, TELEGRAM_RECONNECT } from './routes.js';
 import { discardFailedUpload, hasRoomToPark, pausedShare, resumeInterruptedPushes } from './telegramPush.js';
@@ -30,6 +30,7 @@ import { UPLOADS } from './limits.js';
 import { File, UserFile, FileChunk } from './models.js';
 import { getActiveTempPaths } from './bgUploadStore.js';
 import { LOCAL_DEV } from './mode.js';
+import { leftBehind, WORKER_ID } from './workers.js';
 
 export const UPLOAD_TEMP_DIR = TEMP_DIR;
 export const RESUMABLE_DIR = path.join(UPLOAD_TEMP_DIR, 'resumable');
@@ -105,9 +106,9 @@ async function settleStored(s: Session): Promise<'stored' | 'open' | 'gone'> {
   return 'gone';
 }
 
-const sessionLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 300, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests. Wait a minute and try again.', code: 'slow_down' } });
+const sessionLimiter = rateLimit('resumableUpload.sessionLimiter', { windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 300, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests. Wait a minute and try again.', code: 'slow_down' } });
 // 8 MB per PUT: 1200/min is ~160 MB/s per account, far above any real link, while still capping request floods.
-const chunkLimiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 50_000 : 1200, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false });
+const chunkLimiter = rateLimit('resumableUpload.chunkLimiter', { windowMs: 60 * 1000, max: LOCAL_DEV ? 50_000 : 1200, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false });
 
 /** Sessions being opened now: not on disk yet, but they count. */
 const starting = new Map<string, number>();
@@ -319,10 +320,15 @@ async function listSessions(): Promise<Session[]> {
   return out;
 }
 
+/** Temp files of uploads not in Telegram yet, whichever worker sends them. */
+export const waitingTempPaths = async (): Promise<string[]> =>
+  (await File.find({ tg_upload_status: { $in: ['pending', 'uploading'] } }).select('temp_file_path').lean()).flatMap((f) => f.temp_file_path ?? []);
+
 /** Remove sessions (and their bytes) untouched for SESSION_TTL_MS, and stray files with no session. */
 export async function cleanupResumableSessions(now = Date.now()): Promise<number> {
   const names = await fs.readdir(RESUMABLE_DIR).catch(() => [] as string[]);
   const active = getActiveTempPaths();
+  for (const p of await waitingTempPaths()) active.add(p);
   let removed = 0;
   for (const n of names) {
     const full = path.join(RESUMABLE_DIR, n);
@@ -341,7 +347,7 @@ export async function cleanupResumableSessions(now = Date.now()): Promise<number
   return removed;
 }
 
-/** Boot: what already waits on the disk counts from the start. */
+/** What already waits on the disk counts from the start. */
 async function claimWaitingFiles(files: { slug: string; temp_file_path?: string; size?: number }[]): Promise<void> {
   const waiting = files.filter((f) => f.temp_file_path);
   const owners = new Map((await UserFile.find({ slug: { $in: waiting.map((f) => f.slug) } }).select('slug user_id').lean() as any[]).map((r) => [r.slug, String(r.user_id)]));
@@ -352,17 +358,24 @@ async function claimWaitingFiles(files: { slug: string; temp_file_path?: string;
 }
 
 /**
- * Boot: a push still pending/uploading was cut off by the last process. If its temp file is intact it
+ * At boot, and then regularly: a push still pending/uploading whose worker is gone was cut off. If its temp file is intact it
  * resumes from the last confirmed part (telegramPush.ts). The rest (and drops left failed) leave My
  * Drops like every other failed upload. If the
  * bytes came from a resumable session and are still on disk, the session reopens with every byte
  * received: the app's Retry only has to call complete again.
  */
-export async function recoverInterruptedUploads(): Promise<{ discarded: number; resumable: number; resumed: number }> {
-  const stuck = await File.find({ tg_upload_status: { $in: ['pending', 'uploading', 'failed'] } })
-    .select('slug temp_file_path size bg_upload_id tg_upload_status').lean() as Array<{ slug: string; temp_file_path?: string; size?: number; bg_upload_id?: string; tg_upload_status?: string }>;
+export async function recoverInterruptedUploads(boot = false): Promise<{ discarded: number; resumable: number; resumed: number }> {
+  const found = await File.find({ tg_upload_status: { $in: ['pending', 'uploading', 'failed'] } })
+    .select('slug temp_file_path size bg_upload_id tg_upload_status push_worker').lean() as Array<{ slug: string; push_worker?: string; temp_file_path?: string; size?: number; bg_upload_id?: string; tg_upload_status?: string }>;
   // Pushes whose bytes are still on disk continue from the last part Telegram confirmed (telegramPush.ts).
-  await claimWaitingFiles(stuck);
+  const free = await leftBehind(), stuck: typeof found = [];
+  for (const f of found) {
+    if (!free(f.push_worker, !!f.temp_file_path && fsSync.existsSync(f.temp_file_path))) continue;
+    // Another worker may be recovering too: the one that puts its name on it goes on.
+    const mine = await File.updateOne({ slug: f.slug, push_worker: f.push_worker ?? null }, { $set: { push_worker: WORKER_ID } });
+    if (mine.matchedCount) stuck.push(f);
+  }
+  if (boot || stuck.length) await claimWaitingFiles(stuck);
   const { resumed, notResumed } = await resumeInterruptedPushes(stuck.filter((f) => f.tg_upload_status !== 'failed'));
   let discarded = 0, resumable = 0;
   for (const f of [...notResumed, ...stuck.filter((f) => f.tg_upload_status === 'failed')]) {

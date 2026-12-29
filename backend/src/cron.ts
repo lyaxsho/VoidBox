@@ -8,7 +8,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import type { Request, Response, NextFunction } from 'express';
 import { getActiveTempPaths } from './bgUploadStore.js';
-import { cleanupResumableSessions } from './resumableUpload.js';
+import { waitingTempPaths, cleanupResumableSessions } from './resumableUpload.js';
 
 /** Multipart temp files older than this are orphans (a live upload keeps writing, so its mtime is fresh). */
 export const STALE_TEMP_MS = 3 * 60 * 60 * 1000;
@@ -50,6 +50,7 @@ export function sweepRequestTempFiles(req: Request, res: Response, next: NextFun
 export async function cleanStaleTempFiles(dir: string, now = Date.now()): Promise<number> {
   const active = getActiveTempPaths();
   const names = await fs.readdir(dir).catch(() => [] as string[]);
+  for (const p of await waitingTempPaths()) active.add(p);
   let removed = 0;
   for (const n of names) {
     const fp = path.join(dir, n);

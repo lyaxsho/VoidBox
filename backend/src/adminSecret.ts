@@ -3,29 +3,55 @@
  * per client address, and overall for guesses spread over many addresses. Admin accounts never need the
  * secret, so a lock here can't keep them out.
  */
+import mongoose, { Schema } from 'mongoose';
 import crypto from 'node:crypto';
 import type { Request } from 'express';
 import { ipKeyGenerator } from 'express-rate-limit';
+import { adminSecret } from './mode.js';
 
 export const SECRET_LIMITS = { windowMs: 15 * 60_000, perAddress: 10, overall: 100 };
-const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
+const ADMIN_SECRET = adminSecret();
 const digest = (s: string) => crypto.createHash('sha256').update(s).digest();
 const EXPECTED = digest(ADMIN_SECRET);
 
-let windowEnds = 0;
-let overall = 0;
-const wrong = new Map<string, number>();
+// One bounded document keeps both limits atomic, even on standalone MongoDB.
+const schema = new Schema({
+  _id: String, expires_at: { type: Date, required: true },
+  overall: { type: Number, required: true }, addresses: Schema.Types.Mixed,
+});
+schema.index({ expires_at: 1 }, { expireAfterSeconds: 0 });
+export const AdminWindow = mongoose.model('AdminWindow', schema);
 
-/** 'none' when no secret was sent, or this server has none. */
-export function checkAdminSecret(req: Request, given: unknown): 'ok' | 'wrong' | 'locked' | 'none' {
+export async function checkAdminSecret(req: Request, given: unknown): Promise<'ok' | 'wrong' | 'none' | number> {
   if (!ADMIN_SECRET || typeof given !== 'string' || !given) return 'none';
-  if (Date.now() >= windowEnds) { windowEnds = Date.now() + SECRET_LIMITS.windowMs; overall = 0; wrong.clear(); }
-  const from = ipKeyGenerator(req.ip ?? '');
-  // Before comparing: a locked address doesn't learn whether its next guess was right.
-  if ((wrong.get(from) ?? 0) >= SECRET_LIMITS.perAddress || overall >= SECRET_LIMITS.overall) return 'locked';
-  if (crypto.timingSafeEqual(digest(given), EXPECTED)) return 'ok';
-  overall++;
-  wrong.set(from, (wrong.get(from) ?? 0) + 1);
-  return 'wrong';
+  const key = digest(ipKeyGenerator(req.ip ?? '')).toString('hex');
+  const path = `addresses.${key}`;
+  const _id = 'admin';
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const row = await AdminWindow.findById(_id).read('primary').lean();
+    const now = Date.now();
+    if (row && row.expires_at.getTime() <= now) {
+      await AdminWindow.deleteOne({ _id, expires_at: row.expires_at });
+      continue;
+    }
+    if (row && (row.overall >= SECRET_LIMITS.overall || row.addresses?.[key] >= SECRET_LIMITS.perAddress)) {
+      return Math.max(1, Math.ceil((row.expires_at.getTime() - now) / 1000));
+    }
+    if (crypto.timingSafeEqual(digest(given), EXPECTED)) return 'ok';
+    if (!row) {
+      try {
+        await AdminWindow.create({ _id, expires_at: new Date(now + SECRET_LIMITS.windowMs), overall: 1, addresses: { [key]: 1 } });
+        return 'wrong';
+      } catch (err: any) {
+        if (err.code !== 11000) throw err;
+        continue;
+      }
+    }
+    const result = await AdminWindow.updateOne({
+      _id, expires_at: row.expires_at, overall: { $lt: SECRET_LIMITS.overall },
+      $or: [{ [path]: { $exists: false } }, { [path]: { $lt: SECRET_LIMITS.perAddress } }],
+    }, { $inc: { overall: 1, [path]: 1 } });
+    if (result.matchedCount) return 'wrong';
+  }
+  throw new Error('Admin limit unavailable');
 }
-export const secretRetryAfter = () => Math.max(1, Math.ceil((windowEnds - Date.now()) / 1000));

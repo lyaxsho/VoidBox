@@ -6,7 +6,7 @@ import './env.js';
 import express from 'express';
 import cors from 'cors';
 import compression from 'compression';
-import rateLimit from 'express-rate-limit';
+import rateLimit from './rateStore.js';
 import pkg from 'body-parser';
 import os from 'os';
 const { json } = pkg;
@@ -35,15 +35,15 @@ import { allowedOrigins } from './origins.js';
 import remoteUploadRouter from './remoteUpload.js';
 import { trackDownload, downloadProgress, transferPollLimiter } from './downloadProgress.js';
 import { standardUploadQueue } from './uploadQueue.js';
+import { configureProxy } from './proxy.js';
 
 const app = express();
 
-// One proxy hop in front (Caddy on the VM)
-app.set('trust proxy', 1);
 // Plain-string query values only: 'extended' parsing turns ?token[$ne]=x into a Mongo operator.
 app.set('query parser', 'simple');
 app.disable('x-powered-by');
 app.use((_req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
+configureProxy(app, process.env.TRUSTED_PROXY_IPS);
 
 const origins = allowedOrigins(process.env.FRONTEND_URL);
 app.use(cors({
@@ -91,7 +91,7 @@ app.post(['/api/mydrops/:slug/copy', '/api/mydrops/:slug/extract', '/api/mydrops
 app.get('/api/mydrops/trash', heavyLimiter);
 
 // Tighter rate limit on auth endpoints that trigger Telegram API calls
-const authSensitiveLimiter = rateLimit({
+const authSensitiveLimiter = rateLimit('app.authSensitiveLimiter', {
   windowMs: 15 * 60 * 1000,
   max: LOCAL_DEV ? 10_000 : 10,
   standardHeaders: true,
@@ -100,14 +100,14 @@ const authSensitiveLimiter = rateLimit({
 });
 app.use('/api/auth/link-telegram/sendCode', authSensitiveLimiter);
 app.use('/api/auth/link-telegram/verify', authSensitiveLimiter);
-app.post('/api/auth/link-telegram/qr', rateLimit({
+app.post('/api/auth/link-telegram/qr', rateLimit('app.telegramQr', {
   windowMs: 15 * 60 * 1000,
   max: LOCAL_DEV ? 10_000 : 20,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many codes requested. Wait 15 minutes, or use your phone number.' },
 }));
-app.use('/api/auth/login', rateLimit({
+app.use('/api/auth/login', rateLimit('app.login', {
   windowMs: 15 * 60 * 1000,
   max: LOCAL_DEV ? 10_000 : 20,
   standardHeaders: true,
@@ -116,7 +116,7 @@ app.use('/api/auth/login', rateLimit({
 }));
 
 // Per address: a hostel or an office shares one, and codes are the usual way in. Per account see emailCodes.ts.
-app.use(['/api/auth/email-code/verify', '/api/auth/confirm'], rateLimit({
+app.use(['/api/auth/email-code/verify', '/api/auth/confirm'], rateLimit('app.verifyCode', {
   windowMs: 15 * 60 * 1000,
   max: LOCAL_DEV ? 10_000 : 60,
   standardHeaders: true,
@@ -124,7 +124,7 @@ app.use(['/api/auth/email-code/verify', '/api/auth/confirm'], rateLimit({
   message: { error: 'Too many code attempts. Please wait 15 minutes.' },
 }));
 // Each call emails a new code. The caps per inbox and overall are in emailCodes.ts.
-const emailCodeSendLimiter = rateLimit({
+const emailCodeSendLimiter = rateLimit('app.emailCodeSendLimiter', {
   windowMs: 15 * 60 * 1000,
   max: LOCAL_DEV ? 10_000 : 30,
   standardHeaders: true,

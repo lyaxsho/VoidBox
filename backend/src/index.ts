@@ -49,6 +49,7 @@ import { connectDB } from './db.js';
 import { dropExpiredParkedPushes } from './telegramPush.js';
 import { cleanupExpiredFiles, cleanStaleTempFiles } from './cron.js';
 import { standardUploadQueue } from './uploadQueue.js';
+import { startBeating, stopBeating } from './workers.js';
 
 const PORT = process.env.PORT || 4000;
 /** Unset: every interface (in Docker only the proxy reaches the port), or this computer only in local
@@ -69,11 +70,22 @@ connectDB()
     const migrated = await migrateLegacyFolders().catch((err) => { console.error('[boot] folder migration failed:', err); return 0; });
     if (migrated) console.log(`[boot] moved ${migrated} drop(s) from flat folders into the folder tree`);
     await dropExpiredParkedPushes().catch((err) => console.error('[boot] could not drop expired parked uploads:', err)); // before they start again
-    const stuck = await recoverInterruptedUploads()
-      .catch((err) => { console.error('[boot] could not clean up interrupted uploads:', err); return null; });
-    if (stuck?.discarded || stuck?.resumable || stuck?.resumed) {
-      console.warn(`[boot] uploads interrupted by the last restart: ${stuck.resumed} resumed from the last stored part, ${stuck.discarded} discarded, ${stuck.resumable} kept resumable`);
-    }
+    await startBeating(); // before the first upload has this worker's name on it
+    const recover = async (boot = false) => {
+      const stuck = await recoverInterruptedUploads(boot)
+        .catch((err) => { console.error('[recovery] could not clean up interrupted uploads:', err); return null; });
+      if (stuck?.discarded || stuck?.resumable || stuck?.resumed) {
+        console.warn(`[recovery] uploads a stopped worker left: ${stuck.resumed} resumed from the last stored part, ${stuck.discarded} discarded, ${stuck.resumable} kept resumable`);
+      }
+    };
+    await recover(true);
+    // A worker that crashed looks alive for a moment, also to its own replacement.
+    let recovering = false;
+    setInterval(() => {
+      if (recovering) return;
+      recovering = true;
+      void recover().finally(() => { recovering = false; });
+    }, 15_000);
     const onListening = () => {
       console.log(`VoidBox backend listening on port ${PORT}`);
     };
@@ -83,14 +95,18 @@ connectDB()
 
     const handleShutdown = (signal: string) => {
       console.log(`[shutdown] ${signal} received, closing server gracefully...`);
+      const leave = (code: number) => {
+        setTimeout(() => process.exit(code), 3000); // the database may be gone too
+        void stopBeating().catch(() => {}).finally(() => process.exit(code));
+      };
       server.close(() => {
         console.log('[shutdown] server closed');
-        process.exit(0);
+        leave(0);
       });
       // Give in-flight uploads up to 120 seconds to finish before force-exiting
       setTimeout(() => {
         console.error('[shutdown] force exiting after 120s timeout');
-        process.exit(1);
+        leave(1);
       }, 120_000);
     };
 

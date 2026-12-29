@@ -30,6 +30,7 @@ import { deleteBotMessage } from './telegramBot.js';
 import { proofFor } from './captionProof.js';
 import { deleteStored } from './telegramDelete.js';
 import { knownAccessHash, pauseSecurePushes, recoverChannel, type PushPause } from './channelRecovery.js';
+import { WORKER_ID } from './workers.js';
 import { registerBgUpload, completeBgUpload, failBgUpload } from './bgUploadStore.js';
 import {
   getUploadProgress, initUploadProgress, markUploadDone, markUploadFailed, setUploadPaused, setUploadProgressBytes, setUploadRetrying,
@@ -181,8 +182,9 @@ export async function resumeSecurePushes(userId: string): Promise<void> {
   scheduleResume(userId, pause);
   if (pause) return;
   for (const f of await parkedOf(userId)) {
-    await File.updateOne({ slug: f.slug }, { $unset: { push_paused_at: 1, upload_error_kind: 1 }, push_attempts: 0 });
-    startPush(f.slug);
+    // Of several workers that try, the one that ends the pause sends it.
+    const mine = await File.updateOne({ slug: f.slug, push_paused_at: { $ne: null } }, { $unset: { push_paused_at: 1, upload_error_kind: 1 }, $set: { push_attempts: 0, push_worker: WORKER_ID } });
+    if (mine.matchedCount) startPush(f.slug);
   }
 }
 

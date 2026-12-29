@@ -10,7 +10,7 @@ import crypto from 'crypto';
 import mongoose, { Schema } from 'mongoose';
 import { sendEmailCode } from './email.js';
 import { keepProof, provenNow } from './emailProof.js';
-import { Budget } from './fairQueue.js';
+import { Budget, takeBudgets } from './budget.js';
 import { JWT_SECRET } from './jwtAuth.js';
 import { EMAIL_CODES } from './limits.js';
 import { User, type IUser } from './models.js';
@@ -43,15 +43,12 @@ const hashCode = (email: string, code: string) => crypto.createHmac('sha256', JW
 /** The two places a code can be. */
 const rowsFor = (user: IUser | null, email: string) => (user ? { rows: User as mongoose.Model<any>, _id: user._id } : { rows: SignupCode as mongoose.Model<any>, _id: email });
 
-const perInbox = new Budget(EMAIL_CODES.perInbox.max, EMAIL_CODES.perInbox.ms);
-const fromCaller = new Budget(EMAIL_CODES.perInboxAndCaller.max, EMAIL_CODES.perInboxAndCaller.ms);
-const overall = new Budget(EMAIL_CODES.overall.max, EMAIL_CODES.overall.ms);
+const perInbox = new Budget('code-inbox', EMAIL_CODES.perInbox.max, EMAIL_CODES.perInbox.ms);
+const fromCaller = new Budget('code-caller', EMAIL_CODES.perInboxAndCaller.max, EMAIL_CODES.perInboxAndCaller.ms);
+const overall = new Budget('code-all', EMAIL_CODES.overall.max, EMAIL_CODES.overall.ms);
 /** Counts one request for a code. How long to wait when there were too many, else 0. */
-export function takeCode(email: string, caller: string): number {
-  const wait = Math.max(perInbox.wait(email), fromCaller.wait(`${email} ${caller}`), overall.wait('all'));
-  if (wait) return wait;
-  perInbox.take(email); fromCaller.take(`${email} ${caller}`); overall.take('all');
-  return 0;
+export function takeCode(email: string, caller: string) {
+  return takeBudgets([[fromCaller, [email, caller]], [perInbox, email], [overall, 'all']]);
 }
 
 /** Makes a fresh code (it replaces any earlier one) and mails it. */

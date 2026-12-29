@@ -1,0 +1,18 @@
+# Omit request data from Caddy error logs as well as keeping access logs off.
+# A request URI can carry a private share link or a download token.
+{
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request delete
+				resp_headers delete
+				uri delete
+			}
+		}
+	}
+}
+
+{$VOIDBOX_API_SITE} {
+	reverse_proxy api:4000
+}

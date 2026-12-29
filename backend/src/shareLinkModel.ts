@@ -17,6 +17,7 @@ export interface IShareLink {
   revoked_at?: Date | null;
   max_downloads?: number | null;
   downloads: number;
+  debit_receipts?: { id: string; until: Date }[];
   created_at: Date;
   last_used_at?: Date;
 }
@@ -35,6 +36,7 @@ const shareLinkSchema = new Schema<IShareLink>({
   revoked_at: { type: Date, default: null },
   max_downloads: { type: Number, default: null },
   downloads: { type: Number, default: 0 },
+  debit_receipts: { type: [new Schema({ id: String, until: Date }, { _id: false })], default: undefined },
   created_at: { type: Date, default: Date.now },
   last_used_at: { type: Date },
 }, { _id: false });

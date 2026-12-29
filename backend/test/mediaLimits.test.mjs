@@ -10,7 +10,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vb-tools-'));
 const real = path.join(dir, 'real.txt'), log = path.join(dir, 'log.txt');
 const tool = path.join(dir, 'tool.sh');
 // While real.txt exists it is the installed tool; otherwise it notes start and end and prints a track list.
-fs.writeFileSync(tool, `#!/bin/bash
+fs.writeFileSync(tool, `#!/bin/sh
 if [ -e ${real} ]; then exec "$(basename "$0" .fake)" "$@"; fi
 echo start >> ${log}; sleep 0.15; echo end >> ${log}
 echo '{"streams":[],"format":{"duration":"1"}}'
@@ -23,7 +23,7 @@ const { MEDIA } = await import('../dist/limits.js');
 after(() => { stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 test('a tool that hangs, goes quiet or prints without end is stopped', async () => {
-  const sh = (script, o) => runTool('/bin/bash', ['-c', script], o);
+  const sh = (script, o) => runTool('/bin/sh', ['-c', script], o);
   await assert.rejects(sh('exec sleep 20', { ms: 100 }), /took too long/);
   await assert.rejects(sh('echo hi; exec sleep 20', { ms: 5000, silenceMs: 100, onOutput: () => {} }), /stopped making progress/);
   await assert.rejects(sh('exec yes', { ms: 5000 }), /printed too much/);

@@ -40,3 +40,26 @@ for (const honours of [true, false]) {
     assert.deepEqual(await fetchSlice(honours, 4990, 4999), body.subarray(4990, 5000));
   });
 }
+
+test('Bot API previews validate the first bytes and preserve partial downloads', async (t) => {
+  const { fileHeaders } = await import('../dist/safeServe.js');
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const bytes = Buffer.concat([png, png]);
+  const up = http.createServer((_req, res) => res.end(bytes));
+  const front = http.createServer(async (req, res) => {
+    const from = req.url === '/later' ? png.length : 0;
+    const o = { filename: 'sample', fileSize: bytes.length, mimetype: req.url === '/wrong' ? 'image/jpeg' : 'image/png', inline: true };
+    fileHeaders(res, o);
+    await pipeSlice(`http://127.0.0.1:${up.address().port}/f`, from, bytes.length - 1, res, o);
+    res.end();
+  });
+  for (const server of [up, front]) {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+  }
+  for (const path of ['/preview', '/later', '/wrong']) {
+    const r = await fetch(`http://127.0.0.1:${front.address().port}${path}`);
+    assert.equal(r.headers.get('content-type'), path === '/preview' ? 'image/png' : 'application/octet-stream');
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), path === '/later' ? png : bytes);
+  }
+});

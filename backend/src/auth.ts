@@ -26,11 +26,11 @@ import { cleanEmail, looksLikeEmail, sendCode, takeCode, useCode } from './email
 import { LOCAL_DEV } from './mode.js';
 import { requireAdmin } from './admin.js';
 import { standardUploadQueue } from './uploadQueue.js';
-import { Budget } from './fairQueue.js';
+import { Budget, takeBudgets } from './budget.js';
 import { CONFIRM, TELEGRAM } from './limits.js';
 import { provenNow } from './emailProof.js';
-import { confirmLogin, endSession, forgetLogins } from './sessions.js';
-import { revokeAllTokens } from './apiTokens.js';
+import { confirmLogin, endSession } from './sessions.js';
+import { markResetTokens } from './apiTokens.js';
 
 const router = Router();
 
@@ -131,7 +131,8 @@ const NO_PASSWORD = bcrypt.hashSync(crypto.randomUUID(), 12);
 const askForCode: RequestHandler = async (req, res) => {
   const email = cleanEmail(req.body?.email);
   if (!looksLikeEmail(email)) return void res.status(400).json({ error: 'Enter a full email address.' });
-  const wait = takeCode(email, req.ip || '');
+  const wait = await takeCode(email, req.ip || '').catch(() => null);
+  if (wait === null) return void res.status(503).json(NO_EMAIL);
   if (wait) return void tooManyCodes(res, wait);
   if (!await sendCode(email)) return void res.status(503).json(NO_EMAIL);
   // 201 and `verify` are what a page from before expects from /signup.
@@ -247,7 +248,7 @@ router.post('/finish-signup', async (req, res) => {
 
 // ——— "Confirm it's you", for somebody already signed in ———
 
-const passwordTries = new Budget(CONFIRM.passwordTries.max, CONFIRM.passwordTries.ms);
+const passwordTries = new Budget('confirm-password', CONFIRM.passwordTries.max, CONFIRM.passwordTries.ms);
 
 // POST /auth/confirm/code — mails a code to the account's own address.
 router.post('/confirm/code', needsEmail, async (req, res) => {
@@ -256,7 +257,7 @@ router.post('/confirm/code', needsEmail, async (req, res) => {
     if (!auth) return res.status(401).json({ error: 'Authentication required' });
     const user = await User.findById(auth.id).select('email').lean();
     if (!user?.email) return res.status(400).json({ error: 'This account has no email address.' });
-    const wait = takeCode(user.email, req.ip || '');
+    const wait = await takeCode(user.email, req.ip || '');
     if (wait) return tooManyCodes(res, wait);
     if (!await sendCode(user.email)) return res.status(503).json(NO_EMAIL);
     res.json({ message: 'A 6-digit code is on its way.' });
@@ -277,12 +278,12 @@ router.post('/confirm', async (req, res) => {
       const got = await useCode(user.email ?? '', req.body.code);
       if ('error' in got) return res.status(got.status === 400 ? 422 : got.status).json({ error: got.error, code: 'wrong_code' });
     } else {
-      if (passwordTries.take(auth.id)) return res.status(429).json({ error: 'Too many tries. Use a code, or wait 15 minutes.', code: 'too_many_tries' });
+      if (await passwordTries.take(auth.id)) return res.status(429).json({ error: 'Too many tries. Use a code, or wait 15 minutes.', code: 'too_many_tries' });
       const ok = await bcrypt.compare(String(req.body?.password ?? ''), user.password_hash || NO_PASSWORD);
       if (!ok || !user.password_hash) return res.status(422).json({ error: 'That isn’t your password. Try again, or get a code.', code: 'wrong_password' });
-      passwordTries.forget(auth.id);
+      await passwordTries.forget(auth.id);
     }
-    res.json({ confirmed_until: new Date(confirmLogin(auth)) });
+    res.json({ confirmed_until: new Date(await confirmLogin(auth)) });
   } catch (err) {
     console.error('confirm error:', err);
     res.status(500).json({ error: 'Could not check that. Try again.' });
@@ -415,8 +416,8 @@ async function finishLink(client: TelegramClient, userAuth: any, auth: JwtPayloa
   }
 }
 
-const codesToNumber = new Budget(TELEGRAM.codesPerNumber.max, TELEGRAM.codesPerNumber.ms);
-const codesByAccount = new Budget(TELEGRAM.codesPerAccount.max, TELEGRAM.codesPerAccount.ms);
+const codesToNumber = new Budget('telegram-number', TELEGRAM.codesPerNumber.max, TELEGRAM.codesPerNumber.ms);
+const codesByAccount = new Budget('telegram-account', TELEGRAM.codesPerAccount.max, TELEGRAM.codesPerAccount.ms);
 
 router.post('/link-telegram/sendCode', async (req, res) => {
   try {
@@ -433,12 +434,11 @@ router.post('/link-telegram/sendCode', async (req, res) => {
     // A code rings somebody's phone. Whoever asks, and from wherever: only a few per number and per account.
     const number = String(phoneNumber).replace(/\D/g, '');
     if (number.length < 6 || number.length > 16) return res.status(400).json({ error: 'Invalid phone number format' });
-    const wait = Math.max(codesToNumber.wait(number), codesByAccount.wait(auth.id));
+    const wait = await takeBudgets([[codesToNumber, number], [codesByAccount, auth.id]]);
     if (wait) {
       res.setHeader('Retry-After', String(Math.ceil(wait / 1000)));
       return res.status(429).json({ error: `Too many codes were sent. Try again in ${wait > 90 * 60_000 ? `${Math.ceil(wait / 3_600_000)} hours` : `${Math.ceil(wait / 60_000)} minutes`}, or scan the QR code.` });
     }
-    codesToNumber.take(number); codesByAccount.take(auth.id);
 
     const client = createTelegramClient();
     await client.connect();
@@ -840,10 +840,8 @@ router.post('/reset-password', async (req, res) => {
       }
     );
     if (!modifiedCount) return expired();
-    forgetLogins(user._id);
-    try { await revokeAllTokens(user._id); } catch (err) {
-      console.error('reset-password: API tokens still active:', err);
-      return res.status(500).json({ error: 'Your new password works, but your API tokens could not be ended. Revoke them on the Developer page.' });
+    try { await markResetTokens(user._id, user.token_version ?? 0); } catch {
+      console.warn('reset-password: could not record API token revocation timestamps');
     }
 
     res.json({ success: true, message: 'Password updated successfully. You can now log in.' });

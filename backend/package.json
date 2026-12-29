@@ -13,8 +13,8 @@
   },
   "dependencies": {
     "@mtcute/wasm": "^0.32.9",
-    "adm-zip": "^0.5.16",
-    "archiver": "^7.0.1",
+    "adm-zip": "^0.6.1",
+    "archiver": "^8.0.0",
     "axios": "^1.10.0",
     "bcrypt": "^6.0.0",
     "body-parser": "^1.20.9",
@@ -50,5 +50,13 @@
     "nodemon": "^3.1.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.5.3"
+  },
+  "overrides": {
+    "telegram": {
+      "htmlparser2": "^11.0.0"
+    },
+    "readdir-glob": {
+      "minimatch": "^11.0.8"
+    }
   }
 }

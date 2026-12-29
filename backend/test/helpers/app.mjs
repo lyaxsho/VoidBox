@@ -3,6 +3,7 @@
  * Files are kept on disk (the local-development store), so nothing talks to Telegram.
  */
 import './memoryDb.mjs';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -13,6 +14,7 @@ export const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vb-test-'));
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 // Set before anything is awaited: other modules a test imports are evaluated meanwhile.
 const defaults = {
+  TRUSTED_PROXY_IPS: '127.0.0.1,::1', // Loopback simulates the proxy in tests that set X-Forwarded-For.
   JWT_SECRET: 'a-secret-only-used-by-the-tests-0123456789', ADMIN_SECRET: 'admin-secret-only-used-by-the-tests',
   UPLOAD_TEMP_DIR: path.join(dir, 'temp'), VOIDBOX_LOCAL_UPLOAD_DIR: path.join(dir, 'store'), VOIDBOX_LOCAL_DEV: '1', UPLOAD_IDLE_SECONDS: '1', FRONTEND_URL: 'https://app.test',
 };
@@ -39,7 +41,11 @@ export async function account(fields = {}) {
   return { id: _id, user, token: jwtAuth.signToken(jwtAuth.buildJwtPayload(user)) };
 }
 /** That login just said it's them (what POST /auth/confirm does after the right password). */
-export const confirmed = async (as) => { (await import('../../dist/sessions.js')).confirmLogin(jwtAuth.readToken({ headers: { authorization: `Bearer ${as.token}` }, query: {} })); return as; };
+export const confirmed = async (as) => {
+  const { confirmLogin } = await import('../../dist/sessions.js');
+  await confirmLogin(jwtAuth.readToken({ headers: { authorization: `Bearer ${as.token}` }, query: {} }));
+  return as;
+};
 /** The last code mailed to an address: local development prints it. Asks `path` for one first. */
 export async function mailedCode(email, path = '/auth/magic-link/request', as) {
   const said = [], log = console.log; console.log = (...a) => said.push(a.join(' '));
@@ -61,12 +67,22 @@ export async function drop(owner, { name = 'a.txt', bytes = Buffer.from('hello')
   return slug;
 }
 /** fetch against the API. `as`: an account; `json`: a body. */
-export function api(pathname, { as, json, headers, ...init } = {}) {
-  return fetch(base + pathname, {
+export async function api(pathname, { as, json, headers, ...init } = {}) {
+  const res = await fetch(base + pathname, {
     redirect: 'manual', ...init,
     headers: { ...(as && { authorization: `Bearer ${as.token}` }), ...(json !== undefined && { 'content-type': 'application/json' }), ...headers },
     ...(json !== undefined && { body: JSON.stringify(json) }),
   });
+  documented(init.method ?? 'GET', pathname, res.status);
+  return res;
+}
+const spec = Object.entries((await import('../../dist/openapi.js')).buildSpec().paths)
+  .map(([path, ops]) => ({ path, ops, re: new RegExp(`^${path.replace(/\{\w+\}/g, '[^/]+')}$`) }))
+  .sort((a, b) => a.path.split('{').length - b.path.split('{').length); // /mydrops/trash before /mydrops/{slug}
+/** Every answer of a public operation has to be one its documentation lists. */
+function documented(method, pathname, status) {
+  const hit = spec.find((o) => o.re.test(pathname.split('?')[0]) && o.ops[method.toLowerCase()]);
+  if (hit) assert.ok(hit.ops[method.toLowerCase()].responses[status], `openapi.ts doesn't list ${status} for ${method} ${hit.path}`);
 }
 /** How many files the temp dir holds now (without its sub-folders). */
 export const tempFiles = () => fs.readdirSync(process.env.UPLOAD_TEMP_DIR, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);

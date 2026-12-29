@@ -28,3 +28,13 @@ test('the check asks the database whether the account is still an admin', async 
   await models.User.updateOne({ _id: admin.id }, { $set: { is_admin: false } });
   assert.equal((await verify('', '192.0.2.9', admin)).status, 403);
 });
+
+test('expired windows reopen atomically and a missing store fails closed', async (t) => {
+  const { AdminWindow } = await import('../dist/adminSecret.js');
+  await AdminWindow.updateOne({ _id: 'admin' }, { $set: { expires_at: new Date(0) } });
+  const replies = await Promise.all(Array.from({ length: 14 }, () => verify('invalid', '192.0.2.7')));
+  assert.equal(replies.filter(r => r.status === 403).length, 10);
+  assert.equal(replies.filter(r => r.status === 429).length, 4);
+  t.mock.method(AdminWindow, 'findById', () => { throw new Error('offline'); });
+  assert.equal((await verify(secret, '192.0.2.8')).status, 503);
+});

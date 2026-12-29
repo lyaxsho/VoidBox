@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { account, api, base, drop, models, stop } from './helpers/app.mjs';
 import { raw } from './helpers/memoryDb.mjs';
+import { ShareLink } from '../dist/shareLinkModel.js';
 import { reserveTry, triesLeft, resetTries } from '../dist/shareLinks.js';
 after(stop);
 
@@ -87,17 +88,17 @@ test('the per-file rate limit covers previews and pieces that start a reading', 
   assert.equal(b, a - 1);
   assert.ok(await left(`/download/${slug}?preview=1`, 'bytes=5-9') > 5000, 'seeking is free'); // only the wide limit for all media
 });
-test('tries are per address, with a high cap for everybody together', () => {
+test('tries are per address, with a high cap for everybody together', async () => {
   const t = 'd'.repeat(32), now = 5_000_000;
-  for (let i = 0; i < 5; i++) assert.equal(reserveTry(t, now, 'guesser'), null);
-  assert.ok(reserveTry(t, now, 'guesser') > 0);
-  assert.equal(reserveTry(t, now, 'recipient'), null, 'somebody else still gets in');
-  resetTries(t, 'recipient');
-  assert.equal(triesLeft(t, now, 'recipient'), 5); assert.equal(triesLeft(t, now, 'guesser'), 0);
-  let all = 0; for (let i = 0; i < 200; i++) if (reserveTry(t, now, `x${i}`) === null) all++;
+  for (let i = 0; i < 5; i++) assert.equal(await reserveTry(t, now, 'guesser'), null);
+  assert.ok(await reserveTry(t, now, 'guesser') > 0);
+  assert.equal(await reserveTry(t, now, 'recipient'), null, 'somebody else still gets in');
+  await resetTries(t, 'recipient');
+  assert.equal(await triesLeft(t, now, 'recipient'), 5); assert.equal(await triesLeft(t, now, 'guesser'), 0);
+  let all = 0; for (let i = 0; i < 200; i++) if (await reserveTry(t, now, `x${i}`) === null) all++;
   assert.ok(all < 60);
-  resetTries(t);
-  assert.equal(reserveTry(t, now, 'guesser'), null, 'a new password starts everybody fresh');
+  await resetTries(t);
+  assert.equal(await reserveTry(t, now, 'guesser'), null, 'a new password starts everybody fresh');
 });
 test('new link passwords are longer, old ones keep working', async () => {
   const slug = await drop(owner);
@@ -150,4 +151,59 @@ test('the list of links can include files open to anyone at their own address', 
   const list = async (q) => (await (await api(`/links${q}`, { as: me })).json());
   assert.ok(!('default_links' in await list('')), 'as before when not asked for');
   assert.deepEqual((await list('?defaults=1')).default_links.map((d) => d.slug), [open]);
+});
+
+/** A whole download that stops reading after `bytes`, so the server is still sending. `stop` hangs up. */
+const slowDownload = (l, who, bytes) => new Promise((resolve, reject) => {
+  const req = http.get(`${base}/s/${l.token}/download`, { headers: { 'user-agent': who } }, (res) => {
+    let got = 0;
+    res.on('error', () => {});
+    res.on('data', (part) => {
+      got += part.length;
+      if (got < bytes || res.isPaused()) return;
+      res.pause();
+      resolve({ status: res.statusCode, stop: async () => { req.destroy(); await new Promise((ok) => setTimeout(ok, 100)); } });
+    });
+    if (res.statusCode !== 200) { res.resume(); resolve({ status: res.statusCode, stop: async () => {} }); }
+  });
+  req.on('error', reject);
+});
+const BIG = { bytes: Buffer.alloc(40 * 1024 * 1024, 1) };
+
+test('hanging up near the end of a download does not earn a second copy', async () => {
+  const l = await make({ max_downloads: 1 }, BIG);
+  const first = await slowDownload(l, 'cutter', 30 * 1024 * 1024);
+  await first.stop();
+  assert.equal((await read(l, 'cutter')).status, 410);
+  assert.equal(l.used(), 1);
+});
+test('a running download does not lock out the same reader', async () => {
+  const l = await make({ max_downloads: 1 }, BIG);
+  const running = await slowDownload(l, 'busy', 1024 * 1024);
+  try {
+    assert.equal((await api(`/s/${l.token}`, { headers: { 'user-agent': 'busy' } })).status, 200, 'the page still opens');
+    assert.equal((await read(l, 'busy', { range: 'bytes=100-200' })).status, 206, 'a parallel piece is served');
+    assert.equal((await read(l, 'busy')).status, 410, 'a second whole copy is not');
+    assert.equal(l.used(), 1);
+  } finally { await running.stop(); }
+});
+test('two people behind one address and browser can download an unlimited link at once', async () => {
+  const l = await make({}, BIG);
+  const running = await slowDownload(l, 'office', 1024 * 1024);
+  try { assert.equal((await read(l, 'office')).status, 200); } finally { await running.stop(); }
+});
+test('finished downloads leave nothing on the link that could fill it up', async () => {
+  const receipts = (l) => raw('sharelinks').find((x) => x.token === l.token).debit_receipts?.length ?? 0;
+  for (const body of [{}, { max_downloads: 5 }]) {
+    const l = await make(body);
+    for (const who of ['r1', 'r2']) assert.equal((await read(l, who)).status, 200);
+    assert.equal((await read(l, 'r3', { preview: true })).status, 200);
+    assert.equal(receipts(l), 0, JSON.stringify(body));
+  }
+});
+test('an unlimited link keeps working however many receipts it holds', async () => {
+  const l = await make();
+  const until = new Date(Date.now() + 3600_000);
+  await ShareLink.updateOne({ token: l.token }, { $set: { debit_receipts: Array.from({ length: 1000 }, (_, i) => ({ id: `old${i}`, until })) } });
+  assert.equal((await read(l, 'late')).status, 200);
 });

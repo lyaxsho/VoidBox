@@ -1,3 +1,4 @@
+import { fileHeaders } from './safeServe.js';
 import axios from 'axios';
 import FormData from 'form-data';
 import type { Response } from 'express';
@@ -175,8 +176,7 @@ interface StandardStreamOptions {
 function writeStreamHeaders(res: Response, o: StandardStreamOptions) {
   const start = o.range?.start ?? 0;
   const end = o.range?.end ?? o.fileSize - 1;
-  res.setHeader('Content-Type', o.mimetype || 'application/octet-stream');
-  res.setHeader('Content-Disposition', `${o.inline ? 'inline' : 'attachment'}; filename="${o.filename}"`);
+  fileHeaders(res, o);
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Content-Length', String(end - start + 1));
   if (o.range) {
@@ -191,7 +191,7 @@ function writeStreamHeaders(res: Response, o: StandardStreamOptions) {
  * answers with the whole file instead, skips and trims locally, so the reply is correct either way.
  * Stops (and drops the upstream download) when the browser cancels.
  */
-export async function pipeSlice(url: string, from: number, to: number, res: Response): Promise<void> {
+export async function pipeSlice(url: string, from: number, to: number, res: Response, preview?: StandardStreamOptions): Promise<void> {
   const up = await axios.get(url, {
     responseType: 'stream',
     headers: { Range: `bytes=${from}-${to}` },
@@ -210,6 +210,8 @@ export async function pipeSlice(url: string, from: number, to: number, res: Resp
         buf = buf.subarray(skip);
         skip = 0;
       }
+      // Never treat a later range or part as the file prefix. A short first packet fails closed.
+      if (preview?.inline && from === 0 && left === to + 1 && buf.length) fileHeaders(res, preview, buf);
       if (buf.length > left) buf = buf.subarray(0, left);
       left -= buf.length;
       if (buf.length && !res.write(buf)) {
@@ -228,7 +230,7 @@ export async function streamBotFileToResponse(fileId: string, res: Response, opt
   const filePath = await getBotFilePath(fileId);
   const downloadUrl = `${API_BASE}/file/bot${BOT_TOKEN}/${filePath}`;
   const { start, end } = writeStreamHeaders(res, options);
-  await pipeSlice(downloadUrl, start, end, res);
+  await pipeSlice(downloadUrl, start, end, res, options);
   res.end();
 }
 
@@ -272,7 +274,7 @@ export async function streamChunkedBotFileToResponse(
     if (chunkEnd >= start) {
       const filePath = await getBotFilePath(chunks[i].telegram_file_id);
       const downloadUrl = `${API_BASE}/file/bot${BOT_TOKEN}/${filePath}`;
-      await pipeSlice(downloadUrl, Math.max(start, chunkStart) - chunkStart, Math.min(end, chunkEnd) - chunkStart, res);
+      await pipeSlice(downloadUrl, Math.max(start, chunkStart) - chunkStart, Math.min(end, chunkEnd) - chunkStart, res, i === 0 ? options : undefined);
     }
     chunkStart += size;
   }

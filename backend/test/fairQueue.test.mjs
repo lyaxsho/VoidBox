@@ -1,6 +1,8 @@
+import './helpers/memoryDb.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Budget, FairQueue, QueueFull, Slots } from '../dist/fairQueue.js';
+import { Budget, BudgetWindow, takeBudgets } from '../dist/budget.js';
+import { FairQueue, QueueFull, Slots } from '../dist/fairQueue.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 1));
 
@@ -36,12 +38,31 @@ test('a job that fails frees its place, and leaving the line works', async () =>
   release(); await busy;
   assert.equal(await q.run('c', async () => 'ran'), 'ran');
 });
-test('slots and budgets', () => {
+test('slots and budgets', async () => {
   const s = new Slots(3, 2);
   assert.deepEqual([s.take('a'), s.take('a'), s.take('a'), s.take('b'), s.take('b')], [true, true, false, true, false]);
   s.give('a'); s.give('nobody');
   assert.equal(s.used, 2);
-  const b = new Budget(2, 1000);
-  assert.equal(b.take('x', 0), 0); assert.equal(b.take('x', 100), 0);
-  assert.equal(b.take('x', 200), 800); assert.equal(b.take('y', 200), 0); assert.equal(b.take('x', 1001), 0);
+  const b = new Budget('test', 2, 1000);
+  assert.equal(await b.take('x', 0), 0); assert.equal(await b.take('x', 100), 0);
+  assert.equal(await b.take('x', 200), 800); assert.equal(await b.take('y', 200), 0); assert.equal(await b.take('x', 1001), 0);
+});
+
+test('shared budgets enforce a single sliding cap across parallel workers without storing caller details', async () => {
+  const workers = [new Budget('parallel', 5, 1000), new Budget('parallel', 5, 1000)];
+  const key = 'test@example.invalid';
+  const results = await Promise.all(Array.from({ length: 20 }, (_, i) => workers[i % 2].take(key, 100)));
+  assert.equal(results.filter(wait => wait === 0).length, 5);
+  assert.equal(await workers[1].take(key, 110), 990);
+  assert.equal(await workers[0].take(key, 1100), 0);
+  assert.equal(await new Budget('unrelated', 5, 1000).left(key, 110), 5);
+  assert.ok(!JSON.stringify(await BudgetWindow.find().lean()).includes(key));
+});
+
+test('a concurrent refusal rolls back only the reservations made by that request', async () => {
+  const caller = new Budget('caller', 5, 1000), global = new Budget('shared', 1, 1000);
+  const results = await Promise.all(['a', 'b'].map(key => takeBudgets([[caller, key], [global, 'all']], 100)));
+  assert.deepEqual(results.slice().sort(), [0, 1000]);
+  assert.equal(await caller.left('a', 100), results[0] ? 5 : 4);
+  assert.equal(await caller.left('b', 100), results[1] ? 5 : 4);
 });

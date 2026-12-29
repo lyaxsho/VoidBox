@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import './helpers/memoryDb.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vb-janitor-'));
 process.env.UPLOAD_TEMP_DIR = dir;

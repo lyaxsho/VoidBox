@@ -34,6 +34,42 @@ test('logins and API tokens from before go on working', async () => {
   assert.equal(await status(oldToken(a)), 200);
   assert.equal((await api('/mydrops', { as: { token } })).status, 200);
 });
+
+test('separate workers share confirmations and immediately observe sign-out and password changes', async () => {
+  // Independent module state over the same in-memory database.
+  const worker = await import('../dist/sessions.js?worker=other');
+  const as = await account();
+  const auth = jwtAuth.readToken({ headers: { authorization: `Bearer ${as.token}` }, query: {} });
+  const make = () => post('/tokens', as, { name: 'cli' });
+  assert.equal(await status(as), 200);
+  const until = await worker.confirmLogin(auth);
+  assert.equal((await make()).status, 201);
+  assert.equal(await worker.isConfirmed(auth, until), false); // before MongoDB runs its TTL sweep
+  await worker.endSession(auth);
+  assert.equal(await status(as), 401);
+  await worker.confirmLogin(auth); // delayed write from a concurrent confirmation
+  assert.equal(await worker.isConfirmed(auth), false);
+  assert.equal((await make()).status, 401);
+
+  const another = await account();
+  await confirmed(another);
+  const otherAuth = jwtAuth.readToken({ headers: { authorization: `Bearer ${another.token}` }, query: {} });
+  assert.equal(await worker.isConfirmed(otherAuth), true);
+  await models.User.updateOne({ _id: another.id }, { $inc: { token_version: 1 } });
+  assert.equal(await worker.isConfirmed(otherAuth), false);
+  assert.equal(await status(another), 401);
+});
+
+test('database failures never authorize a cached login or mint a token', async (t) => {
+  const as = await confirmed(await account());
+  assert.equal(await status(as), 200);
+  const unavailable = () => { throw new Error('simulated outage'); };
+  t.mock.method(models.User.db.model('ConfirmedLogin'), 'exists', unavailable);
+  assert.equal((await post('/tokens', as, { name: 'cli' })).status, 500);
+  assert.equal(await models.User.db.model('ApiToken').countDocuments({ user_id: as.id }), 0);
+  t.mock.method(models.User.db.model('EndedSession'), 'exists', unavailable);
+  assert.equal(await status(as), 503);
+});
 test('signing out ends that login and what was made with it, not the others', async () => {
   const a = await account(), slug = await drop(a);
   const phone = await login(a), laptop = await login(a);
@@ -111,4 +147,27 @@ test('a queued link upload does not run after its token or login ended', async (
   await post('/auth/sign-out', a);
   assert.equal(await stillAllowed(seen), false);
   assert.ok(token);
+});
+
+test('reset invalidates used and unused API tokens even when marking them revoked fails', async (t) => {
+  const { ApiToken, issueToken, stillAllowed } = await import('../dist/apiTokens.js');
+  const a = await account();
+  const used = await issueToken(a.id, 'used', ['files:read']);
+  const legacy = await issueToken(a.id, 'legacy', ['files:read']);
+  await ApiToken.updateOne({ _id: legacy.record.id }, { $unset: { token_version: 1 } });
+  const check = async ({ token }) => (await api('/mydrops', { as: { token } })).status;
+  assert.equal(await check(used), 200);
+  const queued = { id: a.id, via: 'pat', pat_id: used.record.id };
+  assert.equal(await stillAllowed(queued), true);
+  const cleanup = t.mock.method(ApiToken, 'updateMany', async () => { throw new Error('simulated failure'); });
+  await newPassword(a);
+  assert.equal(cleanup.mock.callCount(), 1);
+  assert.equal(await check(used), 401);
+  assert.equal(await check(legacy), 401);
+  assert.equal(await stillAllowed(queued), false);
+  await assert.rejects(issueToken(a.id, 'stale', [], undefined, 0), { status: 401 });
+  const session = await confirmed(await login(a, 'another good one'));
+  const fresh = await post('/tokens', session, { name: 'new' });
+  assert.equal(fresh.status, 201);
+  assert.equal(await check(await fresh.json()), 200);
 });

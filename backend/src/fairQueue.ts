@@ -88,21 +88,3 @@ export class Slots {
   }
   get used() { return this.all; }
 }
-
-/** At most `max` per key within `ms`. Returns how long to wait, or 0 when it was counted. */
-export class Budget {
-  private log = new Map<string, number[]>();
-  constructor(private max: number, private ms: number) {}
-  private recent(key: string, now: number) { return (this.log.get(key) ?? []).filter((t) => now - t < this.ms); }
-  wait(key: string, now = Date.now()): number { const l = this.recent(key, now); return l.length >= this.max ? this.ms - (now - l[0]) : 0; }
-  left(key: string, now = Date.now()): number { return Math.max(0, this.max - this.recent(key, now).length); }
-  /** One key, or with `all` every key that starts like it. */
-  forget(key: string, all = false) { if (!all) this.log.delete(key); else for (const k of this.log.keys()) if (k.startsWith(key)) this.log.delete(k); }
-  take(key: string, now = Date.now()): number {
-    const wait = this.wait(key, now);
-    if (wait) return wait;
-    if (this.log.size > 10_000) for (const [k, l] of this.log) if (!l.some((t) => now - t < this.ms)) this.log.delete(k);
-    this.log.set(key, [...this.recent(key, now), now]);
-    return 0;
-  }
-}

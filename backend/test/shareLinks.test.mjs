@@ -1,3 +1,4 @@
+import './helpers/memoryDb.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { linkState, reserveTry, triesLeft, resetTries, makeGrant, checkGrant, newToken, TOKEN_RE, MAX_TRIES, TRY_WINDOW_MS, GRANT_MS } from '../dist/shareLinks.js';
@@ -13,14 +14,14 @@ test('link states', () => {
   assert.equal(linkState({ downloads: 2, max_downloads: 3, expires_at: new Date(now + 1000) }, now), 'active');
 });
 test('token is 16 bytes hex', () => { assert.match(newToken(), TOKEN_RE); assert.notEqual(newToken(), newToken()); });
-test('5 tries per 5 minutes, reserved up front', () => {
+test('5 tries per 5 minutes, reserved up front', async () => {
   const t = 'a'.repeat(32), now = 1_000_000;
-  for (let i = 0; i < MAX_TRIES; i++) assert.equal(reserveTry(t, now + i), null);
-  assert.equal(triesLeft(t, now + 10), 0);
-  const wait = reserveTry(t, now + 10);
+  for (let i = 0; i < MAX_TRIES; i++) assert.equal(await reserveTry(t, now + i), null);
+  assert.equal(await triesLeft(t, now + 10), 0);
+  const wait = await reserveTry(t, now + 10);
   assert.ok(wait > 0 && wait <= TRY_WINDOW_MS);
-  assert.equal(reserveTry(t, now + TRY_WINDOW_MS + 1), null, 'window slides');
-  resetTries(t); assert.equal(triesLeft(t, now), MAX_TRIES);
+  assert.equal(await reserveTry(t, now + TRY_WINDOW_MS + 1), null, 'window slides');
+  await resetTries(t); assert.equal(await triesLeft(t, now), MAX_TRIES);
 });
 test('grant: valid, expires, dies on password change, rejects tampering', () => {
   const tok = 'b'.repeat(32), now = Date.now();

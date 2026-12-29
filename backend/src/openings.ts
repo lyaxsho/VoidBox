@@ -1,94 +1,212 @@
 /**
- * Who is in the middle of reading which file. A video player asks for a file in many pieces, so a piece can't
- * count as a download each time; but a piece, or a preview, can also be nearly the whole file. So one count
- * covers one reader for a few hours and for a limited number of bytes: enough to watch and to seek, or to go
- * on with a broken download. What goes past that is counted again.
- *
- * A reader is known by address and browser, and by a cookie where the caller asks for one (phones change
- * address). Kept in memory: after a restart the next piece starts, and counts, a new reading.
+ * One count covers one reader for several hours and a limited number of bytes, including
+ * seeking and resuming. All API instances reserve against the same document before streaming.
  */
 import crypto from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import mongoose, { Schema } from 'mongoose';
 import type { Request, Response } from 'express';
 import { ipKeyGenerator } from 'express-rate-limit';
 import { READINGS } from './limits.js';
 import { LOCAL_DEV } from './mode.js';
+import { JWT_SECRET } from './jwtAuth.js';
 import { parseRangeHeader } from './telegram.js';
 
-interface Reading { left: number; until: number; /** Begun by a preview: the Download button next to it comes free, once. */ mayDownload: boolean }
-interface Ask { preview: boolean; piece: boolean; bytes: number }
-
-const readings = new Map<string, Reading>();
-
-/** What a request wants. A download from the first byte is a whole one, however it is asked for. */
-function ask(req: Request, size: number): Ask {
-  const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, size);
-  const preview = req.query.preview === '1';
-  return { preview, piece: !!range && (preview || range.start > 0), bytes: range ? range.end - range.start + 1 : size };
+interface State {
+  _id: string;
+  alias?: string;
+  generation: string;
+  left: number;
+  until: Date;
+  tight: boolean;
+  mayDownload: boolean;
+  lease?: string;
+  leaseUntil?: Date;
+  purgeAt: Date;
+  pending?: string;
+  pendingUntil?: Date;
+  sender?: string;
+  sendingUntil?: Date;
 }
+const schema = new Schema<State>({
+  _id: String, alias: { type: String, index: true, sparse: true },
+  generation: String, left: Number, until: Date, tight: Boolean, mayDownload: Boolean,
+  lease: String, leaseUntil: Date, purgeAt: Date, pending: String, pendingUntil: Date,
+  sender: String, sendingUntil: Date,
+}, { versionKey: false });
+schema.index({ purgeAt: 1 }, { expireAfterSeconds: 0 });
+export const Reading = mongoose.models.Reading as mongoose.Model<State> ?? mongoose.model<State>('Reading', schema);
+
 const cookieName = (key: string) => `vb_r_${crypto.createHash('sha256').update(key).digest('hex').slice(0, 12)}`;
-function names(req: Request, key: string): string[] {
-  const browser = crypto.createHash('sha256').update(String(req.headers['user-agent'] ?? '')).digest('hex').slice(0, 16);
+const digest = (...values: string[]) => crypto.createHmac('sha256', JWT_SECRET)
+  .update('voidbox:reading:v1:').update(JSON.stringify(values)).digest('base64url');
+
+/** Neither an address, the original share token nor the cookie is kept in the collection. */
+async function identity(req: Request, key: string): Promise<string> {
   const cookie = new RegExp(`(?:^|;\\s*)${cookieName(key)}=([\\w-]{22})(?:;|$)`).exec(req.headers.cookie ?? '')?.[1];
-  return [`${key} ${ipKeyGenerator(req.ip || 'anon')} ${browser}`, ...(cookie ? [`${key} ${cookie}`] : [])];
+  if (cookie) {
+    const hit = await Reading.findOne({ alias: digest(key, cookie), until: { $gt: new Date() } }, { _id: 1 }).lean();
+    if (hit) return hit._id;
+  }
+  return digest(key, ipKeyGenerator(req.ip || 'anon'), req.headers['user-agent'] ?? '');
 }
-function current(req: Request, key: string): Reading | undefined {
-  for (const n of names(req, key)) { const r = readings.get(n); if (r && r.until > Date.now()) return r; }
+
+// A lease covers the short accounting decision only, never the file transfer. A crashed worker
+// cannot publish an allowance after another worker has taken over. Explicit expiry checks apply
+// even before MongoDB's TTL monitor removes the document.
+const LEASE_MS = 10_000;
+const RETRIES = 50;
+/** A counted download that nobody is sending any more: its worker stopped, so the reader may have it again. */
+const recoverable = (r: State) => (r.pending && (r.pendingUntil?.getTime() ?? 0) > Date.now()
+  && (r.sendingUntil?.getTime() ?? 0) <= Date.now() ? r.pending : undefined);
+async function current(req: Request, key: string): Promise<State | null> {
+  const _id = await identity(req, key);
+  for (let n = 0; n < RETRIES; n++) {
+    const r = await Reading.findById(_id).lean();
+    if (!r) return null;
+    if (!r.leaseUntil || r.leaseUntil.getTime() <= Date.now()) return recoverable(r) || r.until?.getTime() > Date.now() ? r : null;
+    // The last count may just have been taken by this viewer's simultaneous first range.
+    await delay(15);
+  }
+  throw new Error('Reading decision timed out');
 }
-/** Take the bytes now, so requests at the same time can't share them, and give back what wasn't sent. */
-function spend(r: Reading, { bytes, piece, preview }: Ask, res: Response) {
-  r.left -= bytes;
+export async function isReading(req: Request, key: string) {
+  const r = await current(req, key);
+  return !!r && (!!recoverable(r) || r.left > 0 || r.mayDownload);
+}
+export async function hasFreeDownload(req: Request, key: string) {
+  const r = await current(req, key);
+  return !!r && (!!recoverable(r) || !!r.mayDownload);
+}
+
+async function reserve(_id: string, lease: string): Promise<State> {
+  for (let n = 0; n < RETRIES; n++) {
+    const now = new Date(), leaseUntil = new Date(now.getTime() + LEASE_MS);
+    try {
+      const r = await Reading.findOneAndUpdate(
+        { _id, $or: [{ leaseUntil: null }, { leaseUntil: { $lte: now } }] },
+        { $set: { lease, leaseUntil }, $max: { purgeAt: leaseUntil } },
+        { upsert: true, returnDocument: 'after' }).lean();
+      if (r) return r;
+    } catch (err: any) {
+      // Concurrent first requests contend on Mongo's unique _id.
+      if (err?.code !== 11000) throw err;
+    }
+    await delay(15);
+  }
+  throw new Error('Reading reservation timed out');
+}
+
+/** Give back the unsent portion of an interrupted stream, only to the same live reading. */
+function watch(res: Response, _id: string, generation: string, bytes: number, whole: boolean) {
   const socket = res.socket, before = socket?.bytesWritten ?? 0;
-  res.once('close', () => {
-    r.left += Math.max(0, bytes - Math.max(0, (socket?.bytesWritten ?? before + bytes) - before));
-    if (res.statusCode >= 400 && !piece && !preview) r.mayDownload = true; // it got an error, not the file
-  });
+  const finish = () => {
+    const unused = Math.max(0, bytes - Math.max(0, (socket?.bytesWritten ?? before + bytes) - before));
+    const retry = whole && res.statusCode >= 400;
+    if (!unused && !retry) return;
+    Reading.updateOne({ _id, generation, until: { $gt: new Date() } },
+      { $inc: { left: unused }, ...(retry && { $set: { mayDownload: true } }) })
+      .catch(() => console.warn('[readings] Could not release unused bytes'));
+  };
+  if (res.destroyed) finish(); else res.once('close', finish);
 }
 
-/** Whether this reader has something left of `key`. */
-export const isReading = (req: Request, key: string) => { const r = current(req, key); return !!r && (r.left > 0 || r.mayDownload); };
+/**
+ * Says that this worker is still sending. When it dies the mark runs out, and the reader can have the counted
+ * download again. Any other end settles it, or hanging up near the last byte would earn another whole copy.
+ */
+function heartbeat(res: Response, _id: string, sender: string, operation: string, settled: Record<string, number>, release: () => void) {
+  const mine = { _id, sender, pending: operation };
+  let renewed = Date.now();
+  const renew = setInterval(async () => {
+    const at = Date.now();
+    try {
+      const { matchedCount } = await Reading.updateOne(mine, { $set: { sendingUntil: new Date(at + LEASE_MS) } });
+      if (matchedCount) { renewed = at; return; }
+      clearInterval(renew);
+      // The mark had run out, so another worker may have sent this download already.
+      if (at - renewed >= LEASE_MS) res.destroy();
+    } catch { /* The database is away for a moment; the next beat tries again. */ }
+  }, LEASE_MS / 3);
+  renew.unref();
+  const finish = () => {
+    clearInterval(renew);
+    // In this order: without its receipt, a mark still standing would count the download again.
+    Reading.updateOne(mine, { $unset: settled }).then(release, () => console.warn('[readings] Could not settle a finished download'));
+  };
+  if (res.destroyed) finish(); else res.once('close', finish);
+}
 
-/** Whether the whole file can still be fetched again without counting: it was begun by a preview, or got an error. */
-export const hasFreeDownload = (req: Request, key: string) => !!current(req, key)?.mayDownload;
-
-/** Bytes one count covers. `tight` is for links with a download limit: one copy, or watching with room to seek. */
 const allowance = (size: number, watching: boolean, tight: boolean) =>
   !tight ? 3 * size + READINGS.spareBytes : (watching ? 2 * size : size) + Math.min(watching ? size : size / 4, READINGS.spareBytes);
 
-/** Goes on with a reading that covers this request: with a 'piece' of it, or its one free 'download'. False: count it, then `begin`. */
-export function goOn(req: Request, res: Response, key: string, size: number, tight = false): 'piece' | 'download' | false {
-  const r = current(req, key), a = ask(req, size);
-  if (!r) return false;
-  if (a.piece ? r.left < a.bytes : a.preview || !r.mayDownload) return false;
-  if (!a.piece) { r.mayDownload = false; r.left += allowance(size, false, tight); }
-  spend(r, a, res);
-  return a.piece ? 'piece' : 'download';
+interface Options {
+  cookiePath?: string;
+  /** Check the current link policy and debit a count, when required, in one conditional update. */
+  authorize?: (charge: boolean, operation?: string, deadline?: Date) => Promise<boolean>;
+  /** The count is used up: nothing can ask for this operation again. Without it, a worker's crash loses the count. */
+  settled?: (operation: string) => Promise<unknown>;
 }
 
-export function begin(req: Request, res: Response, key: string, size: number, { tight = false, cookiePath }: { tight?: boolean; cookiePath?: string } = {}): void {
-  const a = ask(req, size), now = Date.now(), until = now + READINGS.ms;
-  const more = allowance(size, a.preview, tight);
-  const old = current(req, key);
-  if (old) { old.left += more; old.until = until; old.mayDownload ||= a.preview; return spend(old, a, res); }
-  const r: Reading = { left: more, until, mayDownload: a.preview };
-  const all = names(req, key).slice(0, 1);
-  if (cookiePath) {
-    const id = crypto.randomBytes(16).toString('base64url');
-    all.push(`${key} ${id}`);
-    res.append('Set-Cookie', `${cookieName(key)}=${id}; Max-Age=${READINGS.ms / 1000}; Path=${cookiePath}; HttpOnly;${LOCAL_DEV ? ' SameSite=Lax' : ' Secure; SameSite=None'}`);
+/** A durable intent lets a retry recover the same debit after a worker stops before publication. */
+export async function recordOpening(req: Request, res: Response, key: string, size: number, options: Options = {}) {
+  const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, size);
+  const preview = req.query.preview === '1', piece = !!range && (preview || range.start > 0);
+  const bytes = range ? range.end - range.start + 1 : size;
+  const tight = !!options.cookiePath;
+  const _id = await identity(req, key), lease = crypto.randomUUID();
+  const r = await reserve(_id, lease);
+  const unlock = { lease: 1, leaseUntil: 1 }, settled = { pending: 1, pendingUntil: 1, sender: 1, sendingUntil: 1 };
+  let published = false;
+  const transfer = tight && !!options.settled && !preview && !piece;
+  try {
+    const now = Date.now();
+    const pending = recoverable(r);
+    const live = !pending && r.until?.getTime() > now && r.tight === tight;
+    const continued = live && (piece ? r.left >= bytes : !preview && r.mayDownload);
+    const download = !preview && !(piece && continued);
+    const charge = tight ? !continued : download;
+    let operation = pending;
+    const pendingUntil = pending ? r.pendingUntil! : new Date(now + READINGS.ms);
+    if (options.authorize && tight && (charge || transfer) && !operation) {
+      operation = crypto.randomUUID();
+      const saved = await Reading.updateOne({ _id, lease, leaseUntil: { $gt: new Date() } }, {
+        // One intent per reader: a second download at the same time takes over the first one's crash recovery.
+        $set: { pending: operation, pendingUntil, purgeAt: pendingUntil }, $unset: { sender: 1, sendingUntil: 1 },
+      });
+      if (!saved.matchedCount) throw new Error('Reading reservation expired');
+    }
+    if (options.authorize && !await options.authorize(charge, operation, pendingUntil)) {
+      await Reading.updateOne({ _id, lease }, { $unset: settled });
+      return null;
+    }
+
+    const until = continued ? r.until : new Date(now + READINGS.ms);
+    const generation = continued ? r.generation : lease;
+    const cookie = tight && !live ? crypto.randomBytes(16).toString('base64url') : undefined;
+    const delta = (continued && piece ? 0 : allowance(size, preview, tight)) - bytes;
+    const updated = await Reading.updateOne(
+      { _id, lease, leaseUntil: { $gt: new Date() } },
+      {
+        $unset: { ...unlock, ...(operation && !transfer && settled), ...(!live && !cookie && { alias: 1 }) },
+        $set: {
+          generation, until, purgeAt: transfer ? pendingUntil : until, tight,
+          ...(transfer && operation && { sender: lease, sendingUntil: new Date(Date.now() + LEASE_MS) }),
+          ...(!live && { left: delta, mayDownload: preview }),
+          ...(live && !continued && preview && { mayDownload: true }),
+          ...(continued && !piece && { mayDownload: false }),
+          ...(cookie && { alias: digest(key, cookie) }),
+        },
+        ...(live && { $inc: { left: delta } }),
+      });
+    if (!updated.matchedCount) throw new Error('Reading reservation expired');
+    published = true;
+    const release = () => { if (operation) options.settled?.(operation).catch(() => console.warn('[readings] Could not remove a receipt')); };
+    if (transfer && operation) heartbeat(res, _id, lease, operation, settled, release); else release();
+    if (cookie) res.append('Set-Cookie', `${cookieName(key)}=${cookie}; Max-Age=${READINGS.ms / 1000}; Path=${options.cookiePath}; HttpOnly;${LOCAL_DEV ? ' SameSite=Lax' : ' Secure; SameSite=None'}`);
+    watch(res, _id, generation, bytes, !preview && !piece);
+    return { download };
+  } finally {
+    if (!published) await Reading.updateOne({ _id, lease }, { $unset: unlock });
   }
-  for (const n of all) readings.set(n, r);
-  for (const [n, x] of readings) { if (readings.size <= READINGS.kept && x.until > now) break; readings.delete(n); }
-  spend(r, a, res);
-}
-
-/** A download, for the counters: not a preview, and not a piece of something already going on. */
-export const isDownload = (req: Request, going: ReturnType<typeof goOn>) => req.query.preview !== '1' && going !== 'piece';
-
-const deciding = new Map<string, Promise<unknown>>();
-/** A player asks for several pieces at once: the second waits until the first is counted, and goes on with that. */
-export async function oneByOne<T>(req: Request, key: string, decide: () => Promise<T>): Promise<T> {
-  const [who] = names(req, key);
-  const mine = (deciding.get(who) ?? Promise.resolve()).then(decide, decide);
-  deciding.set(who, mine);
-  try { return await mine; } finally { if (deciding.get(who) === mine) deciding.delete(who); }
 }

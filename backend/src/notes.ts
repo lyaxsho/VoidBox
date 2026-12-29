@@ -211,7 +211,7 @@ router.get('/notes/:slug/versions/:rev', heavyLimiter, signedIn('Could not open 
   if (v.storage_mode === 'secure' && !v.path) stored.telegram_message_id = (await FileChunk.findOne({ file_slug: stored.slug, chunk_index: 0 }).lean())?.telegram_message_id;
   const bytes = await readDrop(stored, 'owner', auth);
   res.setHeader('Content-Type', file.mimetype === ENC_MIME ? 'application/octet-stream' : 'text/plain; charset=utf-8');
-  protectBytes(res, file.mimetype === ENC_MIME ? 'application/octet-stream' : 'text/plain');
+  protectBytes(res);
   res.setHeader('Cache-Control', 'no-store');
   res.end(bytes);
 }));

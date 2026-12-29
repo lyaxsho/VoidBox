@@ -1,5 +1,5 @@
 // Admin health + restart: admin-only, 202 before exiting, server stops listening, once per cooldown.
-// No database needed: the x-admin-secret path of requireAdmin never touches Mongo.
+import './helpers/memoryDb.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';

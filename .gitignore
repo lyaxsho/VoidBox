@@ -41,3 +41,4 @@ voidbox_light.png
 
 local/TEST_LOGIN.txt
 local/node_modules/
+/ops/proxy/backend.env

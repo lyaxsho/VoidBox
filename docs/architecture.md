@@ -160,7 +160,7 @@ VoidBox/
 ├── backend/
 │   ├── src/
 │   │   ├── index.ts              # Express setup, rate limits, cron + janitor timers
-│   │   ├── env.ts                # Loads .env (root, then backend/)
+│   │   ├── env.ts                # Runtime, then backend/.env, then root .env
 │   │   ├── routes.ts             # Upload, download, previews, My Drops, sharing, trash, folders
 │   │   ├── resumableUpload.ts    # Chunked, resumable upload sessions
 │   │   ├── sharing.ts            # Per-drop access checks
@@ -189,7 +189,7 @@ VoidBox/
 │   │   ├── cron.ts               # Expired-drop cleanup and temp janitor
 │   │   └── test-*.ts, bench-transfer.ts # Manual Telegram transfer checks
 │   ├── test/                     # node:test unit tests (npm test)
-│   ├── Dockerfile                # node:20-alpine + ffmpeg
+│   ├── Dockerfile                # node:24-alpine + ffmpeg
 │   └── package.json
 ├── frontend/
 │   ├── src/

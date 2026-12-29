@@ -1,5 +1,5 @@
 # Use official Node.js LTS image
-FROM node:20-alpine
+FROM node:24-alpine
 
 WORKDIR /app
 
@@ -8,7 +8,10 @@ RUN apk add --no-cache ffmpeg
 
 # Install all dependencies (including devDependencies for build)
 COPY package.json package-lock.json ./
-RUN npm ci
+# Native modules such as bufferutil may need a local build on Alpine ARM64.
+RUN apk add --no-cache --virtual .build-deps python3 make g++ \
+    && npm ci \
+    && apk del .build-deps
 
 # Copy source and build
 COPY . .

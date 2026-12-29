@@ -67,11 +67,8 @@ test('Trash: pictures stay out of the list, and restoring many reads once', asyn
 });
 test('saved searches stay within their number, however many are made at once', async () => {
   const me = await account();
-  // A real database answers later than this one: let every request count before any of them saves.
-  const Saved = mongoose.model('SavedSearch'), count = Saved.countDocuments;
-  Saved.countDocuments = async (...a) => { const n = await count.apply(Saved, a); await new Promise((r) => setTimeout(r, 100)); return n; };
   const got = await Promise.all(Array.from({ length: 30 }, (_, i) => post('/saved-searches', me, { name: `s${i}`, query: {} })));
-  Saved.countDocuments = count;
+  assert.equal(got.filter(r => r.status === 409).length, 10);
   assert.equal(raw('savedsearches').filter((s) => s.user_id === me.id).length, 20);
   assert.equal(got.filter((r) => r.status === 201).length, 20);
 });
@@ -98,4 +95,23 @@ test('an import of a long folder chain and many drops is quick, and still correc
   const row = (s) => raw('userfiles').find((f) => f.slug === s);
   assert.equal(row(starred).starred, true); assert.deepEqual(row(starred).tags, ['t']); assert.deepEqual(row(byHash).tags, ['u']);
   assert.equal(raw('folders').find((f) => f._id === row(starred).folder_id).name, 'n1');
+});
+
+test('saved searches share capacity across imports and creation and reuse freed legacy slots', async () => {
+  const me = await account(), Saved = mongoose.model('SavedSearch');
+  await Saved.insertMany(Array.from({ length: 19 }, (_, i) => ({
+    _id: crypto.randomUUID(), user_id: me.id, name: 'old' + i, name_key: 'old' + i, query: {},
+  })));
+  const data = { schema: 'voidbox.organisation', version: 1, saved_searches: [{ name: 'imported' }] };
+  const [created, imported] = await Promise.all([
+    post('/saved-searches', me, { name: 'manual' }),
+    post('/me/organisation/import', me, { data }),
+  ]);
+  assert.equal(imported.status, 200);
+  assert.ok([201, 409].includes(created.status));
+  assert.equal((await imported.json()).saved_searches.will_add + Number(created.status === 201), 1);
+  assert.equal(await Saved.countDocuments({ user_id: me.id }), 20);
+  await Saved.deleteOne({ user_id: me.id, name_key: 'old1' });
+  assert.equal((await post('/saved-searches', me, { name: 'replacement' })).status, 201);
+  assert.equal((await post('/saved-searches', me, { name: 'overflow' })).status, 409);
 });

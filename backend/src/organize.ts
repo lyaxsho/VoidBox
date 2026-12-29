@@ -159,6 +159,7 @@ router.post('/mydrops/:slug/copy', safe((req, res) => oneSave(req.params.slug, a
 // ───────────────────────── saved searches ─────────────────────────
 
 export interface ISavedSearch {
+  slot?: number;
   _id: string;
   user_id: string;
   name: string;
@@ -168,6 +169,7 @@ export interface ISavedSearch {
   created_at: Date;
 }
 const savedSearchSchema = new Schema<ISavedSearch>({
+  slot: { type: Number, min: 0, max: MAX_SAVED_SEARCHES - 1 },
   _id: { type: String, required: true },
   user_id: { type: String, required: true, index: true },
   name: { type: String, required: true },
@@ -176,6 +178,9 @@ const savedSearchSchema = new Schema<ISavedSearch>({
   created_at: { type: Date, default: Date.now },
 }, { _id: false, minimize: false });
 savedSearchSchema.index({ user_id: 1, name_key: 1 }, { unique: true });
+savedSearchSchema.index({ user_id: 1, slot: 1 }, {
+  unique: true, partialFilterExpression: { slot: { $exists: true } },
+});
 export const SavedSearch = (mongoose.models.SavedSearch as mongoose.Model<ISavedSearch>) ?? mongoose.model<ISavedSearch>('SavedSearch', savedSearchSchema);
 
 const KINDS = ['all', 'images', 'videos', 'documents', 'archives', 'notes', 'starred', 'shared', 'expiring'];
@@ -194,6 +199,29 @@ export function cleanQuery(v: any): Record<string, unknown> {
 const cleanSearchName = (v: unknown) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 const outSearch = (s: any) => ({ id: s._id, name: s.name, query: s.query ?? {}, created_at: s.created_at });
 
+// Legacy rows reserve the lowest slots without changing their IDs. Their count
+// can only decrease. The unique index arbitrates concurrent inserts across workers.
+async function addSearch(userId: string, name: string, query: unknown) {
+  const rows = await SavedSearch.find({ user_id: userId }).select('slot name_key').lean();
+  const key = nameKey(name);
+  if (rows.some(row => row.name_key === key)) return 'exists';
+  const occupied = new Set(rows.map(row => row.slot));
+  const legacy = rows.filter(row => row.slot === undefined).length;
+  for (let slot = legacy; slot < MAX_SAVED_SEARCHES; slot++) {
+    if (occupied.has(slot)) continue;
+    try {
+      return await SavedSearch.create({
+        _id: `ss_${crypto.randomUUID()}`, user_id: userId, slot, name, name_key: key, query: cleanQuery(query),
+      });
+    } catch (err: any) {
+      if (err.code !== 11000) throw err;
+      if (err.keyPattern?.name_key) return 'exists';
+      if (!err.keyPattern?.slot) throw err;
+    }
+  }
+  return 'limit';
+}
+
 router.get('/saved-searches', safe(async (req, res) => {
   const auth = requireAuth(req, res); if (!auth) return;
   const rows = await SavedSearch.find({ user_id: auth.id }).sort({ created_at: 1 }).lean();
@@ -204,15 +232,9 @@ router.post('/saved-searches', safe(async (req, res) => {
   const auth = requireAuth(req, res); if (!auth) return;
   const name = cleanSearchName(req.body?.name);
   if (!name) return res.status(400).json({ error: 'Name required' });
-  if ((await SavedSearch.countDocuments({ user_id: auth.id })) >= MAX_SAVED_SEARCHES) return res.status(409).json({ error: `You can keep up to ${MAX_SAVED_SEARCHES} saved searches.`, code: 'limit' });
-  if (await SavedSearch.findOne({ user_id: auth.id, name_key: nameKey(name) }).lean()) return res.status(409).json({ error: `A saved search named "${name}" already exists.`, code: 'exists' });
-  const s = await SavedSearch.create({ _id: `ss_${crypto.randomUUID()}`, user_id: auth.id, name, name_key: nameKey(name), query: cleanQuery(req.body?.query) });
-  // Several at the same moment all passed the count above: only the first ones stay.
-  const kept = await SavedSearch.find({ user_id: auth.id }).sort({ created_at: 1, _id: 1 }).limit(MAX_SAVED_SEARCHES).select('_id').lean();
-  if (!kept.some((k) => k._id === s._id)) {
-    await SavedSearch.deleteOne({ _id: s._id });
-    return res.status(409).json({ error: `You can keep up to ${MAX_SAVED_SEARCHES} saved searches.`, code: 'limit' });
-  }
+  const s = await addSearch(auth.id, name, req.body?.query);
+  if (s === 'limit') return res.status(409).json({ error: `You can keep up to ${MAX_SAVED_SEARCHES} saved searches.`, code: 'limit' });
+  if (s === 'exists') return res.status(409).json({ error: `A saved search named "${name}" already exists.`, code: 'exists' });
   res.status(201).json({ search: outSearch(s) });
 }));
 
@@ -375,8 +397,12 @@ router.post('/me/organisation/import', safe(async (req, res) => {
       name = `${base} (${n})`;
     }
     if (room <= 0) break;
+    if (!dry) {
+      const added = await addSearch(auth.id, name, s?.query);
+      if (added === 'limit') break;
+      if (added === 'exists') continue;
+    }
     room--; names.add(nameKey(name)); counts.saved_searches.will_add++;
-    if (!dry) await SavedSearch.create({ _id: `ss_${crypto.randomUUID()}`, user_id: auth.id, name, name_key: nameKey(name), query: cleanQuery(s?.query) });
   }
   res.json({ dry_run: dry, clash, ...counts });
 }));

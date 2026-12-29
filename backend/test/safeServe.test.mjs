@@ -1,45 +1,80 @@
-// What a stored file may open as: pictures, media, PDF and text; anything else only saves.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { account, api, drop, stop } from './helpers/app.mjs';
 after(stop);
 const me = await account();
-const get = async (name, mimetype, query = '?preview=1') => {
-  const slug = await drop(me, { name, mimetype, file: { access: 'link' } });
-  const r = await api(`/download/${slug}${query}`);
-  return { type: r.headers.get('content-type'), how: r.headers.get('content-disposition').split(';')[0], csp: r.headers.get('content-security-policy'), sniff: r.headers.get('x-content-type-options'), status: r.status };
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+const pdf = Buffer.from('%PDF-1.7\n%%EOF');
+const plain = Buffer.from('Sample text. नमस्ते');
+const get = async (name, mimetype, bytes, query = '?preview=1', headers = {}) => {
+  const slug = await drop(me, { name, mimetype, bytes, file: { access: 'link' } });
+  return api(`/download/${slug}${query}`, { headers });
 };
+async function check(r, expectedBytes, type = 'application/octet-stream', status = 200) {
+  assert.equal(r.status, status);
+  assert.equal(r.headers.get('content-type'), type);
+  assert.equal(r.headers.get('content-disposition').split(';')[0], type === 'application/octet-stream' ? 'attachment' : 'inline');
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(r.headers.get('content-security-policy'), /^sandbox; default-src 'none'/);
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()), expectedBytes);
+}
 
-test('pages and scripts are bytes to save, whatever type the upload claimed', async () => {
-  for (const [name, type] of [['a.html', 'text/html'], ['a.dat', 'Text/HTML; charset=utf-8'], ['a.xhtml', 'application/xhtml+xml'], ['a.xml', 'text/xml'], ['a.js', 'text/javascript'], ['a', 'image/anything+xml'], ['a', 'nonsense']]) {
-    const r = await get(name, type);
-    assert.equal(r.how, 'attachment', type);
-    assert.ok(!/html|xml|script/.test(r.type), `${type} left as ${r.type}`);
-    assert.equal(r.sniff, 'nosniff');
-    assert.match(r.csp, /^sandbox; default-src 'none'/);
+test('pages and scripts download even when labeled as an image, video or text', async () => {
+  const page = Buffer.from('<html>Example</html>');
+  for (const type of ['text/html', 'Text/HTML; charset=utf-8', 'application/xhtml+xml', 'text/xml', 'text/javascript',
+    'image/anything+xml', 'image/png', 'video/mp4', 'audio/mpeg', 'text/plain', 'application/octet-stream', 'nonsense']) {
+    await check(await get('example.png', type, page), page);
   }
 });
 
-test('an SVG still draws in an <img>, but its address saves instead of opening', async () => {
-  for (const type of ['image/svg+xml', 'IMAGE/SVG+XML', 'application/octet-stream']) {
-    const r = await get('a.svg', type);
-    assert.deepEqual([r.type, r.how], ['image/svg+xml', 'attachment']);
-    assert.match(r.csp, /^sandbox/);
+test('PDFs and SVGs always download, including when mislabeled or previewed', async () => {
+  for (const [name, mime, bytes] of [['file.pdf', 'application/pdf', pdf], ['image.svg', 'image/svg+xml', Buffer.from('<svg/>')]]) {
+    for (const type of [mime, 'application/octet-stream', 'text/plain', 'image/jpeg']) {
+      for (const q of ['', '?preview=1']) await check(await get(name, type, bytes, q), bytes);
+    }
   }
 });
 
-test('pictures, video, sound and text open in place, sandboxed', async () => {
-  for (const [name, type] of [['a.png', 'image/png'], ['a.jpg', 'image/jpg'], ['a.mp4', 'video/mp4'], ['a.mp3', 'audio/mpeg'], ['a.txt', 'text/plain']]) {
-    const r = await get(name, type);
-    assert.deepEqual([r.type.split(';')[0], r.how, r.sniff], [type, 'inline', 'nosniff']);
-    assert.match(r.csp, /^sandbox/);
-    assert.equal((await get(name, type, '')).how, 'attachment');
+test('a matching signature enables sandboxed previews only on request', async () => {
+  for (const [name, mime, bytes, expected = mime] of [
+    ['a.png', 'image/png', png],
+    ['a.png', 'application/octet-stream', png, 'image/png'],
+    ['a.jpg', 'image/jpg', Buffer.from('ffd8ffe000104a46494600', 'hex'), 'image/jpeg'],
+    ['a.mp4', 'video/mp4', Buffer.from('000000146674797069736f6d0000000169736f6d', 'hex')],
+    ['a.mp3', 'audio/mpeg', Buffer.from('49443304000000000000', 'hex')],
+    ['a.txt', 'text/plain', plain],
+    ['clip.avi', 'application/octet-stream', Buffer.from('RIFF....AVI '), 'video/x-msvideo'],
+  ]) {
+    await check(await get(name, mime, bytes), bytes, expected);
+    await check(await get(name, mime, bytes, ''), bytes);
   }
-  assert.equal((await get('clip.avi', 'application/octet-stream')).type, 'video/x-msvideo');
 });
 
-test('a PDF opens, also without the preview flag, and is not sandboxed', async () => {
-  for (const q of ['', '?preview=1']) assert.deepEqual(await get('a.pdf', 'application/pdf', q), { type: 'application/pdf', how: 'inline', csp: null, sniff: 'nosniff', status: 200 });
+test('empty, truncated, mismatched or malformed inputs stay attachments', async () => {
+  for (const [mime, bytes] of [
+    ['image/png', Buffer.alloc(0)], ['image/png', png.subarray(0, 5)], ['image/jpeg', png],
+    ['text/plain', Buffer.from([0x41, 0x00])], ['text/plain', Buffer.from([0x41, 0xff])],
+  ]) await check(await get('a.png', mime, bytes), bytes);
+});
+
+test('a later range cannot supply its own signature, and exact range bytes still arrive', async () => {
+  const bytes = Buffer.concat([plain, png]);
+  const r = await get('a.png', 'image/png', bytes, '?preview=1', { range: `bytes=${plain.length}-` });
+  assert.equal(r.headers.get('content-range'), `bytes ${plain.length}-${bytes.length - 1}/${bytes.length}`);
+  await check(r, png, 'application/octet-stream', 206);
+  await check(await get('a.png', 'image/png', png, '?preview=1', { range: 'bytes=0-9' }), png.subarray(0, 10), 'image/png', 206);
+});
+
+test('share downloads and both thumbnail endpoints check the source bytes', async () => {
+  const thumbnail = 'data:image/png;base64,' + plain.toString('base64');
+  const slug = await drop(me, { name: 'image.png', mimetype: 'image/png', bytes: plain, row: { thumbnail } });
+  const link = await api(`/mydrops/${slug}/links`, { as: me, method: 'POST', json: {} });
+  assert.equal(link.status, 201);
+  const { token } = await link.json();
+  await check(await api(`/s/${token}/download?preview=1`), plain);
+  assert.equal((await api(`/thumb/${slug}`, { as: me })).status, 404);
+  assert.equal((await api(`/s/${token}/thumb`)).status, 404);
+  assert.equal((await api(`/mydrops/${slug}/thumb`, { as: me, method: 'PUT', json: { thumbnail } })).status, 400);
 });
 
 test('every answer says nosniff', async () => {

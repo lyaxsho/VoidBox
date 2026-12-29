@@ -54,7 +54,11 @@ export async function backUp(db: Db, publicKey: string, file: string): Promise<C
     await fs.promises.rename(part, file);
     return counts;
   } catch (err) {
+    // A fast database failure can precede the asynchronous opening of the file.
+    const closed = out.closed ? Promise.resolve() : new Promise<void>(resolve => out.once('close', resolve));
+    gzip.destroy();
     out.destroy();
+    await closed;
     await fs.promises.rm(part, { force: true });
     throw err;
   }

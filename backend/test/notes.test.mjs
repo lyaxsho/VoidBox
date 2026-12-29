@@ -114,7 +114,14 @@ test('a server that stopped halfway finishes the save when it starts again', asy
 test('only its owner edits a note, and only a note, not from Trash and not after it expired', async () => {
   const me = await account(), other = await account(), slug = await newNote(me, 'Plan', 'one', { access: 'link' });
   await models.File.updateOne({ slug }, { $set: { shared_with: [other.user.email] } });
-  for (const as of [other, undefined]) assert.ok([401, 404].includes((await save(as, slug, 'mine now', 0)).status));
+  assert.equal((await save(other, slug, 'mine now', 0)).status, 404);
+  // The unauthenticated request is refused before body parsing. Send the small fixture
+  // in one write so the client isn't still streaming FormData when the server closes.
+  const form = new Response(multipart({ base: '0' }, { bytes: 'mine now' }));
+  const denied = await api(`/notes/${slug}`, {
+    method: 'POST', headers: form.headers, body: await form.arrayBuffer(),
+  });
+  assert.equal(denied.status, 401);
   const file = await drop(me), code = async (r) => (await r.json()).code;
   assert.equal(await code(await save(me, file, 'x', 0)), 'not_a_note');
   assert.equal((await save(me, slug, '', 0)).status, 400);

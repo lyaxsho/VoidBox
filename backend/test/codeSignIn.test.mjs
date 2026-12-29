@@ -117,3 +117,12 @@ test('old accounts sign in with their password as before', async () => {
   assert.equal(s.user.has_password, true);
   assert.equal(jwtAuth.readToken({ headers: { authorization: `Bearer ${s.token}` }, query: {} }).id, a.id);
 });
+
+test('email requests stop before sending a code if the shared budget store is unavailable', async (t) => {
+  const { BudgetWindow } = await import('../dist/budget.js');
+  t.mock.method(BudgetWindow, 'findById', () => { throw new Error('database unavailable'); });
+  const email = 'budget-outage@example.invalid';
+  const response = await post('/auth/magic-link/request', { email });
+  assert.equal(response.status, 503);
+  assert.equal(raw('signupcodes').some(entry => entry._id === email), false);
+});

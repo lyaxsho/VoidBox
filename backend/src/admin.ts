@@ -9,7 +9,7 @@ import { sweepTrash } from './trash.js';
 import { broadcastSseMessage } from './sse.js';
 import { standardUploadQueue } from './uploadQueue.js';
 import { LOCAL_DEV } from './mode.js';
-import { checkAdminSecret, secretRetryAfter } from './adminSecret.js';
+import { checkAdminSecret } from './adminSecret.js';
 import { provenNow } from './emailProof.js';
 
 const router = Router();
@@ -53,13 +53,14 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
 
 /** The right secret, or an account that is an admin now. After too many wrong secrets it answers 429 itself. */
 async function allowed(req: Request, res: Response, secret: unknown): Promise<boolean> {
-  const by = checkAdminSecret(req, secret);
-  if (by === 'ok') return true;
   const auth = extractAuth(req);
   // The token's is_admin can be up to 30 days old: a removed admin must lose access now.
   if (auth?.is_admin && await User.exists({ _id: auth.id, is_admin: true }).catch(() => null)) return true;
-  if (by === 'locked') {
-    const wait = secretRetryAfter();
+  const by = await checkAdminSecret(req, secret).catch(() => null);
+  if (by === 'ok') return true;
+  if (by === null) res.status(503).json({ error: 'Admin verification temporarily unavailable' });
+  if (typeof by === 'number') {
+    const wait = by;
     res.setHeader('Retry-After', String(wait));
     res.status(429).json({ error: `Too many wrong tries. Try again in ${Math.ceil(wait / 60)} min.`, retry_after_s: wait });
   }

@@ -1,3 +1,4 @@
+import { fileHeaders } from './safeServe.js';
 import { TelegramClient, Api, utils } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { ConnectionTCPObfuscated } from 'telegram/network/connection/index.js';
@@ -521,13 +522,11 @@ export async function streamFileToResponse(
   const end = range?.end ?? fileSize - 1;
   const contentLength = end - start + 1;
 
-  const disposition = inline ? 'inline' : 'attachment';
   const safeName = filename.replace(/[^\x20-\x7E]/g, '_');
 
   if (!options.partial) {
-    res.setHeader('Content-Type', mimetype || 'application/octet-stream');
+    fileHeaders(res, { ...options, filename: safeName });
     res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
 
     if (range) {
       res.status(206);
@@ -602,6 +601,8 @@ export async function streamFileToResponse(
         const slice = chunkBytes.subarray(actualSliceStart, actualSliceEnd);
 
         if (slice.length > 0) {
+          // Only block zero of the first part contains the file signature.
+          if (inline && !start && nextBlockToWrite === 0) fileHeaders(res, { ...options, filename: safeName }, chunkBytes);
           const canWriteMore = res.write(slice);
           bytesSent += slice.length;
           if (!canWriteMore && !res.destroyed) {
@@ -769,9 +770,8 @@ export async function streamPartsToResponse(
   const start = range?.start ?? 0;
   const end = range?.end ?? fileSize - 1;
   const safeName = filename.replace(/[^\x20-\x7E]/g, '_');
-  res.setHeader('Content-Type', mimetype || 'application/octet-stream');
+  fileHeaders(res, { ...options, filename: safeName });
   res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${safeName}"`);
   if (range) {
     res.status(206);
     res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
@@ -783,7 +783,7 @@ export async function streamPartsToResponse(
       const partEnd = partStart + part.size - 1;
       if (partEnd >= start && partStart <= end && !res.destroyed) {
         await streamFileToResponse(client, channelId, part.messageId, res, {
-          fileSize: part.size, mimetype, filename, inline, partial: true,
+          fileSize: part.size, mimetype, filename, inline: inline && partStart === 0, partial: true,
           range: { start: Math.max(start, partStart) - partStart, end: Math.min(end, partEnd) - partStart },
         });
       }

@@ -1,0 +1,34 @@
+services:
+  api:
+    build: ../../backend
+    env_file: ./backend.env
+    environment:
+      NODE_ENV: production
+      LISTEN_HOST: 0.0.0.0
+      PORT: "4000"
+      TRUSTED_PROXY_IPS: 172.30.84.2
+      UPLOAD_TEMP_DIR: /uploads
+    networks: [edge]
+    volumes:
+      - uploads:/uploads
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    environment:
+      VOIDBOX_API_SITE: ${VOIDBOX_API_SITE:?Set VOIDBOX_API_SITE to your API hostname}
+    networks:
+      edge:
+        ipv4_address: 172.30.84.2
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    restart: unless-stopped
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.84.0/28
+volumes:
+  uploads:
+  caddy_data:

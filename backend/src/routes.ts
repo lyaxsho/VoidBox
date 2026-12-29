@@ -25,7 +25,7 @@ import { NoteText, bytesSharedElsewhere, noteCards, oneSave, queueNoteTexts, rem
 import { resolveFolderTarget, Folder, nameKey } from './folders.js';
 import { isInternalRead } from './internalRead.js';
 import { siteUrl } from './origins.js';
-import { begin, goOn, isDownload, isReading } from './openings.js';
+import { recordOpening, isReading } from './openings.js';
 import {
   streamBotFileToResponse,
   downloadBotFileBuffer,
@@ -40,7 +40,7 @@ import {
   STANDARD_CHUNK_SIZE,
 } from './standardStorage.js';
 import { callerKey, extractAuth, usesSecureStorage, sameLogin, signDownloadToken } from './jwtAuth.js';
-import { protectBytes, servedAs } from './safeServe.js';
+import { fileHeaders, PREFIX_BYTES, protectBytes, thumbnailBytes } from './safeServe.js';
 import { openId } from './sealedIds.js';
 import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Access, type Role, inTrash, sharedPeople, accessEnds, MAX_SHARED_PEOPLE, sharedBy } from './sharing.js';
 import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MAX_SOURCE } from './videoPreview.js';
@@ -50,13 +50,16 @@ import { getTracks, subtitleFile, subtitleStatus, streamConverted, dropMedia } f
 import { User, File, AbuseFlag, UserFile, FileChunk, StorageMode, Notification, liveDropStages, type IUser } from './models.js';
 import { claimUploadId, initUploadProgress, updateUploadProgress, markUploadDone, getUploadProgress } from './uploadProgressStore.js';
 import { registerBgUpload, failBgUpload } from './bgUploadStore.js';
+import { WORKER_ID } from './workers.js';
 import crypto from 'crypto';
 import { registerSseClient, sendSse, unregisterSseClient } from './sse.js';
 import path from 'path';
 import AdmZip from 'adm-zip';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { ipKeyGenerator } from 'express-rate-limit';
+import rateLimit from './rateStore.js';
 import { LOCAL_DEV } from './mode.js';
-import { Budget, FairQueue, QueueFull } from './fairQueue.js';
+import { FairQueue, QueueFull } from './fairQueue.js';
+import { Budget, takeBudgets } from './budget.js';
 import { provenEmail } from './emailProof.js';
 
 const router = Router();
@@ -102,7 +105,7 @@ const MEDIA_READ = /^\/(download|thumb|file|note-content|zip-list|video-preview)
 export function isMediaRead(method: string, path: string): boolean {
   return (method === 'GET' || method === 'HEAD') && MEDIA_READ.test(path);
 }
-const mediaLimiter = rateLimit({
+const mediaLimiter = rateLimit('routes.mediaLimiter', {
   windowMs: 60 * 1000,
   max: LOCAL_DEV ? 50_000 : 1500,
   keyGenerator: callerKey,
@@ -112,10 +115,10 @@ const mediaLimiter = rateLimit({
 });
 
 // Global: 200 req/min — generous enough for library pages, tight enough to block abuse
-const limiter = rateLimit({ windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 200, keyGenerator: callerKey, skip: (req) => isMediaRead(req.method, req.path) });
+const limiter = rateLimit('routes.limiter', { windowMs: 60 * 1000, max: LOCAL_DEV ? 5_000 : 200, keyGenerator: callerKey, skip: (req) => isMediaRead(req.method, req.path) });
 
 // Progress polling: dedicated 500 req/min limiter (registered BEFORE global limiter)
-const progressLimiter = rateLimit({
+const progressLimiter = rateLimit('routes.progressLimiter', {
   windowMs: 60 * 1000,
   max: LOCAL_DEV ? 50_000 : 500,
   keyGenerator: callerKey,
@@ -135,7 +138,7 @@ router.get('/upload-progress/:uploadId', progressLimiter, (req, res) => {
 });
 
 // mydrops: dedicated 600 req/min so the library page never 429s
-const mydropsLimiter = rateLimit({
+const mydropsLimiter = rateLimit('routes.mydropsLimiter', {
   windowMs: 60 * 1000,
   max: LOCAL_DEV ? 50_000 : 600,
   keyGenerator: callerKey,
@@ -147,9 +150,8 @@ router.use(mediaLimiter);
 router.use(limiter);
 
 /** Thumbnails come from the browser as small JPEG data URLs. Anything else, or anything big, is dropped. */
-const MAX_THUMBNAIL_CHARS = 256 * 1024;
 function cleanThumbnail(v: unknown): string | undefined {
-  return typeof v === 'string' && v.length <= MAX_THUMBNAIL_CHARS && /^data:image\/(jpeg|png|webp);base64,/.test(v) ? v : undefined;
+  return typeof v === 'string' && thumbnailBytes(v) ? v : undefined;
 }
 
 /** In lite mode (?lite=1) lists carry has_thumbnail instead of the image itself; the app loads
@@ -171,11 +173,11 @@ const MIME_BY_EXT: Record<string, string> = {
   mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
   pdf: 'application/pdf', txt: 'text/plain', zip: 'application/zip',
 };
-/** The type and disposition a drop is served with: its own type when a browser can show that, else its extension's. */
-function serveType(file: { name?: string; mimetype?: string | null }) {
-  const own = servedAs(file.mimetype);
-  if (own.type !== 'application/octet-stream') return own;
-  return servedAs(MIME_BY_EXT[(file.name || '').split('.').pop()?.toLowerCase() || '']);
+/** Metadata chooses a candidate only. The stream must match it before we allow an inline response. */
+function serveType(file: { name?: string; mimetype?: string | null }): string {
+  const own = String(file.mimetype ?? '').split(';')[0].trim().toLowerCase();
+  if (own && own !== 'application/octet-stream') return own === 'image/jpg' ? 'image/jpeg' : own;
+  return MIME_BY_EXT[(file.name || '').split('.').pop()?.toLowerCase() || ''] || 'application/octet-stream';
 }
 
 function safeFilename(name: string): string {
@@ -233,8 +235,8 @@ export function uploadMaxBytes(secure: boolean): number {
  * upload's complete step (resumableUpload.ts, which puts the assembled temp file in req.files) both
  * end here, so storage, progress and failure handling are one code path.
  */
-/** Express works out the address behind the proxy; only our own hand-made requests (extracting, link uploads) have none and name it themselves. */
-const callerIp = (req: Request): string => String(req.ip ?? req.headers['x-forwarded-for'] ?? '').slice(0, 64);
+/** Express resolves the caller, and internal uploads set ip directly. */
+const callerIp = (req: Request): string => String(req.ip ?? '').slice(0, 64);
 
 /** A new note's title and text for My Drops and its search. Without them the note is saved all the same, and read later (queueNoteTexts). */
 async function keepNoteText(slug: string, userId: string, name: string, source: string | Buffer) {
@@ -379,7 +381,7 @@ export async function handleUpload(req: Request, res: Response) {
         storage_mode,
         tg_upload_status: 'pending',
         temp_file_path: tempPath,
-        bg_upload_id: uploadId,
+        bg_upload_id: uploadId, push_worker: WORKER_ID,
         download_count: 0,
         channel_id: effectiveChannelId,
         tg_filename: uniqueName,
@@ -519,7 +521,7 @@ export async function handleUpload(req: Request, res: Response) {
       tg_filename: uniqueName,
       ...(viaMtproto && { part_transport: 'mtproto' }),
       temp_file_path: tempPath,
-      bg_upload_id: uploadId,
+      bg_upload_id: uploadId, push_worker: WORKER_ID,
       download_count: 0,
       ...(expiry_at && { expiry_at }),
     });
@@ -669,7 +671,7 @@ export const refusedToPage = (page: (req: Request) => string) => (req: Request, 
   };
   next();
 };
-export const downloadLimiter = rateLimit({
+export const downloadLimiter = rateLimit('routes.downloadLimiter', {
   windowMs: 60 * 1000,
   max: LOCAL_DEV ? 5_000 : 20,
   // req.ip honours 'trust proxy' (Caddy); the raw X-Forwarded-For header can be set by anyone.
@@ -678,7 +680,7 @@ export const downloadLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many download requests for this file. Try again in a minute.' },
   // Video players send many Range requests while buffering and seeking: they are one opening (openings.ts).
-  skip: (req) => isInternalRead(req) || (typeof req.headers.range === 'string' && isReading(req, openingKey(req))),
+  skip: async (req) => isInternalRead(req) || (typeof req.headers.range === 'string' && await isReading(req, openingKey(req))),
 });
 
 router.get('/download/:slug', refusedToPage((req) => `/file/${encodeURIComponent(req.params.slug)}`), downloadLimiter, async (req: Request, res: Response) => {
@@ -696,9 +698,8 @@ router.get('/download/:slug', refusedToPage((req) => `/file/${encodeURIComponent
     const role = await roleFor(file, auth);
     if (!role) return denyAccess(res, auth, req.params.slug);
     if (!isInternalRead(req)) {
-      const going = goOn(req, res, openingKey(req), file.size);
-      if (!going) begin(req, res, openingKey(req), file.size);
-      if (isDownload(req, going)) await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
+      const opening = await recordOpening(req, res, openingKey(req), file.size);
+      if (opening?.download) await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
     }
     await streamDrop(req, res, file, role, auth);
   } catch (err: any) {
@@ -755,10 +756,8 @@ async function sendDrop(req: Request, res: Response, file: any, role: Role, auth
     if (cachePreview(req, res, file)) return;
 
     const safeName = safeFilename(file.name);
-    // In-app previews are shown inline, so phones that open the URL view it instead of saving it.
-    const { type: mimetype, inline: showable } = serveType(file);
-    const inline = showable && (mimetype === 'application/pdf' || req.query.preview === '1');
-    protectBytes(res, mimetype);
+    const mimetype = serveType(file);
+    const inline = req.query.preview === '1';
     const tgStatus = (file as any).tg_upload_status ?? 'done';
 
     // ── Temp-file fallback: serve from ephemeral disk while bg upload is in-flight ──
@@ -767,38 +766,37 @@ async function sendDrop(req: Request, res: Response, file: any, role: Role, auth
       const tempPath = (file as any).temp_file_path as string | undefined;
       if (tempPath) {
         try {
-          const stat = await fs.stat(tempPath);
-          const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, stat.size);
-          const stream = fsSync.createReadStream(tempPath, range ? { start: range.start, end: range.end } : undefined);
-          await new Promise<void>((resolve, reject) => {
-            let opened = false;
-            stream.once('open', () => {
-              opened = true;
-              resolve();
-            });
-            stream.once('error', (err) => {
-              if (!opened) {
-                reject(err);
-              }
-            });
-          });
+          // Keep one handle open from validation through streaming, even if the worker moves the file.
+          const source = await fs.open(tempPath, 'r');
+          try {
+            const { size } = await source.stat();
+            const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, size);
+            let prefix: Buffer | undefined;
+            if (inline && !range?.start) {
+              const buf = Buffer.alloc(PREFIX_BYTES);
+              const { bytesRead } = await source.read(buf, 0, buf.length, 0);
+              prefix = buf.subarray(0, bytesRead);
+            }
+            fileHeaders(res, { mimetype, inline, filename: safeName, fileSize: size }, prefix);
+            res.setHeader('Accept-Ranges', 'bytes');
+            if (range) {
+              res.status(206);
+              res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${size}`);
+              res.setHeader('Content-Length', String(range.end - range.start + 1));
+            } else {
+              res.setHeader('Content-Length', String(size));
+            }
 
-          res.setHeader('Content-Type', mimetype);
-          res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${safeName}"`);
-          res.setHeader('Accept-Ranges', 'bytes');
-          if (range) {
-            res.status(206);
-            res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${stat.size}`);
-            res.setHeader('Content-Length', String(range.end - range.start + 1));
-          } else {
-            res.setHeader('Content-Length', String(stat.size));
+            // Not stream.pipe(res): that leaves the file open when the viewer leaves early, and a deleted
+            // file that is still open keeps its disk space until the process ends.
+            const stream = source.createReadStream(range || { start: 0 }); // auto-closes source
+            pipeline(stream, res, (err) => {
+              if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('[download-tempfile] stream error:', err);
+            });
+          } catch (err) {
+            await source.close();
+            throw err;
           }
-
-          // Not stream.pipe(res): that leaves the file open when the viewer leaves early, and a deleted
-          // file that is still open keeps its disk space until the process ends.
-          pipeline(stream, res, (err) => {
-            if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('[download-tempfile] stream error:', err);
-          });
           return;
         } catch (err: any) {
           // temp file not accessible or stream failed to open — fall through to Telegram
@@ -911,7 +909,7 @@ router.post('/flag', async (req, res) => {
     const auth = extractAuth(req);
     if (!auth) return res.status(401).json({ error: 'Authentication required' });
     const { file_id, slug, reason } = req.body;
-    if (!reason || (!file_id && !slug)) {
+    if (typeof reason !== 'string' || !reason || [file_id, slug].some((v) => v != null && typeof v !== 'string') || (!file_id && !slug)) {
       return res.status(400).json({ error: 'Missing file_id/slug or reason.' });
     }
     let fid = file_id;
@@ -1116,7 +1114,7 @@ router.get('/note-content/:slug', readWhole, async (req, res) => {
     if (req.headers['if-none-match'] === `"${slug}-${file.note_rev ?? 0}"` && cacheOrAsk(req, res, file)) return;
     const buffer = await readDrop(file, role, auth);
     res.set('Content-Type', 'text/plain; charset=utf-8');
-    protectBytes(res, 'text/plain');
+    protectBytes(res);
     cacheOrAsk(req, res, file);
     res.send(buffer.toString('utf-8'));
   } catch (err) {
@@ -1159,16 +1157,17 @@ router.get('/zip-list/:slug', readWhole, async (req, res) => {
 router.get('/thumb/:slug', mydropsLimiter, async (req, res) => {
   try {
     const row = await UserFile.findOne({ slug: req.params.slug }, { thumbnail: 1, user_id: 1, storage_mode: 1 }).lean();
-    const m = row?.thumbnail && /^data:(image\/(?:jpeg|png|webp));base64,(.*)$/s.exec(row.thumbnail);
-    if (!row || !m) return res.status(404).end();
+    if (!row?.thumbnail) return res.status(404).end();
     const file = await File.findOne({ slug: req.params.slug }, { slug: 1, access: 1, storage_mode: 1, shared_with: 1, shared_until: 1 }).lean();
     const isPublic = !!file && effectiveAccess(file as any) === 'link';
     if (!file || !await roleFor(file as any, extractAuth(req))) return res.status(404).end();
-    res.setHeader('Content-Type', m[1]);
+    const image = thumbnailBytes(row.thumbnail);
+    if (!image) return res.status(404).end();
+    res.setHeader('Content-Type', image.type);
     // A slug's thumbnail never changes; who may see it can, so only public drops are cached publicly.
     res.setHeader('Cache-Control', `${isPublic ? 'public' : 'private'}, max-age=${isPublic ? 604800 : 300}`);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.end(Buffer.from(m[2], 'base64'));
+    protectBytes(res);
+    res.end(image.bytes);
   } catch {
     res.status(500).end();
   }
@@ -1362,10 +1361,15 @@ router.get('/mydrops/:slug/share', async (req, res) => {
 });
 
 /** Invite emails: a few per owner and per address each day. Sharing must not become a way to send mail to anyone. */
-const invitesFrom = new Budget(INVITES.perOwner, 86_400_000), invitesTo = new Budget(INVITES.perRecipient, 86_400_000);
+const invitesFrom = new Budget('invite-owner', INVITES.perOwner, 86_400_000), invitesTo = new Budget('invite-recipient', INVITES.perRecipient, 86_400_000);
 /** The addresses this owner may still mail now (and counts them). */
-const takeInvites = (owner: string, emails: string[]) =>
-  emails.filter((to) => !invitesTo.wait(to) && !invitesFrom.wait(owner) && (invitesTo.take(to), invitesFrom.take(owner), true));
+async function takeInvites(owner: string, emails: string[]) {
+  const allowed: string[] = [];
+  for (const to of emails) {
+    if (!await takeBudgets([[invitesFrom, owner], [invitesTo, to]])) allowed.push(to);
+  }
+  return allowed;
+}
 async function mailInvites(userId: string, file: any, emails: string[], message: string, until: Date | null) {
   try {
     const [members, owner] = await Promise.all([
@@ -1432,7 +1436,7 @@ router.patch('/mydrops/:slug/share', async (req, res) => {
     const file = { ...before, ...set } as any;
     // Older app versions add people without `invite`: those without an account still get the email.
     const added = invited.length ? invited : people.filter((email) => !now.includes(email));
-    const allowed = takeInvites(String(auth.id), added);
+    const allowed = await takeInvites(String(auth.id), added);
     res.json({ ...await sharePayload(file), ...(invited.length && { emailed: allowed.length }) });
     if (allowed.length) void mailInvites(auth.id, file, allowed, message, until);
   } catch (err) {

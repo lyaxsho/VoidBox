@@ -10,7 +10,7 @@ import { Router, type Request, type Response } from 'express';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs/promises';
-import rateLimit from 'express-rate-limit';
+import rateLimit from './rateStore.js';
 import { callerKey, extractAuth, sameLogin, signToken, type JwtPayload } from './jwtAuth.js';
 import { stillAllowed } from './apiTokens.js';
 import { fetchRemote, parseRemoteUrl, RemoteFetchError } from './remoteFetch.js';
@@ -65,7 +65,7 @@ async function run(j: Job): Promise<void> {
     await ended();
     // A fresh token: the file may take longer than the caller's token lives. It ends with the same login.
     const { iat: _iat, exp: _exp, ...payload } = j.auth;
-    const req: any = { headers: { authorization: `Bearer ${signToken({ ...payload, ...sameLogin(j.auth) })}`, 'x-forwarded-for': j.ip }, query: {}, body: { ...j.fields, upload_id: j.uploadId }, socket: {} };
+    const req: any = { headers: { authorization: `Bearer ${signToken({ ...payload, ...sameLogin(j.auth) })}` }, ip: j.ip, query: {}, body: { ...j.fields, upload_id: j.uploadId }, socket: {} };
     const who = await resolveSecureMode(req);
     if (!who) throw new RemoteFetchError('account', 'Sign in again to upload.');
     mode = who.secure ? 'secure' : 'standard';
@@ -138,7 +138,7 @@ function tidy(now = Date.now()): void {
 }
 setInterval(() => tidy(), 10 * 60_000).unref();
 
-const limiter = rateLimit({ windowMs: 60_000, max: LOCAL_DEV ? 5000 : 20, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many links at once. Wait a minute and try again.', code: 'slow_down' } });
+const limiter = rateLimit('remoteUpload.limiter', { windowMs: 60_000, max: LOCAL_DEV ? 5000 : 20, keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many links at once. Wait a minute and try again.', code: 'slow_down' } });
 const router = Router();
 
 router.post('/upload/url', limiter, async (req: Request, res: Response) => {

@@ -58,6 +58,6 @@ test('what waits on the disk still counts after a restart', async () => {
   const { releaseSpace } = await import('../dist/diskSpace.js');
   releaseSpace(path.join(process.env.UPLOAD_TEMP_DIR, 'resumable', `${id}.part`)); // a new process knows nothing
   assert.equal(spaceUsed(me.id).bytes, 0);
-  await recoverInterruptedUploads();
+  await recoverInterruptedUploads(true);
   assert.equal(spaceUsed(me.id).bytes, 1000 * K);
 });

@@ -32,6 +32,51 @@ test('plain strings: bot URLs, file URLs, encoded colon, bare token, query token
   assert.match(redact(lines[0]), /bot<redacted>\/getFile/);
 });
 
+const LINK = 'abcdef010203040506070809abcdef01';
+const GRANT = 'expires.synthetic-link-grant';
+const COOKIE = `vb_sl_${LINK.slice(0, 12)}=${GRANT}`;
+
+test('share URLs keep their action and safe query parameters without the link or grant', () => {
+  for (const path of ['/s/', '/api/s/', 'https://app.test/API/S/']) {
+    assert.equal(redact(`${path}${LINK}/download?grant=${GRANT}&preview=1`),
+      `${path}<redacted>/download?grant=<redacted>&preview=1`);
+    assert.equal(redact(`${path}${LINK}`), `${path}<redacted>`);
+  }
+  assert.doesNotMatch(redact(encodeURIComponent(`/api/s/${LINK}/zip?grant=${GRANT}`)), /abcdef010203|synthetic/);
+  const error = { isAxiosError: true, message: 'failed', config: { url: `/api/s/${LINK}/unlock`, method: 'post' }, response: { status: 403 } };
+  assert.equal(formatSafe([error]), 'AxiosError: failed status 403 POST /api/s/<redacted>/unlock');
+});
+
+test('grant and internal headers, cookie lists and individual share and reading cookies are private', () => {
+  const headers = {
+    'X-Link-Grant': GRANT, 'x-admin-secret': 'synthetic admin secret', 'X-VB-Internal': 'synthetic-internal',
+    Cookie: `other=synthetic-other; ${COOKIE}`,
+    'set-cookie': [`${COOKIE}; Path=/api/s/${LINK}; HttpOnly`, 'vb_r_0123456789ab=synthetic-reading; Secure'],
+  };
+  for (const line of [
+    formatSafe([{ headers, status: 403 }]), JSON.stringify({ headers, status: 403 }),
+    formatSafe([Object.entries(headers).flat(), 'status: 403']),
+    Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join('') + 'status: 403',
+    `${COOKIE}; vb_r_0123456789ab=synthetic-reading; status: 403`,
+  ]) {
+    const result = redact(line);
+    assert.doesNotMatch(result, /synthetic|abcdef010203/);
+    assert.match(result, /403/);
+  }
+});
+
+test('inspected and serialized credentials are removed without losing error fields', () => {
+  const fields = {
+    token: LINK, grant: GRANT, password: 'synthetic "quoted" value', passphrase: "synthetic's value",
+    telegram_session: 'synthetic-session', phoneCodeHash: 'synthetic-hash', code: 'confirm_needed',
+  };
+  for (const result of [formatSafe([fields]), formatSafe(['%j', fields])]) {
+    assert.doesNotMatch(result, /synthetic|abcdef010203|quoted|value/);
+    assert.match(result, /confirm_needed/);
+  }
+  assert.doesNotMatch(redact('issued vbp_syntheticPersonalAccessToken01234'), /synthetic/);
+});
+
 test('a real axios error, logged directly, nested and as a cause', async () => {
   const server = http.createServer((_req, res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{"ok":false,"description":"Internal"}'); });
   await new Promise((r) => server.listen(0, r));

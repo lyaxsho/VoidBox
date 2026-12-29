@@ -52,10 +52,13 @@ test('a viewer with every place taken waits, and gets one as soon as a file is t
   for (const r of stuck) r.destroy();
 });
 test('a viewer who leaves early does not keep the temp file open (a deleted open file still fills the disk)', async (t) => {
-  const { default: fs } = await import('node:fs');
-  const opened = [], real = fs.createReadStream;
-  t.after(() => { fs.createReadStream = real; });
-  fs.createReadStream = (...a) => { const s = real(...a); opened.push(s); return s; };
+  const { default: fs } = await import('node:fs/promises');
+  const opened = [], real = fs.open;
+  t.mock.method(fs, 'open', async (...args) => {
+    const handle = await real(...args);
+    opened.push(handle);
+    return handle;
+  });
   const me = await account();
   const slug = await drop(me, { name: 'a.mp4', mimetype: 'video/mp4', bytes: Buffer.alloc(30 * 1024 ** 2, 7) });
   for (const range of [undefined, 'bytes=0-', 'bytes=1000-']) {
@@ -63,7 +66,7 @@ test('a viewer who leaves early does not keep the temp file open (a deleted open
     assert.equal(r.statusCode, range ? 206 : 200);
     r.destroy();
   }
-  for (let i = 0; i < 100 && opened.some((s) => !s.closed); i++) await new Promise((r) => setTimeout(r, 20));
+  for (let i = 0; i < 100 && opened.some((s) => s.fd !== -1); i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal(opened.length, 3);
-  assert.equal(opened.filter((s) => !s.closed).length, 0, 'still open');
+  assert.equal(opened.filter((s) => s.fd !== -1).length, 0, 'still open');
 });

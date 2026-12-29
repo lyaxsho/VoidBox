@@ -180,7 +180,7 @@ All commands are in the [CLI guide](cli/README.md).
 
 ## Run your own
 
-You need Node 20+, a MongoDB database, a Telegram bot with a channel, and an `api_id` and `api_hash` from [my.telegram.org](https://my.telegram.org).
+Use Node 24 LTS for the backend. You also need a MongoDB database, a Telegram bot with a channel, and an `api_id` and `api_hash` from [my.telegram.org](https://my.telegram.org).
 
 ```sh
 git clone https://github.com/lyaxsho/VoidBox.git

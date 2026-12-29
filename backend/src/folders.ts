@@ -11,7 +11,7 @@ import crypto from 'crypto';
 import http from 'http';
 import { Router, type Request, type Response } from 'express';
 import mongoose, { Schema } from 'mongoose';
-import { createRequire } from 'module';
+import { ZipArchive } from 'archiver';
 import jwt from 'jsonwebtoken';
 import { File, User, UserFile, liveDropStages } from './models.js';
 import { extractAuth, buildJwtPayload, JWT_SECRET } from './jwtAuth.js';
@@ -23,8 +23,6 @@ import { FOLDERS } from './limits.js';
 import { ShareLink, linkState, type IShareLink } from './shareLinkModel.js';
 import { Slots } from './fairQueue.js';
 
-// archiver 7 is CommonJS; its typings don't line up with an ESM default import.
-const archiver = createRequire(import.meta.url)('archiver') as (format: 'zip', opts?: Record<string, unknown>) => any;
 
 export const MAX_FOLDER_NAME = 120;
 export const MAX_TREE_ITEMS = FOLDERS.treeItems;
@@ -461,7 +459,7 @@ export async function streamZip(req: Request, res: Response, userId: string, zip
   res.setHeader('Content-Disposition', `attachment; filename="${zipName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, "'")}"; filename*=UTF-8''${encodeURIComponent(zipName)}`);
   res.setHeader('X-Zip-Files', String(entries.length));
   // Stored, not compressed: media doesn't shrink and the VM's CPU stays free. ZIP64 past 4 GB.
-  const zip = archiver('zip', { store: true, forceZip64: entries.reduce((n, e) => n + e.size, 0) > 3.5 * 1024 ** 3 });
+  const zip = new ZipArchive({ store: true, forceZip64: entries.reduce((n, e) => n + e.size, 0) > 3.5 * 1024 ** 3 });
   let aborted = false;
   let current: http.IncomingMessage | null = null;
   res.on('close', () => {

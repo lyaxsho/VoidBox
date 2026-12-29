@@ -27,6 +27,8 @@ export interface IFile extends Document {
     temp_file_path?: string;
     /** uploadId used to track progress in uploadProgressStore */
     bg_upload_id?: string;
+    /** The API process that sends it to Telegram (workers.ts). */
+    push_worker?: string;
     channel_id?: number;
     /** Who can open it: 'restricted' = owner + shared_with, 'links' = also share links, 'link' = anyone with the address.
      *  Unset on drops made before sharing existed: see effectiveAccess() in sharing.ts. */
@@ -79,6 +81,7 @@ const fileSchema = new Schema<IFile>({
     tg_upload_status: { type: String, enum: ['pending', 'uploading', 'done', 'failed'], default: 'done' },
     temp_file_path: { type: String },
     bg_upload_id: { type: String },
+    push_worker: { type: String },
     channel_id: { type: Number },
     access: { type: String, enum: ['restricted', 'links', 'link'] },
     shared_with: { type: [String], default: undefined, index: true },
