@@ -14,7 +14,7 @@ const OWN: [method: RegExp, path: RegExp][] = [
   [/^GET$/, /^\/upload\/url$/], // the transfer center asks every few seconds
   [/^GET$/, /^\/download-progress$/],
   [/^GET$/, /^\/upload-progress\/[^/]+$/],
-  [/^PUT$/, /^\/upload\/resumable\/[^/]+$/], // one file is many chunks; starting and finishing one still count here
+  [/^PUT$/, /^\/upload\/resumable\/[^/]+$/], // one file is many chunks
   [/^GET$/, /^\/s\/[0-9a-f]{32}\/download$/],
   [/./, /^\/mydrops(\/|$)/], // libraryLimiter
   [/^GET$/, /^\/notifications\/(active|stream)$/], // announcementLimiter: every page asks, without saying who it is
@@ -25,12 +25,15 @@ export function hasOwnLimit(req: Request): boolean {
   return OWN.some(([method, p]) => method.test(req.method) && p.test(path)) || isMediaRead(req.method, path) || isInternalRead(req);
 }
 
+/** Starting and finishing an upload, by an account: limited in resumableUpload.ts, or a large folder would use up everything else. Without an account they count here. */
+const isUploadStep = (req: Request) => /^\/api\/upload\/resumable(\/[^/]+(\/complete)?)?$/.test((req.originalUrl || '').split('?')[0]) && !!extractAuth(req);
+
 /** The upload page waits by itself when it reads this code (resumableUpload.ts of the website). */
 export const SLOW_DOWN = { error: 'Too many requests. Wait a few minutes and try again.', code: 'slow_down' };
 /** Everything without a limit of its own. Runs after the login was checked, so that an ended one counts as signed out. */
 export const generalLimiter = rateLimit('rateRules.generalLimiter', {
   windowMs: REQUESTS.windowMs, max: (req) => (LOCAL_DEV ? 10_000 : extractAuth(req) ? REQUESTS.perAccount : REQUESTS.perAddress),
-  keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false, skip: hasOwnLimit,
+  keyGenerator: callerKey, standardHeaders: true, legacyHeaders: false, skip: (req) => hasOwnLimit(req) || isUploadStep(req),
   message: SLOW_DOWN,
 });
 /** Runs before access tokens are looked up. Only wrong ones count, so nobody can try them without end. */

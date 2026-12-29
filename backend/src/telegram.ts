@@ -6,6 +6,7 @@ import type { Response } from 'express';
 import { TelegramFileInfo } from './types.js';
 import bigInt from 'big-integer';
 import { setUploadProgressBytes } from './uploadProgressStore.js';
+import { BLOCK, forgetMessages, keepBlock, readBlock, storedKey } from './blockCache.js';
 
 
 const TG_API_ID = parseInt(process.env.TG_API_ID || '0', 10);
@@ -26,6 +27,8 @@ export interface StreamFileOptions {
   range?: ByteRange | null;
   /** Write only the bytes (no headers, no end): used to stream one part of a multi-part file. */
   partial?: boolean;
+  /** Read from this server's own copy where it has one, and keep what comes from Telegram (blockCache.ts). */
+  cache?: boolean;
 }
 
 // Create a GramJS client from a session string
@@ -449,7 +452,7 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 /** Opens only as many connections as asked for (one after another), so a small file waits for one. */
-async function borrowSenders(client: TelegramClient, dcId: number, count: number) {
+function borrowSenders(client: TelegramClient, dcId: number, count: number) {
   let byDc = senderPools.get(client);
   if (!byDc) { byDc = new Map(); senderPools.set(client, byDc); }
   const p: SenderPool = byDc.get(dcId) ?? { opened: [], users: 0 };
@@ -475,9 +478,14 @@ async function borrowSenders(client: TelegramClient, dcId: number, count: number
     if (p.users > 0) return;
     if (p.dropped) close(); else p.timer = setTimeout(close, POOL_IDLE_MS);
   };
-  try { return { senders: await withTimeout(Promise.all(p.opened.slice(0, count)), GETFILE_TIMEOUT_MS), release, drop }; }
-  catch (err) { release(true); throw err; }
+  // Each one can be used as soon as it is open: the first bytes don't wait for the last connection.
+  const senders = p.opened.slice(0, count).map((o) => withTimeout(o, GETFILE_TIMEOUT_MS));
+  senders.forEach((s) => s.catch(() => {})); // whoever uses it hears of it
+  return { senders, release, drop };
 }
+
+/** Blocks on their way from Telegram, for everybody who wants the same ones at the same moment. */
+const coming = new Map<string, Promise<Buffer | null>>();
 
 /** The lookup is tiny. No answer means the main connection died quietly (GramJS needs up to ~40 s to
  *  notice): reconnect it, which also re-sends whatever was waiting on it, and ask once more. */
@@ -515,10 +523,22 @@ export async function streamFileToResponse(
   res: Response,
   options: StreamFileOptions
 ): Promise<void> {
-  const message = await cachedChannelMessage(client, channelId, messageId);
   const { fileSize, mimetype, filename, inline, range } = options;
 
   const start = range?.start ?? 0;
+  const stored = storedKey(channelId, messageId);
+  // Where the bytes are in Telegram: asked first (a missing message must fail before anything is said to the
+  // reader), and only when needed at all if the first block is already here.
+  type Info = ReturnType<typeof utils.getFileInfo>;
+  let info: Promise<Info> | undefined;
+  const lookUp = (fresh = false) => info = cachedChannelMessage(client, channelId, messageId, fresh).then((m) => utils.getFileInfo(m.media! as any));
+  /** This server's own copy of a block, when it has one. */
+  const own = async (block: number) => {
+    const b = options.cache ? await readBlock(stored, block) : null;
+    return b?.length === Math.min(BLOCK, fileSize - block * BLOCK) ? b : null;
+  };
+  const kept = await own(Math.floor(start / BLOCK));
+  if (!kept) await lookUp();
   const end = range?.end ?? fileSize - 1;
   const contentLength = end - start + 1;
 
@@ -551,20 +571,15 @@ export async function streamFileToResponse(
   // 1 MB per request (Telegram's max for upload.getFile; offsets stay 1 MB aligned) halves the
   // round trips of the old 512 KB blocks.
   // SECURE_DOWNLOAD_CHUNK_KB may lower it (must divide 1024: 512, 256, ...), e.g. to compare.
-  const chunkKb = parseInt(process.env.SECURE_DOWNLOAD_CHUNK_KB || '1024', 10);
-  const CHUNK_SIZE = (chunkKb >= 4 && 1024 % chunkKb === 0 && chunkKb % 4 === 0 ? chunkKb : 1024) * 1024;
+  const CHUNK_SIZE = BLOCK;
   const firstBlock = Math.floor(start / CHUNK_SIZE);
   const lastBlock = Math.floor(end / CHUNK_SIZE);
-
-  let info = utils.getFileInfo(message.media! as any);
-  const targetDcId = info.dcId ?? client.session.dcId;
 
   const LARGE_FILE_THRESHOLD = 500 * 1024 * 1024;
   // Off by default (WASM AES-IGE is cheap); set SECURE_DOWNLOAD_RATE_MBPS > 0 to cap large downloads.
   const targetMBps = parseFloat(process.env.SECURE_DOWNLOAD_RATE_MBPS || '0');
   const rateLimiter = targetMBps > 0 && fileSize > LARGE_FILE_THRESHOLD ? new RateLimiter(targetMBps) : null;
 
-  let senders: any[] = [];
   let releaseSenders: (broken?: boolean) => void = () => {};
   let dropSenders = () => {};
   const completedChunks = new Map<number, Buffer>();
@@ -646,16 +661,25 @@ export async function streamFileToResponse(
   const wakeWindow = () => { const w = windowWaiters; windowWaiters = []; w.forEach((fn) => fn()); };
 
   // One silent connection must not fail the download: its requests go on over fresh ones, once.
-  let renewed: Promise<any[]> | null = null;
+  let renewed: Promise<Promise<any>[]> | null = null;
   const renew = () => renewed ??= (async () => {
     dropSenders();
-    const again = await borrowSenders(client, targetDcId, concurrency), old = releaseSenders;
+    const again = borrowSenders(client, await targetDc(), concurrency), old = releaseSenders;
     releaseSenders = (broken) => { old(true); again.release(broken); };
     return again.senders;
   })();
+  const targetDc = async () => (await (info ?? lookUp())).dcId ?? client.session.dcId;
+  /** Pooled connections to Telegram, opened once per client and data centre. Only borrowed for bytes that aren't here. */
+  let borrowed: Promise<Promise<any>[]> | null = null;
+  const borrow = () => borrowed ??= targetDc().then((dc) => {
+    const got = borrowSenders(client, dc, concurrency);
+    releaseSenders = got.release;
+    dropSenders = got.drop;
+    return got.senders;
+  });
 
-  async function worker(sender: any, n: number) {
-    let fresh = false;
+  async function worker(n: number) {
+    let sender: any, fresh = false;
     while (nextIndexToDownload < blockIndices.length && !aborted) {
       const blockIdx = blockIndices[nextIndexToDownload++];
       const offset = blockIdx * CHUNK_SIZE;
@@ -667,15 +691,17 @@ export async function streamFileToResponse(
 
       if (aborted) break;
 
-      try {
+      const fromTelegram = async (): Promise<Buffer | null> => {
         let retries = 5;
         let chunkBytes: Buffer | null = null;
         const small = fileSize <= SMALL_ANSWER;
+        sender ??= await (await borrow())[n];
         while (retries > 0 && !aborted) {
           try {
+            const { location } = await (info ?? lookUp());
             const resObj = await withTimeout(client.invokeWithSender(
               new Api.upload.GetFile({
-                location: info.location,
+                location,
                 offset: bigInt(offset),
                 limit: CHUNK_SIZE,
               }),
@@ -688,19 +714,37 @@ export async function streamFileToResponse(
             // A silent dead connection (idle TCP dropped by the network) never answers: leave it, and
             // give up only when a fresh one doesn't answer either.
             if (err?.message === GETFILE_TIMEOUT && !fresh && !aborted) {
-              sender = (await renew())[n];
+              sender = await (await renew())[n];
               fresh = true;
               continue;
             }
             if (retries === 0 || err?.message === GETFILE_TIMEOUT) throw err;
             if (/FILE_REFERENCE/.test(err?.message || '')) {
               // Cached message is stale: fetch a fresh file reference.
-              const fresh = await cachedChannelMessage(client, channelId, messageId, true);
-              info = utils.getFileInfo(fresh.media! as any);
+              await lookUp(true);
               continue;
             }
             await new Promise((r) => setTimeout(r, floodWaitMs(err) ?? 1000));
           }
+        }
+        return chunkBytes;
+      };
+
+      try {
+        const id = `${stored}:${blockIdx}`;
+        let chunkBytes = blockIdx === firstBlock && kept ? kept : await own(blockIdx);
+        // Two readers of one file share what is on its way. If the one who asked left or failed, this one asks too.
+        const shared = !chunkBytes ? coming.get(id) : undefined;
+        if (shared) chunkBytes = await shared.catch(() => null);
+        if (!chunkBytes && !aborted) {
+          const asked = fromTelegram();
+          if (!coming.has(id)) {
+            coming.set(id, asked);
+            // Shared until it is on the disk, so nobody asks for it again in between.
+            asked.then((b) => (options.cache && b?.length === Math.min(CHUNK_SIZE, fileSize - offset) ? keepBlock(stored, blockIdx, b) : undefined))
+              .catch(() => {}).finally(() => coming.delete(id));
+          }
+          chunkBytes = await asked;
         }
 
         if (chunkBytes && !aborted) {
@@ -720,20 +764,8 @@ export async function streamFileToResponse(
   }
 
   try {
-    // 1. Borrow pooled senders (TCP connections), opened once per client + DC
-    const borrowed = await borrowSenders(client, targetDcId, concurrency);
-    senders = borrowed.senders;
-    releaseSenders = borrowed.release;
-    dropSenders = borrowed.drop;
-
-    if (aborted) {
-      throw new Error('Download aborted by client');
-    }
-
-    // 2. Start workers: inflightPerSender per connection
-    const workerPromises = senders.flatMap((sender, n) =>
-      Array.from({ length: inflightPerSender }, () => worker(sender, n)));
-    await Promise.all(workerPromises);
+    // inflightPerSender workers per connection
+    await Promise.all(Array.from({ length: concurrency * inflightPerSender }, (_, i) => worker(i % concurrency)));
 
     if (downloadError) {
       throw downloadError;
@@ -766,7 +798,7 @@ export async function streamPartsToResponse(
   res: Response,
   options: Omit<StreamFileOptions, 'partial'>
 ): Promise<void> {
-  const { fileSize, mimetype, filename, inline, range } = options;
+  const { fileSize, mimetype, filename, inline, range, cache } = options;
   const start = range?.start ?? 0;
   const end = range?.end ?? fileSize - 1;
   const safeName = filename.replace(/[^\x20-\x7E]/g, '_');
@@ -783,7 +815,7 @@ export async function streamPartsToResponse(
       const partEnd = partStart + part.size - 1;
       if (partEnd >= start && partStart <= end && !res.destroyed) {
         await streamFileToResponse(client, channelId, part.messageId, res, {
-          fileSize: part.size, mimetype, filename, inline: inline && partStart === 0, partial: true,
+          fileSize: part.size, mimetype, filename, inline: inline && partStart === 0, cache, partial: true,
           range: { start: Math.max(start, partStart) - partStart, end: Math.min(end, partEnd) - partStart },
         });
       }
@@ -825,6 +857,7 @@ export async function deleteMessage(
   channelId: number,
   messageId: number,
 ): Promise<boolean> {
+  forgetMessages(channelId, [messageId]);
   const peer = new Api.PeerChannel({ channelId: bigInt(channelId) });
   const inputPeer = await client.getInputEntity(peer);
 

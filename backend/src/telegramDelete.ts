@@ -7,6 +7,7 @@
 import type { TelegramClient } from 'telegram';
 import { Api } from 'telegram';
 import { FileChunk } from './models.js';
+import { forgetMessages } from './blockCache.js';
 import { inputChannelPeer } from './telegram.js';
 import { parseCaption } from './uploadIntegrity.js';
 
@@ -50,6 +51,7 @@ export async function deleteStored(client: TelegramClient, channels: number[], d
         const found = new Map<number, any>((got?.messages ?? []).map((m: any) => [Number(m.id), m]));
         const mine = page.filter((m) => holds(found.get(m.id), drop, m));
         for (const m of page) if (found.get(m.id)?.media && !mine.includes(m)) strangers.add(m.index);
+        forgetMessages(channelId, mine.map((m) => m.id));
         if (mine.length) await client.invoke(new Api.channels.DeleteMessages({ channel, id: mine.map((m) => m.id) }));
         for (const m of mine) { waiting.delete(m.index); strangers.delete(m.index); }
       }

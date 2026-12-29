@@ -15,7 +15,7 @@ import { acquireClient, releaseClient, invalidateClient, TELEGRAM_FILE_MAX } fro
 import { shownName, shownText } from './shownText.js';
 import { deleteStored } from './telegramDelete.js';
 import { ShareLink } from './shareLinkModel.js';
-import { INVITES, MAX_UPLOAD_BYTES, NOTES, STREAMS } from './limits.js';
+import { CACHE, INVITES, MAX_UPLOAD_BYTES, NOTES, STREAMS } from './limits.js';
 import { isBotMtprotoConfigured, botChannelId, getBotClient } from './botMtproto.js';
 import { splitParts } from './secureUpload.js';
 import { forgetParkedPush, hasRoomToPark, resumeSecurePushes, securePushState, startPush } from './telegramPush.js';
@@ -42,7 +42,7 @@ import {
 import { callerKey, extractAuth, usesSecureStorage, sameLogin, signDownloadToken } from './jwtAuth.js';
 import { fileHeaders, PREFIX_BYTES, protectBytes, thumbnailBytes } from './safeServe.js';
 import { openId } from './sealedIds.js';
-import { roleFor, ownerUser, effectiveAccess, cleanEmails, type Access, type Role, inTrash, sharedPeople, accessEnds, MAX_SHARED_PEOPLE, sharedBy } from './sharing.js';
+import { roleFor, libraryRows, ownerUser, effectiveAccess, cleanEmails, type Access, type Role, inTrash, sharedPeople, accessEnds, MAX_SHARED_PEOPLE, sharedBy } from './sharing.js';
 import { previewFile, previewStatus, startPreview, dropPreview, VIDEO_PREVIEW_MAX_SOURCE } from './videoPreview.js';
 import { sendShareInvite } from './email.js';
 import { queueProbes } from './mediaLibrary.js';
@@ -246,7 +246,8 @@ async function keepNoteText(slug: string, userId: string, name: string, source: 
 }
 
 export async function handleUpload(req: Request, res: Response) {
-  const resolved = await resolveSecureMode(req);
+  const caller = extractAuth(req);
+  const [resolved, target] = await Promise.all([resolveSecureMode(req), caller ? resolveFolderTarget(String(caller.id), req.body) : { ok: false as const }]);
   if (!resolved) {
     return res.status(401).json({ error: 'Authentication required' });
   }
@@ -254,7 +255,6 @@ export async function handleUpload(req: Request, res: Response) {
   const { auth, user, effectiveSession, effectiveChannelId } = resolved;
   const isNote = req.body.is_note === 'true';
   // Who can open it (sharing.ts). New drops are private unless the uploader picks "Anyone with the link".
-  const target = await resolveFolderTarget(user._id, req.body);
   if (!target.ok) {
     return res.status(400).json({ error: 'The selected folder no longer exists.', code: 'folder_gone' });
   }
@@ -374,7 +374,7 @@ export async function handleUpload(req: Request, res: Response) {
     registerBgUpload(slug, tempPath, uploadId);
     try {
       // 1. Create DB records immediately with status='pending'
-      await File.create({ access,
+      const rows = await Promise.allSettled([File.create({ access,
         name, size, mimetype, slug, uploader_ip,
         telegram_file_id: '',
         telegram_message_id: '',
@@ -386,8 +386,7 @@ export async function handleUpload(req: Request, res: Response) {
         channel_id: effectiveChannelId,
         tg_filename: uniqueName,
         ...(expiry_at && { expiry_at }),
-      });
-      await UserFile.create({
+      }), UserFile.create({
         user_id: auth.id,
         name,
         slug,
@@ -400,11 +399,13 @@ export async function handleUpload(req: Request, res: Response) {
         ...sealed,
         thumbnail: cleanThumbnail(req.body.thumbnail),
         ...(expiry_at && { expiry_at }),
-      });
+      })]);
+      const lost = rows.find((r) => r.status === 'rejected');
+      if (lost) throw (lost as PromiseRejectedResult).reason;
     } catch (err) {
       console.error('[upload] DB create error:', err);
       failBgUpload(slug);
-      await Promise.allSettled([File.deleteOne({ slug }), fs.unlink(tempPath)]);
+      await Promise.allSettled([File.deleteOne({ slug }), UserFile.deleteOne({ slug }), fs.unlink(tempPath)]);
       return res.status(500).json({ error: 'Failed to save upload metadata.' });
     }
 
@@ -512,7 +513,7 @@ export async function handleUpload(req: Request, res: Response) {
   registerBgUpload(slug, tempPath, uploadId); // claim before any await (see the Secure path)
   try {
     // Create DB records immediately
-    await File.create({ access,
+    const rows = await Promise.allSettled([File.create({ access,
       name, size, mimetype, slug, uploader_ip,
       telegram_file_id: '',
       telegram_message_id: '',
@@ -524,8 +525,7 @@ export async function handleUpload(req: Request, res: Response) {
       bg_upload_id: uploadId, push_worker: WORKER_ID,
       download_count: 0,
       ...(expiry_at && { expiry_at }),
-    });
-    await UserFile.create({
+    }), UserFile.create({
       user_id: auth.id,
       name,
       slug,
@@ -538,11 +538,13 @@ export async function handleUpload(req: Request, res: Response) {
       ...sealed,
       thumbnail: cleanThumbnail(req.body.thumbnail),
       ...(expiry_at && { expiry_at }),
-    });
+    })]);
+    const lost = rows.find((r) => r.status === 'rejected');
+    if (lost) throw (lost as PromiseRejectedResult).reason;
   } catch (err) {
     console.error('[upload] DB create error:', err);
     failBgUpload(slug);
-    await Promise.allSettled([File.deleteOne({ slug }), fs.unlink(tempPath)]);
+    await Promise.allSettled([File.deleteOne({ slug }), UserFile.deleteOne({ slug }), fs.unlink(tempPath)]);
     return res.status(500).json({ error: 'Failed to save upload metadata.' });
   }
 
@@ -586,7 +588,7 @@ router.post('/secure-pushes/resume', async (req, res) => {
 router.get('/file/:slug', async (req, res) => {
   try {
     const { slug } = req.params;
-    const file = await File.findOne({ slug });
+    const [file, rows] = await Promise.all([File.findOne({ slug }), libraryRows(slug)]);
     if (!file) {
       return res.status(404).json({ error: 'File not found.' });
     }
@@ -594,7 +596,7 @@ router.get('/file/:slug', async (req, res) => {
       return res.status(410).json({ error: 'File expired.' });
     }
     const auth = extractAuth(req);
-    const role = await roleFor(file, auth);
+    const role = await roleFor(file, auth, rows);
     if (!role) return denyAccess(res, auth, req.params.slug);
     // What the browser needs to decrypt it, once it has the vault or the file's passphrase.
     const sealed = file.mimetype === ENC_MIME ? await UserFile.findOne({ slug }, { enc: 1, enc_slot: 1, enc_thumb: 1 }).lean() : null;
@@ -688,20 +690,21 @@ router.get('/download/:slug', refusedToPage((req) => `/file/${encodeURIComponent
   const { slug } = req.params;
 
   try {
-    const file = await File.findOne({ slug });
+    // Asked for together: the database is about 60 ms away, and a player asks again for every seek.
+    const [file, rows, parts] = await Promise.all([File.findOne({ slug }), libraryRows(slug), partsOf(slug)]);
     if (!file) {
       return res.status(404).json({ error: 'File not found.' });
     }
     if (file.expiry_at && new Date(file.expiry_at) < new Date()) {
       return res.status(410).json({ error: 'File expired.' });
     }
-    const role = await roleFor(file, auth);
+    const role = await roleFor(file, auth, rows);
     if (!role) return denyAccess(res, auth, req.params.slug);
     if (!isInternalRead(req)) {
       const opening = await recordOpening(req, res, openingKey(req), file.size);
-      if (opening?.download) await File.updateOne({ _id: file._id }, { $inc: { download_count: 1 } });
+      if (opening?.download) countDownload(slug);
     }
-    await streamDrop(req, res, file, role, auth);
+    await streamDrop(req, res, file, role, auth, parts);
   } catch (err: any) {
     console.error('Download error:', err.message);
     if (!res.headersSent) {
@@ -712,13 +715,18 @@ router.get('/download/:slug', refusedToPage((req) => `/file/${encodeURIComponent
   }
 });
 
+/** The counter only informs, so the reader doesn't wait for it. */
+export const countDownload = (slug: string) => { File.updateOne({ slug }, { $inc: { download_count: 1 } }).catch((err) => console.warn('[download] not counted:', err?.message)); };
+/** Where a drop's bytes are when Telegram holds it in several messages. */
+export const partsOf = (slug: string): Promise<any[]> => FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 }).lean();
+
 const streams = new FairQueue({ running: STREAMS.running, perUser: STREAMS.perViewer, waiting: STREAMS.waiting });
 
 /**
  * Send a drop's bytes (Range-aware) to someone already allowed to read it. Throws on failure. Each viewer
  * gets a share of the places; a page with more pictures than that waits a moment for the rest.
  */
-export async function streamDrop(req: Request, res: Response, file: any, role: Role, auth: ReturnType<typeof extractAuth>): Promise<void> {
+export async function streamDrop(req: Request, res: Response, file: any, role: Role, auth: ReturnType<typeof extractAuth>, parts?: any[]): Promise<void> {
   const leave = new AbortController();
   const late = setTimeout(() => leave.abort(), STREAMS.waitMs);
   const closed = new Promise<void>((r) => res.once('close', () => { leave.abort(); r(); }));
@@ -728,7 +736,7 @@ export async function streamDrop(req: Request, res: Response, file: any, role: R
       if (res.destroyed) return;
       const stopWatching = dropIdle(res);
       try {
-        await sendDrop(req, res, file, role, auth);
+        await sendDrop(req, res, file, role, auth, parts);
         if (!res.writableFinished) await closed; // the place is taken until the last byte is out
       } finally { stopWatching(); }
     }, leave.signal);
@@ -751,7 +759,7 @@ function dropIdle(res: Response): () => void {
   return () => clearInterval(timer);
 }
 
-async function sendDrop(req: Request, res: Response, file: any, role: Role, auth: ReturnType<typeof extractAuth>) {
+async function sendDrop(req: Request, res: Response, file: any, role: Role, auth: ReturnType<typeof extractAuth>, known?: any[]) {
     const slug: string = file.slug;
     if (cachePreview(req, res, file)) return;
 
@@ -825,11 +833,11 @@ async function sendDrop(req: Request, res: Response, file: any, role: Role, auth
         let lastErr: any = null;
         // Multi-part Secure file: stream its parts in order from the file's channel.
         if (file.is_chunked && (file as any).part_transport === 'mtproto') {
-          const parts = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
+          const parts = known ?? await partsOf(slug);
           if (parts.length !== file.total_chunks) return res.status(500).json({ error: 'File parts missing.' });
           await streamPartsToResponse(client, file.channel_id || candidateChannels[0],
             parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })), res,
-            { fileSize: file.size, mimetype, filename: safeName, inline, range });
+            { fileSize: file.size, mimetype, filename: safeName, inline, range, cache: CACHE.secure });
           return;
         }
         for (const channelId of candidateChannels) {
@@ -845,6 +853,7 @@ async function sendDrop(req: Request, res: Response, file: any, role: Role, auth
                 filename: safeName,
                 inline,
                 range,
+                cache: CACHE.secure,
               }
             );
             streamSuccess = true;
@@ -878,17 +887,17 @@ async function sendDrop(req: Request, res: Response, file: any, role: Role, auth
 
     if (file.is_chunked && (file as any).part_transport === 'mtproto') {
       // Standard file stored by the bot over MTProto (≤2000 MiB parts).
-      const parts = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
+      const parts = known ?? await partsOf(slug);
       if (parts.length !== file.total_chunks) return res.status(500).json({ error: 'File parts missing.' });
       const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, file.size);
       await streamPartsToResponse(await getBotClient(), botChannelId(),
         parts.map((p) => ({ messageId: parseInt(p.telegram_message_id, 10), size: p.size })), res,
-        { fileSize: file.size, mimetype, filename: safeName, inline, range });
+        { fileSize: file.size, mimetype, filename: safeName, inline, range, cache: true });
       return;
     }
 
     if (file.is_chunked) {
-      const chunks = await FileChunk.find({ file_slug: slug }).sort({ chunk_index: 1 });
+      const chunks = known ?? await partsOf(slug);
       if (chunks.length === 0) {
         return res.status(500).json({ error: 'File chunks not found.' });
       }

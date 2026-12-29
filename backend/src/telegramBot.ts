@@ -3,6 +3,8 @@ import axios from 'axios';
 import FormData from 'form-data';
 import type { Response } from 'express';
 import { TelegramFileInfo } from './types.js';
+import { forgetMessages } from './blockCache.js';
+import { botChannelId } from './botMtproto.js';
 
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHANNEL_ID = process.env.TELEGRAM_CHANNEL_ID;
@@ -243,6 +245,7 @@ export async function downloadBotFileBuffer(fileId: string): Promise<Buffer> {
 }
 
 export async function deleteBotMessage(messageId: string): Promise<void> {
+  forgetMessages(botChannelId(), [messageId]);
   assertBotConfigured();
   // Retry: a transient failure here would leave an orphaned message in the channel.
   for (let attempt = 1; ; attempt++) {

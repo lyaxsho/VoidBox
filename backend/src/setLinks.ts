@@ -64,7 +64,10 @@ export async function contentsOf(userId: string, specs: SetSpec[]): Promise<(Set
 /** One drop of a link, if the link opens it now: the check for every download, without reading the whole folder. */
 export async function openedBy(link: SetSpec & { user_id: string }, slug: string): Promise<any | null> {
   if (!link.folder_id && !link.slugs?.includes(slug)) return null;
-  const row = await UserFile.findOne({ slug, user_id: link.user_id, trashed_at: null }).select('slug name type folder_id enc mimetype thumbnail').lean() as any;
+  const [row, file] = await Promise.all([
+    UserFile.findOne({ slug, user_id: link.user_id, trashed_at: null }).select('slug name type folder_id enc mimetype thumbnail').lean() as any,
+    File.findOne({ slug }).lean() as any,
+  ]);
   if (!row || isSealed(row)) return null;
   if (link.folder_id) {
     const tree = await loadTree(link.user_id);
@@ -74,7 +77,6 @@ export async function openedBy(link: SetSpec & { user_id: string }, slug: string
     for (let d = 0; f && f._id !== root._id && d < 256; d++) f = f.encrypted || !f.parent_id ? undefined : tree.byId.get(f.parent_id);
     if (f?._id !== root._id) return null;
   }
-  const file = await File.findOne({ slug }).lean() as any;
   return file && !gone(file) && effectiveAccess(file) !== 'restricted' ? { file, row } : null;
 }
 

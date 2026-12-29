@@ -29,6 +29,7 @@ import { TiltCard } from './physics/TiltCard';
 import { PageType } from '../types';
 import { uploadFileWithRetry, generateThumbnail, shareOrCopy, BASE_URL, authHeader, type UploadResponse } from '../lib/api';
 import { getTransfers, openTransfers, publishUploads, setUploadActions, takeSaved, useTransferSummary, type UploadRow } from '../lib/transfers';
+import { goesAlong } from '../lib/uploadTogether';
 import { uploadResumable, ResumableUnsupported, forgetResumable, discardResumable, markReceived, unfinishedUploads, WAITING_FOR_SPACE } from '../lib/resumableUpload';
 import { EXPIRY_PRESETS, EXPIRY_WORDS, computeExpiryAt, getMinDateTimeString, type ExpiryPreset } from '../lib/expiryUtils';
 import type { User } from '../hooks/useAuth';
@@ -134,6 +135,8 @@ const UploadPage: React.FC<UploadPageProps> = ({
     uploadedBytes: number;
     /** Bytes the server already held when this attempt started (resume), so speed counts only new bytes. */
     startBytes?: number;
+    /** When this attempt began sending: several files can be on their way at once. */
+    startedAt?: number;
     /** Sent in resumable chunks: can pause, and Retry continues where it stopped. */
     resumable?: boolean;
     /** "Reconnecting" / "Waiting for connection" while chunks retry. */
@@ -207,8 +210,6 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const queueSectionRef = useRef<HTMLElement>(null);
   const [isUploading, setIsUploading] = useState(false);
   const cancelRemainingRef = useRef(false);
-  const [currentUploadId, setCurrentUploadId] = useState('');
-  const [uploadStartTime, setUploadStartTime] = useState<number | null>(null);
 
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
 
@@ -719,16 +720,16 @@ const UploadPage: React.FC<UploadPageProps> = ({
   /** Bytes sent in this attempt (a resumed upload starts above 0). */
   const sentBytes = (item: QueueItem) => Math.max(0, item.uploadedBytes - (item.startBytes ?? 0));
   const getUploadSpeedString = (item: QueueItem) => {
-    if (!uploadStartTime || item.status !== 'uploading') return '';
-    const elapsedMs = Date.now() - uploadStartTime;
+    if (!item.startedAt || item.status !== 'uploading') return '';
+    const elapsedMs = Date.now() - item.startedAt;
     if (elapsedMs < 1000) return '';
     if (sentBytes(item) <= 0) return '';
     return `${formatBytes(sentBytes(item) / (elapsedMs / 1000))}/s`;
   };
 
   const getUploadEtaString = (item: QueueItem) => {
-    if (!uploadStartTime || item.status !== 'uploading') return '';
-    const elapsedMs = Date.now() - uploadStartTime;
+    if (!item.startedAt || item.status !== 'uploading') return '';
+    const elapsedMs = Date.now() - item.startedAt;
     if (elapsedMs < 3000) return 'calculating…';
     const loaded = item.uploadedBytes;
     const total = item.totalBytes || item.file.size;
@@ -743,7 +744,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
 
   // ── ETA total minutes — used for smart warnings ────────────────────────────
   const getEtaMinutes = (item: QueueItem): number | null => {
-    const startTime = uploadStartTime;
+    const startTime = item.startedAt;
     if (!startTime || item.status !== 'uploading') return null;
     const elapsedMs = Date.now() - startTime;
     if (elapsedMs < 5000) return null;
@@ -759,13 +760,13 @@ const UploadPage: React.FC<UploadPageProps> = ({
     if (item.status !== 'uploading') return null;
     if (!item.secure) return null;
 
-    const startTime = uploadStartTime;
+    const startTime = item.startedAt;
     if (!startTime || Date.now() - startTime < 8000) return null; // wait 8s before showing any warning
 
     let speedBps = 0;
     let total = item.totalBytes || item.file.size;
-    if (item.status === 'uploading' && uploadStartTime) {
-      const elapsed = Date.now() - uploadStartTime;
+    if (item.status === 'uploading') {
+      const elapsed = Date.now() - startTime;
       speedBps = sentBytes(item) / (elapsed / 1000);
     }
 
@@ -897,9 +898,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
 
   const uploadOne = async (item: QueueItem): Promise<boolean> => {
     if (over.current) return false;
-    setCurrentUploadId(item.uploadId);
     const startMs = Date.now();
-    setUploadStartTime(startMs);
     const ac = new AbortController();
     abortControllersRef.current.set(item.id, ac);
     runIds.current.add(item.id);
@@ -910,7 +909,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
       ?? { access: accessIn(to, now.shareAccess, now.sharedRoot), expiryAt: computeExpiryAt(now.selectedPreset, now.customExpiryDate), notes: now.notes.trim() || undefined, tags: now.uploadTags } };
     const settings = item.settings!;
     let release: (() => void) | undefined;
-    updateItem(item.id, { settings, secure: secureEnabled, folderId: item.folderId, status: 'uploading', error: undefined, waiting: undefined, ...(item.resumable ? {} : { progress: 0, uploadedBytes: 0 }) });
+    updateItem(item.id, { settings, secure: secureEnabled, folderId: item.folderId, status: 'uploading', startedAt: startMs, error: undefined, waiting: undefined, ...(item.resumable ? {} : { progress: 0, uploadedBytes: 0 }) });
     try {
       // A folder made elsewhere a moment ago: know whether it is encrypted before any byte leaves this device.
       if (item.folderId && !getFoldersSnapshot().some((f) => f.id === item.folderId)
@@ -989,8 +988,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
               : { notes: options.notes, thumbnail: options.thumbnail }),
           },
           onStart: (offset) => {
-            setUploadStartTime(Date.now()); // the speed doesn't count a wait for space
-            updateItem(item.id, { resumable: true, startBytes: offset, uploadedBytes: offset, totalBytes: size, progress: size ? Math.min(99, (offset / size) * 100) : 0 });
+            updateItem(item.id, { resumable: true, startedAt: Date.now() /* the speed doesn't count a wait for space */, startBytes: offset, uploadedBytes: offset, totalBytes: size, progress: size ? Math.min(99, (offset / size) * 100) : 0 });
           },
           onProgress: (loaded) => updateItem(item.id, { status: 'uploading', uploadedBytes: Math.min(size, loaded), totalBytes: size,
             progress: size ? Math.min(99, (loaded / size) * 100) : 99 }),
@@ -1053,8 +1051,9 @@ const UploadPage: React.FC<UploadPageProps> = ({
         }
         updateItem(item.id, { status: 'pending', waiting: undefined, progress: 0, uploadedBytes: 0 });
         runIds.current.delete(item.id);
-        refused.current = new Set(queueRef.current.filter((it) => it.id === item.id
-          || (it.status === 'pending' && (!runOnly.current || runOnly.current.has(it.id)))).map((it) => it.id));
+        // Added to: of several files on their way at once, each can be told this.
+        refused.current = new Set([...refused.current, ...queueRef.current.filter((it) => it.id === item.id
+          || (it.status === 'pending' && (!runOnly.current || runOnly.current.has(it.id)))).map((it) => it.id)]);
         setNoRoom(true);
         cancelRemainingRef.current = true;
         return false;
@@ -1065,7 +1064,6 @@ const UploadPage: React.FC<UploadPageProps> = ({
     } finally {
       release?.();
       abortControllersRef.current.delete(item.id);
-      setUploadStartTime(null);
     }
   };
 
@@ -1083,24 +1081,33 @@ const UploadPage: React.FC<UploadPageProps> = ({
     // Pick the next waiting item each time, so a Retry pressed mid-run joins this run.
     const tried = triedRef.current = new Set<string>();
     let successCount = 0;
-    for (;;) {
-      if (cancelRemainingRef.current || over.current) break;
-      const next = queueRef.current.find((it) => wanted(it) && !tried.has(it.id));
-      if (!next) break;
-      tried.add(next.id);
-      if (await uploadOne(next)) successCount++;
+    const running = new Map<QueueItem, Promise<void>>();
+    const run = async (item: QueueItem) => {
+      if (await uploadOne(item)) successCount++;
       // "Upload in order": the next file starts once this one is stored (or has failed), not merely sent.
       while (getTransfers().inOrder && !cancelRemainingRef.current
-        && queueRef.current.some((it) => it.id === next.id && (it.status === 'uploading' || it.status === 'processing'))) {
+        && queueRef.current.some((it) => it.id === item.id && (it.status === 'uploading' || it.status === 'processing'))) {
         await new Promise((r) => setTimeout(r, 300));
       }
+    };
+    for (;;) {
+      const stop = cancelRemainingRef.current || over.current;
+      const next = stop ? undefined : queueRef.current.find((it) => wanted(it) && !tried.has(it.id));
+      if (next && goesAlong(next.file, [...running.keys()].map((it) => it.file),
+        getTransfers().inOrder || [next, ...running.keys()].some((it) => isEncryptedFolder(destination(it, chosen.current.target, isEncryptedFolder))))) {
+        tried.add(next.id);
+        const work = run(next).finally(() => running.delete(next));
+        running.set(next, work);
+        continue;
+      }
+      if (!running.size) break;
+      await Promise.race(running.values());
     }
     if (over.current) return;
     uploadingRef.current = false;
     runOnly.current = null;
     setIsUploading(false);
     cancelRemainingRef.current = false;
-    setCurrentUploadId('');
     // Files still waiting keep the note and the end date chosen for them.
     if (successCount > 0 && !queueRef.current.some((it) => it.status === 'pending')) {
       setNotes('');
@@ -1369,7 +1376,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
   const greet = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const activeItems = queue.filter((it) => it.status === 'uploading' || it.status === 'processing');
   const totalSpeed = activeItems.reduce((sum, it) => {
-    const t = it.uploadId === currentUploadId && uploadStartTime ? (Date.now() - uploadStartTime) / 1000 : 0;
+    const t = it.status === 'uploading' && it.startedAt ? (Date.now() - it.startedAt) / 1000 : 0;
     return sum + (t > 0 ? sentBytes(it) / t : 0);
   }, 0);
   const pickWithAccept = (accept: string) => {
@@ -1459,14 +1466,15 @@ const UploadPage: React.FC<UploadPageProps> = ({
     const done = items.filter(stored).length, failedN = count('error'), pausedN = count('paused'), cancelledN = count('cancelled');
     const live = items.filter((it) => it.status === 'pending' || it.status === 'uploading').length;
     const pct = total ? (sent / total) * 100 : items.length && done === items.length ? 100 : 0;
-    const activeIt = items.find((it) => it.status === 'uploading' && it.uploadId === currentUploadId);
-    const speed = activeIt && uploadStartTime && Date.now() - uploadStartTime > 1000 ? sentBytes(activeIt) / ((Date.now() - uploadStartTime) / 1000) : 0;
+    const active = items.filter((it) => it.status === 'uploading' && it.startedAt);
+    const activeIt = active.find((it) => it.waiting) ?? active[0];
+    const speed = active.reduce((sum, it) => { const ms = Date.now() - it.startedAt!; return sum + (ms > 1000 ? sentBytes(it) / (ms / 1000) : 0); }, 0);
     const left = speed > 0 ? (total - sent) / speed : 0;
     const heldN = items.filter((it) => it.held).length;
     const allDone = items.length > 0 && done === items.length && !heldN;
     const meta = [plural(g.fileCount, 'file'), plural(g.dirs.length, 'folder'), formatBytes(total)];
     if (!allDone && sent > 0) meta.push(`${formatBytes(sent)} done`);
-    if (live && left > 0 && Date.now() - (uploadStartTime ?? 0) > 1500) meta.push(left < 60 ? 'under a minute left' : `about ${formatDuration(left * 1000)} left`);
+    if (live && left > 0 && active.some((it) => Date.now() - it.startedAt! > 1500)) meta.push(left < 60 ? 'under a minute left' : `about ${formatDuration(left * 1000)} left`);
     if (activeIt?.waiting) meta.push(`${activeIt.waiting}…`);
     if (g.duplicates) meta.push(`${plural(g.duplicates, 'file')} already there, skipped`);
     const end = allDone ? <span className="inline-flex items-center gap-1.5 text-black dark:text-white"><StatusMark size={18} status="done" color="#a095cc" doneColor="#82b495" /> Uploaded</span>
@@ -1758,8 +1766,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
             </div>
             {groups.map(renderGroup)}
             <VaultRows items={singles} rowKey={item => item.id} render={item => {
-                const isThis = currentUploadId === item.uploadId;
-                const warning = isThis ? getUploadWarning(item) : null;
+                const warning = getUploadWarning(item);
                 const t = (item.file.type || '');
                 // Every byte is sent; the server is still answering.
                 const finishing = item.status === 'uploading' && item.uploadedBytes > 0 && item.uploadedBytes >= item.file.size;
@@ -1819,7 +1826,7 @@ const UploadPage: React.FC<UploadPageProps> = ({
                         : item.status === 'uploading' && item.checking !== undefined ? <>Checking for a copy · <span className="text-black dark:text-white">{Math.round(item.checking * 100)}%</span></>
                         : item.waiting === WAITING_FOR_SPACE ? <span className="inline-flex items-start gap-2 text-black dark:text-white"><Clock size={16} className="mt-0.5 flex-none" aria-hidden="true" /><span>{WAITING_FOR_SPACE}<span className="block text-[12px] text-black/55 dark:text-white/55">Starts by itself. Keep this page open.</span></span></span>
                         : finishing ? <><span className="text-black dark:text-white">Finishing…</span> · {formatBytes(item.file.size)} sent</>
-                        : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{(item.waiting ? [`${item.waiting}…`] : isThis ? [getUploadSpeedString(item), getUploadEtaString(item)] : []).filter(Boolean).map((x) => ` · ${x}`).join('')}</>
+                        : item.status === 'uploading' ? <><span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}{(item.waiting ? [`${item.waiting}…`] : [getUploadSpeedString(item), getUploadEtaString(item)]).filter(Boolean).map((x) => ` · ${x}`).join('')}</>
                         : item.status === 'paused' ? <>Paused at <span className="text-black dark:text-white">{Math.round(item.progress)}%</span> · {formatBytes(item.uploadedBytes)} of {formatBytes(item.file.size)}</>
                         : 'Waiting'}
                       {warning && <span className="block text-[11.5px] text-black/45 dark:text-white/45 whitespace-normal">{warning.msg}</span>}

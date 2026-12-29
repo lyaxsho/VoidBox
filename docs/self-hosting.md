@@ -37,6 +37,9 @@ Runtime variables take precedence, including empty values. The backend fills mis
 | `MAX_UPLOAD_GB` | no | Max upload size (default 8) |
 | `DISK_RESERVE_GB` | no | Disk that uploads always leave free (default 3) |
 | `UPLOAD_SPACE_GB` | no | Disk all uploads together may use while they wait for Telegram (default 36) |
+| `CACHE_GB` | no | Disk for encrypted copies of recently used Standard files, so downloads don't wait for Telegram (default 10, 0 turns it off). Uploads take this space back when they need it |
+| `CACHE_HOURS` | no | How long a copy stays after it was last read (default 24) |
+| `CACHE_SECURE` | no | `1` keeps Secure files too (default off) |
 | `UPLOAD_SPACE_PER_USER_GB` | no | The same for one account (default 20, never less than one largest upload) |
 | `UPLOAD_IDLE_SECONDS` | no | An upload that sends nothing for this long is given up (default 60) |
 | `UPLOAD_WORKER_SILENCE_MIN` | no | A send to Telegram without progress for this long starts again (default 10) |
