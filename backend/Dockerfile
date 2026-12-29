@@ -15,7 +15,8 @@ RUN apk add --no-cache --virtual .build-deps python3 make g++ \
 
 # Copy source and build
 COPY . .
-RUN npm run build
+# On a server with little memory Node allows itself less than compiling takes (~480 MB). For this step only.
+RUN NODE_OPTIONS=--max-old-space-size=768 npm run build
 
 # Remove devDependencies after build
 RUN npm prune --production
