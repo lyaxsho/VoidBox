@@ -36,13 +36,15 @@ test('local development is an explicit choice, and never one with NODE_ENV=produ
   assert.equal(start({ VOIDBOX_LOCAL_DEV: '1', JWT_SECRET: 'change-me-in-production' }).ok, true);
   assert.equal(start({ VOIDBOX_LOCAL_DEV: '1', NODE_ENV: 'production' }).ok, false);
 });
-test('an admin secret is optional, but a short one stops the start outside local development', () => {
-  const admin = (env) => start({ JWT_SECRET: SECRET, NODE_ENV: 'production', ADMIN_SECRET: '', ...env }, './dist/adminSecret.js');
-  assert.equal(admin({}).ok, true);
-  for (const ADMIN_SECRET of ['abc', ' '.repeat(20), `  ${'x'.repeat(15)}  `]) {
-    const r = admin({ ADMIN_SECRET });
-    assert.equal(r.ok, false); assert.match(r.said, /ADMIN_SECRET is too short/);
-  }
-  assert.equal(admin({ ADMIN_SECRET: 'x'.repeat(16) }).ok, true);
-  assert.equal(admin({ ADMIN_SECRET: 'abc', NODE_ENV: '', VOIDBOX_LOCAL_DEV: '1' }).ok, true);
+test('an admin secret is optional, and a short one is switched off outside local development', async (t) => {
+  const { adminSecret } = await import('../dist/mode.js');
+  const said = t.mock.method(console, 'error', () => {});
+  assert.equal(adminSecret('', false), '');
+  assert.equal(said.mock.callCount(), 0);
+  for (const secret of ['abc', ' '.repeat(20), `  ${'x'.repeat(15)}  `]) assert.equal(adminSecret(secret, false), '');
+  assert.equal(said.mock.callCount(), 3); assert.match(said.mock.calls[0].arguments[0], /ADMIN_SECRET is too short/);
+  assert.equal(adminSecret('x'.repeat(16), false), 'x'.repeat(16));
+  assert.equal(adminSecret('abc', true), 'abc');
+  // The live site must come up whatever it holds.
+  assert.equal(start({ JWT_SECRET: SECRET, NODE_ENV: 'production', ADMIN_SECRET: 'abc' }, './dist/adminSecret.js').ok, true);
 });

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { rateLimit as expressRateLimit, type Options, type Store } from 'express-rate-limit';
 import mongoose, { Schema } from 'mongoose';
+import { MULTI_WORKER } from './mode.js';
 
 interface Counter { _id: string; hits: number; expires_at: Date }
 const schema = new Schema<Counter>({
@@ -62,7 +63,8 @@ export class MongoRateStore implements Store {
 
 export default function rateLimit(namespace: string, options: Partial<Options> & { windowMs: number }): RequestHandler {
   const limiter = expressRateLimit({
-    ...options, store: new MongoRateStore(namespace, options.windowMs), passOnStoreError: false,
+    ...options, passOnStoreError: false,
+    ...(MULTI_WORKER && { store: new MongoRateStore(namespace, options.windowMs) }),
   });
   return (req, res, next) => limiter(req, res, (error) => {
     if (!error) return next();

@@ -1,4 +1,5 @@
 // Signing out, a new password and a deleted account end logins on the server.
+import './helpers/multiWorker.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

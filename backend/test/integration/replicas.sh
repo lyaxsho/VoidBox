@@ -20,7 +20,7 @@ export ADMIN_SECRET=$(openssl rand -hex 32)
 for worker in a b; do
   docker run -d --network "$name" --network-alias "$worker" --name "$name-$worker" \
     -v "$name:/data" -e MONGODB_URL=mongodb://db:27017/voidbox_test -e JWT_SECRET -e ADMIN_SECRET \
-    -e NODE_ENV=development -e VOIDBOX_LOCAL_DEV=1 -e LISTEN_HOST=0.0.0.0 \
+    -e MULTI_WORKER=1 -e NODE_ENV=development -e VOIDBOX_LOCAL_DEV=1 -e LISTEN_HOST=0.0.0.0 \
     -e VOIDBOX_LOCAL_UPLOAD_DIR=/data/files -e UPLOAD_TEMP_DIR=/data/temp "$image" >/dev/null
   docker exec "$name-$worker" node -e '
     (async () => {
@@ -40,6 +40,6 @@ fi
 docker run --rm --network "$name" -e JWT_SECRET -e ADMIN_SECRET "$image" node test/integration/replicas.mjs ||
   { for worker in a b; do docker logs --tail 15 "$name-$worker"; done; exit 1; }
 docker run --rm --network "$name" -v "$name:/data" -e JWT_SECRET -e ADMIN_SECRET \
-  -e NODE_ENV=development -e VOIDBOX_LOCAL_DEV=1 \
+  -e MULTI_WORKER=1 -e NODE_ENV=development -e VOIDBOX_LOCAL_DEV=1 \
   -e VOIDBOX_LOCAL_UPLOAD_DIR=/data/files -e UPLOAD_TEMP_DIR=/data/temp \
   "$image" node test/integration/crash-recovery.mjs

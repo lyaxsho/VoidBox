@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import mongoose, { Schema } from 'mongoose';
 import { JWT_SECRET } from './jwtAuth.js';
+import { MULTI_WORKER } from './mode.js';
 
 interface Window {
   _id: string;
@@ -22,13 +23,17 @@ type Key = string | [group: string, member: string];
 const digest = (namespace: string, key: Key) => createHmac('sha256', JWT_SECRET)
   .update(JSON.stringify(['budget', namespace, key])).digest('hex');
 
+/** The same windows for one process (MULTI_WORKER off). */
+const memory = new Map<string, Omit<Window, '_id'>>();
+setInterval(() => { for (const [id, w] of memory) if (w.expires_at.getTime() <= Date.now()) memory.delete(id); }, 60_000).unref();
+
 /** Sliding window shared by all workers. Expiration is checked even before Mongo's TTL sweep. */
 export class Budget {
   constructor(private namespace: string, private max: number, private ms: number) {}
 
   async read(key: Key, now: number) {
     const _id = digest(this.namespace, key);
-    const row = await BudgetWindow.findById(_id).read('primary').lean();
+    const row = MULTI_WORKER ? await BudgetWindow.findById(_id).read('primary').lean() : memory.get(_id);
     const hits = (row?.hits ?? []).filter(hit => hit.at > now - this.ms);
     const left = Math.max(0, this.max - hits.length);
     const wait = left ? 0 : Math.min(...hits.map(hit => hit.at)) + this.ms - now;
@@ -36,8 +41,15 @@ export class Budget {
   }
 
   async left(key: Key, now = Date.now()) { return (await this.read(key, now)).left; }
-  async forget(key: Key) { await BudgetWindow.deleteOne({ _id: digest(this.namespace, key) }); }
-  async forgetGroup(group: string) { await BudgetWindow.deleteMany({ group: digest(this.namespace, group) }); }
+  async forget(key: Key) {
+    const _id = digest(this.namespace, key);
+    if (MULTI_WORKER) await BudgetWindow.deleteOne({ _id }); else memory.delete(_id);
+  }
+  async forgetGroup(name: string) {
+    const group = digest(this.namespace, name);
+    if (MULTI_WORKER) await BudgetWindow.deleteMany({ group });
+    else for (const [id, w] of memory) if (w.group === group) memory.delete(id);
+  }
 
   async take(key: Key, now = Date.now(), id: string = randomUUID(), snapshot?: Awaited<ReturnType<Budget['read']>>) {
     // Compare-and-set prevents losing hits during parallel requests or an intervening password reset.
@@ -45,11 +57,15 @@ export class Budget {
       const { _id, revision, hits, wait } = snapshot ?? await this.read(key, now);
       if (wait) return wait;
       snapshot = undefined;
-      hits.push({ at: now, id });
       const next = {
-        hits, revision: randomUUID(), expires_at: new Date(Math.max(...hits.map(hit => hit.at)) + this.ms),
+        hits: [...hits, { at: now, id }], revision: randomUUID(), expires_at: new Date(Math.max(now, ...hits.map(hit => hit.at)) + this.ms),
         ...(Array.isArray(key) && { group: digest(this.namespace, key[0]) }),
       };
+      if (!MULTI_WORKER) {
+        if (memory.get(_id)?.revision !== revision) continue;
+        memory.set(_id, next);
+        return 0;
+      }
       if (revision) {
         if ((await BudgetWindow.updateOne({ _id, revision }, { $set: next })).matchedCount) return 0;
       } else {
@@ -76,7 +92,9 @@ export async function takeBudgets(entries: [Budget, Key][], now = Date.now()) {
     }
     return 0;
   } finally {
-    if (reserved.length && reserved.length < entries.length) {
+    if (reserved.length && reserved.length < entries.length && !MULTI_WORKER) {
+      for (const w of reserved.map((_id) => memory.get(_id))) if (w) { w.hits = w.hits.filter((hit) => hit.id !== id); w.revision = randomUUID(); }
+    } else if (reserved.length && reserved.length < entries.length) {
       await BudgetWindow.updateMany({ _id: { $in: reserved } }, {
         $pull: { hits: { id } }, $set: { revision: randomUUID() },
       });

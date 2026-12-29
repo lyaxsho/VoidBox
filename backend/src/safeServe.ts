@@ -57,7 +57,8 @@ interface PreviewOptions { mimetype: string; filename: string; inline?: boolean;
  * PDF viewers require an unsandboxed document, so PDFs and other active formats always download. */
 export function fileHeaders(res: Response, options: PreviewOptions, prefix?: Buffer): void {
   const inline = options.inline && prefix && matches(options.mimetype, prefix, options.fileSize);
-  res.setHeader('Content-Type', inline ? options.mimetype : 'application/octet-stream');
+  // An SVG can hold scripts. As a picture on a page (<img>) they never run, and as an address it only saves.
+  res.setHeader('Content-Type', inline || options.mimetype === 'image/svg+xml' ? options.mimetype : 'application/octet-stream');
   res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${options.filename}"`);
   protectBytes(res);
 }

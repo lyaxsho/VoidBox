@@ -1,3 +1,4 @@
+import './helpers/multiWorker.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';

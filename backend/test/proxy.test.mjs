@@ -6,7 +6,7 @@ import { configureProxy } from '../dist/proxy.js';
 import { INTERNAL_READ_KEY } from '../dist/internalRead.js';
 
 // Exercise the real app without the helper's simulated proxy.
-process.env.TRUSTED_PROXY_IPS = '';
+process.env.TRUSTED_PROXY_IPS = 'none';
 const { account, api, multipart, server, stop } = await import('./helpers/app.mjs');
 const { raw } = await import('./helpers/memoryDb.mjs');
 after(stop);
@@ -46,8 +46,19 @@ async function probe(t, proxies) {
     fetch(`http://127.0.0.1:${listener.address().port}${path}`, { headers, method });
 }
 
-test('unset proxy configuration ignores all Express forwarding headers', async t => {
+test('without a list, a proxy next to the server names the visitor, and only the last hop counts', async t => {
   const get = await probe(t);
+  const ip = async (value) => (await (await get(forwarded(value))).json()).ip;
+  assert.equal(await ip('192.0.2.1'), '192.0.2.1');
+  assert.equal(await ip('6.6.6.6, 192.0.2.1'), '192.0.2.1', 'what the visitor claims is not believed');
+  assert.equal(await ip('192.0.2.1, 10.0.0.5'), '10.0.0.5', 'one step back and no more');
+  assert.equal((await (await get({})).json()).ip, '127.0.0.1');
+  const app = express(); configureProxy(app);
+  const trusted = app.get('trust proxy fn');
+  assert.deepEqual(['127.0.0.1', '::1', '172.18.0.2', '10.1.2.3', '192.168.1.4', '192.0.2.9', '2001:db8::1'].map((a) => trusted(a, 0)), [true, true, true, true, true, false, false]);
+});
+test('"none" ignores all Express forwarding headers', async t => {
+  const get = await probe(t, 'none');
   const r = await get({ ...forwarded('192.0.2.1'), 'x-forwarded-proto': 'https' });
   assert.deepEqual(await r.json(), { ip: '127.0.0.1', protocol: 'http' });
 });

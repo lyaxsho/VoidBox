@@ -1,4 +1,5 @@
 // Independent backend modules share only their database and signing key.
+import './helpers/multiWorker.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';

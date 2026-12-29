@@ -9,6 +9,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import mongoose, { Schema } from 'mongoose';
 import { CONFIRM } from './limits.js';
+import { MULTI_WORKER } from './mode.js';
 import { User } from './models.js';
 import { readToken, sessionKey, type JwtPayload } from './jwtAuth.js';
 
@@ -26,8 +27,45 @@ const KEEP_MS = 31 * 24 * 60 * 60_000;
 
 const loginKey = (p: JwtPayload) => `${p.id}:${sessionKey(p)}`;
 
-/** Always ask the primary. Another worker may have ended this login or changed the password. */
+/** A page asks for many pictures at once: with one process, what is known about an account is good for a moment. */
+const FRESH_MS = 10_000, MAX_KNOWN = 5000;
+interface Known { at: number; version: number | null; ended: Set<string> }
+const known = new Map<string, Known>();
+const loading = new Map<string, Promise<Known>>();
+
+/** Forget what is known about an account, also what is being read right now. */
+export function forgetLogins(userId: string): void { known.delete(userId); loading.delete(userId); }
+
+function look(userId: string): Promise<Known> {
+  const hit = known.get(userId);
+  if (hit && Date.now() - hit.at < FRESH_MS) return Promise.resolve(hit);
+  const running = loading.get(userId);
+  if (running) return running;
+  let read!: Promise<Known>;
+  read = (async () => {
+    const [user, ended] = await Promise.all([
+      User.findById(userId).select('token_version deleted_at').lean(),
+      EndedSession.find({ user_id: userId }).select('_id').lean(),
+    ]);
+    const now: Known = { at: Date.now(), version: user && !user.deleted_at ? user.token_version ?? 0 : null, ended: new Set(ended.map((e) => e._id)) };
+    if (loading.get(userId) === read) {
+      if (known.size >= MAX_KNOWN) known.delete(known.keys().next().value!);
+      known.delete(userId); known.set(userId, now);
+    }
+    return now;
+  })();
+  loading.set(userId, read);
+  const done = () => { if (loading.get(userId) === read) loading.delete(userId); };
+  read.then(done, done);
+  return read;
+}
+
+/** Whether what this token was made for still stands. With several workers the primary is always asked: another one may have ended it. */
 export async function stillSignedIn(p: JwtPayload): Promise<boolean> {
+  if (!MULTI_WORKER) {
+    const now = await look(String(p.id));
+    return now.version !== null && now.version === (p.sv ?? 0) && !now.ended.has(loginKey(p));
+  }
   const [user, ended] = await Promise.all([
     User.findById(p.id).select('token_version deleted_at').read('primary').lean(),
     EndedSession.exists({ _id: loginKey(p) }).read('primary'),
@@ -50,6 +88,7 @@ export const ConfirmedLogin = (mongoose.models.ConfirmedLogin as mongoose.Model<
 export async function endSession(p: JwtPayload): Promise<void> {
   const _id = loginKey(p);
   await EndedSession.updateOne({ _id }, { $set: { user_id: String(p.id), expires_at: new Date(Date.now() + KEEP_MS) } }, { upsert: true });
+  forgetLogins(String(p.id));
   // Revocation already took effect. Cleanup failure must not report a failed sign-out.
   await ConfirmedLogin.deleteOne({ _id }).catch(() => console.warn('[sessions] confirmation cleanup deferred to TTL'));
 }

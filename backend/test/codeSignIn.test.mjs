@@ -1,4 +1,5 @@
 // Signing in with a code: known and new addresses look the same from outside, and the account comes with the code.
+import './helpers/multiWorker.mjs';
 import test, { after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import bcrypt from 'bcrypt';

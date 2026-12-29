@@ -8,7 +8,7 @@ import mongoose, { Schema } from 'mongoose';
 import type { Request, Response } from 'express';
 import { ipKeyGenerator } from 'express-rate-limit';
 import { READINGS } from './limits.js';
-import { LOCAL_DEV } from './mode.js';
+import { LOCAL_DEV, MULTI_WORKER } from './mode.js';
 import { JWT_SECRET } from './jwtAuth.js';
 import { parseRangeHeader } from './telegram.js';
 
@@ -71,6 +71,9 @@ async function current(req: Request, key: string): Promise<State | null> {
   throw new Error('Reading decision timed out');
 }
 export async function isReading(req: Request, key: string) {
+  const free = looseOf(req, key);
+  if (free) return free.left > 0 || free.mayDownload;
+  if (!MULTI_WORKER && !key.startsWith('link:')) return false; // only a link's limit is kept in the database
   const r = await current(req, key);
   return !!r && (!!recoverable(r) || r.left > 0 || r.mayDownload);
 }
@@ -148,8 +151,46 @@ interface Options {
   settled?: (operation: string) => Promise<unknown>;
 }
 
+/**
+ * Readings that no download limit depends on, when one process serves everybody. A player asks again for every seek,
+ * so these never wait for the database. After a restart the next piece counts as a new reading.
+ */
+interface Loose { left: number; until: number; mayDownload: boolean }
+const loose = new Map<string, Loose>();
+const looseName = (req: Request, key: string) => digest(key, ipKeyGenerator(req.ip || 'anon'), req.headers['user-agent'] ?? '');
+const looseOf = (req: Request, key: string) => { const r = loose.get(looseName(req, key)); return r && r.until > Date.now() ? r : undefined; };
+setInterval(() => { for (const [k, r] of loose) if (r.until <= Date.now()) loose.delete(k); }, 10 * 60_000).unref();
+
+async function recordLoose(req: Request, res: Response, key: string, size: number, authorize: Options['authorize']) {
+  const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, size);
+  const preview = req.query.preview === '1', piece = !!range && (preview || range.start > 0);
+  const bytes = range ? range.end - range.start + 1 : size;
+  const name = looseName(req, key);
+  let r = looseOf(req, key);
+  const continued = !!r && (piece ? r.left >= bytes : !preview && r.mayDownload);
+  const download = !preview && !(piece && continued);
+  if (continued) { if (!piece) { r!.mayDownload = false; r!.left += allowance(size, preview, false); } }
+  else {
+    const old = r;
+    r = { left: (old?.left ?? 0) + allowance(size, preview, false), until: Date.now() + READINGS.ms, mayDownload: preview || !!old?.mayDownload };
+    loose.set(name, r);
+  }
+  r!.left -= bytes;
+  // The link itself was checked a moment ago; only a count has to be written before the bytes go.
+  if (download) { if (authorize && !await authorize(true)) { r!.left += bytes; return null; } }
+  else authorize?.(false).catch(() => console.warn('[readings] Could not note the use of a link'));
+  const socket = res.socket, before = socket?.bytesWritten ?? 0;
+  const finish = () => {
+    r!.left += Math.max(0, bytes - Math.max(0, (socket?.bytesWritten ?? before + bytes) - before));
+    if (res.statusCode >= 400 && !piece && !preview) r!.mayDownload = true; // it got an error, not the file
+  };
+  if (res.destroyed) finish(); else res.once('close', finish);
+  return { download };
+}
+
 /** A durable intent lets a retry recover the same debit after a worker stops before publication. */
 export async function recordOpening(req: Request, res: Response, key: string, size: number, options: Options = {}) {
+  if (!MULTI_WORKER && !options.cookiePath) return recordLoose(req, res, key, size, options.authorize);
   const range = parseRangeHeader(typeof req.headers.range === 'string' ? req.headers.range : undefined, size);
   const preview = req.query.preview === '1', piece = !!range && (preview || range.start > 0);
   const bytes = range ? range.end - range.start + 1 : size;

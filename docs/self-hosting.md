@@ -23,7 +23,8 @@ Runtime variables take precedence, including empty values. The backend fills mis
 | `TG_API_ID`, `TG_API_HASH` | yes | MTProto app credentials (Secure mode, bot over MTProto) |
 | `PORT` | no | API port (default 4000) |
 | `LISTEN_HOST` | no | Bind to `127.0.0.1` for a same-host proxy. In Docker, keep the API port private to the proxy network. |
-| `TRUSTED_PROXY_IPS` | no | Comma-separated proxy IPs or CIDRs. Blank accepts direct connections and ignores forwarded headers. When set, unlisted peers are refused. Route health checks through the proxy. |
+| `TRUSTED_PROXY_IPS` | no | Comma-separated proxy IPs or CIDRs. Blank believes a proxy on the same machine or private network, one hop only. When set, unlisted peers are refused; route health checks through the proxy. `none` ignores all forwarded headers, for an API without a proxy |
+| `MULTI_WORKER` | no | `1` on every API process when several share one database. Leave it out for one: limits, sign-in checks and reading counts then stay in memory, which is much faster |
 | `NODE_ENV` | no | `production` on a server (the Docker image sets it) |
 | `VOIDBOX_LOCAL_DEV` | no | `1` only on your own computer: relaxed request limits, a built-in `JWT_SECRET`, optional email verification, codes printed to the log. Ignored with `NODE_ENV=production` |
 | `FRONTEND_URL` | no | Allowed CORS origins, comma-separated (default: localhost:5173 and :4173) |
@@ -32,7 +33,7 @@ Runtime variables take precedence, including empty values. The backend fills mis
 | `REQUIRE_EMAIL_VERIFICATION` | no | New accounts always confirm their email with a code. `false` turns that off, only with `VOIDBOX_LOCAL_DEV` |
 | `EMAIL_CODES_PER_HOUR` | no | Sign-in codes the whole server mails in an hour (300). Every sign-in without a password is one mail, so keep it within the Resend plan |
 | `TEMP_TOKEN_SECRET` | no | Separate secret for short-lived link tokens (derived from `JWT_SECRET` if unset) |
-| `ADMIN_SECRET` | no | Optional secret for the admin login check (e.g. `openssl rand -hex 32`). Outside local development the server does not start with one shorter than 16 characters |
+| `ADMIN_SECRET` | no | Optional secret for the admin login check (e.g. `openssl rand -hex 32`). Outside local development one shorter than 16 characters is switched off, and the log says so. Admin accounts work without it |
 | `UPLOAD_TEMP_DIR` | no | Temp uploads, resumable sessions, media cache (default: OS temp dir) |
 | `MAX_UPLOAD_GB` | no | Max upload size (default 8) |
 | `DISK_RESERVE_GB` | no | Disk that uploads always leave free (default 3) |
@@ -112,11 +113,11 @@ Run `ops/proxy/check.sh` from the repository root with Docker and OpenSSL availa
 
 ### File previews
 
-Direct and shared file previews use an allowlist and check up to 512 bytes from the beginning of the file. This is a signature check, not a full decoder or malware scan. PDF, SVG, unknown types, mismatches and ranges without the original prefix are served as binary attachments. Download bytes and byte-range positions are preserved. Existing browser caches may retain previous preview headers until they expire.
+Direct and shared file previews use an allowlist and check up to 512 bytes from the beginning of the file. This is a signature check, not a full decoder or malware scan. PDF, unknown types, mismatches and ranges without the original prefix are served as binary attachments. An SVG keeps its type, so it shows as a picture on a page, but its address only downloads. Download bytes and byte-range positions are preserved. Existing browser caches may retain previous preview headers until they expire.
 
 ### Running multiple API workers
 
-Use the same MongoDB database and JWT secret on all workers. Keep worker clocks synchronized. The API creates TTL indexes at startup for rate counters, sliding limits, admin attempts, confirmations, ended logins and reader allowances. Give the service permission to create indexes. Expiration is checked on access even before MongoDB removes old rows.
+Set `MULTI_WORKER=1` on all workers. Use the same MongoDB database and JWT secret on all of them. Keep worker clocks synchronized. The API creates TTL indexes at startup for rate counters, sliding limits, admin attempts, confirmations, ended logins and reader allowances. Give the service permission to create indexes. Expiration is checked on access even before MongoDB removes old rows.
 
 Session checks read from the primary on every authenticated request. Allow for the extra database traffic when sizing the deployment. A database outage blocks protected requests. Replace older workers together to avoid mixed enforcement. Existing in-memory limits and confirmations do not migrate, so some users may have to confirm their identity again.
 

@@ -27,11 +27,20 @@ test('pages and scripts download even when labeled as an image, video or text', 
   }
 });
 
-test('PDFs and SVGs always download, including when mislabeled or previewed', async () => {
-  for (const [name, mime, bytes] of [['file.pdf', 'application/pdf', pdf], ['image.svg', 'image/svg+xml', Buffer.from('<svg/>')]]) {
-    for (const type of [mime, 'application/octet-stream', 'text/plain', 'image/jpeg']) {
-      for (const q of ['', '?preview=1']) await check(await get(name, type, bytes, q), bytes);
-    }
+test('PDFs always download, including when mislabeled or previewed', async () => {
+  for (const type of ['application/pdf', 'application/octet-stream', 'text/plain', 'image/jpeg']) {
+    for (const q of ['', '?preview=1']) await check(await get('file.pdf', type, pdf, q), pdf);
+  }
+});
+test('an SVG shows as a picture on a page, but as an address it only saves', async () => {
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+  for (const q of ['', '?preview=1']) {
+    const r = await get('image.svg', 'image/svg+xml', svg, q);
+    assert.equal(r.headers.get('content-type'), 'image/svg+xml');
+    assert.equal(r.headers.get('content-disposition').split(';')[0], 'attachment');
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(r.headers.get('content-security-policy'), /^sandbox; default-src 'none'/);
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), svg);
   }
 });
 

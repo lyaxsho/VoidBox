@@ -7,6 +7,7 @@
  * channel needs that channel and session. The row can't be signed in to and holds no name or address;
  * it goes with the last drop. Older versions of the server read all of this the same way.
  */
+import { forgetLogins } from './sessions.js';
 import mongoose from 'mongoose';
 import { User, UserFile } from './models.js';
 import { ApiToken } from './apiTokens.js';
@@ -38,6 +39,7 @@ export async function removeAccount(userId: string): Promise<boolean> {
     $set: { deleted_at: user.deleted_at ?? new Date() },
     ...(drop.length && { $unset: Object.fromEntries(drop.map((k) => [k, 1])) }),
   } as any);
+  forgetLogins(userId);
   await clearAccount(userId);
   return true;
 }

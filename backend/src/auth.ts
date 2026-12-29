@@ -29,7 +29,7 @@ import { standardUploadQueue } from './uploadQueue.js';
 import { Budget, takeBudgets } from './budget.js';
 import { CONFIRM, TELEGRAM } from './limits.js';
 import { provenNow } from './emailProof.js';
-import { confirmLogin, endSession } from './sessions.js';
+import { confirmLogin, endSession, forgetLogins } from './sessions.js';
 import { markResetTokens } from './apiTokens.js';
 
 const router = Router();
@@ -840,6 +840,7 @@ router.post('/reset-password', async (req, res) => {
       }
     );
     if (!modifiedCount) return expired();
+    forgetLogins(user._id);
     try { await markResetTokens(user._id, user.token_version ?? 0); } catch {
       console.warn('reset-password: could not record API token revocation timestamps');
     }

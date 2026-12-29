@@ -22,10 +22,18 @@ function localDownload(req: Request, peer: string): boolean {
     (req.method === 'GET' || req.method === 'HEAD') && /^\/api\/download\/[^/]+$/.test(req.path) && isInternalRead(req);
 }
 
-/** An explicit list enables proxy-only ingress. Use Express's compiled matcher for both checks. */
+/**
+ * An explicit list enables proxy-only ingress. Use Express's compiled matcher for both checks. Without one, a proxy
+ * on this machine or its private network (Caddy next to the API) may name the visitor, one step back and no more:
+ * otherwise everybody behind it would share one visitor's limits. 'none' believes no proxy at all.
+ */
 export function configureProxy(app: Express, value?: string): void {
-  const proxies = proxyAddresses(value);
-  app.set('trust proxy', proxies.length ? proxies : false);
+  const none = value?.trim() === 'none', proxies = none ? [] : proxyAddresses(value);
+  app.set('trust proxy', none ? false : proxies.length ? proxies : ['loopback', 'uniquelocal']);
+  if (!none && !proxies.length) {
+    const near: (ip: string, index: number) => boolean = app.get('trust proxy fn');
+    app.set('trust proxy', (ip: string, index: number) => index === 0 && near(ip, index));
+  }
   const trusted: (ip: string, index: number) => boolean = app.get('trust proxy fn');
   app.use((req, res, next) => {
     const peer = req.socket.remoteAddress ?? '';

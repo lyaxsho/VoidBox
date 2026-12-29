@@ -25,11 +25,18 @@ export function jwtSecret(value = process.env.JWT_SECRET, localDev = LOCAL_DEV):
   throw new Error(`JWT_SECRET is ${secret ? 'an example value' : 'not set'}. Set it to a long random value (openssl rand -hex 64), or set VOIDBOX_LOCAL_DEV=1 for local development.`);
 }
 
-/** The optional admin secret ('' = none). Throws when it is short enough to guess: it opens every account's data. */
+/** The optional admin secret ('' = none). One short enough to guess opens every account's data, so it is switched off. */
 export function adminSecret(value = process.env.ADMIN_SECRET, localDev = LOCAL_DEV): string {
   const secret = value ?? '';
   if (secret && !localDev && secret.trim().length < 16) {
-    throw new Error('ADMIN_SECRET is too short. Use at least 16 random characters (openssl rand -hex 32), or leave it empty to turn it off.');
+    console.error('[admin] ADMIN_SECRET is too short, so it is switched off. Use at least 16 random characters (openssl rand -hex 32). Admin accounts still work.');
+    return '';
   }
   return secret;
 }
+
+/**
+ * Several API processes share one database (MULTI_WORKER=1). Request limits, sign-in checks and readings then live
+ * in MongoDB. One process keeps them in memory: each trip to the database can take longer than the rest of a request.
+ */
+export const MULTI_WORKER = on(process.env.MULTI_WORKER);
