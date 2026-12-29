@@ -12,6 +12,8 @@ import path from 'path';
 import { TelegramFileInfo } from './types.js';
 import { setUploadProgressBytes } from './uploadProgressStore.js';
 import { UPLOADS } from './limits.js';
+import { sendParts } from './partSender.js';
+import type { TelegramClient } from 'telegram';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -36,6 +38,8 @@ export interface SecureUploadOptions {
   reconcile?: boolean;
   /** Bytes already stored by earlier runs (progress starts there). */
   baseBytes?: number;
+  /** A client that is already connected as this login. Small files go over it, without a thread and new connections. */
+  openClient?: () => Promise<TelegramClient>;
   /** Called as soon as each part is stored, so the caller can record it before the next one. */
   onPart?: (index: number, info: StoredPartInfo, reconciled: boolean) => Promise<void> | void;
 }
@@ -51,7 +55,40 @@ export function splitParts(size: number, maxPart: number): { offset: number; siz
 
 /** Upload every part; resolves with one entry per part, in order. */
 export async function uploadPartsInWorker(opts: SecureUploadOptions): Promise<StoredPartInfo[]> {
+  // A retry gets its own connections, in case the open one is the problem.
+  if (opts.openClient && !opts.reconcile && opts.fileSize <= SMALL_FILE) return sendOverOpen(opts, opts.openClient);
   return runWorker(opts);
+}
+
+/** Little enough to encrypt on the main thread. A thread of its own, with its logins, costs about 2 s first. */
+export const SMALL_FILE = 4 * 1024 * 1024;
+
+async function sendOverOpen(opts: SecureUploadOptions, openClient: () => Promise<TelegramClient>): Promise<StoredPartInfo[]> {
+  let timer: NodeJS.Timeout | undefined, over = false;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('TIMEOUT: the upload stopped making progress')), UPLOADS.smallMs);
+  });
+  let recorded: Promise<void> = Promise.resolve();
+  const send = async () => {
+    const client = await openClient();
+    if (over) throw new Error('TIMEOUT');
+    const done = await sendParts(client, [{ send: (request) => client.invoke(request) }], { ...opts, fileOrPath: opts.filePath }, (msg) => {
+      if (over) return; // a retry has taken over
+      if (msg.type === 'progress' && opts.uploadId) setUploadProgressBytes(opts.uploadId, (opts.baseBytes ?? 0) + msg.bytes);
+      if (msg.type === 'part' && opts.onPart) {
+        recorded = recorded.then(() => opts.onPart!(msg.index, msg.info, false));
+        recorded.catch(() => {}); // awaited below
+      }
+    });
+    await recorded;
+    return done;
+  };
+  try {
+    return await Promise.race([send(), late]);
+  } catch (err: any) {
+    // The same error a worker reports.
+    throw Object.assign(new Error(err?.errorMessage || err?.message || String(err)), err?.code && { code: err.code });
+  } finally { over = true; clearTimeout(timer); }
 }
 
 export async function secureUploadInWorker(opts: SecureUploadOptions): Promise<TelegramFileInfo> {

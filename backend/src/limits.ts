@@ -39,6 +39,8 @@ export const UPLOADS = {
   alive: { running: 60, perUser: 20 },
   /** Small notes sent to Telegram while the request waits. */
   notesWaiting: 100,
+  /** A small file, sent over the connection that is already open, is tried again on a new one after this long. */
+  smallMs: num('UPLOAD_SMALL_TIMEOUT_S', 30) * 1000,
   /** A push that reports no progress for this long is stopped and tried again. */
   workerSilenceMs: num('UPLOAD_WORKER_SILENCE_MIN', 10) * 60_000,
 };

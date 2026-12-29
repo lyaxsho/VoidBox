@@ -24,7 +24,7 @@ import { uploadPartsInWorker, splitParts } from './secureUpload.js';
 import { secureMaxBytes, TELEGRAM_FILE_MAX, acquireClient, releaseClient } from './telegramPool.js';
 import { MAX_UPLOAD_BYTES, UPLOADS } from './limits.js';
 import { FairQueue } from './fairQueue.js';
-import { isBotMtprotoConfigured, botChannelId, botSessionString } from './botMtproto.js';
+import { isBotMtprotoConfigured, botChannelId, botSessionString, getBotClient } from './botMtproto.js';
 import { uploadViaStandardQueue, uploadChunkedViaQueue, STANDARD_CHUNK_SIZE } from './standardStorage.js';
 import { deleteBotMessage } from './telegramBot.js';
 import { proofFor } from './captionProof.js';
@@ -361,6 +361,7 @@ async function pushOnce(file: any, owner: string, tempPath: string, uploadId: st
     await uploadPartsInWorker({
       sessionStr: transport === 'secure' ? session! : await botSessionString(),
       channelId: transport === 'secure' ? file.channel_id : botChannelId(),
+      openClient: () => (transport === 'secure' ? acquireClient(session!) : getBotClient()),
       accessHash: transport === 'secure' ? knownAccessHash(owner, file.channel_id) : undefined,
       filePath: tempPath,
       filename: tgFilename,
