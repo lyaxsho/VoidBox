@@ -41,9 +41,27 @@ const cookieName = (key: string) => `vb_r_${crypto.createHash('sha256').update(k
 const digest = (...values: string[]) => crypto.createHmac('sha256', JWT_SECRET)
   .update('voidbox:reading:v1:').update(JSON.stringify(values)).digest('base64url');
 
+const cookieOf = (req: Request, key: string) => new RegExp(`(?:^|;\\s*)${cookieName(key)}=([\\w-]{22})(?:;|$)`).exec(req.headers.cookie ?? '')?.[1];
+
+/**
+ * With one process, what is left of a counted reading of a limited link is also kept here: a player seeking in it
+ * doesn't wait for the database, which is told afterwards. Whatever takes or gives a count still goes there first.
+ */
+interface Counted { _id: string; generation: string; left: number; until: number; saving: Promise<unknown> }
+const counted = new Map<string, Counted>();
+setInterval(() => { for (const [k, c] of counted) if (c.until <= Date.now()) counted.delete(k); }, 10 * 60_000).unref();
+function countedOf(req: Request, key: string): Counted | undefined {
+  const cookie = cookieOf(req, key);
+  for (const name of [...(cookie ? [digest(key, cookie)] : []), looseName(req, key)]) {
+    const c = counted.get(name);
+    // A name can outlive its reading: only the one the reading itself goes by is up to date.
+    if (c && counted.get(c._id) === c && c.until > Date.now()) return c;
+  }
+}
+
 /** Neither an address, the original share token nor the cookie is kept in the collection. */
 async function identity(req: Request, key: string): Promise<string> {
-  const cookie = new RegExp(`(?:^|;\\s*)${cookieName(key)}=([\\w-]{22})(?:;|$)`).exec(req.headers.cookie ?? '')?.[1];
+  const cookie = cookieOf(req, key);
   if (cookie) {
     const hit = await Reading.findOne({ alias: digest(key, cookie), until: { $gt: new Date() } }, { _id: 1 }).lean();
     if (hit) return hit._id;
@@ -73,6 +91,7 @@ async function current(req: Request, key: string): Promise<State | null> {
 export async function isReading(req: Request, key: string) {
   const free = looseOf(req, key);
   if (free) return free.left > 0 || free.mayDownload;
+  if ((countedOf(req, key)?.left ?? 0) > 0) return true;
   if (!MULTI_WORKER && !key.startsWith('link:')) return false; // only a link's limit is kept in the database
   const r = await current(req, key);
   return !!r && (!!recoverable(r) || r.left > 0 || r.mayDownload);
@@ -107,6 +126,8 @@ function watch(res: Response, _id: string, generation: string, bytes: number, wh
     const unused = Math.max(0, bytes - Math.max(0, (socket?.bytesWritten ?? before + bytes) - before));
     const retry = whole && res.statusCode >= 400;
     if (!unused && !retry) return;
+    const c = counted.get(_id);
+    if (c?.generation === generation) c.left += unused;
     Reading.updateOne({ _id, generation, until: { $gt: new Date() } },
       { $inc: { left: unused }, ...(retry && { $set: { mayDownload: true } }) })
       .catch(() => console.warn('[readings] Could not release unused bytes'));
@@ -195,12 +216,29 @@ export async function recordOpening(req: Request, res: Response, key: string, si
   const preview = req.query.preview === '1', piece = !!range && (preview || range.start > 0);
   const bytes = range ? range.end - range.start + 1 : size;
   const tight = !!options.cookiePath;
+  const known = !MULTI_WORKER && piece ? countedOf(req, key) : undefined;
+  if (known && known.left >= bytes) {
+    known.left -= bytes;
+    const { generation } = known;
+    known.saving = Promise.allSettled([known.saving, Reading.updateOne({ _id: known._id, generation }, { $inc: { left: -bytes } }).exec()
+      .catch(() => console.warn('[readings] Could not save what was read'))]);
+    options.authorize?.(false).catch(() => console.warn('[readings] Could not note the use of a link'));
+    watch(res, known._id, generation, bytes, false);
+    return { download: false };
+  }
   const _id = await identity(req, key), lease = crypto.randomUUID();
   const r = await reserve(_id, lease);
   const unlock = { lease: 1, leaseUntil: 1 }, settled = { pending: 1, pendingUntil: 1, sender: 1, sendingUntil: 1 };
   let published = false;
   const transfer = tight && !!options.settled && !preview && !piece;
   try {
+    // From here on the database decides, once it knows everything that was read from memory.
+    const before = counted.get(_id);
+    if (before) {
+      counted.delete(_id);
+      await before.saving;
+      if (before.generation === r.generation) r.left = before.left;
+    }
     const now = Date.now();
     const pending = recoverable(r);
     const live = !pending && r.until?.getTime() > now && r.tight === tight;
@@ -226,7 +264,7 @@ export async function recordOpening(req: Request, res: Response, key: string, si
     const generation = continued ? r.generation : lease;
     const cookie = tight && !live ? crypto.randomBytes(16).toString('base64url') : undefined;
     const delta = (continued && piece ? 0 : allowance(size, preview, tight)) - bytes;
-    const updated = await Reading.updateOne(
+    const updated = await Reading.findOneAndUpdate(
       { _id, lease, leaseUntil: { $gt: new Date() } },
       {
         $unset: { ...unlock, ...(operation && !transfer && settled), ...(!live && !cookie && { alias: 1 }) },
@@ -239,9 +277,14 @@ export async function recordOpening(req: Request, res: Response, key: string, si
           ...(cookie && { alias: digest(key, cookie) }),
         },
         ...(live && { $inc: { left: delta } }),
-      });
-    if (!updated.matchedCount) throw new Error('Reading reservation expired');
+      }, { returnDocument: 'after' }).lean();
+    if (!updated) throw new Error('Reading reservation expired');
     published = true;
+    if (tight && !MULTI_WORKER) {
+      const c: Counted = { _id, generation, left: updated.left, until: updated.until.getTime(), saving: Promise.resolve() };
+      const mine = cookie ?? cookieOf(req, key);
+      for (const name of [_id, ...(mine ? [digest(key, mine)] : [])]) counted.set(name, c);
+    }
     const release = () => { if (operation) options.settled?.(operation).catch(() => console.warn('[readings] Could not remove a receipt')); };
     if (transfer && operation) heartbeat(res, _id, lease, operation, settled, release); else release();
     if (cookie) res.append('Set-Cookie', `${cookieName(key)}=${cookie}; Max-Age=${READINGS.ms / 1000}; Path=${options.cookiePath}; HttpOnly;${LOCAL_DEV ? ' SameSite=Lax' : ' Secure; SameSite=None'}`);
