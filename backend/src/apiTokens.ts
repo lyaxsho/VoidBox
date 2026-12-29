@@ -73,6 +73,21 @@ function versionFilter(version: number) {
     : { token_version: version };
 }
 
+/**
+ * At boot, before anybody is served: tokens from before they carried a version. A password reset always ended the
+ * older ones, so one that still stands was made for the account as it is now. Afterwards every token has a version,
+ * and a later reset can't be undone by running this again.
+ */
+export async function giveVersions(): Promise<number> {
+  const old = { token_version: { $exists: false }, revoked_at: { $exists: false } };
+  const owners = [...new Set((await ApiToken.find(old).select('user_id').lean()).map((t) => String(t.user_id)))];
+  let given = 0;
+  for (const u of await User.find({ _id: { $in: owners } }).select('token_version').lean()) {
+    given += (await ApiToken.updateMany({ ...old, user_id: String(u._id) }, { $set: { token_version: u.token_version ?? 0 } })).modifiedCount;
+  }
+  return given;
+}
+
 /** Create a token for a user. Returns the token text (shown once) and its stored record. */
 export async function issueToken(userId: string, name: string, scopes: unknown, expiresDays?: number, sessionVersion?: number) {
   const owner = await User.findById(userId).select('token_version deleted_at').lean();

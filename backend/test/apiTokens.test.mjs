@@ -1,7 +1,7 @@
 // Personal access tokens: what they may reach, however the address is written.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { account, api, drop, stop } from './helpers/app.mjs';
+import { account, api, drop, models, stop } from './helpers/app.mjs';
 const { issueToken } = await import('../dist/apiTokens.js');
 after(stop);
 const token = async (me, scopes) => ({ token: (await issueToken(me.id, 't', scopes)).token });
@@ -32,4 +32,22 @@ test('scopes: reading, writing and links', async () => {
   assert.equal((await api(`/mydrops/${slug}/links`, { as: read, method: 'POST', json: {} })).status, 403);
   for (const path of [`/mydrops/${slug}/links`, `/MyDrops/${slug}/Links/`]) assert.equal((await api(path, { as: share, method: 'POST', json: {} })).status, 201, path);
   assert.equal((await api(`/mydrops/${slug}`, { as: share, method: 'DELETE' })).status, 403);
+});
+
+test('a token made after a password reset, before tokens carried a version, keeps working until the next reset', async () => {
+  const { ApiToken, giveVersions } = await import('../dist/apiTokens.js');
+  const reset = await account({ token_version: 2 }), never = await account();
+  const made = await Promise.all([reset, never].map((me) => issueToken(me.id, 'cli', ['files:read'])));
+  const revoked = await issueToken(reset.id, 'old', ['files:read']);
+  const ids = [...made, revoked].map((t) => t.record.id);
+  await ApiToken.updateMany({ _id: { $in: ids } }, { $unset: { token_version: 1 } }); // as the server stored them before
+  await ApiToken.updateOne({ _id: revoked.record.id }, { $set: { revoked_at: new Date() } });
+  const status = ({ token }) => api('/mydrops', { as: { token } }).then((r) => r.status);
+
+  assert.equal(await giveVersions(), 2);
+  assert.deepEqual(await Promise.all([...made, revoked].map(status)), [200, 200, 401]);
+  // The next reset ends it, and another start of the server doesn't bring it back.
+  await models.User.updateMany({ _id: { $in: [reset.id, never.id] } }, { $inc: { token_version: 1 } });
+  assert.equal(await giveVersions(), 0);
+  assert.deepEqual(await Promise.all(made.map(status)), [401, 401]);
 });

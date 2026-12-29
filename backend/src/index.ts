@@ -43,6 +43,7 @@ import { finishSaves, purgeVersions } from './noteStore.js';
 import { startTrashClock, sweepTrash } from './trash.js';
 import { migrateLegacyFolders } from './folders.js';
 import { expireOldLinks } from './auth.js';
+import { giveVersions } from './apiTokens.js';
 import { openLinkedDrops } from './shareLinks.js';
 import { syncActiveUsers } from './telegramSync.js';
 import { connectDB } from './db.js';
@@ -63,6 +64,8 @@ connectDB()
     // Before listening, and not caught: a half-done run must not meet owners already using Restricted.
     const opened = await openLinkedDrops();
     if (opened) console.log(`[boot] ${opened} restricted drop(s) with working links now say "Only links you made"`);
+    const tokens = await giveVersions().catch((err) => { console.error('[boot] could not give older API tokens a version:', err); return 0; });
+    if (tokens) console.log(`[boot] ${tokens} API token(s) now carry their account's version`);
     await expireOldLinks().catch((err) => console.error('[boot] could not clear old link tokens:', err));
     // Pushes to Telegram still "pending"/"uploading" at boot were cut off by the last process (deploy,
     // crash). If their temp file survived they continue from the last part Telegram confirmed; if not,
